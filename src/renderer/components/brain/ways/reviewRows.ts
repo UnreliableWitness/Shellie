@@ -25,7 +25,9 @@ export type RowState =
 
 /** Whether a person can change the words of a row before it goes in, as it stands now. */
 export const hasWords = (r: ReviewRow, state: RowState): boolean =>
-  !r.lost && state !== 'held' && (r.kind === 'new' || r.kind === 'change');
+  !r.lost &&
+  state !== 'held' &&
+  (r.kind === 'new' || r.kind === 'change' || r.kind === 'clash');
 
 export function rowStates(
   rows: ReviewRow[],

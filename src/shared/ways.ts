@@ -624,6 +624,11 @@ export const momentProposed = (
   w: Pick<StagedWay, 'known' | 'steps' | 'merge' | 'moment'>,
 ): WayMoment | null =>
   w.known !== null && !w.steps.length && !w.merge ? (w.moment ?? null) : null;
+/** Whether it asks about a way the brain has as it is, beside a rule of a repository that says the opposite. */
+export const isClash = (
+  w: Pick<StagedWay, 'known' | 'steps' | 'merge' | 'against'>,
+): boolean =>
+  w.known !== null && !w.steps.length && !w.merge && !!w.against?.length;
 /** A way's words as a person sends them. `moment` and `example`: null for none; absent: as it is. */
 export type WayWords = {
   when: string;

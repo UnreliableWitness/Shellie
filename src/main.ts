@@ -1962,7 +1962,11 @@ async function boot(): Promise<void> {
         return Promise.all(
           repos
             .list()
-            .filter((r) => repoIds.includes(r.id))
+            .filter((r) =>
+              repoIds
+                ? repoIds.includes(r.id)
+                : r.connectionId && projectBrain(r.connectionId)?.id === id,
+            )
             .map(async (r) => ({
               repoId: r.id,
               repo: r.name,

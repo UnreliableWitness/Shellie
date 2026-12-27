@@ -69,7 +69,8 @@ import { TEXT_MAX } from '../../trackers/changeAsked';
 import type { WorkComments } from './ends';
 import { knownWays, type KnownWay } from './knownWays';
 import { givenSeen } from './momentFiles';
-import { shownRules, type RepoRules } from './shownRules';
+import { madeFrom } from './ruleFiles';
+import { ruleHash, shownRules, type RepoRules } from './shownRules';
 import { lessonsAnswer } from '../lessons/lessonsAnswer';
 import type { LessonStore } from '../lessons/LessonStore';
 import {
@@ -293,6 +294,8 @@ type ReflectRun = Run & {
   shown: Map<string, WayRow>;
   /** What Shellie's own reviewer asked, as the agent was shown it. */
   asked: ShownFindings | null;
+  /** The rules it was shown beside the ways, all of them, and their hash; null for none. */
+  rules: { byId: RulesShown['byId']; all: RepoRules[]; hash: string } | null;
 };
 type Before = SessionRun | ReviewRun | ReflectRun;
 /** What was kept of an answer: the sentence of it, how many ways wait for a look, and how many were seen again. */
@@ -307,6 +310,18 @@ export type LessonsOf = {
   } | null>;
 };
 
+const isPairOf =
+  (page: string | null, a: Against) =>
+  (p: SettledPair): boolean =>
+    p.page === page &&
+    p.repoId === a.repoId &&
+    p.file === a.file &&
+    p.rule === a.rule;
+/** A way by its words. */
+const wayHash = (w: Pick<WayRow, 'page' | 'when' | 'steps'>): string =>
+  ruleHash(JSON.stringify([w.page, w.when, w.steps]));
+const NO_RULES = { text: {}, rules: null };
+
 /**
  * A change of a page without the rules a person answered about before: that is asked once. When the rule was right the
  * change goes, and the way was only seen.
@@ -316,14 +331,7 @@ function besideSettled(
   settled: readonly SettledPair[],
 ): LearnedWay {
   if (!w.against || w.known === null) return w;
-  const answerTo = (a: Against) =>
-    settled.find(
-      (p) =>
-        p.page === w.known &&
-        p.repoId === a.repoId &&
-        p.file === a.file &&
-        p.rule === a.rule,
-    )?.answer;
+  const answerTo = (a: Against) => settled.find(isPairOf(w.known, a))?.answer;
   if (w.against.some((a) => answerTo(a) === 'rule'))
     return { known: w.known, when: '', steps: [], ends: '' };
   const { against, ...rest } = w;
@@ -368,10 +376,11 @@ export function createWaysHooks(d: {
   /** Whether the brain's skills say at which moment a way helps (`momentsReady`); absent: not so. */
   momentsReady?: (brainId: string) => boolean;
   /**
-   * The rules these repositories have for their agents, on their main branch (`rulesAt`); none for a brain whose skills
+   * The rules these repositories, null: all of the brain's project, have for their agents, on their main branch
+   * (`rulesAt`); none for a brain whose skills
    * do not know them (`rulesReady`); absent: none.
    */
-  rules?: (brainId: string, repoIds: string[]) => Promise<RepoRules[]>;
+  rules?: (brainId: string, repoIds: string[] | null) => Promise<RepoRules[]>;
   /**
    * What the work taught, found in the same read (`lessons/`): the titles the brain has, the repositories' pages, and
    * where they wait for a yes. Null for a brain whose skills do not know them; absent: none is asked for.
@@ -684,7 +693,7 @@ export function createWaysHooks(d: {
    */
   const keepReflect = (
     brainId: string,
-    { work, shown, asked }: ReflectRun,
+    { work, shown, asked, rules }: ReflectRun,
     answer: string,
   ): Promise<string | null> =>
     withBrainGit(d.brainDir(brainId), async () => {
@@ -694,7 +703,28 @@ export function createWaysHooks(d: {
           was && was.when === w.when && isDeepStrictEqual(was.steps, w.steps)
         );
       });
-      const found = reflectAnswer(answer, rows);
+      const settled = d.queue.settledPairs(brainId);
+      const found = reflectAnswer(
+        answer,
+        rows,
+        rules
+          ? {
+              byId: rules.byId,
+              isSettled: (page, a) =>
+                settled.some(isPairOf(page, a)) ||
+                // Made from the way itself: a dream brings that one in line.
+                rules.all.some(
+                  (r) =>
+                    r.repoId === a.repoId &&
+                    r.rules.some(
+                      (f) =>
+                        f.file === a.file &&
+                        madeFrom(f.text).some((x) => x.page === page),
+                    ),
+                ),
+            }
+          : undefined,
+      );
       if (!found) return null;
       const again = asked
         ? findingsAnswer(answerJson(answer), asked, d.queue.notWanted(brainId))
@@ -728,8 +758,21 @@ export function createWaysHooks(d: {
             ends: '',
             moment,
           })),
+          ...found.clashes.map(({ page, against }) => ({
+            known: page,
+            when: byPage.get(page)?.when ?? '',
+            steps: [],
+            ends: '',
+            against,
+          })),
         ],
       });
+      if (rules)
+        await d.queue.lookedAtRules(
+          brainId,
+          rules.hash,
+          [...shown.values()].map(wayHash),
+        );
       const added = proposed + again.ways.length;
       d.event?.('brain.ways', waysProps('reflect', { changes: added }));
       tellJob(
@@ -738,6 +781,7 @@ export function createWaysHooks(d: {
         found.merges.length +
           found.sharper.length +
           found.moments.length +
+          found.clashes.length +
           again.ways.length,
         found.dropped,
         { staged: added, seenAgain: 0 },
@@ -858,6 +902,19 @@ export function createWaysHooks(d: {
     ),
   });
 
+  /** None when they cannot be read: a look goes on without them. */
+  const readRules = async (
+    brainId: string,
+    repoIds: string[] | null,
+  ): Promise<RepoRules[]> => {
+    try {
+      return (await d.rules?.(brainId, repoIds)) ?? [];
+    } catch (e) {
+      console.error('[brain] rules were not read', errorMessage(e));
+      return [];
+    }
+  };
+
   /** The rules of the work's repositories, as the agent is shown them and as its answer is checked. */
   const rulesOf = async (
     brainId: string,
@@ -865,14 +922,7 @@ export function createWaysHooks(d: {
     texts: string[],
     mask: (s: string) => string,
   ): Promise<{ text: object; rules: RulesShown }> => {
-    const found = await (
-      repoIds.length && d.rules
-        ? d.rules(brainId, repoIds)
-        : Promise.resolve<RepoRules[]>([])
-    ).catch((e: unknown) => {
-      console.error('[brain] rules were not read', errorMessage(e));
-      return [];
-    });
+    const found = repoIds.length ? await readRules(brainId, repoIds) : [];
     const { text, byId } = shownRules(found, texts, mask);
     return { text, rules: { byId, repoIds } };
   };
@@ -957,6 +1007,31 @@ export function createWaysHooks(d: {
     );
   };
 
+  /**
+   * The rules of the project's repositories for a weekly look, when it has a way that was not compared with them as they
+   * both are now.
+   */
+  const rulesToLook = async (
+    brainId: string,
+    ways: readonly WayRow[],
+  ): Promise<{ text: object; rules: ReflectRun['rules'] }> => {
+    const all = await readRules(brainId, null);
+    const live = ways.filter(isLive);
+    const hash = ruleHash(
+      JSON.stringify(
+        all.flatMap((r) => r.rules.map((f) => [r.repoId, f.file, f.text])),
+      ),
+    );
+    const looked = d.queue.rulesLooked(brainId, hash);
+    if (!live.some((w) => !looked.has(wayHash(w)))) return NO_RULES;
+    const { text, byId } = shownRules(
+      all,
+      live.flatMap((w) => [w.when, ...w.steps.map((s) => s.do)]),
+      maskFor(d.matcher(all.map((r) => r.repoId))),
+    );
+    return byId.size ? { text, rules: { byId, all, hash } } : NO_RULES;
+  };
+
   /** Prepares the weekly look at the brain's ways as they are now. */
   const lookPrompt = async (
     job: BrainJob,
@@ -965,6 +1040,7 @@ export function createWaysHooks(d: {
     const dir = d.brainDir(job.brainId);
     const { ways, uses } = await readWaysAndRecords(dir, now());
     const asked = await askedNow(job.brainId);
+    const beside = await rulesToLook(job.brainId, ways);
     const look = reflectPrompt(
       ways,
       uses,
@@ -972,8 +1048,13 @@ export function createWaysHooks(d: {
       d.signalsReady?.(job.brainId),
       d.ownReady?.(job.brainId),
       d.momentsReady?.(job.brainId),
-      asked
-        ? { findings: asked.text, ...notWantedText(job.brainId) }
+      asked || beside.rules
+        ? {
+            ...(asked
+              ? { findings: asked.text, ...notWantedText(job.brainId) }
+              : {}),
+            ...beside.text,
+          }
         : undefined,
     );
     if (look === null) return { skip: TOO_FEW };
@@ -983,6 +1064,7 @@ export function createWaysHooks(d: {
       work,
       shown: new Map(look.shown.map((w) => [w.page, w])),
       asked,
+      rules: beside.rules,
       rights: await noTools(job.brainId),
     });
     return look.prompt;

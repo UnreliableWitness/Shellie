@@ -9,6 +9,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {
   joinGiven,
+  isClash,
   momentProposed,
   StagedSchema,
   type Staged,
@@ -176,6 +177,14 @@ const FileSchema = z.object({
     .record(z.string(), z.array(SettledPairSchema))
     .default({})
     .catch({}),
+  /** Brain id -> the rules the weekly look last compared the ways with, and which ways it had, all by hash. */
+  rulesLooked: z
+    .record(
+      z.string(),
+      z.object({ rules: z.string(), ways: z.array(z.string()) }),
+    )
+    .default({})
+    .catch({}),
   /** Brain id -> what Shellie put in without a yes, the newest last. */
   byItself: z.record(z.string(), z.array(DoneSchema)).default({}).catch({}),
   /** Brain id -> how many of those were new ways since they were last looked at together. */
@@ -196,6 +205,9 @@ const MAX_UNREAD = 3;
 
 /** So many left out proposals are remembered per brain. */
 const MAX_LEFT_OUT = 200;
+
+/** Of so many ways it is remembered that the rules were compared with them. */
+const MAX_LOOKED = 2000;
 
 /** So many answers about a way and a rule are remembered per brain. */
 const MAX_SETTLED = 500;
@@ -416,6 +428,12 @@ export function proposalKey(w: ToStage['ways'][number]): string | null {
     ]);
   // Whatever the moment: a person who left one out is not asked about that page again.
   if (momentProposed(w)) return JSON.stringify(['moment', w.known]);
+  if (isClash(w))
+    return JSON.stringify([
+      'clash',
+      w.known,
+      ...(w.against ?? []).map((a) => a.rule).sort(),
+    ]);
   return w.steps.length
     ? JSON.stringify(['when', w.known, whenKey(w.when)])
     : null;
@@ -442,6 +460,7 @@ export class WaysQueue {
       notWanted: {},
       findings: {},
       settled: {},
+      rulesLooked: {},
       byItself: {},
       unmerged: {},
       held: [],
@@ -907,6 +926,28 @@ export class WaysQueue {
   /** What a person said of ways beside the rules of the repositories. */
   settledPairs(brainId: string): SettledPair[] {
     return this.store.value.settled[brainId] ?? [];
+  }
+
+  /** Which ways, by their words, were compared with these rules. */
+  rulesLooked(brainId: string, rules: string): ReadonlySet<string> {
+    const had = this.store.value.rulesLooked[brainId];
+    return new Set(had?.rules === rules ? had.ways : []);
+  }
+
+  /** These were compared with these rules; what was compared with others is forgotten. */
+  async lookedAtRules(
+    brainId: string,
+    rules: string,
+    ways: readonly string[],
+  ): Promise<void> {
+    await this.change((f) => {
+      const had = f.rulesLooked[brainId];
+      const before = had?.rules === rules ? had.ways : [];
+      f.rulesLooked[brainId] = {
+        rules,
+        ways: [...new Set([...before, ...ways])].slice(-MAX_LOOKED),
+      };
+    });
   }
 
   /** Keeps what a person said of these; of one pair the last answer. */

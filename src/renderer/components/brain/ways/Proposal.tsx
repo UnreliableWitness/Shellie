@@ -180,7 +180,7 @@ export function Proposal({
             <Worded text={whenLine(change ?? words)} />
           )}
         </h4>
-        {kind === 'new' && own}
+        {(kind === 'new' || kind === 'clash') && own}
         {kind === 'new' && !editing && (
           <p>{`Agents get it: ${momentWords(words.moment).toLowerCase()}.`}</p>
         )}
@@ -290,13 +290,15 @@ export function Proposal({
             )}
             <HelpTip label="Which of them is right?">
               <p>
-                Keep the rule: the way is left out, and you are not asked this
-                again.
+                Keep the rule: the way is left out, or taken out of the brain
+                when it is there already, and you are not asked this again.
               </p>
               <p>
                 The way is right: it becomes one of your rules, and
                 Shellie&apos;s next dream proposes a pull request that changes
-                the rule in the repository.
+                the rule in the repository. When dreams may not change that
+                file, change it yourself: until then agents follow the rule
+                there.
               </p>
               <p>
                 Both: you say when the way applies. The rule stays as it is.
@@ -332,7 +334,7 @@ export function Proposal({
             )}
           </>
         )}
-        {!clashes && (
+        {!clashes && kind !== 'clash' && (
           <button
             type="button"
             className="btn"

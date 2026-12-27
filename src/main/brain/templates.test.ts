@@ -1086,16 +1086,18 @@ describe('templates v23: ways of working', () => {
     expect(skill).toContain('only of work done since the way last changed');
     expect(skill).toContain('a way with `"stays":true` is never in `drop`');
     const json = [...skill.matchAll(/```json\n(.*)\n```/g)][2][1];
-    const { merge, sharper, moments } = JSON.parse(json) as {
+    const { merge, sharper, moments, clashes } = JSON.parse(json) as {
       merge: { keep: string; drop: string[] }[];
       sharper: { page: string; when: string }[];
       moments: { page: string; moment: string }[];
+      clashes: { page: string; id: string; quote: string }[];
     };
     expect(merge.length && sharper.length && moments.length).toBeTruthy();
     const pages = [
       ...merge.flatMap((m) => [m.keep, ...m.drop]),
       ...sharper.map((s) => s.page),
       ...moments.map((m) => m.page),
+      ...clashes.map((c) => c.page),
     ];
     const row = (page: string): WayRow => ({
       page,
@@ -1122,7 +1124,25 @@ describe('templates v23: ways of working', () => {
       merged: [],
       loose: false,
     });
-    expect(reflectAnswer(json, [...new Set(pages)].map(row))).toEqual({
+    const rule = {
+      repoId: 'r1',
+      repo: 'shop',
+      file: 'AGENTS.md',
+      text: `${clashes[0].quote}: nobody is there on Saturday.`,
+    };
+    const rules = {
+      byId: new Map([[clashes[0].id, rule]]),
+      isSettled: () => false,
+    };
+    expect(
+      reflectAnswer(json, [...new Set(pages)].map(row), rules),
+    ).toMatchObject({
+      clashes: [
+        {
+          page: clashes[0].page,
+          against: [{ file: 'AGENTS.md', quote: clashes[0].quote }],
+        },
+      ],
       merges: merge,
       sharper: sharper.map((s) => ({ ...s, steps: null })),
       moments,

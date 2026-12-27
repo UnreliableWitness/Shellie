@@ -47,7 +47,13 @@ describe('pinnedWays', () => {
       settled({ file: 'AGENTS.md', repoId: 'r2' }),
       settled({ file: 'both.md', answer: 'both' }),
     ]);
-    expect(ways.map((w) => w.against)).toEqual([['CLAUDE.md'], undefined]);
+    expect(ways.map((w) => w.against)).toEqual([
+      [
+        { file: 'CLAUDE.md', rule: 'f00d' },
+        { file: 'CLAUDE.md', rule: 'beef' },
+      ],
+      undefined,
+    ]);
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-ways-'));
     try {
       await writeRuleWays(dir, ways, '2026-12-27T10:00:00.000Z');

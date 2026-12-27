@@ -10,6 +10,7 @@ import { signalsReady, type Brain } from '../../../shared/brain';
 import { dayKey } from '../../../shared/time';
 import type { Repo, Task } from '../../../shared/types';
 import {
+  isClash,
   canMerge,
   isLive,
   isWayPath,
@@ -744,9 +745,17 @@ export function createWaysActions(
         // The brain had its words already: that page becomes the rule.
         const had = new Map(all.map((w) => [w.page, w]));
         for (const id of pins) {
-          const page = became.get(stagedKey(id));
+          const w = byId.get(id);
+          const page =
+            (w && isClash(w) ? w.known : null) ?? became.get(stagedKey(id));
           if (page && had.has(page) && had.get(page)?.state !== 'pinned')
             await setWay(d.git, b.path, page, 'pinned');
+        }
+        // The rule stays, a person said: the way that says the opposite goes.
+        for (const id of byItself ? [] : dropped) {
+          const w = byId.get(id);
+          if (w?.known && isClash(w) && states.get(w.known) === 'live')
+            await setWay(d.git, b.path, w.known, 'removed');
         }
         // Last: a page that goes takes no more sightings.
         const merged = new Set<string>();
@@ -864,13 +873,22 @@ export function createWaysActions(
           return [w.when, kept.get(id)?.when ?? []].flat();
         });
         await d.queue.clearStaged(b.id, cleared, became, leftOut, wanted);
+        const clashes = cleared.flatMap((id) => {
+          const w = byId.get(id);
+          return w?.known && isClash(w) && kept.has(id) ? w.known : [];
+        });
         const isTicked = (w: StagedWay) =>
           kept.has(w.id) && cleared.includes(w.id);
         const counts = {
           work: written.filter((w) => w.pages.some((p) => p !== null)).length,
           ways: new Set([...became.values()].filter((p) => !changes.has(p)))
             .size,
-          changes: new Set([...changes.keys(), ...merged, ...placed]).size,
+          changes: new Set([
+            ...changes.keys(),
+            ...merged,
+            ...placed,
+            ...clashes,
+          ]).size,
           dropped: dropped.length,
           fromReviews: staged
             .filter((s) => s.from === 'review')

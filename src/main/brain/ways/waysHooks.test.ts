@@ -1732,6 +1732,135 @@ describe('the weekly look at all ways', () => {
     });
   });
 
+  describe('beside the rules of the repositories', () => {
+    const RULE = 'Never call a system from here: write against a stub.';
+    const rulesOf = (text: string): RepoRules[] => [
+      { repoId: 'r1', repo: 'shop', rules: [{ file: 'AGENTS.md', text }] },
+    ];
+    const says = (...clashes: unknown[]) =>
+      JSON.stringify({ merge: [], sharper: [], clashes });
+    const clash = (page = ASK, quote = RULE, id = 'R1') => ({
+      page,
+      id,
+      quote,
+    });
+    /** One look with these rules, and what of it waits. */
+    const look = async (
+      text: string,
+      said: string,
+      hooks: Parameters<typeof looking>[1] = {},
+    ) => {
+      const rules = vi.fn(async () => rulesOf(text));
+      const t = await looking(() => said, { rules, ...hooks });
+      await t.hooks.reflectPass('b1');
+      await t.done(1);
+      expect(t.ended[0].status).toBe('done');
+      return {
+        ...t,
+        rules,
+        asked: JSON.parse(t.calls[0].input.slice('/ways '.length)) as {
+          rules?: object[];
+        },
+        waits: t.queue.staged('b1').flatMap((s) => s.ways),
+      };
+    };
+    beforeEach(async () => {
+      await have(NO_API);
+      await have('Two');
+    });
+
+    it('asks about a way that goes against one, and changes nothing by itself', async () => {
+      const before = await count();
+      const t = await look(RULE, says(clash()));
+      expect(t.rules).toHaveBeenCalledWith('b1', null);
+      expect(t.asked.rules).toEqual([
+        { id: 'R1', repo: 'shop', file: 'AGENTS.md', text: RULE },
+      ]);
+      expect(t.waits).toMatchObject([
+        {
+          known: ASK,
+          steps: [],
+          against: [{ repoId: 'r1', file: 'AGENTS.md', quote: RULE }],
+        },
+      ]);
+      expect(await count()).toBe(before);
+    });
+
+    it('compares again only when a rule or a way has other words', async () => {
+      expect((await look(RULE, says())).asked).toHaveProperty('rules');
+      expect((await look(RULE, says())).asked).not.toHaveProperty('rules');
+      expect((await look(`${RULE} Always.`, says())).asked).toHaveProperty(
+        'rules',
+      );
+      await have('Three');
+      expect((await look(`${RULE} Always.`, says())).asked).toHaveProperty(
+        'rules',
+      );
+      expect((await look(`${RULE} Always.`, says())).asked).not.toHaveProperty(
+        'rules',
+      );
+    });
+
+    it('compares again after a look that failed', async () => {
+      const rules = async () => rulesOf(RULE);
+      const t = await looking(() => 'no form', { rules });
+      await t.hooks.reflectPass('b1');
+      await t.done(1);
+      expect(t.ended[0].status).toBe('failed');
+      expect((await look(RULE, says())).asked).toHaveProperty('rules');
+    });
+
+    it.each([
+      ['a page it was not shown', clash('wiki/way-other.md')],
+      ['a rule it was not shown', clash(ASK, RULE, 'R7')],
+      ['words the rule does not have', clash(ASK, 'Always call the system.')],
+    ])('takes none about %s', async (_what, said) => {
+      expect((await look(RULE, says(said))).waits).toEqual([]);
+    });
+
+    it('takes none with the rule made from the way itself', async () => {
+      const text = `${RULE}\n\nFrom the project's brain: ${ASK}`;
+      expect((await look(text, says(clash()))).waits).toEqual([]);
+      expect((await look(text, says(clash()))).waits).toEqual([]);
+    });
+
+    it('asks no settled pair again until the rule has other words', async () => {
+      const [{ against }] = (await look(RULE, says(clash()))).waits;
+      const [{ repoId, file, rule }] = against!;
+      const queue = new WaysQueue(path.join(data, 'ways.json'));
+      await queue.load();
+      const ids = queue.staged('b1').flatMap((s) => s.ways.map((w) => w.id));
+      await queue.clearStaged('b1', ids);
+      await queue.settlePairs('b1', [
+        { page: ASK, repoId, file, rule, answer: 'both' },
+      ]);
+      await have('Three');
+      expect((await look(RULE, says(clash()))).waits).toEqual([]);
+      const other = `${RULE} Always.`;
+      expect((await look(other, says(clash()))).waits).toHaveLength(1);
+    });
+
+    it('asks about at most five, one question per way', async () => {
+      const pages = [ASK, TWO];
+      for (const n of ['three', 'four', 'five', 'six']) {
+        await have(n);
+        pages.push(`wiki/way-${n}.md`);
+      }
+      const all = [
+        clash(ASK, 'write against a stub.'),
+        ...pages.map((p) => clash(p)),
+      ];
+      const { waits } = await look(RULE, says(...all));
+      expect(waits.map((w) => w.known)).toEqual(pages.slice(0, 5));
+      expect(waits[0].against).toHaveLength(1);
+    });
+
+    it('says nothing of rules to skills that do not know them', async () => {
+      const t = await look(RULE, says(), { rules: async () => [] });
+      expect(t.asked).not.toHaveProperty('rules');
+    });
+  });
+
   it('stages what it proposes for a look, and commits nothing', async () => {
     await have(NO_API);
     await have('Two');

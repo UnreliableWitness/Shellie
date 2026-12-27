@@ -25,11 +25,12 @@ const KINDS: Record<ReviewRow['kind'], string> = {
   merge: 'Ways that say the same',
   moments: 'When agents get your ways',
   again: 'A way you have, seen again',
+  clash: 'A way you have that goes against a rule',
 };
 
 /** What a proposal is, in a few words. */
 export const kindOf = (r: ReviewRow): string =>
-  r.against.length
+  r.against.length && r.kind !== 'clash'
     ? r.kind === 'change'
       ? 'A change that goes against a rule'
       : 'A way that goes against a rule'
@@ -51,6 +52,8 @@ export function fromLine(r: ReviewRow): string {
   }
   if (kind === 'moments')
     return `The weekly look at the ways found the moment of the work that ${plural(r.moments.length, 'way is', 'ways are')} for.`;
+  if (kind === 'clash')
+    return 'The weekly look at the ways put them beside the rules of the repositories.';
   if (own) said.push(OWN[own][1]);
   if (own === 'bot' && r.steps.some((s) => s.outside))
     said.push(
@@ -90,6 +93,8 @@ export const keepLine = (r: ReviewRow): string => {
       return 'Keep it and agents get it as an idea for similar work. Leave it out and Shellie does not propose it for this situation again.';
     case 'change':
       return 'Keep it and the proposed words replace those the brain has. Leave it out and the way stays as it is.';
+    case 'clash':
+      return '';
     case 'again':
       return `Keep it and this counts for the way; its words stay as they are. Leave it out and ${
         r.tasks.length + r.reviews.length > 1

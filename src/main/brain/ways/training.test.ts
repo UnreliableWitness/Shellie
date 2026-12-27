@@ -1874,6 +1874,62 @@ describe('a clash with a rule of a repository', () => {
     expect(await readWays(brainDir)).toMatchObject([{ page, state: 'pinned' }]);
   });
 
+  describe('of a way the brain has', () => {
+    const PAGE = 'wiki/way-a.md';
+    const waiting = async () => {
+      const t = setup([]);
+      await t.actions.accept(one(), as(await stage(t, 'w0', way('a'))), []);
+      await t.queue.stageReflect('b1', {
+        work: 'reflect-2026-w52',
+        title: 'The weekly look',
+        ways: [{ ...seen(PAGE), when: 'When a.', against: [RULE] }],
+      });
+      return { t, id: t.queue.staged('b1')[0].ways[0].id };
+    };
+    const state = async () =>
+      (await readWays(brainDir)).map((w) => [w.page, w.state, whenOf(w.when)]);
+
+    it('takes it out when the rule stays', async () => {
+      const { t, id } = await waiting();
+      expect(await t.actions.accept(one(), [], [id])).toMatchObject({
+        left: 0,
+      });
+      expect(await state()).toEqual([[PAGE, 'removed', 'a']]);
+      expect(t.queue.settledPairs('b1')).toEqual([pair(PAGE, 'rule')]);
+      expect(t.queue.staged('b1')).toEqual([]);
+    });
+
+    it('makes it a rule on this project when it is right', async () => {
+      const { t, id } = await waiting();
+      expect(
+        await t.actions.accept(one(), [{ id, pin: true }], []),
+      ).toMatchObject({ changes: 1 });
+      expect(await state()).toEqual([[PAGE, 'pinned', 'a']]);
+      expect(t.queue.settledPairs('b1')).toEqual([pair(PAGE, 'way')]);
+    });
+
+    it('gives it the words of a person for both', async () => {
+      const { t, id } = await waiting();
+      const words = { ...way('a'), when: 'it is a in the evening' };
+      await t.actions.accept(one(), [{ id, way: words }], []);
+      expect(await state()).toEqual([
+        [PAGE, 'trying', 'it is a in the evening'],
+      ]);
+      expect(t.queue.settledPairs('b1')).toEqual([pair(PAGE, 'both')]);
+    });
+
+    it('never takes it out by itself', async () => {
+      const { t } = await waiting();
+      const own = brain('b1', {
+        options: { waysByItself: true } as Brain['options'],
+        sharing: null,
+      });
+      await t.actions.settle(own);
+      expect(await state()).toEqual([[PAGE, 'trying', 'a']]);
+      expect((await t.actions.view(own)).staged).toHaveLength(1);
+    });
+  });
+
   it('remembers both, and that a changed way gave in to the rule', async () => {
     const t = setup([]);
     const id = await stage(t, 'w1', { ...way('a'), against: [RULE] });

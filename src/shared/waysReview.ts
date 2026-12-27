@@ -17,9 +17,9 @@ export type ReviewRow = {
   ids: string[];
   /**
    * `change`: a tick replaces the words of `page`; `merge`: it folds the ways in `drop` into it; `again`: it only counts
-   * more tasks for it; `moments`: it says of the ways in `moments` when agents get them.
+   * more tasks for it; `clash`: the brain has it, and a rule of a repository says the opposite; `moments`: it says of the ways in `moments` when agents get them.
    */
-  kind: 'new' | 'change' | 'merge' | 'moments' | 'again';
+  kind: 'new' | 'change' | 'merge' | 'moments' | 'again' | 'clash';
   /** The brain's page it is about; null for a new way. */
   page: string | null;
   when: string;
@@ -53,7 +53,15 @@ export type ReviewRow = {
 type Work = { work: string; title: string };
 type Way = Pick<
   WayRow,
-  'page' | 'state' | 'when' | 'into' | 'setByPerson' | 'moment' | 'example'
+  | 'page'
+  | 'state'
+  | 'when'
+  | 'steps'
+  | 'ends'
+  | 'into'
+  | 'setByPerson'
+  | 'moment'
+  | 'example'
 >;
 
 /** The one row of all moments that are proposed. No staged way has this id. */
@@ -107,7 +115,11 @@ export function reviewRows(
             ? 'new'
             : root.steps.length
               ? 'change'
-              : 'again';
+              : root.against?.length
+                ? 'clash'
+                : 'again';
+      /** It is about the page as it is there. */
+      const isOwn = kind === 'change' || kind === 'clash';
       const page = kind === 'again' ? (into ?? own) : own;
       const key =
         kind === 'moments'
@@ -120,17 +132,17 @@ export function reviewRows(
         ids: [],
         kind,
         page: kind === 'moments' ? null : (page?.page ?? null),
-        moment: (kind === 'change' ? own?.moment : root.moment) ?? null,
-        example: (kind === 'change' ? own?.example : null) ?? null,
+        moment: (isOwn ? own?.moment : root.moment) ?? null,
+        example: (isOwn ? own?.example : null) ?? null,
         moments: [],
         when:
-          page && (kind === 'again' || kind === 'merge')
+          page && (kind === 'again' || kind === 'merge' || kind === 'clash')
             ? page.when
             : root.when,
-        steps: root.steps,
-        ends: root.ends,
+        steps: (kind === 'clash' ? own?.steps : null) ?? root.steps,
+        ends: (kind === 'clash' ? own?.ends : null) ?? root.ends,
         drop: merge?.drop ?? [],
-        lost: merge ? !canMerge(merge, pages) : kind === 'change' && !!into,
+        lost: merge ? !canMerge(merge, pages) : isOwn && !!into,
         tasks: [],
         reviews: [],
         byReviewer: !!root.byReviewer,
@@ -152,6 +164,7 @@ export function reviewRows(
 }
 
 const ORDER: readonly ReviewRow['kind'][] = [
+  'clash',
   'new',
   'change',
   'merge',
@@ -170,7 +183,8 @@ export const lookOrder = (rows: ReviewRow[]): ReviewRow[] =>
 export const clash = (a: ReviewRow, b: ReviewRow): boolean => {
   if (a.lost || b.lost || a.kind === 'again' || b.kind === 'again')
     return false;
-  if (a.kind === 'change' && b.kind === 'change') return a.page === b.page;
+  const isOfPage = (r: ReviewRow) => r.kind === 'change' || r.kind === 'clash';
+  if (isOfPage(a) && isOfPage(b)) return a.page === b.page;
   const takesFrom = (x: ReviewRow, y: ReviewRow) =>
     x.drop.some((p) => p === y.page || y.drop.includes(p));
   return takesFrom(a, b) || takesFrom(b, a);

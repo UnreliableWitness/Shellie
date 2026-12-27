@@ -17,6 +17,7 @@ import {
   WAY_LIMITS,
   withoutHidden,
   usesSince,
+  type Against,
   wayLine,
   wayRecord,
   type WayEnd,
@@ -30,10 +31,13 @@ import {
 } from '../../../shared/ways';
 import { WORK_DIGEST } from '../../sessions/workDigest';
 import { answerJson } from '../project/relate';
+import type { ShownRule } from './shownRules';
 import {
+  againstOf,
   fieldsOf,
   listOf,
   noneDropped,
+  ruleQuote,
   sharperWhen,
   waysPrompt,
   type Dropped,
@@ -191,7 +195,7 @@ export function reflectPrompt(
   figures = false,
   otherWay = false,
   moments = false,
-  more?: { findings: string; notWanted?: string[] },
+  more?: { findings?: string; notWanted?: string[]; rules?: object[] },
 ): { prompt: string; shown: WayRow[] } | null {
   const live = ways.filter(isLive).sort((a, b) => compareNames(a.page, b.page));
   if (live.length < 2 && !more) return null;
@@ -227,8 +231,16 @@ export type Reflected = {
   sharper: { page: string; when: string; steps: WayStep[] | null }[];
   /** The moment of ways that say none. All of them are one question to a person, so they count for no limit. */
   moments: { page: string; moment: WayMoment }[];
+  /** Ways that say the opposite of a rule of a repository, each with those rules. */
+  clashes: { page: string; against: Against[] }[];
   /** Why the others were dropped; one about a page it cannot be about has no backing. */
   dropped: Dropped;
+};
+
+/** The rules a look was shown, and which of them are not asked about with a page. */
+export type RulesBeside = {
+  byId: ReadonlyMap<string, ShownRule>;
+  isSettled: (page: string, rule: Against) => boolean;
 };
 
 /** What a proposal is checked against: the page alone, whatever is known of its record. */
@@ -238,16 +250,21 @@ type Checked = Omit<WayPageRow, 'state'> & { state: WayState | null };
  * The proposals that hold, `WAY_LIMITS.reflected` in all, merges first. A merge is dropped whole when one of its pages is
  * no live way or is in an earlier merge, when one of them cannot be folded into `keep` (`canFold`). A sharper `when`
  * is dropped for a page that is merged away or had one already, and by the rules of `sharperWhen`; the way a merge
- * keeps may get one. Null when it is not the form's object.
+ * keeps may get one. `rules`: what a clash is checked against; of those as many ways again as the other proposals. Null when it is not the form's object.
  */
-export function reflectAnswer(raw: string, ways: Checked[]): Reflected | null {
+export function reflectAnswer(
+  raw: string,
+  ways: Checked[],
+  rules?: RulesBeside,
+): Reflected | null {
   const {
     merge,
     sharper: whens,
     moments: at,
     ways: asked,
+    clashes: opposite,
   } = fieldsOf(answerJson(raw));
-  if (![merge, whens, asked].some(Array.isArray)) return null;
+  if (![merge, whens, asked, opposite].some(Array.isArray)) return null;
   const live = new Map(ways.filter(isLive).map((w) => [w.page, w]));
   const wayOf = (page: unknown): Checked | undefined =>
     typeof page === 'string' ? live.get(page) : undefined;
@@ -308,9 +325,41 @@ export function reflectAnswer(raw: string, ways: Checked[]): Reflected | null {
       dropped.noBacking += 1;
     else if (!moments.has(way.page)) moments.set(way.page, moment);
   }
+  const clashes = new Map<string, Against[]>();
+  for (const entry of listOf(opposite)) {
+    const { page, id, quote } = fieldsOf(entry);
+    const way = wayOf(page);
+    const rule = typeof id === 'string' ? rules?.byId.get(id) : undefined;
+    const words = rule ? ruleQuote(rule, quote) : null;
+    if (
+      !way ||
+      way.loose ||
+      !way.steps.length ||
+      gone.has(way.page) ||
+      !rule ||
+      words === null
+    ) {
+      dropped.noBacking += 1;
+      continue;
+    }
+    const against = againstOf(rule, words);
+    if (rules?.isSettled(way.page, against)) {
+      dropped.notWanted += 1;
+      continue;
+    }
+    const had = clashes.get(way.page) ?? [];
+    if (had.some((a) => a.file === against.file && a.rule === against.rule))
+      continue;
+    if (!had.length && clashes.size === WAY_LIMITS.reflected) {
+      dropped.limits += 1;
+      continue;
+    }
+    clashes.set(way.page, [...had, against]);
+  }
   return {
     merges,
     sharper,
+    clashes: [...clashes].map(([page, against]) => ({ page, against })),
     moments: [...moments].map(([page, moment]) => ({ page, moment })),
     dropped,
   };

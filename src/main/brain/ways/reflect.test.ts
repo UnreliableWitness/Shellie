@@ -393,6 +393,7 @@ describe('reflectAnswer', () => {
       merges: [{ keep: A, drop: [B] }],
       sharper: [{ page: C, when: 'a parcel is late', steps: null }],
       moments: [],
+      clashes: [],
       dropped: noneDropped(),
     });
   });
@@ -404,6 +405,7 @@ describe('reflectAnswer', () => {
       merges: [],
       sharper: [],
       moments: [],
+      clashes: [],
       dropped: noneDropped(),
     });
   });

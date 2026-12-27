@@ -1684,6 +1684,59 @@ describe('BrainWays: the look', () => {
       expect(accepts(s)).toEqual([['b1', [{ id: 'x', pin: true }], []]]);
     });
 
+    it('asks it of a way the brain has too, with its steps', async () => {
+      const s = setup(
+        view({
+          ways: [way('dispute')],
+          staged: [
+            {
+              id: 'r',
+              work: 'reflect-2026-w52',
+              title: WEEKLY,
+              from: 'reflect',
+              ways: [
+                {
+                  id: 'k',
+                  known: 'wiki/way-dispute.md',
+                  when: 'it is dispute',
+                  steps: [],
+                  ends: '',
+                  against: [RULE],
+                },
+              ],
+            },
+          ],
+        }),
+        ACCEPT,
+      );
+      const card = await look();
+      expect(
+        card.getByText('A way you have that goes against a rule'),
+      ).toBeInTheDocument();
+      expect(card.getByText('Do what dispute asks.')).toBeInTheDocument();
+      await click('Both, in different cases');
+      fireEvent.change(box('When'), {
+        target: { value: 'it is dispute abroad' },
+      });
+      await click('Keep both, with these words');
+      await put();
+      expect(accepts(s)).toMatchObject([
+        [
+          'b1',
+          [
+            {
+              id: 'k',
+              way: {
+                when: 'it is dispute abroad',
+                steps: [{ do: 'Do what dispute asks.' }],
+              },
+            },
+          ],
+          [],
+        ],
+      ]);
+    });
+
     it('leaves the way out when the rule stays', async () => {
       const s = setup(CLASH, ACCEPT);
       await look();

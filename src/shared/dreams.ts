@@ -472,6 +472,8 @@ const DreamWaySchema = z.object({
   title: z.string(),
   /** When a person last changed its words, as it was given to the dream; absent when nobody did. */
   changed: z.string().optional(),
+  /** The rules, by the hash of their text, that a person found wrong beside it. */
+  chosen: z.array(z.string()).optional(),
 });
 export type DreamWay = z.infer<typeof DreamWaySchema>;
 
@@ -710,7 +712,7 @@ export const DreamRepoStateSchema = z.object({
   merged: z.record(z.string(), z.string()).default({}),
   /** How often in a row a dream was stopped by the daily limit: each time the next one reads half as many tasks. */
   overLimit: z.number().int().min(0).default(0),
-  /** The pages of the pinned ways a rule was proposed from: each once, whatever came of it. */
+  /** The pages of the pinned ways a rule was proposed from: each once, whatever came of it. With a rule a person found wrong beside it, `chosenKey`. */
   ruledWays: z.array(z.string()).default([]),
   /** Page to when the way was last changed (`DreamWay.changed`) as a rule was last proposed from it: each change once. */
   ruledChanges: z.record(z.string(), z.string()).default({}),

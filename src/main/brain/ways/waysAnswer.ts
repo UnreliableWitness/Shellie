@@ -550,6 +550,24 @@ const RULE_QUOTE = { min: 10, max: 200 } as const;
 /** Words as one is found in the other, whatever the lines they stand on. */
 const evened = (s: string): string => comparable(s).replace(/\s+/g, ' ').trim();
 
+/** The words of a rule that an answer quotes, evened; null when they are not in it, or too few or many to tell. */
+export function ruleQuote(rule: ShownRule, quote: unknown): string | null {
+  const words = typeof quote === 'string' ? evened(quote) : '';
+  return words.length >= RULE_QUOTE.min &&
+    words.length <= RULE_QUOTE.max &&
+    evened(rule.text).includes(words)
+    ? words
+    : null;
+}
+/** A rule that says the opposite of a way, as it is kept with that way. */
+export const againstOf = (rule: ShownRule, quote: string): Against => ({
+  repoId: rule.repoId,
+  repo: rule.repo,
+  file: rule.file,
+  quote,
+  rule: ruleHash(rule.text),
+});
+
 /**
  * A way beside the rules its entry names, each by words that stand in it. What every repository of the work has as a rule
  * is no way too; of one the brain has, only its change goes. What says the opposite is told with it.
@@ -563,13 +581,8 @@ function besideRules(
   const said = listOf(fieldsOf(entry).rules).flatMap((x) => {
     const { id, says, quote } = fieldsOf(x);
     const rule = typeof id === 'string' ? byId.get(id) : undefined;
-    const words = typeof quote === 'string' ? evened(quote) : '';
-    return rule &&
-      words.length >= RULE_QUOTE.min &&
-      words.length <= RULE_QUOTE.max &&
-      evened(rule.text).includes(words)
-      ? [{ rule, says, words }]
-      : [];
+    const words = rule ? ruleQuote(rule, quote) : null;
+    return rule && words !== null ? [{ rule, says, words }] : [];
   });
   const same = new Set(
     said.flatMap((x) => (x.says === 'same' ? x.rule.repoId : [])),
@@ -578,18 +591,8 @@ function besideRules(
     return way.known === null
       ? 'isRule'
       : { known: way.known, when: '', ends: '', steps: [] };
-  const against = said.flatMap(({ rule, says, words }): Against[] =>
-    says === 'against'
-      ? [
-          {
-            repoId: rule.repoId,
-            repo: rule.repo,
-            file: rule.file,
-            quote: words,
-            rule: ruleHash(rule.text),
-          },
-        ]
-      : [],
+  const against = said.flatMap(({ rule, says, words }) =>
+    says === 'against' ? [againstOf(rule, words)] : [],
   );
   return against.length ? { ...way, against } : way;
 }

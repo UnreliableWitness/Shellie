@@ -565,6 +565,7 @@ export class DreamRunner {
             page: w.page,
             title: w.title,
             ...(w.changed ? { changed: w.changed } : {}),
+            ...(w.against ? { chosen: w.against.map((a) => a.rule) } : {}),
           }
         : undefined;
     };
