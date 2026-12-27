@@ -5,7 +5,7 @@ describe('this computer’s limit for all projects', () => {
   const reader = (byProject: Record<string, number>) => ({
     dreamTokens: (_since: number, _until: number, prefix: string) => {
       const project = Object.keys(byProject).find((p) => prefix.includes(p));
-      return { tokens: project ? byProject[project] : 0, byModel: {} };
+      return { tokens: project ? byProject[project] : 0, requests: [] };
     },
   });
 

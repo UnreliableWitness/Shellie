@@ -12,6 +12,7 @@ import { BOT_JOB_TITLE } from '../../shared/bots';
 import { DREAM_JOB_TITLE } from '../../shared/dreams';
 import { PR_JOB_TITLE, PR_REQUEST_PREFIX } from '../../shared/prDraft';
 import type { Turn } from '../brain/sessionDigest';
+import { byTier, type Sized } from '../pricing/requests';
 import type { FoundSession } from '../sessions/allSessions';
 import type { TurnAt } from '../sessions/claudeTranscript';
 import { ranText, type WorkTurn } from '../sessions/workDigest';
@@ -159,7 +160,7 @@ export class OpenCodeReader {
     string,
     {
       fingerprint: string;
-      value: { tokens: number; byModel: Record<string, BudgetTokens> };
+      value: { tokens: number; requests: Sized[] };
     }
   >();
 
@@ -572,23 +573,18 @@ export class OpenCodeReader {
     since: number,
     until: number,
     titlePrefix: string = DREAM_JOB_TITLE,
-  ): { tokens: number; byModel: Record<string, BudgetTokens> } {
-    const byModel: Record<string, BudgetTokens> = {};
+  ): { tokens: number; requests: Sized[] } {
+    const sums = byTier();
     let tokens = 0;
-    if (!existsSync(this.file)) return { tokens, byModel };
+    if (!existsSync(this.file)) return { tokens, requests: [] };
     const key = `${since}\n${until}\n${titlePrefix}`;
     // Taken before the query, so a write during it shows as a change next time.
     const fp = fingerprint(this.file);
     const kept = this.dreams.get(key);
     // A copy: callers may change what they are given.
-    const copy = (v: {
-      tokens: number;
-      byModel: Record<string, BudgetTokens>;
-    }) => ({
+    const copy = (v: { tokens: number; requests: Sized[] }) => ({
       tokens: v.tokens,
-      byModel: Object.fromEntries(
-        Object.entries(v.byModel).map(([m, t]) => [m, { ...t }]),
-      ),
+      requests: v.requests.map((r) => ({ ...r, t: { ...r.t } })),
     });
     if (kept?.fingerprint === fp) return copy(kept.value);
     const db = new DatabaseSync(this.file, { readOnly: true, timeout: 2000 });
@@ -605,27 +601,16 @@ export class OpenCodeReader {
       for (const r of rows) {
         const rec = parseOpenCodeMessage(r.id, r.session_id, r.data);
         if (!rec) continue;
-        const key = `${rec.provider}/${rec.model}`;
-        const t = (byModel[key] ??= {
-          inputTokens: 0,
-          outputTokens: 0,
-          cacheReadTokens: 0,
-          cacheWrite5mTokens: 0,
-          cacheWrite1hTokens: 0,
-        });
-        t.inputTokens += rec.inputTokens;
-        t.outputTokens += rec.outputTokens;
-        t.cacheReadTokens += rec.cacheReadTokens;
-        t.cacheWrite5mTokens += rec.cacheWrite5mTokens;
-        t.cacheWrite1hTokens += rec.cacheWrite1hTokens;
+        sums.add(`${rec.provider}/${rec.model}`, rec);
         tokens += tokensOf(rec);
       }
+      const requests = sums.rows();
       if (this.dreams.size >= MEMO_MAX) this.dreams.clear();
       this.dreams.set(key, {
         fingerprint: fp,
-        value: copy({ tokens, byModel }),
+        value: copy({ tokens, requests }),
       });
-      return { tokens, byModel };
+      return { tokens, requests };
     } finally {
       db.close();
     }

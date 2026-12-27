@@ -143,7 +143,7 @@ export async function buildApp(o: {
       platform,
       run: o.run,
       reader: {
-        dreamTokens: () => ({ tokens: 0, byModel: {} }),
+        dreamTokens: () => ({ tokens: 0, requests: [] }),
         sessionModels: () => [],
         sessionFolder: () => null,
         sessionTitled: o.sessionTitled ?? (() => null),

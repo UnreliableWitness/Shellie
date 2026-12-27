@@ -791,6 +791,8 @@ describe('OpenCodeReader dream reads', () => {
         provider?: string;
         model?: string;
         output?: number;
+        /** Read from the cache; 7 when left out. */
+        cacheRead?: number;
         completed?: number | null;
       } = {},
     ) => {
@@ -807,6 +809,10 @@ describe('OpenCodeReader dream reads', () => {
         created: t,
         completed: o.completed === undefined ? t + 5 : o.completed,
       };
+      if (o.cacheRead !== undefined) {
+        data.tokens.cache.read = o.cacheRead;
+        delete data.tokens.total;
+      }
       if (o.role === 'user') {
         delete data.modelID;
         delete data.providerID;
@@ -902,20 +908,40 @@ describe('OpenCodeReader dream reads', () => {
     const each = 3 + 7 + 12018;
     expect(new OpenCodeReader(file).dreamTokens(1000, 2000)).toEqual({
       tokens: 3 * each + 10 + 20 + 30,
-      byModel: {
-        'zai/glm-5.3': {
-          inputTokens: 9,
-          outputTokens: 60,
-          cacheReadTokens: 21,
-          cacheWrite5mTokens: 3 * 12018,
-          cacheWrite1hTokens: 0,
+      requests: [
+        {
+          model: 'zai/glm-5.3',
+          t: {
+            inputTokens: 9,
+            outputTokens: 60,
+            cacheReadTokens: 21,
+            cacheWrite5mTokens: 3 * 12018,
+            cacheWrite1hTokens: 0,
+          },
+          size: each,
         },
-      },
+      ],
     });
     expect(new OpenCodeReader('/nope/opencode.db').dreamTokens(0, 1)).toEqual({
       tokens: 0,
-      byModel: {},
+      requests: [],
     });
+  });
+
+  it('dreamTokens keeps large requests apart from small ones, as they have another price', () => {
+    const { file, session, message, close } = makeDb();
+    session('ses_d1', 'Shellie dream: propose');
+    const haiku = { provider: 'anthropic', model: 'claude-haiku-5-5' };
+    // 12,028 of input each: ten of them are over 100K together, and none is by itself.
+    for (let i = 0; i < 10; i++)
+      message('ses_d1', 1000 + i, { ...haiku, output: 1 });
+    message('ses_d1', 1100, { ...haiku, output: 5, cacheRead: 150_000 });
+    close();
+    const { requests } = new OpenCodeReader(file).dreamTokens(1000, 2000);
+    expect(requests.map((r) => [r.size > 100_000, r.t.outputTokens])).toEqual([
+      [false, 10],
+      [true, 5],
+    ]);
   });
 
   it('dreamTokens answers the same window of unchanged files from its memo, as a copy', () => {
@@ -926,11 +952,11 @@ describe('OpenCodeReader dream reads', () => {
     pinFingerprint(file);
     const r = new OpenCodeReader(file);
     const first = r.dreamTokens(1000, 2000);
-    first.byModel['zai/glm-5.3'].outputTokens = 0;
+    first.requests[0].t.outputTokens = 0;
     corruptKeepingFingerprint(file);
     const again = r.dreamTokens(1000, 2000);
     expect(again.tokens).toBe(first.tokens);
-    expect(again.byModel['zai/glm-5.3'].outputTokens).toBe(10);
+    expect(again.requests[0].t.outputTokens).toBe(10);
     // Another window is queried.
     expect(() => r.dreamTokens(1000, 3000)).toThrow();
   });

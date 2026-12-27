@@ -210,15 +210,19 @@ describe('the daily limit of bots', () => {
       seen.push(prefix ?? '');
       return {
         tokens,
-        byModel: {
-          [MODEL]: {
-            inputTokens: tokens,
-            outputTokens: 0,
-            cacheReadTokens: 0,
-            cacheWrite5mTokens: 0,
-            cacheWrite1hTokens: 0,
+        requests: [
+          {
+            model: MODEL,
+            t: {
+              inputTokens: tokens,
+              outputTokens: 0,
+              cacheReadTokens: 0,
+              cacheWrite5mTokens: 0,
+              cacheWrite1hTokens: 0,
+            },
+            size: tokens,
           },
-        },
+        ],
       };
     },
   });

@@ -1,4 +1,3 @@
-import type { BudgetTokens } from '../../shared/budget';
 import {
   addUsed,
   usedOf,
@@ -8,11 +7,15 @@ import {
 import type { DreamLimit, DreamUsage } from '../../shared/dreams';
 import type { OpenCodeReader } from '../budget/openCode';
 import { claudeModelOf } from '../../shared/bots';
-import { dayWindow, hasPrice, overLimit, priceDreamEur } from '../dreams/limit';
+import { dayWindow, hasPrice, overLimit } from '../dreams/limit';
+import {
+  eurOf,
+  priceEur as defaultPrice,
+  type PriceEur,
+} from '../pricing/requests';
 import { botTitlePrefix } from './opencodeBot';
 
 type Reader = Pick<OpenCodeReader, 'dreamTokens'>;
-type Price = (model: string, t: BudgetTokens) => number | null;
 
 /** Whether a run with the model can be counted in euros. Claude's three families are all priced. */
 export const botModelPriced = (model: string): boolean =>
@@ -21,22 +24,17 @@ export const botModelPriced = (model: string): boolean =>
 /** What the project's bot sessions used between two moments, priced the way the ledger prices a record. */
 function botUsage(
   reader: Reader,
-  priceEur: Price,
+  priceEur: PriceEur,
   project: string,
   since: number,
   until: number,
 ): { tokens: number; eur: number | null } {
-  const { tokens, byModel } = reader.dreamTokens(
+  const { tokens, requests } = reader.dreamTokens(
     since,
     until,
     botTitlePrefix(project),
   );
-  let eur: number | null = 0;
-  for (const [model, t] of Object.entries(byModel)) {
-    const p = priceEur(model, t);
-    eur = eur === null || p === null ? null : eur + p;
-  }
-  return { tokens, eur };
+  return { tokens, eur: eurOf(requests, priceEur) };
 }
 
 /**
@@ -45,7 +43,7 @@ function botUsage(
  */
 export function botLimit(deps: {
   reader: Reader;
-  priceEur?: Price;
+  priceEur?: PriceEur;
   /** What the project's runs reported themselves on a day (Claude Code's do; OpenCode's use is read from its database). */
   reported?: (
     project: string,
@@ -57,7 +55,7 @@ export function botLimit(deps: {
   computer?: { projects: () => string[]; limit: () => DayLimit };
   now: () => number;
 }) {
-  const price = deps.priceEur ?? priceDreamEur;
+  const price = deps.priceEur ?? defaultPrice;
   const between = (project: string, since: number, until: number) =>
     botUsage(deps.reader, price, project, since, until);
   const usage = (project: string): DreamUsage => {

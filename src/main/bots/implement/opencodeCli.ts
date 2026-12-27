@@ -6,12 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { BOT_AGENT_LABELS, BOT_JOB_TITLE } from '../../../shared/bots';
 import { isOpencodeModel } from '../../../shared/brain';
-import type { BudgetTokens } from '../../../shared/budget';
 import type { Task } from '../../../shared/types';
 import { OUT_OF_USAGE } from '../../brain/jobReason';
 import { openCodeTokens } from '../../budget/openCode';
 import { isInside, sameFolder, toRel } from '../../paths';
 import type { Platform } from '../../platform/Platform';
+import { sizeOf, type Sized } from '../../pricing/requests';
 import {
   terminalWorkspace,
   type AgentLaunch,
@@ -28,7 +28,6 @@ import {
   START,
   type BuildAgentCall,
   type BuildCli,
-  type ByModel,
   type Listener,
   type Started,
 } from './buildCli';
@@ -200,7 +199,7 @@ export function opencodeListener(
   const open = new Set<unknown>();
   /** The line that says a tool is done can come before the guard's own that it began. */
   const done = new Set<unknown>();
-  const requests = new Map<string, { model: string; tokens: BudgetTokens }>();
+  const requests = new Map<string, Sized>();
   const helpers = new Set<string>();
   let said: string[] = [];
   let checked = false;
@@ -213,7 +212,7 @@ export function opencodeListener(
   const count = (message: string, of: string, tokens: unknown) => {
     if (message) {
       const { reasoningTokens: _, ...all } = openCodeTokens(tokens);
-      requests.set(message, { model: of, tokens: all });
+      requests.set(message, { model: of, t: all, size: sizeOf(all) });
     }
   };
   function guard(e: GuardLine): void | false {
@@ -246,21 +245,7 @@ export function opencodeListener(
     leftRunning: () => false,
     over: () => over,
     helpers: () => [...helpers],
-    used: () => {
-      const byModel: ByModel = {};
-      for (const r of requests.values()) {
-        const sum = byModel[r.model];
-        byModel[r.model] = sum
-          ? (Object.fromEntries(
-              Object.entries(sum).map(([k, n]) => [
-                k,
-                n + r.tokens[k as keyof BudgetTokens],
-              ]),
-            ) as BudgetTokens)
-          : r.tokens;
-      }
-      return usedOf(byModel);
-    },
+    used: () => usedOf([...requests.values()]),
     take(line) {
       const e = read(line);
       if (!e || over) return;

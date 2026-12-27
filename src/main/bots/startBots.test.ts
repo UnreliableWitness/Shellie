@@ -60,7 +60,7 @@ const start = (over: Partial<Parameters<typeof startBots>[0]> = {}) =>
       return '';
     }) as never,
     reader: {
-      dreamTokens: () => ({ tokens: 0, byModel: {} }),
+      dreamTokens: () => ({ tokens: 0, requests: [] }),
       sessionModels: () => [],
       sessionFolder: () => null,
       sessionTitled: () => null,

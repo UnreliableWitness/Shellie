@@ -84,6 +84,22 @@ describe('what OpenCode says as it goes', () => {
     expect(l.used()).toEqual({ tokens: 2 * 156, eur: null });
   });
 
+  it('prices every request by its own size', () => {
+    const of = (messageID: string, read: number) => ({
+      type: 'shellie',
+      says: 'used',
+      message: messageID,
+      model: 'anthropic/claude-haiku-5-5',
+      tokens: { input: 0, output: 0, cache: { read, write: 0 } },
+    });
+    const small = listen(of('m1', 60_000)).l.used().eur!;
+    // Two of 60K are no request over 100K, which costs five times as much.
+    expect(listen(of('m1', 60_000), of('m2', 60_000)).l.used().eur).toBeCloseTo(
+      2 * small,
+      6,
+    );
+  });
+
   it.each([
     ['in the output already', { ...TOKENS, output: 50 }, 156],
     [

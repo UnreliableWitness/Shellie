@@ -2,12 +2,12 @@ import { describe, expect, it, vi } from 'vitest';
 import type { BudgetTokens } from '../../shared/budget';
 import { OFFICIAL_USD_TO_EUR } from '../../shared/usage';
 import { priceBook } from '../pricing/priceBook';
+import { priceEur } from '../pricing/requests';
 import {
   dayWindow,
   hasPrice,
   limitChecks,
   overLimit,
-  priceDreamEur,
   usageToday,
 } from './limit';
 
@@ -53,7 +53,14 @@ describe('dayWindow', () => {
 
 describe('usageToday', () => {
   const reader = (byModel: Record<string, BudgetTokens>, tokens = 0) => ({
-    dreamTokens: vi.fn(() => ({ tokens, byModel })),
+    dreamTokens: vi.fn(() => ({
+      tokens,
+      requests: Object.entries(byModel).map(([model, t]) => ({
+        model,
+        t,
+        size: 1,
+      })),
+    })),
   });
   it('asks for the window of the given time and prices per model', () => {
     const r = reader(
@@ -90,10 +97,27 @@ describe('pricing', () => {
     expect(hasPrice('anthropic/claude-sonnet-5-5')).toBe(true);
     expect(hasPrice('nobody/not-a-model-7')).toBe(false);
   });
-  it('priceDreamEur prices with the official table, null without a rate', () => {
+  it('a day of small requests has the price of small requests', () => {
+    // One request over 100K of input costs five times as much on this model.
     const t = { ...zero, inputTokens: 1_000_000 };
-    expect(priceDreamEur('anthropic/claude-sonnet-5-5', t)).toBeGreaterThan(0);
-    expect(priceDreamEur('nobody/not-a-model-7', t)).toBeNull();
+    const model = 'anthropic/claude-haiku-5-5';
+    expect(priceEur(model, t, 50_000)).toBeCloseTo(
+      priceEur(model, t, 150_000)! / 5,
+      5,
+    );
+    const day = (size: number) =>
+      usageToday(
+        { dreamTokens: () => ({ tokens: 1, requests: [{ model, t, size }] }) },
+        priceEur,
+        1,
+        'p1',
+      ).eur;
+    expect(day(50_000)).toBe(priceEur(model, t, 50_000));
+  });
+  it('priceEur prices with the official table, null without a rate', () => {
+    const t = { ...zero, inputTokens: 1_000_000 };
+    expect(priceEur('anthropic/claude-sonnet-5-5', t)).toBeGreaterThan(0);
+    expect(priceEur('nobody/not-a-model-7', t)).toBeNull();
   });
   it('a price the person set in Settings counts, and stops counting when it is taken away', () => {
     const t = { ...zero, inputTokens: 1_000_000 };
@@ -111,7 +135,7 @@ describe('pricing', () => {
     });
     try {
       expect(hasPrice('nobody/not-a-model-7')).toBe(true);
-      expect(priceDreamEur('nobody/not-a-model-7', t)).toBe(1);
+      expect(priceEur('nobody/not-a-model-7', t)).toBe(1);
     } finally {
       priceBook.set({ own: [], usdToEur: OFFICIAL_USD_TO_EUR });
     }
@@ -128,7 +152,7 @@ describe('limitChecks', () => {
       (since: number, _until: number, prefix?: string) => ({
         tokens:
           since === at(20, 0, 0) && prefix === 'Shellie dream p1:' ? 500 : 0,
-        byModel: {},
+        requests: [],
       }),
     );
     const c = limitChecks({
