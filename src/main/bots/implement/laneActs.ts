@@ -223,18 +223,31 @@ export function createLaneActs(core: LaneCore) {
           d.steps.since(b, has.left, new AbortController().signal);
         const note = clip(o.note?.trim() ?? '', BUILD_LIMITS.note) || null;
         let back = async () => {};
+        let free = () => {};
         try {
           const first = await look();
           if (first.problem !== null) return no(first.problem);
           if (first.same && note === null && o.wrote === false) {
+            // A stuck one does not hold its item.
+            const isLoose = b.state === 'stuck' && !openAsked(b);
+            const item = isLoose ? null : await itemFor(b);
+            if (item && !item.ok) return item;
+            back = item?.back ?? back;
             await o.closeTabs();
             await builds.save(backAsWas(b, nowAt()));
-            // While they had it, nobody looked whether the item is still as the build left it.
-            core.doubt(b.project);
+            // After a restart nothing else knows that its item may not say yet that it is stuck.
+            if (isLoose) core.doubt(b.project);
             if (holdsLane(b)) core.proceed(id);
             return { ok: true as const, asWas: true };
           }
-          if (!holdsLane(b) && core.taken()) return no(LANE_TAKEN);
+          if (!holdsLane(b)) {
+            // It would take the lane and the item, and then stand still with them.
+            if ((await d.blocked(b))?.wait === 'practising')
+              return no(PRACTISES);
+            const lane = core.reserve(id);
+            if (!lane) return no(LANE_TAKEN);
+            free = lane;
+          }
           const item = await itemFor(b);
           if (!item.ok) return item;
           back = item.back;
@@ -257,6 +270,8 @@ export function createLaneActs(core: LaneCore) {
         } catch (e) {
           await back();
           return no(errorMessage(e));
+        } finally {
+          free();
         }
         await core.forget(id);
         core.proceed(id);
@@ -343,39 +358,44 @@ export function createLaneActs(core: LaneCore) {
         async (b) => {
           if (holdsLane(b)) return no('This build is going already.');
           if (openAsked(b)) return no('Its pull requests are open already.');
-          if (core.taken())
-            return no('Another build is going on this computer.');
-          // It would take the item again, and then stand still with it.
-          if ((await d.blocked(b))?.wait === 'practising') return no(PRACTISES);
-          // What an earlier end still has to do stays to be done until the build goes on again.
-          await core.quiet();
-          const item = await d.item(b.project);
-          const replies = b.practising ? [] : await repliesTo(item, b);
-          /** The item as it was before the press, now or when the tracker answers. */
-          const back = async () => {
-            if (b.state === 'stuck') await end(b, 'stuck');
-            if (b.state === 'failed') await end(b, 'giveBack');
-          };
-          if (b.state === 'ready') {
-            // It still has its item.
-            const held = await isHeld(item, b);
-            if (!held.held) return no(held.reason);
-          } else {
-            const took = await takeAgain(item, b);
-            if (!took.ok) {
-              // Not known whether the tracker wrote it.
-              if (!took.lost) await back();
-              return no(took.reason);
-            }
-          }
+          const free = core.reserve(id);
+          if (!free) return no('Another build is going on this computer.');
           try {
-            // A build that failed left its task when there was work in it: its setup runs again.
-            const task = b.state === 'failed' ? taskOf(b) : null;
-            if (task) await d.setupAgain(task);
-            await builds.reopen(id, replies);
-          } catch (e) {
-            await back();
-            return no(errorMessage(e));
+            // It would take the item again, and then stand still with it.
+            if ((await d.blocked(b))?.wait === 'practising')
+              return no(PRACTISES);
+            // What an earlier end still has to do stays to be done until the build goes on again.
+            await core.quiet();
+            const item = await d.item(b.project);
+            const replies = b.practising ? [] : await repliesTo(item, b);
+            /** The item as it was before the press, now or when the tracker answers. */
+            const back = async () => {
+              if (b.state === 'stuck') await end(b, 'stuck');
+              if (b.state === 'failed') await end(b, 'giveBack');
+            };
+            if (b.state === 'ready') {
+              // It still has its item.
+              const held = await isHeld(item, b);
+              if (!held.held) return no(held.reason);
+            } else {
+              const took = await takeAgain(item, b);
+              if (!took.ok) {
+                // Not known whether the tracker wrote it.
+                if (!took.lost) await back();
+                return no(took.reason);
+              }
+            }
+            try {
+              // A build that failed left its task when there was work in it: its setup runs again.
+              const task = b.state === 'failed' ? taskOf(b) : null;
+              if (task) await d.setupAgain(task);
+              await builds.reopen(id, replies);
+            } catch (e) {
+              await back();
+              return no(errorMessage(e));
+            }
+          } finally {
+            free();
           }
           await core.forget(id);
           core.proceed(id);

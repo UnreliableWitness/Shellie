@@ -1936,8 +1936,8 @@ it('is only ever ready with a clean check and a clean review of the commit that 
             }),
           ];
         },
-        // The look is at one moment, and nothing happens between it and its answer.
         since: () => Promise.reject(new Error('Nobody has it.')),
+        // The look is at one moment, and nothing happens between it and its answer.
         unchanged: async (b) =>
           !dirty &&
           b.rounds.at(-1)?.checks.find((c) => c.test)?.test?.commit ===

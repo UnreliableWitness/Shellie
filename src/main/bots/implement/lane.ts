@@ -178,6 +178,11 @@ export type LaneCore = {
   taskOf: (build: Build) => Task | null;
   /** Another build holds the lane, or one is about to. */
   taken: () => boolean;
+  /**
+   * Keeps the lane free for a build that does not hold it yet, while its item is taken and its tab is closed. Null when
+   * the lane is taken; else what gives it free again, which also has to be called once the build holds the lane.
+   */
+  reserve: (id: string) => (() => void) | null;
   /** The build goes on as soon as it may. */
   proceed: (id: string) => void;
   /** The person has a build from here on that was changing its open pull requests. */
@@ -203,7 +208,7 @@ export function createLane(d: LaneDeps) {
   } | null = null;
   /** The builds that may go on: those of an earlier start, and those begun or started again since. */
   const mine = new Set(builds.current() ? [builds.current()!.id] : []);
-  /** Saved, while its item is being taken. */
+  /** A new build that is saved while its item is being taken, and one that is about to go on again (`reserve`). */
   const handing = new Set<string>();
   /** The projects whose items and builds agree, as far as is known. */
   const righted = new Set<string>();
@@ -764,6 +769,11 @@ export function createLane(d: LaneDeps) {
     taskOf,
     taken: () =>
       builds.current() !== null || handing.size > 0 || going !== null,
+    reserve: (id) => {
+      if (core.taken()) return null;
+      handing.add(id);
+      return () => void handing.delete(id);
+    },
     proceed: (id) => {
       mine.add(id);
       notBefore.delete(id);

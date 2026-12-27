@@ -360,6 +360,8 @@ export async function putRight(
     WORKING_OPS.claimIs(tags, markOf(b.runId));
   const read = (b: Build) =>
     d.tracker.items.forBot(d.place, b.item.itemId, b.item.repo);
+  const fresh = (b: Build) =>
+    builds.all(project).find((x) => x.id === b.id) ?? null;
   const gone: Build[] = [];
 
   // One that changes its open pull request holds no item any more.
@@ -368,6 +370,9 @@ export async function putRight(
   )) {
     const item = await read(b);
     if (item && holds(b, item.tags)) continue;
+    // Meanwhile a person can have taken it over, or ended it.
+    const now = fresh(b);
+    if (!now || !holdsLane(now) || openAsked(now) || personHas(now)) continue;
     if (b.step === 'task' && b.taskId === null && !taskOf(b.id)) {
       const at = { place: d.place, ...b.item };
       const isOff =
@@ -379,7 +384,7 @@ export async function putRight(
     } else if (item) {
       gone.push(
         await builds.save({
-          ...b,
+          ...now,
           state: 'let-go',
           waitsFor: null,
           reason: 'Somebody let go of the work item.',
@@ -389,8 +394,10 @@ export async function putRight(
     }
   }
 
-  const finish = (b: Build) => {
-    if (silent.includes(b.id) || personHas(b)) return null;
+  const finish = (was: Build) => {
+    // As it is by now: the items were read in between.
+    const b = fresh(was);
+    if (!b || silent.includes(b.id) || personHas(b)) return null;
     switch (b.state) {
       case 'failed':
         return giveBack(d, b);

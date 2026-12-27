@@ -158,12 +158,14 @@ export function createLaneEnds(d: {
     /** The same for one project, at once: its connection is about to go. */
     payFor: async (project: string): Promise<void> => {
       await paying;
-      await pay((o) => o.build.project === project);
+      await pay((o) => o.build.project === project && !isPersons(o.build.id));
     },
-    /** A build of the project that may not say on its item yet that it is stuck. */
+    /** A build of the project that may not say on its item yet that it is stuck, or not while a person has it. */
     silentIn: (project: string): Build | null =>
-      [...owed.values()].find((o) => o.silent && o.build.project === project)
-        ?.build ?? null,
+      [...owed.values()].find(
+        (o) =>
+          (o.silent || isPersons(o.build.id)) && o.build.project === project,
+      )?.build ?? null,
     /** The build goes on again: what its last end still had to do on the item would now take it from the build. */
     forget: async (id: string): Promise<void> => {
       await paying;

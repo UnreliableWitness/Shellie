@@ -291,11 +291,12 @@ export function createLaneAsked(core: LaneCore, isOff: () => boolean) {
         return;
       }
       // Another build was faster: this one is looked at again in a minute.
-      if (core.taken()) {
+      const free = core.reserve(b.id);
+      if (!free) {
         notBefore.delete(b.id);
         return;
       }
-      await builds.reopenAsked(b.id, asks);
+      await builds.reopenAsked(b.id, asks).finally(free);
       // That was for the next look at the comments; the end of this round does not wait for it.
       notBefore.delete(b.id);
       d.event?.('bot.asked', {

@@ -158,6 +158,8 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       left: [LEFT] as TidyLeft[] | null,
       since: AS_IT_WAS,
       active: null as number | null,
+      /** Runs once, while the items are read to put them right. */
+      whileReading: null as (() => Promise<unknown>) | null,
       pulls: {
         asks: vi.fn(async (): ReturnType<PullsPart['asks']> => ({
           status: 'active',
@@ -316,10 +318,37 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       item,
       putRight: async (project, silent) => {
         order.push('put right');
+        const real = tracker();
+        const first = async () => {
+          const does = flags.whileReading;
+          flags.whileReading = null;
+          await does?.();
+        };
         return putRight(
           {
             ...((await item()) as unknown as ItemDeps),
-            tracker: tracker(),
+            tracker: {
+              ...real,
+              items: {
+                ...real.items,
+                forBot: async (...a) => {
+                  const read = await real.items.forBot(...a);
+                  await first();
+                  return read;
+                },
+                addComment: (...a) => real.items.addComment(...a),
+                comments: (...a) => real.items.comments(...a),
+              },
+              marks: {
+                ...real.marks,
+                taggedItems: async (...a) => {
+                  const read = await real.marks.taggedItems(...a);
+                  await first();
+                  return read;
+                },
+                updateItemTags: (...a) => real.marks.updateItemTags(...a),
+              },
+            },
             store: { runs: () => [] },
             now,
             builder: lane.builder,
@@ -1943,11 +1972,15 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
           expect(s.order.filter((x) => x === 'directed')).toHaveLength(1);
         });
 
-        it.each(['completed', 'abandoned'] as const)(
-          'is not handed back once its pull request is %s, only kept',
-          async (status) => {
+        it.each([
+          ['completed', 'Go on.'],
+          ['abandoned', 'Go on.'],
+          ['completed', null],
+        ] as const)(
+          'is not handed back once its pull request is %s, only kept (note: %s)',
+          async (status, note) => {
             const s = await had();
-            const o = back({ note: 'Go on.' });
+            const o = back({ note });
             s.flags.pulls.asks.mockResolvedValue({ status, asks: [] });
             expect(await s.lane.handBack('b1', o)).toEqual({
               ok: false,
@@ -2531,6 +2564,40 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
         });
       });
 
+      it.each<[string, Row, () => unknown, string]>([
+        [
+          'whose item is somebody else’s',
+          'ready',
+          () => world.assign('bo@example.com'),
+          'The work item is assigned to somebody else now.',
+        ],
+        [
+          'whose item was let go of',
+          'building',
+          () => world.retag(['triaged']),
+          'The work item is no longer held by this build.',
+        ],
+      ])('not one %s (%s)', async (_, row, wrong, reason) => {
+        const { s } = await taken(row);
+        const before = one(s);
+        wrong();
+        const o = back();
+        expect(await s.lane.handBack('b1', o)).toEqual({ ok: false, reason });
+        expect(o.closeTabs).not.toHaveBeenCalled();
+        expect(one(s)).toEqual(before);
+      });
+
+      it('a stuck one does not hold its item, so nothing is asked of that', async () => {
+        const { s } = await taken('stuck');
+        world.assign('bo@example.com');
+        s.flags.offline = true;
+        expect(await s.lane.handBack('b1', back())).toEqual({
+          ok: true,
+          asWas: true,
+        });
+        expect(s.state()).toBe('stuck');
+      });
+
       it('another build going on does not keep it from that', async () => {
         const { s } = await taken('ready');
         await s.builds.save(aBuild({ id: 'b2', project: 'c2' }));
@@ -2711,7 +2778,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       },
     );
 
-    it('a restart does not end it when its item was let go of; handed back as it was, that is seen', async () => {
+    it('a restart does not end it when its item was let go of; it is not handed back then', async () => {
       const k = kept();
       const { s: first } = await taken('building', k);
       await first.lane.quit();
@@ -2721,9 +2788,244 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       await s.later();
       expect(personHas(one(s))).not.toBeNull();
       expect(k.tasks).toHaveLength(1);
-      expect(await s.lane.handBack('b1', back())).toMatchObject({ ok: true });
-      await until(() => s.state() === 'let-go');
+      expect(await s.lane.handBack('b1', back())).toEqual({
+        ok: false,
+        reason: 'The work item is no longer held by this build.',
+      });
       expect(agents(s)).toEqual([]);
+    });
+
+    it('a take over while the items are put right is seen', async () => {
+      const k = kept();
+      const { s: first } = await at('building', k);
+      await first.lane.quit();
+      world.retag(['triaged']);
+      const s = await shellie(k);
+      s.flags.whileReading = () => s.lane.takeOver('b1');
+      await s.lane.putRight(P);
+      expect(s.state()).toBe('waiting');
+      expect(personHas(one(s))).not.toBeNull();
+      expect(k.tasks).toHaveLength(1);
+    });
+
+    /** A stuck build whose item does not say so yet. */
+    const unsaid = async (k = kept()) => {
+      const s = await shellie(k);
+      s.flags.build = async () => {
+        s.flags.offline = true;
+        return stuckEnd();
+      };
+      await s.give();
+      await until(() => s.state() === 'stuck' && !s.lane.busy());
+      return s;
+    };
+
+    it('nor is anything said on the item of a stuck one that is taken over then', async () => {
+      const k = kept();
+      await (await unsaid(k)).lane.quit();
+      const s = await shellie(k);
+      s.flags.whileReading = () => s.lane.takeOver('b1');
+      await s.lane.putRight(P);
+      expect(personHas(one(s))).not.toBeNull();
+      expect(world.comments()).toEqual([]);
+      expect(isMine()).toBe(true);
+    });
+
+    it('nor when its connection is about to go, which waits for the person', async () => {
+      const s = await unsaid();
+      await s.lane.takeOver('b1');
+      s.flags.offline = false;
+      expect(await s.lane.whyNotDisconnect(P)).toMatch(
+        /stuck on #7 Item 7.*still holds the item/,
+      );
+      expect(world.comments()).toEqual([]);
+      expect(isMine()).toBe(true);
+      await s.lane.keep('b1');
+      expect(await s.lane.whyNotDisconnect(P)).toBeNull();
+    });
+
+    it('a stuck one says so after it went back as it was, also after a restart', async () => {
+      const k = kept();
+      const first = await unsaid(k);
+      await first.lane.takeOver('b1');
+      await first.lane.quit();
+      const s = await shellie(k);
+      await s.lane.putRight(P);
+      await s.later();
+      expect(world.comments()).toEqual([]);
+      expect(await s.lane.handBack('b1', back())).toMatchObject({
+        asWas: true,
+      });
+      await s.later();
+      expect(world.comments()).toHaveLength(1);
+      expect(isMine()).toBe(false);
+    });
+
+    describe('the lane during a hand back', () => {
+      const LANE_ASK = {
+        project: P,
+        bot,
+        model: 'claude-code:haiku',
+        practising: false,
+      };
+      const pull = {
+        id: 5,
+        url: 'https://example.com/pr/5',
+        repositoryId: 'r',
+        repo: 'web',
+        status: 'active' as const,
+        isDraft: false,
+        project: 'Shop',
+      };
+      /** What tries to begin; it gives whether that went on. */
+      const others: Record<string, (s: Shellie) => Promise<unknown>> = {
+        'the bot itself': async (s) => {
+          expect(s.lane.builder.free(LANE_ASK)).toBe(false);
+          await s.give({ id: 'b2', runId: 'r2' }).catch(() => undefined);
+          expect(s.builds.get('b2')).toBeNull();
+        },
+        'Try again': async (s) => {
+          expect(await s.lane.tryAgain('b2')).toEqual({
+            ok: false,
+            reason: 'Another build is going on this computer.',
+          });
+          expect(s.state('b2')).toBe('ready');
+        },
+        'a comments round': async (s) => {
+          await s.later(11 * MIN);
+          expect(s.state('b2')).toBe('opened');
+        },
+      };
+      const prepare = async (s: Shellie, who: string) => {
+        if (who === 'Try again')
+          await s.builds.save(
+            aBuild({
+              id: 'b2',
+              project: P,
+              state: 'ready',
+              practising: true,
+              item: one(s).item,
+            }),
+          );
+        if (who !== 'a comments round') return;
+        const task = testTask({ id: 't-b2', worktreePath: root });
+        task.botBuild = 'b2';
+        s.k.tasks.push(task);
+        await s.builds.save(
+          aBuild({
+            id: 'b2',
+            project: P,
+            state: 'opened',
+            taskId: 't-b2',
+            pulls: [pull],
+          }),
+        );
+        s.flags.answers = new Date(s.k.now - 60 * MIN).toISOString();
+        s.flags.pulls.asks.mockResolvedValue({
+          status: 'active',
+          asks: [
+            {
+              id: 'a',
+              at: new Date(s.k.now - 20 * MIN).toISOString(),
+              text: 'Why?',
+              file: null,
+              line: null,
+              thread: null,
+              earlier: [],
+            },
+          ],
+        });
+      };
+
+      it.each(Object.keys(others))(
+        'is not given to %s, and the hand back goes through',
+        async (who) => {
+          const { s } = await taken('stuck');
+          await prepare(s, who);
+          goesWell(s);
+          const o = back({ note: 'Go on.' });
+          o.closeTabs.mockImplementation(async () => {
+            await others[who](s);
+            return undefined;
+          });
+          expect(await s.lane.handBack('b1', o)).toEqual({
+            ok: true,
+            asWas: false,
+          });
+          await until(() => s.state() === 'ready');
+          expect(s.order.filter((x) => x === 'directed')).toHaveLength(1);
+          await s.lane.quit();
+        },
+      );
+
+      it.each([true, false])(
+        'is free again after one that was refused (tab closed: %s)',
+        async (closes) => {
+          const { s } = await taken('stuck');
+          const o = back({ note: 'Go on.' });
+          if (closes) world.assign('bo@example.com');
+          else o.closeTabs.mockRejectedValue(new Error('It does not stop.'));
+          expect(await s.lane.handBack('b1', o)).toMatchObject({ ok: false });
+          expect(s.lane.builder.free(LANE_ASK)).toBe(true);
+        },
+      );
+
+      it('is not taken from a Try again that is under way', async () => {
+        const { s } = await taken('stuck');
+        await prepare(s, 'Try again');
+        let go: () => void = () => undefined;
+        const reopen = s.builds.reopen.bind(s.builds);
+        const seen = vi
+          .spyOn(s.builds, 'reopen')
+          .mockImplementationOnce(async (...a) => {
+            await new Promise<void>((r) => (go = r));
+            return reopen(...a);
+          });
+        const again = s.lane.tryAgain('b2');
+        await until(() => seen.mock.calls.length === 1);
+        const o = back({ note: 'Go on.' });
+        const refused = s.lane.handBack('b1', o);
+        await refused.finally(go);
+        expect(await refused).toMatchObject({ ok: false });
+        expect(o.closeTabs).not.toHaveBeenCalled();
+        expect(await again).toEqual({ ok: true });
+        await s.lane.quit();
+      });
+    });
+
+    describe('while the bot is back to practising', () => {
+      it.each(['stuck', 'ready'] as const)(
+        'a real one that was %s is not handed back',
+        async (row) => {
+          const { s } = await taken(row);
+          const [before, tags] = [one(s), world.tags()];
+          s.flags.block = { wait: 'practising', stops: true };
+          const o = back({ note: 'Go on.' });
+          expect(await s.lane.handBack('b1', o)).toEqual({
+            ok: false,
+            reason:
+              'The bot is back to practising, and this build is a real one. Let the bot go live again first.',
+          });
+          expect(o.closeTabs).not.toHaveBeenCalled();
+          expect(one(s)).toEqual(before);
+          expect(world.tags()).toEqual(tags);
+        },
+      );
+
+      it.each<[Row, string | null]>([
+        ['building', 'Go on.'],
+        ['building', null],
+        ['stuck', null],
+        ['ready', null],
+      ])('%s with the note %s is', async (row, note) => {
+        const { s } = await taken(row);
+        s.flags.block = { wait: 'practising', stops: true };
+        expect(await s.lane.handBack('b1', back({ note }))).toEqual({
+          ok: true,
+          asWas: note === null,
+        });
+        expect(personHas(one(s))).toBeNull();
+      });
     });
 
     it('what an older Shellie made of it does not let the bot go on', async () => {
