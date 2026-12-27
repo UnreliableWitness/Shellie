@@ -4,6 +4,7 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import type { GitClient } from '../../services/GitClient';
 import {
   isRuleFile,
   RULE_FILES,
@@ -68,6 +69,48 @@ export async function rulesIn(dir: string): Promise<RuleFile[]> {
     }),
   );
   return read.flat();
+}
+
+/**
+ * The rules a branch has, by path: as `rulesIn`, whatever a checkout of the repository has now. None when git cannot
+ * say; never throws.
+ */
+export async function rulesAt(
+  git: Pick<GitClient, 'run'>,
+  repoPath: string,
+  ref: string,
+): Promise<RuleFile[]> {
+  // Every line of every rule in one call: git on Windows is slow to start.
+  const out = await git
+    .run(repoPath, [
+      '--literal-pathspecs',
+      'grep',
+      '--no-line-number',
+      '--no-column',
+      '--no-color',
+      '--full-name',
+      '-zIe',
+      '',
+      ref,
+      '--',
+      ...RULE_FILES,
+      ...RULE_FOLDERS,
+    ])
+    .catch(() => '');
+  const lines = new Map<string, string[]>();
+  for (const line of out.split('\n')) {
+    const at = line.indexOf('\0');
+    if (at < 0) continue;
+    const file = line.slice(ref.length + 1, at);
+    const of = lines.get(file) ?? [];
+    of.push(line.slice(at + 1));
+    lines.set(file, of);
+  }
+  return [...lines]
+    .map(([file, of]) => ({ file, text: of.join('\n') }))
+    .filter((r) => isRuleFile(r.file) && r.text.length <= RULE_LIMITS.bytes)
+    .sort((a, b) => (a.file < b.file ? -1 : 1))
+    .slice(0, RULE_LIMITS.files);
 }
 
 const MADE_FROM =

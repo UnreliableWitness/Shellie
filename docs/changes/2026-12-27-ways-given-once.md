@@ -23,6 +23,12 @@ the rule was merged later. A rule from before has no moment: a dream takes its l
 `src/main/dreams/ruleWays.ts` picks what a dream is given; `ruledChanges` in
 `dreams.json` keeps which change was proposed. The dream's prompts are version 7.
 
+## Verified
+
+Whole dreams with Claude Sonnet on made-up sessions (`src/main/dreams/realDream.test.ts`, never part of the suite), with a
+pinned way that says the opposite of its older rule: in 3 of 3 the file was changed to the new words, kept its other line
+and got the new moment, and all else was found as before. 75 to 81 s and €0.33 to €0.35 each.
+
 ## Known gaps
 
 - Only rules a dream made are recognised. One that says the same in other words is for the second release.

@@ -2,7 +2,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ruledBy, rulesIn } from './ruleFiles';
+import { GitClient } from '../../services/GitClient';
+import { cleanupTempRepos, git, makeRepo } from '../../test-helpers/gitRepo';
+import { ruledBy, rulesAt, rulesIn } from './ruleFiles';
 
 let dir: string;
 beforeEach(async () => {
@@ -52,6 +54,41 @@ describe('rulesIn', () => {
       ]);
     },
   );
+});
+
+describe('rulesAt', () => {
+  afterEach(cleanupTempRepos);
+  const client = new GitClient();
+
+  it('reads the rules as a branch has them, not those of the checkout', async () => {
+    const repo = makeRepo();
+    const write = async (file: string, text: string) => {
+      const at = path.join(repo, ...file.split('/'));
+      await fs.mkdir(path.dirname(at), { recursive: true });
+      await fs.writeFile(at, text);
+    };
+    await write('.apm/instructions/tést one.md', '# Tests\n\nMock it.\n');
+    await write('.apm/hooks/x.md', 'no');
+    await write('AGENTS.md', 'x'.repeat(65 * 1024));
+    await write('CLAUDE.md', 'Old');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-q', '-m', 'rules');
+    git(repo, 'config', 'grep.lineNumber', 'true');
+    git(repo, 'config', 'color.ui', 'always');
+    await write('CLAUDE.md', 'New');
+    await write('.claude/rules/later.md', 'Not committed');
+    expect(await rulesAt(client, repo, 'main')).toEqual([
+      { file: '.apm/instructions/tést one.md', text: '# Tests\n\nMock it.' },
+      { file: 'CLAUDE.md', text: 'Old' },
+    ]);
+  });
+
+  it('gives none for a branch or a repository that is not there, or one without rules', async () => {
+    const repo = makeRepo();
+    expect(await rulesAt(client, repo, 'main')).toEqual([]);
+    expect(await rulesAt(client, repo, 'gone')).toEqual([]);
+    expect(await rulesAt(client, path.join(repo, 'gone'), 'main')).toEqual([]);
+  });
 });
 
 describe('ruledBy', () => {
