@@ -779,9 +779,11 @@ export function elsewhere(
 export const lastSession = (b: Pick<Build, 'rounds'>): string | null =>
   b.rounds.findLast((r) => r.session)?.session ?? null;
 
+/** `tabNote` of a build without a conversation to go on in: the bot does not hear what is said in the tab. */
+export const NEW_CONVERSATION = 'The tab starts a new conversation.';
 const tabNote = (b: Build): string =>
   lastSession(b) === null
-    ? 'The tab starts a new conversation.'
+    ? NEW_CONVERSATION
     : `The tab goes on in the bot’s conversation, with the bot’s model (${botModelName(b.model)})${b.agent === 'opencode' ? ' and your own OpenCode settings' : ''}.`;
 
 /** Where the step the build is at stands. */

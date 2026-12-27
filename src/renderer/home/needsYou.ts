@@ -113,6 +113,8 @@ export type NeedsInput = {
     project: string;
     /** The page of its run; null: the Bots page, where its card is. */
     runId: string | null;
+    /** The task to open instead. */
+    taskId?: string;
     /** The bot on whose own page it is answered. */
     botId?: string;
   }[];
@@ -388,11 +390,13 @@ export function needsYou(i: NeedsInput): NeedRow[] {
       since: null,
       action: 'Open',
       to:
-        b.botId !== undefined
-          ? { kind: 'bot', botId: b.botId }
-          : b.runId === null
-            ? { kind: 'bots' }
-            : { kind: 'bot-run', runId: b.runId },
+        b.taskId !== undefined
+          ? { kind: 'task', taskId: b.taskId }
+          : b.botId !== undefined
+            ? { kind: 'bot', botId: b.botId }
+            : b.runId === null
+              ? { kind: 'bots' }
+              : { kind: 'bot-run', runId: b.runId },
       dismissable: false,
     })),
     ...(i.limits ?? []).map((l): NeedRow => ({

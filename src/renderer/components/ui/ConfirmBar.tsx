@@ -1,10 +1,18 @@
 // src/renderer/components/ui/ConfirmBar.tsx
-import { type ReactNode, useEffect, useId, useRef } from 'react';
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useRef,
+} from 'react';
 
 /**
  * An in-page confirmation for an action that cannot be undone: the question, the action and Cancel.
  * Cancel has the focus, so Enter never confirms by accident; Escape cancels too. Focus goes back to
  * where it was when the bar closes, if that element is still on the page.
+ *
+ * Also for a question that is no warning (`calm`), and one with a field of its own, which then has the focus first.
  */
 export function ConfirmBar({
   message,
@@ -13,6 +21,9 @@ export function ConfirmBar({
   cancelLabel = 'Cancel',
   busy = false,
   confirmDisabled = false,
+  calm = false,
+  field,
+  children,
   onConfirm,
   onCancel,
 }: {
@@ -25,6 +36,12 @@ export function ConfirmBar({
   busy?: boolean;
   /** The action waits (Cancel stays usable), e.g. while what it would lose is being checked. */
   confirmDisabled?: boolean;
+  /** The action takes nothing away: it is the main button, on a plain ground. */
+  calm?: boolean;
+  /** The field in `children`. */
+  field?: RefObject<HTMLElement | null>;
+  /** What is filled in or read before the answer, between the question and the buttons. */
+  children?: ReactNode;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -32,16 +49,18 @@ export function ConfirmBar({
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
-    cancel.current?.focus();
+    (field?.current ?? cancel.current)?.focus();
     return () => {
       if (before?.isConnected) before.focus();
     };
+    // Only as it opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return (
     <div
       role="alertdialog"
       aria-labelledby={id}
-      className="confirm-bar"
+      className={calm ? 'confirm-bar is-calm' : 'confirm-bar'}
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
           e.preventDefault();
@@ -54,10 +73,11 @@ export function ConfirmBar({
         {message}
         {details && <span className="confirm-bar-details">{details}</span>}
       </span>
+      {children}
       <span className="confirm-bar-actions">
         <button
           type="button"
-          className="btn btn-danger btn-sm"
+          className={`btn ${calm ? 'btn-primary' : 'btn-danger'} btn-sm`}
           disabled={busy || confirmDisabled}
           onClick={onConfirm}
         >

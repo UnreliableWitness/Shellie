@@ -2217,6 +2217,95 @@ ul.bot-record-ends {
   margin: 0;
 }
 
+/* A build that a person took over for a while: the bar above every tab of its task, which the tab under it makes room for. */
+.person-has-it {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 60%;
+  overflow: auto;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--accent-bg);
+  font-size: 13px;
+}
+.person-has-it p {
+  margin: 0;
+}
+.has-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.has-says {
+  flex: 1 1 240px;
+  min-width: 0;
+  color: var(--muted);
+}
+.has-row > .actions {
+  margin: 0;
+}
+.has-row > .actions > .btn {
+  height: 28px;
+}
+.actions[hidden] {
+  display: none;
+}
+/* Hand back asks for something and takes nothing away, so it has no warning's ground. */
+.confirm-bar.is-calm {
+  background: var(--bg-card);
+}
+.confirm-bar:has(> .has-note) > .confirm-bar-text {
+  flex-basis: 100%;
+}
+.has-note {
+  flex: 1 1 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.has-note > .field {
+  height: auto;
+  padding: 6px 8px;
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}
+.has-notes {
+  flex: 1 1 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.person-has-it > .confirm-bar {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+/* The warning's wash on the bar's own would mix to a third colour. */
+.person-has-it > .confirm-bar:not(.is-calm) {
+  background: linear-gradient(var(--warn-bg), var(--warn-bg)), var(--bg-card);
+}
+.bot-state .confirm-bar {
+  margin-top: 8px;
+}
+/* What a person decided, above the steps and the plan behind them. */
+.build-steered {
+  padding: 12px 16px;
+}
+.build-steered > ul {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.build-steered p {
+  margin: 2px 0 0;
+}
+
 /* What a bot does with a work item, in the row of that item (Sprint, Up next). */
 .item-bot {
   display: flex;

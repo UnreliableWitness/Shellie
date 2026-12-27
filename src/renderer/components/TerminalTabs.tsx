@@ -39,7 +39,8 @@ import { useRepoConfig } from '../hooks/useRepoConfig';
 import { holdWatch } from '../review/holdWatch';
 import { useChangeCount } from '../review/useReview';
 import { BuildTab } from './bots/BuildTab';
-import { useTaskBuild } from './bots/useBuild';
+import { PersonHasIt } from './bots/PersonHasIt';
+import { NO_BUILD, useBuildActs, useTaskBuild } from './bots/useBuild';
 import {
   BOT_TAB,
   BRAIN_TAB,
@@ -338,6 +339,21 @@ export const TerminalTabs = memo(function TerminalTabs({
         ? (task.terminals[0]?.id ?? USAGE_TAB)
         : stored;
   const setTab = useStore((s) => s.setTab);
+  // The bar above the tabs and the Bot view have the same build and one question between them.
+  const botTitle = useRef<HTMLHeadingElement>(null);
+  const botActs = useBuildActs(
+    bot.project ?? '',
+    bot.build ?? NO_BUILD,
+    botTitle,
+    {
+      at: visible ? active : null,
+      isOther: discarding,
+      // The tab they sat in is gone: what the bot does now is on its own view.
+      onActed: (act) => {
+        if (act === 'handBack') setTab(task.id, BOT_TAB);
+      },
+    },
+  );
   // A bot's task opens on its Bot view without a choice. Once seen it is the choice: when the bot is done, as after its
   // pull request was opened there, the person stays where they are.
   const isBotSeen = visible && active === BOT_TAB;
@@ -896,8 +912,18 @@ export const TerminalTabs = memo(function TerminalTabs({
           {`Changes made in ${folderName(e.repoPath)}'s main checkout${e.branch ? ` (branch ${e.branch})` : ''}`}
         </div>
       ))}
+      {botShown && bot.build && bot.project !== null && (
+        <PersonHasIt
+          project={bot.project}
+          b={bot.build}
+          acts={botActs}
+          isOnBotTab={active === BOT_TAB}
+        />
+      )}
       <div className="termhost">
-        {visible && active === BOT_TAB && <BuildTab task={task} of={bot} />}
+        {visible && active === BOT_TAB && (
+          <BuildTab task={task} of={bot} acts={botActs} title={botTitle} />
+        )}
         {visible && active === USAGE_TAB && <UsagePanel taskId={task.id} />}
         {visible && active === DOCS_TAB && !task.worktreeMissing && !noRepo && (
           <DocsTab task={task} />

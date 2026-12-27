@@ -2176,6 +2176,9 @@ describe('the Implementer', () => {
       expect(
         how.getByText(/not billed until the result is used/),
       ).toBeVisible();
+      expect(how.getByText(/hand it back/)).toHaveTextContent(
+        /Take over stops the bot and opens its conversation in a terminal/,
+      );
     });
 
     it('has a tick to tidy up before the review, off, for the whole team', async () => {

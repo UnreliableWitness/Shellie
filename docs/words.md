@@ -17,6 +17,8 @@ The story these words serve is at the top of `CLAUDE.md`.
 | work item | The tracker's item a task is for. On GitHub the screen says issue. | ticket, PBI |
 | agent | A coding tool that does the work: Claude Code, GitHub Copilot CLI, OpenCode, Codex. | AI, assistant, model (a model is what an agent runs on) |
 | bot | An agent with one small job that Shellie starts by itself. | automation, keeper (a keeper is a bot's name) |
+| hand back | Give a build that you took over for a while back to its bot, which goes on in the same conversation. What you keep is not handed back: that task is yours. | return, give back, release |
+| steered | A person took a build over for a while, said or changed something, and handed it back. The bot goes on with that. | corrected, redirected |
 | dreaming | Shellie looking back at finished work. A dream is one such look. | look back, reflect, lessons (as a feature's name) |
 | way of working | One of the things a dream concludes: how a kind of work goes well in this project. An idea an agent may beat, unless it is pinned. | habit, procedure, playbook |
 | rule | What a dream concludes for the agents in one repository: a rule or skill file there. | |

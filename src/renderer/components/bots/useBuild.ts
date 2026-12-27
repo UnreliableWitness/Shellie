@@ -68,16 +68,38 @@ export function useNow(ticks: boolean, everyMs = 15_000): number {
 }
 
 /** Where a button stands: a refusal is said there. */
-export type ActPlace = 'top' | 'card';
+export type ActPlace = 'top' | 'card' | 'bar';
+/** What the page asks about first. Keep the task, while the bot still makes it, is done at once. */
+export type BuildQuestion = 'letGo' | 'handBack' | 'keep';
 
 export type BuildActs = {
   busy: BuildAct | null;
   refused: { place: ActPlace; why: string } | null;
-  /** Let it go was pressed: the page asks first. */
-  asking: boolean;
+  /** The question that is open: one at a time. */
+  asking: BuildQuestion | null;
+  /** What the person wrote for the bot; it stays when the question is put away. */
+  note: string;
+  setNote: (note: string) => void;
   press: (act: BuildAct, place: ActPlace) => void;
-  confirmLetGo: () => void;
-  cancelLetGo: () => void;
+  confirm: () => void;
+  cancel: () => void;
+};
+
+/** What `useBuildActs` goes by. */
+type Acted = Pick<
+  BuildView,
+  'id' | 'state' | 'waits' | 'has' | 'canLetGo' | 'canHandBack' | 'canKeep'
+> & { item: Pick<BuildView['item'], 'itemId'> };
+/** For a page without a build (yet): nothing can be done with it. */
+export const NO_BUILD: Acted = {
+  id: '',
+  state: 'waiting',
+  waits: null,
+  has: null,
+  canLetGo: false,
+  canHandBack: false,
+  canKeep: false,
+  item: { itemId: 0 },
 };
 
 /**
@@ -86,26 +108,38 @@ export type BuildActs = {
  */
 export function useBuildActs(
   project: string,
-  b: Pick<BuildView, 'id' | 'state' | 'waits' | 'canLetGo'> & {
-    item: Pick<BuildView['item'], 'itemId'>;
-  },
+  b: Acted,
   focus: React.RefObject<HTMLElement | null>,
-  onActed?: () => void,
+  {
+    onActed,
+    at = '',
+    isOther = false,
+  }: {
+    onActed?: (act: BuildAct) => void;
+    /** Where the person is, for one that stays mounted: no tab opens for who went elsewhere meanwhile. */
+    at?: string | null;
+    /** Another question of the page is open, so none of these is. */
+    isOther?: boolean;
+  } = {},
 ): BuildActs {
   const [busy, setBusy] = useState<BuildAct | null>(null);
   const [refused, setRefused] = useState<BuildActs['refused']>(null);
-  const [asking, setAsking] = useState(false);
+  const [asked, setAsking] = useState<{
+    what: BuildQuestion;
+    place: ActPlace;
+  } | null>(null);
+  const [written, setWritten] = useState({ since: '', text: '' });
   const [settled, setSettled] = useState<{ to: HTMLElement | null } | null>(
     null,
   );
   const isRunning = useRef(false);
-  const isShown = useRef(true);
+  const place = useRef<string | null>(at);
   useEffect(() => {
-    isShown.current = true;
+    place.current = at;
     return () => {
-      isShown.current = false;
+      place.current = null;
     };
-  }, []);
+  }, [at]);
   useEffect(() => {
     if (settled)
       (settled.to?.isConnected ? settled.to : focus.current)?.focus();
@@ -113,10 +147,16 @@ export function useBuildActs(
 
   // What was refused, or asked, was about the build as it was.
   useEffect(() => setRefused(null), [b.state, b.waits?.why]);
-  const isMoot = asking && !b.canLetGo;
+  const can = {
+    letGo: b.canLetGo,
+    handBack: b.canHandBack,
+    keep: b.canKeep,
+  };
+  const asking = asked && !isOther && can[asked.what] ? asked.what : null;
+  const isMoot = asked !== null && asking === null;
   useEffect(() => {
     if (!isMoot) return;
-    setAsking(false);
+    setAsking(null);
     // The question had the focus, and took it along.
     if (document.activeElement === document.body) setSettled({ to: null });
   }, [isMoot]);
@@ -124,24 +164,38 @@ export function useBuildActs(
   /** Runs the call; gives why it was refused, or null. */
   const call = async (act: BuildAct): Promise<string | null> => {
     const { notify, openTask, openTab } = useStore.getState();
-    if (act === 'takeOver' || act === 'openTab') {
-      const r = await api().invoke('build:takeOver', project, b.id);
+    const from = place.current;
+    if (act === 'takeOver' || act === 'openTab' || act === 'keep') {
+      const r = await api().invoke(
+        act === 'keep' ? 'build:keep' : 'build:takeOver',
+        project,
+        b.id,
+      );
       if (!r.ok) return r.reason;
       if (r.tabError !== null)
         notify(
           'warn',
-          `The task is yours, but its terminal could not be opened: ${r.tabError}`,
+          `${act === 'takeOver' || b.has ? 'You have it' : 'The task is yours'}, but its terminal could not be opened: ${r.tabError}`,
         );
-      else if (!r.goesOn)
+      // Who had it already sits in that conversation.
+      else if (!r.goesOn && !(act === 'keep' && b.has))
         notify(
           'info',
           'The bot’s own session is not there any more, so the terminal starts a new one.',
         );
       if (r.note) notify('info', r.note);
       // Not when the person went to another page meanwhile.
-      if (!isShown.current) return null;
+      if (from === null || place.current !== from) return null;
       if (r.terminalId === null) openTask(r.taskId);
       else openTab(r.taskId, r.terminalId);
+      return null;
+    }
+    if (act === 'handBack') {
+      const r = await api().invoke('build:handBack', project, b.id, note);
+      if (!r.ok) return r.reason;
+      if (r.asWas)
+        notify('info', 'Nothing was changed, so the bot goes on where it was.');
+      if (r.note) notify('info', r.note);
       return null;
     }
     if (act === 'letGo') {
@@ -163,7 +217,11 @@ export function useBuildActs(
     return r.ok ? null : r.reason;
   };
 
-  const run = async (act: BuildAct, place: ActPlace) => {
+  // Of this time alone: what was written for an earlier one was about that.
+  const since = b.has?.since ?? '';
+  const note = written.since === since ? written.text : '';
+
+  const run = async (act: BuildAct, place: ActPlace, isAsked = false) => {
     if (isRunning.current) return;
     isRunning.current = true;
     const pressed = document.activeElement as HTMLElement | null;
@@ -172,25 +230,33 @@ export function useBuildActs(
     const why = await call(act).catch(botError);
     isRunning.current = false;
     setBusy(null);
-    setAsking(false);
+    setAsking(null);
     setRefused(why === null ? null : { place, why });
     // The bar that asked gives the focus back to its own button by itself.
-    if (why === null || act !== 'letGo')
+    if (why === null || !isAsked)
       setSettled({ to: why === null ? null : pressed });
-    if (why === null) onActed?.();
+    if (why === null) onActed?.(act);
   };
 
   return {
     busy,
     refused,
-    asking: asking && b.canLetGo,
+    asking,
+    note,
+    setNote: (text) => setWritten({ since, text }),
     press: (act, place) => {
-      if (act !== 'letGo') return void run(act, place);
+      const isAsked =
+        act === 'letGo' || act === 'handBack' || (act === 'keep' && !!b.has);
+      if (!isAsked) return void run(act, place);
       setRefused(null);
-      setAsking(true);
+      setAsking({ what: act, place });
+      // The page's own question about the task.
+      useStore.getState().cancelDiscard();
     },
-    confirmLetGo: () => void run('letGo', 'top'),
-    cancelLetGo: () => setAsking(false),
+    confirm: () => {
+      if (asked) void run(asked.what, asked.place, true);
+    },
+    cancel: () => setAsking(null),
   };
 }
 

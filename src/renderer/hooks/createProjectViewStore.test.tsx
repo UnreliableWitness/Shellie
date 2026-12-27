@@ -174,4 +174,25 @@ describe('createProjectViewStore', () => {
     act(() => patch!('p2', () => withTokens(3)));
     expect(screen.getByTestId('a')).toHaveTextContent('tokens 9');
   });
+
+  it('reads a view again when asked, keeping what is shown until then', async () => {
+    const second = deferred();
+    let n = 0;
+    const { calls } = install({
+      'dream:get': () => (++n === 1 ? withTokens(1) : second.promise),
+    });
+    const useView = createProjectViewStore<DreamView>({
+      get: 'dream:get',
+      changed: ['dream:changed'],
+    });
+    const { result } = renderHook(() => useView('p1'));
+    await waitFor(() => expect(result.current.view?.usage.tokens).toBe(1));
+    // A project nobody shows is not read.
+    act(() => useView.reread('p2'));
+    act(() => useView.reread('p1'));
+    expect(getCalls(calls)).toBe(2);
+    expect(result.current.view?.usage.tokens).toBe(1);
+    await act(async () => second.resolve(withTokens(2)));
+    expect(result.current.view?.usage.tokens).toBe(2);
+  });
 });

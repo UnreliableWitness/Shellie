@@ -1,5 +1,7 @@
 import {
+  BUILD_REFUSALS,
   finishWaitsWords as finishWaitsShared,
+  NEW_CONVERSATION,
   YOU_STOPPED,
   type BuildAct,
   type BuildCheckView,
@@ -12,7 +14,7 @@ import {
 } from '../../../shared/buildView';
 import type { BuildIdea } from '../../../shared/botBuild';
 import { NUMBERS } from '../../../shared/botImplement';
-import { eur, plural } from '../../format';
+import { eur, hhmm, plural } from '../../format';
 import { clip } from '../../../shared/text';
 import { inSentence, whenWords, type BotLine } from './botWords';
 
@@ -43,20 +45,28 @@ export const isGoing = (b: Pick<BuildView, 'state'>): boolean =>
 export const isHandedOver = (b: Pick<BuildView, 'state'>): boolean =>
   b.state === 'taken-over' || b.state === 'let-go';
 
+/** A person has it for a while, and its task is there to work in: they hand it back or keep it. */
+export const youHave = (b: Pick<BuildView, 'has' | 'canHandBack'>): boolean =>
+  b.has !== null && b.canHandBack;
+
 /**
- * Whether Finish waits for the bot. `build` is null while it is not read yet: then only what surely ended, or waits
+ * Whether Finish waits, for the bot or for the person who has the build. `build` is null while it is not read yet: then only what surely ended, or waits
  * for the person, lets Finish through, and main has the last word.
  */
 export const finishWaits = (
   work: TaskBotWork | undefined,
-  build: Pick<BuildView, 'state'> | null,
-): boolean => (build ? isGoing(build) : work !== undefined && !work.yours);
+  build: Pick<BuildView, 'state' | 'has'> | null,
+): boolean =>
+  build
+    ? isGoing(build) || build.has !== null
+    : work !== undefined && !work.yours;
 
 /** Why Finish waits, as the task's Bot view and the Finish page say it, in the words main refuses with. */
 export const finishWaitsWords = (
   bot: string,
-  build: Pick<BuildView, 'waits'> | null,
-): string => finishWaitsShared(bot, !build?.waits);
+  build: Pick<BuildView, 'waits' | 'has'> | null,
+): string =>
+  build?.has ? BUILD_REFUSALS.has : finishWaitsShared(bot, !build?.waits);
 
 /** What a setup that failed again and again comes to. */
 export const holdsRepositoryWords = (repository: string): string =>
@@ -76,10 +86,51 @@ const WAITING_HEADS = {
 
 const PRACTISING =
   'The bot is practising: the item stays as it is, and nothing leaves this computer until you open the pull request or take it over.';
-const PRACTISING_TAKE_OVER =
-  'Take over marks the item as yours, so no bot builds it, and what this build cost counts for the customer from then on.';
-const takeOverNote = (b: BuildView): string | null =>
-  b.practising && b.canTakeOver ? PRACTISING_TAKE_OVER : null;
+const COUNTS_FROM_THEN =
+  'marks the item as yours, so no bot builds it, and what this build cost counts for the customer from then on.';
+const PRACTISING_TAKE_OVER = `Take over ${COUNTS_FROM_THEN}`;
+/** What `Keep the task` costs. Take over is for a while, and marks and counts nothing. */
+const keepNote = (b: BuildView): string | null =>
+  b.practising && b.canKeep && !b.has
+    ? `Keep the task ${COUNTS_FROM_THEN}`
+    : null;
+
+/** What goes on while a person has it, a sentence each. */
+const hasWords = (b: BuildView): (string | false)[] => [
+  'The bot waits.',
+  b.has?.holdsLane === true && 'Nothing else is built on this computer.',
+  b.practising &&
+    'Your own hours count for the customer now; what the bot did counts once it is used.',
+];
+
+/** What Hand back does, under its question. */
+export const handBackWords = (b: Pick<BuildView, 'tabNote'>): string =>
+  b.tabNote === NEW_CONVERSATION
+    ? 'It sees what you changed, but not what you said in the terminal, as that is a conversation of its own. Write that below.'
+    : 'It goes on in the same conversation, with what you said and changed there.';
+
+/** What Keep it means, under its question. */
+export function keepWords(b: BuildView): string[] {
+  const done = 'The bot is done with it and the task is yours.';
+  // One that changes its open pull request was used already, and goes by how that ends.
+  if (b.asked?.state === 'working')
+    return [
+      `${done} The pull request stays as it is now, and the bot leaves it alone.`,
+    ];
+  return [
+    `${done} It counts as taken over.`,
+    ...(b.practising ? [PRACTISING_TAKE_OVER] : []),
+  ];
+}
+
+/** "You steered it · 14:20, for 12 min"; with the day when that was not today. */
+export function steeredWhen(
+  s: Pick<BuildView['steers'][number], 'at' | 'ms'>,
+  now: Date = new Date(),
+): string {
+  const at = whenWords(s.at, now).replace(/^today .*/, hhmm(s.at));
+  return `You steered it · ${at}, for ${minutesShort(s.ms)}`;
+}
 
 /** The pull requests that are still to be opened; at least one while that is not known. */
 export const pullsToOpen = (b: BuildView): number =>
@@ -133,6 +184,13 @@ export function buildHead(b: BuildView): BuildHead {
     note: null,
     ...more,
   });
+  if (youHave(b))
+    return say(
+      'calm',
+      `You have #${b.item.itemId}`,
+      [...hasWords(b), b.stuck?.reason ?? null],
+      { question: b.stuck?.question ?? null, note: b.tabNote },
+    );
   switch (b.state) {
     case 'running':
     case 'waiting': {
@@ -153,14 +211,14 @@ export function buildHead(b: BuildView): BuildHead {
             'It works in a task of its own. You can keep working; it goes on by itself and waits when you close Shellie.',
             b.practising && PRACTISING,
           ],
-          { note: takeOverNote(b) },
+          { note: keepNote(b) },
         );
       if (!waits.yours)
         return say(
           waits.standsStill ? 'warn' : 'calm',
           WAITING_HEADS[waits.why],
           [waits.says, waits.holds ?? null],
-          { note: takeOverNote(b) },
+          { note: keepNote(b) },
         );
       const stopped = waits.says === YOU_STOPPED;
       return say(
@@ -172,7 +230,7 @@ export function buildHead(b: BuildView): BuildHead {
             : waits.says,
           waits.holds ?? null,
         ],
-        { note: takeOverNote(b) },
+        { note: keepNote(b) },
       );
     }
     case 'ready': {
@@ -198,7 +256,6 @@ export function buildHead(b: BuildView): BuildHead {
               ? PRACTISING
               : `No code has left this computer yet. The pull request${n > 1 ? 's are' : ' is'} made in your name and linked to the item.`),
         ],
-        { note: takeOverNote(b) },
       );
     }
     case 'stuck':
@@ -216,7 +273,6 @@ export function buildHead(b: BuildView): BuildHead {
             [
               b.canTakeOver &&
                 `Take over opens a terminal in the task. ${b.tabNote ?? ''}`.trim(),
-              takeOverNote(b),
               b.canTryAgain &&
                 (b.practising
                   ? 'Try again starts three new rounds.'
@@ -288,15 +344,17 @@ export function buildButtons(b: BuildView): {
       top: top.filter((x) => can[x]),
     };
   };
+  if (youHave(b)) return of(['handBack', 'keep', 'openTab'], ['task', 'letGo']);
   switch (b.state) {
     case 'running':
     case 'waiting':
+      // `keep` is there while the bot makes the task, and `takeOver` from then on.
       return b.waits?.yours
-        ? of(['goOn'], ['task', 'takeOver', 'letGo'])
+        ? of(['goOn'], ['task', 'takeOver', 'keep', 'letGo'])
         : // There is nothing to stop in what stands still.
           b.waits?.why === 'paused'
-          ? of([], ['task', 'takeOver', 'letGo'])
-          : of([], ['task', 'takeOver', 'stop']);
+          ? of([], ['task', 'takeOver', 'keep', 'letGo'])
+          : of([], ['task', 'takeOver', 'keep', 'stop']);
     case 'ready':
       return b.taskId === null
         ? of([], ['letGo'])
@@ -332,7 +390,7 @@ export function buttonWords(b: BuildView, button: BuildButton): string {
     case 'goOn':
       return 'Go on';
     case 'openTab':
-      return 'Open the task’s tab';
+      return b.has ? 'Open the terminal' : 'Open the task’s tab';
     case 'handBack':
       return 'Hand back';
     case 'keep':
@@ -592,11 +650,21 @@ function stepSays(b: BuildView, key: BuildStepKey): string {
     }
     case 'understand': {
       const u = b.understanding;
-      if (u?.came === 'understood') return clip(u.cause ?? '', CAUSE_SHOWN);
+      // A plan without a cause came with what a person decided as they handed it back.
+      const since =
+        u && u.plan.length > 0
+          ? ' · it has a plan since you handed it back'
+          : '';
+      if (u?.came === 'understood') {
+        if (u.cause) return clip(u.cause, CAUSE_SHOWN);
+        return since
+          ? 'Its plan after you handed it back'
+          : 'It went on to build after you handed it back';
+      }
       if (u?.came === 'time')
-        return 'Not done in its time, so it went on to build';
+        return `Not done in its time, so it went on to build${since}`;
       if (u?.came === 'refused')
-        return 'It did not say what it found, so it went on to build';
+        return `It did not say what it found, so it went on to build${since}`;
       if (state === 'failed') return 'It could not tell what is going on';
       return isGoing(b) ? 'The cause and a plan, before anything is built' : '';
     }

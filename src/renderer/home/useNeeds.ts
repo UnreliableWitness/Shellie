@@ -194,6 +194,7 @@ function useGathered() {
       holds: b.holds,
       project: active!,
       runId: b.runId ?? null,
+      ...(b.taskId ? { taskId: b.taskId } : {}),
       ...(b.botId ? { botId: b.botId } : {}),
     })),
     approvals: pending.flatMap((r) => {

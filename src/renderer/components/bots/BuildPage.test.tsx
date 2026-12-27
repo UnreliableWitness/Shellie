@@ -94,7 +94,10 @@ describe('the page of a build', () => {
       const b = sampleBuild(n);
       await open(b);
       expect(
-        screen.getByRole('heading', { name: buildHead(b).head }),
+        screen.getByRole('heading', {
+          // How long a person has it follows.
+          name: (name) => name.replace(/ · .*/, '') === buildHead(b).head,
+        }),
       ).toBeVisible();
       const { main, beside, top } = buildButtons(b);
       const acts = [
@@ -105,6 +108,8 @@ describe('the page of a build', () => {
         'goOn',
         'openTab',
         'openPulls',
+        'handBack',
+        'keep',
         'task',
         'changes',
       ] as const;
@@ -315,6 +320,103 @@ describe('what a person does', () => {
       screen.getByText('Another build is going on this computer.'),
     ).toBeVisible();
   });
+});
+
+describe('a build that you have, on its page', () => {
+  it('is handed back with a note, and the title gets the focus', async () => {
+    const { called, now, emit } = await open(sampleBuild('youHaveIt'), {
+      'build:uncommitted': () => 0,
+      'build:handBack': () => ({ ok: true }),
+    });
+    await press('Hand back');
+    await userEvent.type(
+      screen.getByLabelText('Anything else it should know?'),
+      'Mind the export.',
+    );
+    await press('Hand back');
+    await waitFor(() =>
+      expect(called('build:handBack')[0].args).toEqual([
+        P,
+        'b1423',
+        'Mind the export.',
+      ]),
+    );
+    now.b = sampleBuild('steered');
+    act(() => emit('bot:changed', undefined as never));
+    expect(
+      await screen.findByRole('heading', { name: 'Building' }),
+    ).toHaveFocus();
+  });
+
+  it('says a refusal in the card, and gives the button the focus back', async () => {
+    await open(sampleBuild('youHaveIt'), {
+      'build:keep': () => ({ ok: false, reason: 'There is no task.' }),
+    });
+    await press('Keep it');
+    await press('Keep it');
+    const card = within(
+      screen.getByRole('region', { name: 'Where it stands' }),
+    );
+    expect(await card.findByRole('alert')).toHaveTextContent(
+      'There is no task.',
+    );
+    expect(card.getByRole('button', { name: 'Keep it' })).toHaveFocus();
+  });
+});
+
+describe('a build that was steered', () => {
+  it('says so above the steps: the direction, and without one the note', async () => {
+    const b = sampleBuild('steered');
+    const [first, second] = b.steers;
+    await open({
+      ...b,
+      steers: [first, { ...second, note: 'Only the export.' }, second],
+    });
+    const part = screen.getByRole('region', { name: 'Where you steered it' });
+    const items = within(part).getAllByRole('listitem');
+    // The last one first.
+    expect(items.map((i) => i.textContent)).toEqual([
+      expect.stringMatching(/^You steered it · .*, for 2 min \?$/),
+      expect.stringMatching(/, for 2 min Only the export\.$/),
+      expect.stringMatching(
+        /, for 12 min Use the exporter that is there instead of a new one\.\nLeave the CSV columns as they are\.$/,
+      ),
+    ]);
+    expect(
+      part.compareDocumentPosition(
+        screen.getByRole('region', { name: 'The steps' }),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it('is not said of a build nobody took over', async () => {
+    await open(sampleBuild('ready'));
+    expect(
+      screen.queryByRole('region', { name: 'Where you steered it' }),
+    ).toBeNull();
+  });
+
+  it.each(['understood', 'time', 'refused'] as const)(
+    'shows its new plan also without a cause (%s)',
+    async (came) => {
+      const b = sampleBuild('ready');
+      await open({
+        ...b,
+        looked: null,
+        steps: { ...b.steps, understand: 'stopped' },
+        understanding: { ...b.understanding!, came, cause: null, saw: [] },
+      });
+      await press('Open Understand');
+      expect(
+        within(screen.getByRole('region', { name: 'Its plan' })).getByText(
+          'Prove it with a test.',
+        ),
+      ).toBeVisible();
+      expect(
+        screen.queryByRole('region', { name: 'What it ran and saw' }),
+      ).toBeNull();
+    },
+  );
 });
 
 it('opens what is behind a step', async () => {

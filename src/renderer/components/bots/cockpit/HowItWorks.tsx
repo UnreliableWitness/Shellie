@@ -187,10 +187,17 @@ function HowItBuilds({ rules }: { rules: string[] }) {
           and Take over are on the page of the build.
         </p>
         <p>
+          <strong>When it goes the wrong way.</strong> Take over stops the bot
+          and opens its conversation in a terminal. Say there what should be
+          different, or change it yourself, and hand it back: the bot goes on
+          with that. While you have it the bot waits. You can also keep it: then
+          the bot is done with it and the task is yours.
+        </p>
+        <p>
           <strong>While it practises</strong> it builds at most one item a day
           on a computer and leaves the item as it is. What that costs is not
-          billed until the result is used: you open its pull request, or take it
-          over.
+          billed until the result is used: you open its pull request, or keep
+          the task.
         </p>
         <p>
           <strong>What goes with a task.</strong> When the bot lets go of an

@@ -1,4 +1,4 @@
-import { useId, useRef } from 'react';
+import { useId, useRef, type RefObject } from 'react';
 import type { BotCreature } from '../../../shared/bots';
 import type { TaskView } from '../../../shared/types';
 import { useStore } from '../../store';
@@ -14,17 +14,34 @@ import {
   BuildTopSays,
 } from './BuildResult';
 import { BuildSteps } from './BuildSteps';
-import { BUSY_WORDS, finishWaitsWords, isGoing } from './buildWords';
-import { useBuildActs, type useTaskBuild } from './useBuild';
+import { Steered } from './PersonHasIt';
+import {
+  BUSY_WORDS,
+  finishWaits,
+  finishWaitsWords,
+  isGoing,
+  youHave,
+} from './buildWords';
+import {
+  NO_BUILD,
+  useBuildActs,
+  type BuildActs,
+  type useTaskBuild,
+} from './useBuild';
 import type { BuildView } from '../../../shared/buildView';
 
 /** What the Implementer does in the task: the same steps and results as on the page of its run. */
 export function BuildTab({
   task,
   of,
+  acts,
+  title,
 }: {
   task: TaskView;
   of: ReturnType<typeof useTaskBuild>;
+  /** The page's: the bar above every tab has them too, so that one question is open at a time. */
+  acts: BuildActs;
+  title: RefObject<HTMLHeadingElement | null>;
 }) {
   if (of.build === null || of.project === null)
     return (
@@ -53,6 +70,8 @@ export function BuildTab({
       b={of.build}
       bot={of.bot}
       creature={of.creature}
+      acts={acts}
+      title={title}
     />
   );
 }
@@ -74,7 +93,7 @@ function Unread({
   const itemId = Number(task.workItem?.id ?? 0);
   const acts = useBuildActs(
     project,
-    { id, state: 'waiting', waits: null, canLetGo: true, item: { itemId } },
+    { ...NO_BUILD, id, canLetGo: true, item: { itemId } },
     title,
   );
   return (
@@ -100,7 +119,7 @@ function Unread({
           <button
             type="button"
             className="btn"
-            disabled={acts.busy !== null || acts.asking}
+            disabled={acts.busy !== null || acts.asking !== null}
             onClick={() => acts.press('letGo', 'card')}
           >
             Let it go
@@ -113,11 +132,29 @@ function Unread({
               acts.busy === 'letGo' ? BUSY_WORDS.letGo : 'Let it go'
             }
             busy={acts.busy !== null}
-            onConfirm={acts.confirmLetGo}
-            onCancel={acts.cancelLetGo}
+            onConfirm={acts.confirm}
+            onCancel={acts.cancel}
           />
         )}
         <Refused why={acts.refused?.why ?? null} />
+      </div>
+    </section>
+  );
+}
+
+/** What a build that a person has was stuck on: what they step in for. */
+function StuckOn({ b }: { b: BuildView }) {
+  if (!b.stuck) return null;
+  return (
+    <section aria-label="What it was stuck on" className="card bot-state">
+      <div className="bot-line-words">
+        <h2>What it was stuck on</h2>
+        <p>{b.stuck.reason}</p>
+        {b.stuck.question && (
+          <p>
+            <strong>{b.stuck.question}</strong>
+          </p>
+        )}
       </div>
     </section>
   );
@@ -129,19 +166,22 @@ function Shown({
   b,
   bot,
   creature,
+  acts,
+  title,
 }: {
   task: TaskView;
   project: string;
   b: BuildView;
   bot: string;
   creature: BotCreature;
+  acts: BuildActs;
+  title: RefObject<HTMLHeadingElement | null>;
 }) {
-  // The state's card is not there while the bot simply works, so the title takes the focus.
-  const title = useRef<HTMLHeadingElement>(null);
-  const acts = useBuildActs(project, b, title);
   const why = useId();
+  const isYours = youHave(b);
   const waits = isGoing(b);
   const isWorking = waits && b.waits === null;
+  const noFinish = finishWaits(undefined, b);
   return (
     <div className="page-body build-body build-tab bots">
       <div className="build-tab-head">
@@ -154,8 +194,8 @@ function Shown({
           <button
             type="button"
             className="btn"
-            disabled={waits}
-            aria-describedby={waits ? why : undefined}
+            disabled={noFinish}
+            aria-describedby={noFinish ? why : undefined}
             onClick={() =>
               useStore.getState().go({ kind: 'finish', taskId: task.id })
             }
@@ -165,16 +205,24 @@ function Shown({
         </div>
       </div>
       <BuildTopSays b={b} acts={acts} />
-      {waits && (
+      {noFinish && (
         <p id={why}>
           {finishWaitsWords(bot, b)}{' '}
-          {b.tidying && !b.waits?.yours
-            ? 'Do not change anything in this folder now: the bot is tidying up and may put the folder back.'
-            : 'What you change in this folder yourself, it finds and works around.'}
+          {isYours
+            ? b.tabNote
+            : b.tidying && !b.waits?.yours
+              ? 'Do not change anything in this folder now: the bot is tidying up and may put the folder back.'
+              : 'What you change in this folder yourself, it finds and works around.'}
         </p>
       )}
-      {!isWorking && <BuildOutcome b={b} acts={acts} />}
+      {/* The bar above the tabs says that a person has it, and has the buttons. */}
+      {isYours ? (
+        <StuckOn b={b} />
+      ) : (
+        !isWorking && <BuildOutcome project={project} b={b} acts={acts} />
+      )}
       <BuildAside b={b} />
+      <Steered b={b} />
       <BuildSteps
         project={project}
         b={b}

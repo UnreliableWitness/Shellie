@@ -21,6 +21,8 @@ type Waiting = {
   card?: ReactNode;
   /** The page where it is read and answered, for what is too much for a row. */
   open?: Screen;
+  /** The task to open instead. */
+  taskId?: string;
 };
 
 /** What `botNeeds` says waits, with the card each fix, proposal and question is answered on. */
@@ -33,6 +35,7 @@ export function waitingItems(
     const { key, creature, text, sub, tone, action, runId, dreamsOf, botId } =
       n;
     return {
+      taskId: n.taskId,
       key,
       creature,
       text,
@@ -86,6 +89,7 @@ export function WaitingList({
 }) {
   const base = useId();
   const go = useStore((s) => s.go);
+  const openTask = useStore((s) => s.openTask);
   // undefined: nothing chosen yet, so a single thing is open; null: the person closed it.
   const [chosen, setChosen] = useState<string | null | undefined>(undefined);
   const open =
@@ -137,7 +141,7 @@ export function WaitingList({
                 <button
                   type="button"
                   className="btn"
-                  onClick={() => go(w.open!)}
+                  onClick={() => (w.taskId ? openTask(w.taskId) : go(w.open!))}
                 >
                   Open
                 </button>

@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { BotRunRow } from '../../../shared/botView';
 import { useStore } from '../../store';
 import {
@@ -118,6 +118,42 @@ describe('the builds', () => {
     expect(rows('failedAgain')[0].sub).toBe(
       'npm ci ended with 1. Nothing is built in shop-api until you try this one again, or its setup changes.',
     );
+  });
+  it('one that you have is a row only once you forgot it, and opens its task', async () => {
+    for (const name of ['youHaveIt', 'youHaveReady'] as const)
+      for (const state of ['waiting', 'ready', 'stuck'] as const)
+        for (const forgotten of [false, true])
+          for (const holdsLane of [false, true]) {
+            const v = buildingView(name);
+            const [b] = v.builds;
+            const has = { ...b.has!, forgotten, holdsLane };
+            const items = waitingItems(
+              'p',
+              { ...v, builds: [{ ...b, state, has }] },
+              [],
+            );
+            expect(items).toHaveLength(forgotten ? 1 : 0);
+            if (!forgotten) continue;
+            expect(items[0].text).toBe(
+              'You still have #1423 Discount is lost when the basket is edited',
+            );
+            expect(items[0].sub).toBe(
+              holdsLane
+                ? 'Nothing else is built until you hand it back or keep it.'
+                : undefined,
+            );
+          }
+    const openTask = vi.fn();
+    useStore.setState({ openTask });
+    render(
+      <WaitingList
+        items={rows('youHaveReady')}
+        onAction={() => undefined}
+        busy={false}
+      />,
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Open' }));
+    expect(openTask).toHaveBeenCalledWith('task-1423');
   });
   it('one that goes on by itself, or was handled, is not', () => {
     for (const name of [

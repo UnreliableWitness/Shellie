@@ -29,6 +29,9 @@ const useBotView = createProjectViewStore<BotsView>({
   },
 });
 
+/** Reads what the screens show of a project's bots again, as whether the agent in a tab works: no event tells that. */
+export const rereadBots = (project: string): void => useBotView.reread(project);
+
 /**
  * What the bot screens call the active project's tracker and its items: "GitHub" and "issue" for a GitHub
  * project, "Azure DevOps" and "work item" otherwise.

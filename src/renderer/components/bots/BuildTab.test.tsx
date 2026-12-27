@@ -1,7 +1,6 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { TaskView } from '../../../shared/types';
 import { Shell } from '../../App';
 import { FinishScreen } from '../../screens/FinishScreen';
 import { useStore } from '../../store';
@@ -14,12 +13,15 @@ import {
   type BuildSample,
 } from '../../test-helpers/buildFixtures';
 import {
+  buildTask,
+  buildTaskHandlers,
+  showBuildTask,
+} from '../../test-helpers/buildTask';
+import {
   emptyTime,
   installFakeApi,
-  noOverrides,
   type FakeHandlers,
 } from '../../test-helpers/fakeApi';
-import { projectOf } from '../../test-helpers/project';
 import '../../test-helpers/pagesFirst';
 
 vi.mock('../TerminalView', () => ({
@@ -28,108 +30,11 @@ vi.mock('../TerminalView', () => ({
   ),
 }));
 
-/** The task the sample builds work in: its bot opened no tab. */
-const task: TaskView = {
-  id: BUILD_TASK,
-  repoId: 'r1',
-  name: '',
-  workItem: {
-    id: '1423',
-    type: 'Bug',
-    title: 'Discount is lost when the basket is edited',
-    url: null,
-    project: null,
-  },
-  slug: 'a',
-  branch: 'fix/1423-discount-lost',
-  worktreePath: '/w/a',
-  baseRef: 'origin/main',
-  baseSha: null,
-  taskFolder: null,
-  repoCommits: {},
-  openPeriods: [],
-  time: null,
-  status: 'ready',
-  setup: {
-    copy: true,
-    commands: [],
-    startClaude: false,
-    openShell: false,
-    openCopilot: false,
-    summary: null,
-  },
-  terminals: [],
-  createdAt: '2026-12-23T14:12:00.000Z',
-  finishedAt: null,
-  usageSyncedAt: null,
-  usageSyncError: null,
-  usageCommentId: null,
-  summary: null,
-  pullRequest: null,
-  closedTerminals: [],
-  reopen: null,
-  extraWorkspaces: [],
-  detachedPaths: [],
-  homeDropped: false,
-  connectionId: 'c1',
-  mainCheckoutEdits: [],
-  environment: 'development',
-  environmentUntil: null,
-  pendingCleanup: [],
-  worktreeMissing: false,
-  botBuild: 'b1423',
-};
+beforeEach(() => showBuildTask());
 
-beforeEach(() => {
-  localStorage.clear();
-  useStore.setState({
-    repos: [],
-    tasks: [task],
-    connections: [projectOf('c1')],
-    connectionId: 'c1',
-    notices: [],
-    attention: {},
-    tabByTask: {},
-    shownTabsByTask: {},
-    botWork: {},
-    screen: { kind: 'task' },
-    previous: null,
-    selectedTaskId: BUILD_TASK,
-  });
-});
-
-const handlers = (name: BuildSample): FakeHandlers => ({
-  'repos:config': () => ({
-    worktreeRoot: '/w',
-    ...noOverrides,
-    config: {
-      base: 'main',
-      branch: '',
-      copy: [],
-      setup: [],
-      run: {},
-      found: true,
-    },
-  }),
-  'tasks:gitSummary': () => ({
-    branch: task.branch,
-    ahead: 0,
-    behind: 0,
-    hasUpstream: false,
-    files: [],
-  }),
-  'bot:get': () => {
-    const b = sampleBuild(name);
-    return botsView({
-      bots: [implementerCard()],
-      builds: [b],
-      building: sampleBuilding([b]),
-    });
-  },
-});
 const show = (name: BuildSample, extra: FakeHandlers = {}) => {
   useStore.setState({ botWork: sampleWork(name) });
-  const api = installFakeApi({ ...handlers(name), ...extra });
+  const api = installFakeApi({ ...buildTaskHandlers(name), ...extra });
   return { ...api, ...render(<Shell />) };
 };
 
@@ -220,8 +125,8 @@ describe('the Bot view of a task', () => {
   });
 
   it('is not there for a person’s task', async () => {
-    useStore.setState({ tasks: [{ ...task, botBuild: undefined }] });
-    const { calls } = installFakeApi(handlers('building'));
+    useStore.setState({ tasks: [{ ...buildTask, botBuild: undefined }] });
+    const { calls } = installFakeApi(buildTaskHandlers('building'));
     render(<Shell />);
     await screen.findByRole('tab', { name: /Usage/ });
     await act(async () => {});
@@ -375,6 +280,62 @@ describe('the Bot view of a task', () => {
   });
 });
 
+describe('Take over from the Bot view', () => {
+  const taken = {
+    ok: true as const,
+    taskId: BUILD_TASK,
+    terminalId: null,
+    goesOn: true,
+    tabError: null,
+  };
+  it.each([
+    [false, 1],
+    [true, 0],
+  ])(
+    'opens the task unless the person went elsewhere (%s)',
+    async (left, n) => {
+      const openTask = vi.fn();
+      useStore.setState({ openTask });
+      let done: (r: typeof taken) => void = () => undefined;
+      show('building', {
+        'build:takeOver': () => new Promise((r) => (done = r)),
+      });
+      await userEvent.click(
+        await screen.findByRole('button', { name: 'Take over' }),
+      );
+      if (left)
+        await userEvent.click(screen.getByRole('tab', { name: /Usage/ }));
+      await act(async () => done(taken));
+      expect(openTask).toHaveBeenCalledTimes(n);
+    },
+  );
+});
+
+describe('a task the bot still makes', () => {
+  it('is kept for good, and not taken over', async () => {
+    const { calls } = show('settingUp', {
+      'build:keep': () => ({
+        ok: true,
+        taskId: BUILD_TASK,
+        terminalId: null,
+        goesOn: false,
+        tabError: null,
+      }),
+    });
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Keep the task' }),
+    );
+    expect(screen.queryByRole('button', { name: 'Take over' })).toBeNull();
+    await waitFor(() =>
+      expect(calls.find((c) => c.channel === 'build:keep')?.args).toEqual([
+        'c1',
+        'b1423',
+      ]),
+    );
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+});
+
 describe('Finish of a bot’s task', () => {
   const finish = async (name: BuildSample) => {
     useStore.setState({
@@ -382,7 +343,7 @@ describe('Finish of a bot’s task', () => {
       screen: { kind: 'finish', taskId: BUILD_TASK },
     });
     installFakeApi({
-      ...handlers(name),
+      ...buildTaskHandlers(name),
       'tasks:finishChecks': () => ({
         uncommitted: [],
         unpushed: 0,
@@ -413,6 +374,16 @@ describe('Finish of a bot’s task', () => {
     expect(useStore.getState().screen).toEqual({ kind: 'task' });
     expect(useStore.getState().activeTab(BUILD_TASK)).toBe('bot');
   });
+  it.each(['youHaveIt', 'youHaveReady'] as const)(
+    'waits for the person who has the build (%s)',
+    async (name) => {
+      const button = await finish(name);
+      expect(
+        await screen.findByText(/Hand it back or keep it first\./),
+      ).toBeVisible();
+      expect(button).toBeDisabled();
+    },
+  );
   it('does not wait for a build that is ready', async () => {
     const button = await finish('ready');
     await waitFor(() => expect(button).toBeEnabled());
