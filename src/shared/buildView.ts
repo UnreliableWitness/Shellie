@@ -1,5 +1,5 @@
 import type { Looked } from './botLook';
-import { openAsked } from './botAsked';
+import { ASKED_KEPT, openAsked } from './botAsked';
 import type { DayLimit, Used as DayUse } from './dayLimit';
 import {
   answeredFindings,
@@ -494,16 +494,20 @@ const lostTask = (
   f: Pick<BuildFacts, 'task'>,
 ): boolean => b.step !== 'task' && !openTask(f);
 
+/** The person kept its task for good, also when it is over for the bot because its pull requests are open. */
+export const isKept = (b: Pick<Build, 'state' | 'asked'>): boolean =>
+  b.state === 'taken-over' ||
+  (b.state === 'opened' && b.asked?.at(-1)?.reason === ASKED_KEPT);
+
 /** Why the action is not possible with the build as it is now, in plain words; null when it is. */
 export function buildRefusal(
   act: BuildAct,
-  b: Pick<Build, 'state' | 'waitsFor' | 'step' | 'steers'>,
+  b: Pick<Build, 'state' | 'waitsFor' | 'step' | 'steers' | 'asked'>,
   f: Pick<BuildFacts, 'laneTaken' | 'task'>,
 ): string | null {
   const has = personHas(b) !== null;
   if (act === 'openTab') {
-    if (b.state !== 'taken-over' && !has)
-      return 'This build was not taken over.';
+    if (!isKept(b) && !has) return 'This build was not taken over.';
     if (!f.task) return 'Its task is gone.';
     return f.task.done ? 'Its task was finished.' : null;
   }
@@ -749,13 +753,16 @@ export function elsewhere(
   b: Pick<Build, 'item' | 'step' | 'steers'>,
   project: string,
   wait: BuildWait | null,
+  f: Pick<BuildFacts, 'task'>,
 ): BuildWaits | null {
   if (!waits) return null;
   const item = `#${b.item.itemId} ${b.item.title}`;
   const half = b.step === 'task' ? 'begun' : 'half built';
   const says = (): string => {
     if (personHas(b))
-      return `You have ${item} in ${project}. Hand it back or keep it there.`;
+      return lostTask(b, f)
+        ? `You had ${item} in ${project}, but its task is gone. Let it go there.`
+        : `You have ${item} in ${project}. Hand it back or keep it there.`;
     if (wait === 'no-connection')
       return `The bot has ${item} ${half}, and its project is not in Shellie any more. Take it over or let it go in its task.`;
     const stands = wait && STANDS[wait];
@@ -1205,7 +1212,7 @@ const WAITING_WORDS: Record<BuildWaits['why'], string> = {
 /** What the task's row says of the build in it; null when the bot has nothing to do with the task any more. */
 export function taskWork(b: Build, f: BuildFacts): TaskBotWork | null {
   const of = { project: b.project, buildId: b.id };
-  if (personHas(b) && isOpenBuild(b))
+  if (personHas(b) && isOpenBuild(b) && !lostTask(b, f))
     return { ...of, state: 'waiting', yours: false, says: 'You have it' };
   if (b.state === 'ready')
     return {

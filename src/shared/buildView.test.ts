@@ -6,11 +6,12 @@ import {
   aFinding,
   aReview,
   aRound,
+  aSteer,
   aTidy,
   aTest,
   anUnderstanding,
 } from '../main/test-helpers/build';
-import type { Build, Steer } from './botBuild';
+import type { Build } from './botBuild';
 import {
   buildRefusal,
   buildView,
@@ -55,21 +56,7 @@ const CAN = {
 const ACTS = Object.keys(CAN) as BuildAct[];
 const acts = (v: BuildView): BuildAct[] => ACTS.filter((a) => v[CAN[a]]);
 
-const FROM = '2026-12-27T14:20:00.000Z';
-const aSteer = (over: Partial<Steer> = {}): Steer => ({
-  from: FROM,
-  until: null,
-  was: { state: 'waiting', waitsFor: 'restart', reason: null },
-  left: [],
-  note: null,
-  commits: [],
-  files: [],
-  changed: false,
-  told: false,
-  refused: null,
-  direction: null,
-  ...over,
-});
+const FROM = aSteer().from;
 
 describe('a build that a person has', () => {
   const had: Partial<Build> = {
@@ -140,10 +127,31 @@ describe('a build that a person has', () => {
       holds:
         'Nothing else is built on this computer until you hand it back or keep it.',
     });
-    expect(elsewhere(waits, aBuild(had), 'Shop', 'off')?.says).toBe(
+    expect(elsewhere(waits, aBuild(had), 'Shop', 'off', facts())?.says).toBe(
       'You have #7 Item 7 in Shop. Hand it back or keep it there.',
     );
   });
+
+  it.each([null, 'done'] as const)(
+    'says that only letting go is left once its task is %s, on both pages and in the row',
+    (how) => {
+      const f = facts({ wait: 'off' });
+      const lost = {
+        ...f,
+        task: how && f.task ? { ...f.task, done: true } : null,
+      };
+      const b = aBuild(had);
+      const waits = buildWaits(b, lost);
+      expect(waits?.holds).toMatch(/until you let it go\.$/);
+      expect(elsewhere(waits, b, 'Shop', 'off', lost)?.says).toBe(
+        'You had #7 Item 7 in Shop, but its task is gone. Let it go there.',
+      );
+      expect(taskWork(b, lost)).toMatchObject({
+        yours: true,
+        says: 'Bot needs you',
+      });
+    },
+  );
 
   it('gives no reason why Try again must wait', () => {
     expect(
@@ -152,7 +160,7 @@ describe('a build that a person has', () => {
   });
 
   it('lists the times it was steered, without the folders of this computer', () => {
-    const until = '2026-12-27T14:32:00.000Z';
+    const until = '2026-12-23T10:12:00.000Z';
     const v = view(
       {
         steers: [
@@ -394,7 +402,9 @@ describe('why it waits', () => {
   });
   it('is told on another project’s page with its item and project', () => {
     const b = aBuild({ state: 'waiting', waitsFor: 'person' });
-    expect(elsewhere(buildWaits(b, facts()), b, 'Shop', null)).toMatchObject({
+    expect(
+      elsewhere(buildWaits(b, facts()), b, 'Shop', null, facts()),
+    ).toMatchObject({
       says: 'The bot waits for you on #7 Item 7 in Shop. It needs you before it can go on.',
       holds: expect.stringContaining('Nothing else is built'),
     });
@@ -402,7 +412,7 @@ describe('why it waits', () => {
       aBuild({ state: 'waiting', waitsFor: 'limit' }),
       facts(),
     );
-    expect(elsewhere(by, b, 'Shop', null)?.says).toContain(
+    expect(elsewhere(by, b, 'Shop', null, facts())?.says).toContain(
       '#7 Item 7 in Shop has its turn. It waits: ',
     );
   });
@@ -414,7 +424,13 @@ describe('why it waits', () => {
     ['build-limit', 'It waits: Its tokens for today are used up.'],
   ] as const)('says elsewhere what keeps it: %s', (wait, says) => {
     const b = aBuild({ state: 'waiting', step: 'build' });
-    const w = elsewhere(buildWaits(b, facts({ wait })), b, 'Shop', wait);
+    const w = elsewhere(
+      buildWaits(b, facts({ wait })),
+      b,
+      'Shop',
+      wait,
+      facts(),
+    );
     expect(w?.says).toContain(says);
     expect(w?.says).toContain('#7 Item 7');
     expect(w?.says).toContain('Shop');

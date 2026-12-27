@@ -40,6 +40,7 @@ import {
   elsewhere,
   FOLLOW_MS,
   hiding,
+  isKept,
   lastSession,
   taskWork,
   type BotWork,
@@ -341,7 +342,9 @@ export function createBuildHandlers(d: Deps) {
         itemTitle: b.item.title,
         going: state.going,
         waits:
-          b.project === project ? waits : elsewhere(waits, b, name, state.wait),
+          b.project === project
+            ? waits
+            : elsewhere(waits, b, name, state.wait, factsOf(lane, b)),
       },
       resting: state.resting
         .filter((r) => r.project === project)
@@ -539,7 +542,7 @@ export function createBuildHandlers(d: Deps) {
       // It was handed back while this press waited.
       if (at && !isEnded(at) && had !== null && hadSince() !== had)
         return no(BUILD_REFUSALS.notYours);
-      const isTaken = at?.state === 'taken-over';
+      const isTaken = at !== null && isKept(at);
       return act<BuildTakenOver>(
         project,
         buildId,
@@ -554,10 +557,11 @@ export function createBuildHandlers(d: Deps) {
             const shown = await showTab(b, r.taskId, r.session, isAgain);
             return shown.ok && r.note ? { ...shown, note: r.note } : shown;
           }
-          // It is the person's already, maybe since the lane was asked.
+          // It is the person's already, maybe since the lane was asked. One they have for a while is not kept yet.
           const now = find(project, buildId);
           const facts = now && factsOf(lane, now);
-          return now && facts?.task && !buildRefusal('openTab', now, facts)
+          const isTheirs = now && facts && (what === 'takeOver' || isKept(now));
+          return isTheirs && facts.task && !buildRefusal('openTab', now, facts)
             ? showTab(now, facts.task.id, lastSession(now), true)
             : r;
         },
@@ -577,11 +581,9 @@ export function createBuildHandlers(d: Deps) {
       const session = lastSession(b);
       const since = personHas(b)?.from;
       // With a conversation of its own in the tab, nobody knows what was said there.
-      const wrote =
+      const wrote = async () =>
         taskId && session && since && d.wroteSince
-          ? await d
-              .wroteSince(taskId, session, Date.parse(since))
-              .catch(() => null)
+          ? d.wroteSince(taskId, session, Date.parse(since)).catch(() => null)
           : null;
       return lane.handBack(buildId, {
         note: note || null,

@@ -1,14 +1,20 @@
 // The tab of a build that a person has: closing it for good, and whether anybody wrote in its conversation.
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { createReadStream, mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { Turn } from '../brain/sessionDigest';
 import { TabActivity } from '../attention/TabActivity';
 import type { TaskServices } from '../tasks/taskServices';
+import { brokenRead } from '../test-helpers/brokenRead';
 import { fakeCrypto } from '../test-helpers/fakeCrypto';
 import { sleepCmd, testPlatform } from '../test-helpers/shell';
 import { connDirs, harness } from './handlersHarness';
+
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>();
+  return { ...fs, createReadStream: vi.fn(fs.createReadStream) };
+});
 
 const CLOSE =
   'The terminal could not be closed. Close it, and hand it back again.';
@@ -22,6 +28,7 @@ async function setup() {
     has: new Set<string>(),
     turns: [] as (Turn & { at: number })[],
     fails: false,
+    gone: false,
   };
   let services: TaskServices | null = null;
   const shell = () => testPlatform().shellCommand(sleepCmd(60));
@@ -39,6 +46,7 @@ async function setup() {
     opencodeSessionExists: (id) => opencode.has.has(id),
     opencodeTurnsSince: (_id, since) => {
       if (opencode.fails) throw new Error('database is locked');
+      if (opencode.gone) opencode.has.clear();
       return opencode.turns.filter((t) => t.at >= since);
     },
   });
@@ -185,6 +193,34 @@ describe('wroteSince', () => {
     expect(await s.services.wroteSince(s.id, 'gone', at)).toBeNull();
     s.files.set('s1', path.join(s.dir, 'not there.jsonl'));
     expect(await s.services.wroteSince(s.id, 's1', at)).toBeNull();
+  });
+
+  it.each([
+    ['cannot be read', 0],
+    ['is read half', 1],
+  ])('cannot tell when the transcript %s', async (_, lines) => {
+    const s = await setup();
+    const at = Date.now();
+    s.transcript('s1', [['assistant', at - 1]]);
+    const line = `${JSON.stringify({
+      type: 'assistant',
+      timestamp: new Date(at - 1).toISOString(),
+      message: { content: [{ type: 'text', text: 'x' }] },
+    })}\n`;
+    const wrote = () => s.services.wroteSince(s.id, 's1', at);
+    expect(await wrote()).toBe(false);
+    vi.mocked(createReadStream).mockImplementationOnce(
+      brokenRead(Array.from({ length: lines }, () => line)),
+    );
+    expect(await wrote()).toBeNull();
+  });
+
+  it('cannot tell when OpenCode’s conversation is gone by the time it is read', async () => {
+    const s = await setup();
+    const at = Date.now();
+    s.opencode.has.add('ses_1');
+    s.opencode.gone = true;
+    expect(await s.services.wroteSince(s.id, 'ses_1', at)).toBeNull();
   });
 
   it('is the same with OpenCode', async () => {

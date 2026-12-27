@@ -43,6 +43,9 @@ export const AskedSchema = z.object({
 });
 export type Asked = z.infer<typeof AskedSchema>;
 
+/** Why a round is over whose task a person kept. */
+export const ASKED_KEPT = 'A person took it over.';
+
 type WithAsked = { asked?: Asked[] };
 
 /** The round the bot is at, also while only its answers are still to be posted; null when there is none. */

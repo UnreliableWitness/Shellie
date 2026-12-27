@@ -649,7 +649,7 @@ describe('the lane in the app', () => {
     expect(
       await s.lane.handBack(id, {
         note: null,
-        wrote: false,
+        wrote: async () => false,
         closeTabs: async () => void order.push(...kinds(a)),
       }),
     ).toEqual({ ok: true, asWas: false });

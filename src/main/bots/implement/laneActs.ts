@@ -1,4 +1,9 @@
-import { askedOfYou, changeAsked, openAsked } from '../../../shared/botAsked';
+import {
+  ASKED_KEPT,
+  askedOfYou,
+  changeAsked,
+  openAsked,
+} from '../../../shared/botAsked';
 import {
   backAsWas,
   BUILD_LIMITS,
@@ -50,8 +55,8 @@ const lastSession = (b: Build): string | null =>
 export type HandBack = {
   /** What they wrote for the bot. */
   note: string | null;
-  /** Whether somebody wrote in the bot's conversation since the take over; null when that cannot be told. */
-  wrote: boolean | null;
+  /** Looks whether somebody wrote in the bot's conversation since the take over; null when that cannot be told. */
+  wrote: () => Promise<boolean | null>;
   /** Ends the agent in that conversation, and resolves once its process is gone. */
   closeTabs: () => Promise<void>;
 };
@@ -223,21 +228,31 @@ export function createLaneActs(core: LaneCore) {
         const note = clip(o.note?.trim() ?? '', BUILD_LIMITS.note) || null;
         let back = async () => {};
         let free = () => {};
+        /** Its agent may have worked until it was gone, so this is what counts. */
+        const closed = async () => {
+          await o.closeTabs();
+          const did = await look();
+          if (did.problem !== null) throw new Error(did.problem);
+          return did;
+        };
         try {
           const first = await look();
           if (first.problem !== null) return no(first.problem);
-          if (first.same && note === null && o.wrote === false) {
+          let did: Awaited<ReturnType<typeof closed>> | null = null;
+          if (first.same && note === null && (await o.wrote()) === false) {
             // A stuck one does not hold its item.
             const isLoose = b.state === 'stuck' && !openAsked(b);
             const item = isLoose ? null : await itemFor(b);
             if (item && !item.ok) return item;
-            back = item?.back ?? back;
-            await o.closeTabs();
-            await builds.save(backAsWas(b, nowAt()));
-            // After a restart nothing else knows that its item may not say yet that it is stuck.
-            if (isLoose) core.doubt(b.project);
-            if (holdsLane(b)) core.proceed(id);
-            return { ok: true as const, asWas: true };
+            did = await closed();
+            if (did.same && (await o.wrote()) === false) {
+              await builds.save(backAsWas(b, nowAt()));
+              // After a restart nothing else knows that its item may not say yet that it is stuck.
+              if (isLoose) core.doubt(b.project);
+              if (holdsLane(b)) core.proceed(id);
+              return { ok: true as const, asWas: true };
+            }
+            // Something was said or changed until the tab was gone: the bot has to hear of it after all.
           }
           if (!holdsLane(b)) {
             // It would take the lane and the item, and then stand still with them.
@@ -250,18 +265,15 @@ export function createLaneActs(core: LaneCore) {
           const item = await itemFor(b);
           if (!item.ok) return item;
           back = item.back;
-          await o.closeTabs();
-          // Its agent may have worked until it was gone.
-          const did = await look();
-          if (did.problem !== null) throw new Error(did.problem);
+          const { commits, files, same } = did ?? (await closed());
           await builds.handBack(id, (now) =>
             handedBack(
               now,
               {
                 note,
-                commits: did.commits.slice(0, BUILD_LIMITS.steered),
-                files: did.files.slice(0, BUILD_LIMITS.steered),
-                changed: !did.same,
+                commits: commits.slice(0, BUILD_LIMITS.steered),
+                files: files.slice(0, BUILD_LIMITS.steered),
+                changed: !same,
               },
               nowAt(),
             ),
@@ -293,7 +305,7 @@ export function createLaneActs(core: LaneCore) {
           if (!task || b.state === 'failed') return no(NO_TASK);
           const session = lastSession(b);
           if (openAsked(b)) {
-            await core.askedToPerson(b, 'A person took it over.');
+            await core.askedToPerson(b, ASKED_KEPT);
             return { ok: true as const, taskId: task.id, session };
           }
           const kept = await over(

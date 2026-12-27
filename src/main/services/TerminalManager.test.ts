@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -203,6 +204,116 @@ describe('TerminalManager', () => {
     expect(await third).toBe(true);
     expect(await m.endFully('stays', 60)).toBe(true);
     expect(await m.endFully('never there', 60)).toBe(true);
+  });
+
+  describe('endFully, once the terminal host is lost', () => {
+    const lose = async (pid: number | undefined) => {
+      let listeners: PtyListeners | undefined;
+      const host = {
+        spawn: (_o: unknown, l: PtyListeners) => {
+          listeners = l;
+          return {
+            proc: { pid, kill: () => undefined },
+            started: Promise.resolve(),
+          };
+        },
+      } as unknown as TerminalHost;
+      const killed: unknown[] = [];
+      const m = new TerminalManager(host, {
+        killWaitMs: 10,
+        killTree: (p, kill, done) => {
+          if (p !== undefined) killed.push(p);
+          kill();
+          done();
+        },
+      });
+      await m.spawn({
+        id: 'lost',
+        taskId: 't',
+        cwd: '/',
+        command: 'x',
+        args: [],
+      });
+      return { m, killed, lose: () => listeners?.exit(undefined, true) };
+    };
+    beforeEach(() => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+    });
+    afterEach(() => vi.restoreAllMocks());
+    const other = () =>
+      spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)']);
+
+    it('says no while its process is there, also after the tab was closed, and yes once that is gone', async () => {
+      const child = other();
+      try {
+        const x = await lose(child.pid);
+        x.lose();
+        expect(await x.m.endFully('lost', 60)).toBe(false);
+        expect(x.m.has('lost')).toBe(false);
+        expect(await x.m.endFully('lost', 60)).toBe(false);
+        // Nobody can tell that the pid is still its own.
+        expect(x.killed).toEqual([]);
+        const third = x.m.endFully('lost', 5000);
+        child.kill('SIGKILL');
+        expect(await third).toBe(true);
+        expect(await x.m.endFully('lost', 60)).toBe(true);
+      } finally {
+        child.kill('SIGKILL');
+      }
+    });
+
+    it('also when the person closed the tab, or the host went while it closed', async () => {
+      const child = other();
+      try {
+        const x = await lose(child.pid);
+        x.lose();
+        await x.m.kill('lost');
+        expect(await x.m.endFully('lost', 60)).toBe(false);
+        const y = await lose(undefined);
+        const closing = y.m.endFully('lost', 60);
+        y.lose();
+        expect(await closing).toBe(false);
+      } finally {
+        child.kill('SIGKILL');
+      }
+    });
+
+    it('says no when the pid is not known', async () => {
+      const x = await lose(undefined);
+      x.lose();
+      expect(await x.m.endFully('lost', 60)).toBe(false);
+      expect(await x.m.endFully('lost', 60)).toBe(false);
+    });
+
+    it('knows the pid of one that an earlier Shellie started', async () => {
+      const child = other();
+      try {
+        let listeners: PtyListeners | undefined;
+        const host = {
+          attach: (_n: number, l: PtyListeners) => {
+            listeners = l;
+            return {
+              proc: { kill: () => undefined },
+              scrollback: Promise.resolve(''),
+            };
+          },
+        } as unknown as TerminalHost;
+        const m = new TerminalManager(host, { killWaitMs: 10 });
+        await m.adopt({
+          n: 1,
+          pid: child.pid!,
+          startedAt: 0,
+          exited: false,
+          meta: { id: 'old', taskId: 't', cwd: '/', command: 'x', args: [] },
+        });
+        listeners?.exit(undefined, true);
+        expect(await m.endFully('old', 60)).toBe(false);
+        child.kill('SIGKILL');
+        expect(await m.endFully('old', 5000)).toBe(true);
+      } finally {
+        child.kill('SIGKILL');
+      }
+    });
   });
 
   it('sets the task id under the new and the pre-rename name', async () => {

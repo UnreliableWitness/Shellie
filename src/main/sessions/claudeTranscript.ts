@@ -38,28 +38,29 @@ function push(out: TurnAt[], raw: string): void {
 /**
  * The developer's and Claude's turns of a transcript, in order, from byte `fromByte` on (the file's size at an earlier
  * read, to see only what came after it). `size` is the file's size when the read started. A missing file reads as none.
+ * `failed` hears it when the file could not be read, or not to its end: the turns are then those that were.
  */
 export async function readClaudeTurns(
   file: string,
-  o: { fromByte?: number } = {},
+  o: { fromByte?: number; failed?: (error: unknown) => void } = {},
 ): Promise<{ turns: TurnAt[]; size: number }> {
   let size: number;
   try {
     size = (await stat(file)).size;
-  } catch {
+  } catch (e) {
+    o.failed?.(e);
     return { turns: [], size: 0 };
   }
   const start = Math.min(o.fromByte ?? 0, size);
   const turns: TurnAt[] = [];
   if (start >= size) return { turns, size };
-  const lines = createInterface({
-    input: createReadStream(file, { start, end: size - 1 }),
-    crlfDelay: Infinity,
-  });
+  const input = createReadStream(file, { start, end: size - 1 });
+  const lines = createInterface({ input, crlfDelay: Infinity });
   try {
     for await (const line of lines) push(turns, line);
-  } catch {
+  } catch (e) {
     // A file that went away mid-read keeps what was read.
+    o.failed?.(e);
   }
   return { turns, size };
 }

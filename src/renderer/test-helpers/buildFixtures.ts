@@ -1,4 +1,4 @@
-import type { Build, Steer } from '../../shared/botBuild';
+import type { Build } from '../../shared/botBuild';
 import type { BuildLive, BuildLogLine, BuildNow } from '../../shared/buildLive';
 import {
   buildView,
@@ -18,6 +18,7 @@ import {
   aFinding,
   aReview,
   aRound,
+  aSteer,
   aTest,
   anUnderstanding,
 } from '../../main/test-helpers/build';
@@ -272,21 +273,6 @@ const PULLS: Build['pulls'] = REPOS.map((r, i) => ({
   status: 'active',
   isDraft: false,
 }));
-
-const aSteer = (over: Partial<Steer>): Steer => ({
-  from: AT('14:20'),
-  until: null,
-  was: { state: 'waiting', waitsFor: 'restart', reason: null },
-  left: [],
-  note: null,
-  commits: [],
-  files: [],
-  changed: false,
-  told: false,
-  refused: null,
-  direction: null,
-  ...over,
-});
 
 const waiting = (
   waitsFor: Build['waitsFor'],

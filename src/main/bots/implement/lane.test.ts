@@ -2287,13 +2287,13 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
   });
 
   /** What a person hands a build back with; by default nobody wrote or changed anything. */
-  const back = (
-    over: { note?: string | null; wrote?: boolean | null } = {},
-  ) => ({
-    note: null as string | null,
-    wrote: false as boolean | null,
+  const back = ({
+    note = null,
+    wrote = false,
+  }: { note?: string | null; wrote?: boolean | null } = {}) => ({
+    note,
+    wrote: vi.fn(async (): Promise<boolean | null> => wrote),
     closeTabs: vi.fn(async () => undefined),
-    ...over,
   });
 
   describe('taken over for a while', () => {
@@ -2624,6 +2624,78 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
           expect(s.order.filter((x) => x === 'directed')).toHaveLength(1);
         },
       );
+
+      describe('until the tab closes', () => {
+        type Back = ReturnType<typeof back>;
+        const late: Record<string, (s: Shellie, o: Back) => void> = {
+          'a turn': (_s, o) => void o.wrote.mockResolvedValue(true),
+          'a turn that cannot be told': (_s, o) =>
+            void o.wrote.mockResolvedValue(null),
+          'a change': (s) => void (s.flags.since = CHANGED),
+        };
+        const closing = (s: Shellie, o: Back, what: string) =>
+          o.closeTabs.mockImplementation(async () => {
+            late[what](s, o);
+            return undefined;
+          });
+
+        it.each(
+          (['ready', 'building'] as const).flatMap((row) =>
+            Object.keys(late).map((what) => [row, what] as const),
+          ),
+        )('%s: %s that lands then still counts', async (row, what) => {
+          const { s, held } = await taken(row);
+          held.on = false;
+          goesWell(s);
+          const o = back();
+          closing(s, o, what);
+          expect(await s.lane.handBack('b1', o)).toEqual({
+            ok: true,
+            asWas: false,
+          });
+          await until(() => s.state() === 'ready' && !s.lane.busy());
+          expect(s.order.filter((x) => x === 'directed')).toHaveLength(1);
+        });
+
+        it.each<[string, (s: Shellie) => unknown, string]>([
+          [
+            'another build is going',
+            (s) => s.builds.save(aBuild({ id: 'b2', project: 'c2' })),
+            'Another build is going on this computer. Hand it back when that is done.',
+          ],
+          [
+            'the bot is back to practising',
+            (s) => (s.flags.block = { wait: 'practising', stops: true }),
+            'The bot is back to practising, and this build is a real one. Let the bot go live again first.',
+          ],
+        ])('and the person still has it when %s', async (_, wrong, reason) => {
+          const { s } = await taken('ready');
+          const before = one(s);
+          await wrong(s);
+          const o = back();
+          closing(s, o, 'a turn');
+          expect(await s.lane.handBack('b1', o)).toEqual({
+            ok: false,
+            reason,
+          });
+          expect(one(s)).toEqual(before);
+        });
+
+        it('and the person still has it when the agent left the branch then', async () => {
+          const { s } = await taken('ready');
+          const before = one(s);
+          const o = back();
+          o.closeTabs.mockImplementation(async () => {
+            s.flags.since = { ...CHANGED, problem: 'shop-api: On main.' };
+            return undefined;
+          });
+          expect(await s.lane.handBack('b1', o)).toEqual({
+            ok: false,
+            reason: 'shop-api: On main.',
+          });
+          expect(one(s)).toEqual(before);
+        });
+      });
     });
 
     describe('is not handed back', () => {

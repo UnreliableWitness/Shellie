@@ -1,14 +1,25 @@
-import { mkdtempSync, writeFileSync, statSync } from 'node:fs';
+import {
+  createReadStream,
+  mkdtempSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sessionTurns } from '../brain/sessionDigest';
+import { brokenRead } from '../test-helpers/brokenRead';
 import {
   LINE_MAX,
   TAIL_BYTES,
   lastAgentTurnAt,
   readClaudeTurns,
 } from './claudeTranscript';
+
+vi.mock('node:fs', async (original) => {
+  const fs = await original<typeof import('node:fs')>();
+  return { ...fs, createReadStream: vi.fn(fs.createReadStream) };
+});
 
 const at = (s: number) =>
   new Date(Date.UTC(2026, 10, 14, 10, 0, s)).toISOString();
@@ -112,6 +123,29 @@ describe('readClaudeTurns', () => {
       turns: [],
       size: 0,
     });
+  });
+
+  it('tells who asks that it could not read all of it, and gives what it read', async () => {
+    const failed = vi.fn();
+    const f = file([user('Hello', at(0))]);
+    expect((await readClaudeTurns(f, { failed })).turns).toHaveLength(1);
+    expect(failed).not.toHaveBeenCalled();
+
+    vi.mocked(createReadStream).mockImplementationOnce(brokenRead([]));
+    expect(await readClaudeTurns(f, { failed })).toEqual({
+      turns: [],
+      size: statSync(f).size,
+    });
+    expect(failed).toHaveBeenCalledTimes(1);
+
+    vi.mocked(createReadStream).mockImplementationOnce(
+      brokenRead([`${user('Hello', at(0))}\n`]),
+    );
+    expect((await readClaudeTurns(f, { failed })).turns).toHaveLength(1);
+    expect(failed).toHaveBeenCalledTimes(2);
+
+    await readClaudeTurns(path.join(dir, 'nope.jsonl'), { failed });
+    expect(failed).toHaveBeenCalledTimes(3);
   });
 });
 
