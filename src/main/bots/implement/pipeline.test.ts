@@ -195,6 +195,7 @@ function world(plan: {
       w.log.push('check');
       return turn('check', plan.check ?? [[aCheck()]], signal);
     },
+    since: () => Promise.reject(new Error('Nobody has it.')),
     unchanged: async () => true,
     reviewWorld: async () => ({
       changedFiles: { 'shop-api': ['src/basket.ts'] },
@@ -1527,6 +1528,7 @@ describe('a run that is cut off at any moment', () => {
             ? [RED]
             : [aCheck({ test: aTest({ commit: head }) })],
         ),
+      since: () => Promise.reject(new Error('Nobody has it.')),
       unchanged: (b, signal) =>
         stoppable(
           signal,
@@ -1935,6 +1937,7 @@ it('is only ever ready with a clean check and a clean review of the commit that 
           ];
         },
         // The look is at one moment, and nothing happens between it and its answer.
+        since: () => Promise.reject(new Error('Nobody has it.')),
         unchanged: async (b) =>
           !dirty &&
           b.rounds.at(-1)?.checks.find((c) => c.test)?.test?.commit ===

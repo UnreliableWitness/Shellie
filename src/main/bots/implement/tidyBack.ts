@@ -4,10 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   BUILD_LIMITS,
+  failedChecks,
   type Build,
   type Tidy,
   type TidyLeft,
 } from '../../../shared/botBuild';
+import { activeWorkspaces } from '../../../shared/workspaces';
 import { pathExists } from '../../fsRetry';
 import { GitError } from '../../services/GitClient';
 import { checkedCommits, looksOf, type CheckDeps } from './check';
@@ -49,8 +51,15 @@ export async function tidyLeft(
   build: Tidied,
   signal: AbortSignal,
 ): Promise<TidyLeft[] | null> {
+  return leftIn(d, await looksOf(d, build, signal));
+}
+
+async function leftIn(
+  d: CheckDeps,
+  looks: Looked[],
+): Promise<TidyLeft[] | null> {
   const left: TidyLeft[] = [];
-  for (const { place, repo, now } of await looksOf(d, build, signal)) {
+  for (const { place, repo, now } of looks) {
     const { head, branch } = now;
     if (head === null || branch === null) return null;
     const root = place.worktreePath;
@@ -91,6 +100,100 @@ const isSame = (a: TidyLeft, b: TidyLeft): boolean =>
   a.files.every(
     (f, i) => f.file === b.files[i].file && f.content === b.files[i].content,
   );
+
+/** What a person did in the task while they had the build. */
+export type SinceLeft = {
+  /** Why the bot cannot go on in the task as it is now, in words that say what to put right; null when it can. */
+  problem: string | null;
+  /** Nothing changed. False also when that cannot be told. */
+  same: boolean;
+  /** Their commits, the newest first, as "repo: subject". */
+  commits: string[];
+  /** The files that are not committed and are not as they were, as "repo/path". */
+  files: string[];
+};
+
+/** Compares the task with what was there at the take over; `left` is null when that is not known. It changes nothing. */
+export async function sinceLeft(
+  d: CheckDeps,
+  build: Tidied,
+  left: TidyLeft[] | null,
+  signal: AbortSignal,
+): Promise<SinceLeft> {
+  const wrong = (problem: string): SinceLeft => ({
+    problem,
+    same: false,
+    commits: [],
+    files: [],
+  });
+  const task = build.taskId === null ? undefined : d.task(build.taskId);
+  for (const { worktreePath } of task ? activeWorkspaces(task) : [])
+    if (!(await pathExists(worktreePath)))
+      return wrong(`The task’s folder is gone: ${worktreePath}`);
+  const looks = await looksOf(d, build, signal);
+  const bad = looks.flatMap((x) =>
+    failedChecks(x.now).filter(
+      (c) => c.what === 'branch' || c.what === 'nested-git',
+    ),
+  );
+  if (bad.length > 0)
+    return wrong(bad.map((c) => `${c.repo}: ${c.says}`).join(' '));
+  const now = await leftIn(d, looks);
+  const commits: string[] = [];
+  const files: string[] = [];
+  for (const { place, repo } of looks) {
+    const was = left?.find((l) => l.repoId === repo.id);
+    commits.push(
+      ...(await commitsSince(d, place, was?.head ?? null)).map(
+        (subject) => `${repo.name}: ${subject}`,
+      ),
+    );
+    const isAsWas = (f: TidyLeft['files'][number]) =>
+      f.content !== null &&
+      was?.files.some((x) => x.file === f.file && x.content === f.content);
+    files.push(
+      ...(now?.find((l) => l.repoId === repo.id)?.files ?? [])
+        .filter((f) => !isAsWas(f))
+        .map((f) => `${repo.name}/${f.file}`),
+    );
+  }
+  const same =
+    left !== null &&
+    now !== null &&
+    left.length === now.length &&
+    now.every((n) => {
+      const was = left.find((l) => l.repoId === n.repoId);
+      // What cannot be compared may have changed.
+      return (
+        was !== undefined &&
+        isSame(was, n) &&
+        n.files.every((f) => f.content !== null)
+      );
+    });
+  return { problem: null, same, commits, files };
+}
+
+/**
+ * The subjects of the commits that came after `head`, without what came in from the base branch. After a rebase, or
+ * when `head` is not known or not there any more, that is every commit of the task that is new or was made again.
+ */
+async function commitsSince(
+  d: CheckDeps,
+  place: Looked['place'],
+  head: string | null,
+): Promise<string[]> {
+  const root = place.worktreePath;
+  const base = await d.git.resolveBase(root, place).catch(() => null);
+  const before = [head, base, place.baseRef === 'HEAD' ? null : place.baseRef];
+  const known: string[] = [];
+  for (const ref of before)
+    if (ref && (await d.git.commitExists(root, ref))) known.push(`^${ref}`);
+  // Without any of them it would be the whole history.
+  if (known.length === 0) return [];
+  return zeros(
+    await ownGit(d, root)(['log', '-z', '--format=%s', 'HEAD', ...known, '--']),
+  );
+}
 
 const zeros = (text: string): string[] => text.split('\0').filter(Boolean);
 

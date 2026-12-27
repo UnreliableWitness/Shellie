@@ -11,6 +11,7 @@ import {
   isEnded,
   isOpenBuild,
   personHas,
+  steerOver,
   type Build,
   type BuildRound,
 } from '../../../shared/botBuild';
@@ -352,7 +353,14 @@ export class BuildStore {
       const was = at < 0 ? null : readBuild(raw);
       if (at >= 0 && !was)
         throw new Error('This Shellie cannot read this build.');
-      box.made = make(was);
+      const made = make(was);
+      // One that is over is with nobody any more, whatever ended it.
+      box.made = isEnded(made.next)
+        ? {
+            ...made,
+            next: steerOver(made.next, new Date(this.now()).toISOString()),
+          }
+        : made;
       box.was = was;
       const { next } = box.made;
       const now = usedIn(next.rounds);

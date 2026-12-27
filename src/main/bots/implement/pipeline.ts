@@ -33,7 +33,7 @@ import {
   readTidyReport,
   readUnderstanding,
 } from './buildReport';
-import type { NotAside } from './tidyBack';
+import type { NotAside, SinceLeft } from './tidyBack';
 
 /** How a step ended, with the reason in plain words when it did not end well. */
 type Done = { ok: true } | { ok: false; reason: string };
@@ -221,6 +221,12 @@ export interface PipelineSteps {
     signal: AbortSignal,
   ) => Promise<AgentEnd>;
   tidy: TidySteps;
+  /** What a person did in the task since it was as in `left`, for when they hand the build back (`sinceLeft`). */
+  since: (
+    build: Build,
+    left: TidyLeft[] | null,
+    signal: AbortSignal,
+  ) => Promise<SinceLeft>;
 }
 
 /** What the caller aborts with, as the signal's reason. Without one the build was paused. */

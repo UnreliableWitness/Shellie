@@ -425,6 +425,8 @@ export const FILES_SHOWN = 20;
 export const FOLLOW_MS = 60_000;
 
 export const YOU_STOPPED = 'You stopped it.';
+/** Why a build waits that a person took over for a while. */
+export const YOU_HAVE_IT = 'You have it.';
 
 /** Why a person cannot finish the task of a build that goes on; one that waits is not called working. */
 export const finishWaitsWords = (bot: string, isWorking: boolean): string =>
@@ -438,6 +440,7 @@ export const BUILD_REFUSALS = {
   gone: 'This build is no longer there.',
   limit: 'Use between 1 and 200 million tokens, or between €1 and €500.',
   bot: 'Only the Implementer builds.',
+  has: 'You have this build. Hand it back or keep it first.',
   noRecord: 'The bot has no record for this kind of work that allows it.',
 } as const;
 

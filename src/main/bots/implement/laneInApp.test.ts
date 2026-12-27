@@ -15,7 +15,12 @@ import { adoItems, type AdoItems } from '../../test-helpers/adoItems';
 import { startAdoServer, type AdoServer } from '../../test-helpers/adoServer';
 import { aDone, aReview, FOUND } from '../../test-helpers/build';
 import { buildApp, waitUntil } from '../../test-helpers/buildApp';
-import { addOrigin, git, makeRepo } from '../../test-helpers/gitRepo';
+import {
+  addOrigin,
+  commitFile,
+  git,
+  makeRepo,
+} from '../../test-helpers/gitRepo';
 import { NO_WIKI_CLONES } from '../../test-helpers/trackerParts';
 import { TrackerRegistry } from '../../trackers/TrackerRegistry';
 import { repoBusyFor, type BuildNeeds } from '../startBots';
@@ -71,7 +76,7 @@ describe('the lane in the app', () => {
     await server.close();
   });
 
-  type Kind = 'clear' | 'understand' | 'build' | 'tidy' | 'review';
+  type Kind = 'clear' | 'understand' | 'direct' | 'build' | 'tidy' | 'review';
   const app = async (
     o: {
       shadow?: boolean;
@@ -106,7 +111,9 @@ describe('the lane in the app', () => {
             ? 'tidy'
             : x.input.includes('Do not build yet')
               ? 'understand'
-              : 'build'
+              : x.input.includes('"result": "steered"')
+                ? 'direct'
+                : 'build'
           : 'clear';
       seen.calls.push({ kind, cwd: x.cwd, env: { ...x.env } });
       const text = {
@@ -118,6 +125,11 @@ describe('the lane in the app', () => {
           questions: [],
         },
         understand: FOUND,
+        direct: {
+          result: 'steered',
+          direction: 'Say in the notes how it adds up.',
+          plan: [{ do: 'Write the total.', idea: null }],
+        },
         build: aDone({
           criteria: [
             { criterion: 1, did: 'Adds total.mjs.', proof: 'A new test.' },
@@ -604,15 +616,65 @@ describe('the lane in the app', () => {
     expect(r).toMatchObject({ ok: true, taskId: task.id, goesOn: true });
     expect(opened).toEqual([{ session: b.rounds[0].session, atWork: false }]);
     // Pressed again, it is the same task and session.
-    expect((await handlers['bot:get']('c1')).builds[0].canOpenTab).toBe(true);
     expect(await handlers['build:takeOver']('c1', b.id)).toEqual(r);
     expect(opened).toEqual([opened[0], opened[0]]);
+    expect(ended).toEqual([]);
+    expect(two.builds.get(b.id)?.steers).toHaveLength(1);
+    expect(await two.lane.keep(b.id)).toMatchObject({ ok: true });
+    expect((await handlers['bot:get']('c1')).builds[0].canOpenTab).toBe(true);
+    expect(await handlers['build:takeOver']('c1', b.id)).toEqual(r);
     expect(await handlers['build:letGo']('c1', b.id)).toMatchObject({
       ok: false,
     });
     expect(await handlers['bot:work']()).toEqual({});
     expect(ended).toEqual(['taken-over']);
     await two.bots.quit();
+  }, 60_000);
+
+  it('takes a build back with what a person committed, amended and left in the task', async () => {
+    const a = await app();
+    a.held.on = true;
+    const s = await a.start();
+    await s.tick();
+    await waitUntil(() => kinds(a).includes('build'));
+    const [{ id }] = s.builds.all('c1');
+    expect(await s.lane.takeOver(id)).toMatchObject({ ok: true });
+    const wt = a.taskOf(s.builds.get(id)!)!.worktreePath!;
+    commitFile(wt, 'first.md', 'one', 'First');
+    commitFile(wt, 'second.md', 'one', 'Not good yet');
+    git(wt, 'commit', '-q', '--amend', '-m', 'Second');
+    fs.writeFileSync(path.join(wt, 'notes.md'), 'It adds up.\n');
+    a.held.on = false;
+    const order: string[] = [];
+    expect(
+      await s.lane.handBack(id, {
+        note: null,
+        wrote: false,
+        closeTabs: async () => void order.push(...kinds(a)),
+      }),
+    ).toEqual({ ok: true, asWas: false });
+    await waitUntil(
+      () => s.builds.get(id)?.state === 'ready' && !s.lane.busy(),
+    );
+    // The bot's next call came after the tab was gone.
+    expect(order).toEqual(['clear', 'understand', 'build']);
+    expect(kinds(a).slice(3)).toEqual(['direct', 'build', 'review']);
+    const b = s.builds.get(id)!;
+    expect(b.steers).toMatchObject([
+      {
+        commits: ['web: Second', 'web: First'],
+        files: ['web/notes.md'],
+        changed: true,
+        direction: 'Say in the notes how it adds up.',
+      },
+    ]);
+    // The builder committed the file, so nothing is said of it.
+    expect(git(wt, 'show', '--name-only', '--format=', 'HEAD')).toContain(
+      'notes.md',
+    );
+    expect(b.rounds).toHaveLength(2);
+    expect(b.rounds[1].checks.filter((c) => c.state !== 'ok')).toEqual([]);
+    await s.bots.quit();
   }, 60_000);
 
   it('runs a check beside a build, and what the build used is not in the limit of the project', async () => {
@@ -743,7 +805,7 @@ describe('the lane in the app', () => {
       ),
     ).toContain('A bot is running');
     expect(repoBusyFor(null, repo)).toBeNull();
-    await s.lane.takeOver(id);
+    await s.lane.keep(id);
     expect(repoBusyFor(s.bots, repo)).toBeNull();
     await s.bots.quit();
   }, 60_000);

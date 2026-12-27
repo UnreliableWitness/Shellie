@@ -525,6 +525,18 @@ describe('BuildStore', () => {
       },
     );
 
+    it.each(['opened', 'taken-over', 'let-go'] as const)(
+      'one that ends as %s is with nobody, whoever ended it',
+      async (state) => {
+        const s = await open();
+        const build = aBuild({ state: 'ready', steers: [aSteer()] });
+        await s.save(build);
+        const [steer] = (await s.save({ ...build, state })).steers!;
+        expect(steer).toMatchObject({ told: true, direction: null });
+        expect(steer.until).not.toBeNull();
+      },
+    );
+
     it('not while another one is going, and not one that ended', async () => {
       const s = await open();
       const build = aBuild({ state: 'stuck', steers: [aSteer()] });

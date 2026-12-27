@@ -1,5 +1,10 @@
 import { openAsked } from '../../../shared/botAsked';
-import { holdsLane, isOpenBuild, type Build } from '../../../shared/botBuild';
+import {
+  holdsLane,
+  isOpenBuild,
+  personHas,
+  type Build,
+} from '../../../shared/botBuild';
 import {
   CHECK_MARKS,
   hasTag,
@@ -329,6 +334,7 @@ const DAY_MS = 24 * 3_600_000;
  *   going, without its tag     nothing made yet: the build is removed, and the item is looked at afresh. Else somebody
  *                              let go of the item: the build ends as `let-go`, and is given back to the caller
  *   ended, with its tag        what its end does to the item is finished
+ *   a person has it            nothing: it is looked at once they hand it back
  *   its tag, without a build   the tag comes off
  *   never got its item         `settle`
  *
@@ -357,7 +363,9 @@ export async function putRight(
   const gone: Build[] = [];
 
   // One that changes its open pull request holds no item any more.
-  for (const b of mine.filter((x) => holdsLane(x) && !openAsked(x))) {
+  for (const b of mine.filter(
+    (x) => holdsLane(x) && !openAsked(x) && !personHas(x),
+  )) {
     const item = await read(b);
     if (item && holds(b, item.tags)) continue;
     if (b.step === 'task' && b.taskId === null && !taskOf(b.id)) {
@@ -382,7 +390,7 @@ export async function putRight(
   }
 
   const finish = (b: Build) => {
-    if (silent.includes(b.id)) return null;
+    if (silent.includes(b.id) || personHas(b)) return null;
     switch (b.state) {
       case 'failed':
         return giveBack(d, b);

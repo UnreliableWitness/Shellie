@@ -11,7 +11,7 @@ import {
   type Ask,
   type Asked,
 } from '../../../shared/botAsked';
-import { holdsLane, type Build } from '../../../shared/botBuild';
+import { holdsLane, personHas, type Build } from '../../../shared/botBuild';
 import { errorMessage } from '../../../shared/errors';
 import { clip } from '../../../shared/text';
 import type { PullsPart } from '../../trackers/Tracker';
@@ -151,7 +151,8 @@ export function createLaneAsked(core: LaneCore, isOff: () => boolean) {
     alone(id, async () => {
       const b = builds.get(id);
       const asked = b && openAsked(b);
-      if (!b || !asked || holdsLane(b) || !isDue(id) || isOff()) return;
+      if (!b || !asked || holdsLane(b) || personHas(b)) return;
+      if (!isDue(id) || isOff()) return;
       const at = d.connected(b.project) ? d.askedPulls(b.project) : null;
       if (!at) {
         notBefore.set(id, d.now() + RETRY_MS);
@@ -314,7 +315,7 @@ export function createLaneAsked(core: LaneCore, isOff: () => boolean) {
     look: async (skip: (id: string) => boolean): Promise<void> => {
       for (const { id } of d.projects().flatMap((p) => builds.all(p))) {
         const b = builds.get(id);
-        if (!b || skip(id) || isOff() || holdsLane(b)) continue;
+        if (!b || skip(id) || isOff() || holdsLane(b) || personHas(b)) continue;
         // `alone` asks for another look when it ends: only for what is due, or that never stops.
         if (openAsked(b)) {
           if (isDue(id) && d.connected(b.project)) await settle(id);

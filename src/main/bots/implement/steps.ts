@@ -74,7 +74,13 @@ import {
   type PipelineSteps,
 } from './pipeline';
 import { followSetup, setupOverdue } from './setupWatch';
-import { putBack, setAside, tidiedFiles, tidyLeft } from './tidyBack';
+import {
+  putBack,
+  setAside,
+  sinceLeft,
+  tidiedFiles,
+  tidyLeft,
+} from './tidyBack';
 
 export type StepsDeps = {
   builds: Pick<BuildStore, 'save' | 'get'>;
@@ -928,6 +934,9 @@ export function createSteps(d: StepsDeps): PipelineSteps {
       aside: async (b, signal) => setAside(await checkDeps(b), b, signal),
       back: async (b, signal) => putBack(await checkDeps(b), b, signal),
     },
+
+    since: async (b, left, signal) =>
+      sinceLeft(await checkDeps(b), b, left, signal),
 
     reviewWorld: async (b) => {
       const changedFiles: Record<string, string[]> = {};

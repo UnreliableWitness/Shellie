@@ -33,6 +33,9 @@ export const BUILD_LIMITS = {
   summary: 2000,
   /** What a person decided, as the builder writes it down. */
   direction: 600,
+  /** What they wrote when they handed it back; and how many of their commits and of their files are kept. */
+  note: 2000,
+  steered: 20,
   reason: 600,
   tried: 600,
   question: 300,

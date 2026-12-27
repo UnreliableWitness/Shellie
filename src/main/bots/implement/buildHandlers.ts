@@ -8,7 +8,7 @@ import { setTidy } from '../../brain/ways/beforeReview';
 import { botModelPriced } from '../limit';
 import { readDayLimit, type DayLimit } from '../../../shared/dayLimit';
 import { isDeepStrictEqual } from 'node:util';
-import { isOpenBuild, type Build } from '../../../shared/botBuild';
+import { isOpenBuild, personHas, type Build } from '../../../shared/botBuild';
 import {
   BUILD_LIMIT_EUR,
   BUILD_LIMIT_MAX,
@@ -493,11 +493,15 @@ export function createBuildHandlers(d: Deps) {
       buildId,
       isTaken ? 'openTab' : 'takeOver',
       async (lane, b) => {
-        const r = isTaken
+        // While the task is still being made it can only be kept for good.
+        const r: Awaited<ReturnType<Lane['keep']>> = isTaken
           ? no(BUILD_REFUSALS.gone)
-          : await lane.takeOver(buildId);
+          : b.step === 'task'
+            ? await lane.keep(buildId)
+            : await lane.takeOver(buildId);
         if (r.ok) {
-          const shown = await showTab(b, r.taskId, r.session, false);
+          const isAgain = personHas(b) !== null;
+          const shown = await showTab(b, r.taskId, r.session, isAgain);
           return shown.ok && r.note ? { ...shown, note: r.note } : shown;
         }
         // It is the person's already, maybe since the lane was asked.

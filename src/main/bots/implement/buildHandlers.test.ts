@@ -42,7 +42,10 @@ let works: BotWork[];
 let lines: BuildLiveChange[];
 let botsDir: string;
 let logs: Record<string, string>;
-let lane: Record<(typeof ACTS)[number] | 'stopBuild', ReturnType<typeof vi.fn>>;
+let lane: Record<
+  (typeof ACTS)[number] | 'stopBuild' | 'keep',
+  ReturnType<typeof vi.fn>
+>;
 
 const make = (over: Partial<Parameters<typeof createBuildHandlers>[0]> = {}) =>
   createBuildHandlers({
@@ -127,6 +130,7 @@ beforeEach(() => {
     unreadable: [],
     owed: [],
     resting: [],
+    forgotten: [],
   };
   all = { projects: {} };
   clock = 0;
@@ -142,6 +146,7 @@ beforeEach(() => {
       order.push('agent ended');
       return { ok: true, taskId: 't1', session: 'kept' };
     }),
+    keep: vi.fn(async () => ({ ok: true, taskId: 't1', session: null })),
     stop: vi.fn(ok),
     stopBuild: vi.fn(ok),
     tryAgain: vi.fn(ok),
@@ -415,6 +420,21 @@ describe('Take over', () => {
       ok: true,
       goesOn: true,
     });
+  });
+
+  it('is for good while the bot still makes the task, and for a while after that', async () => {
+    given({ state: 'running', step: 'task' }, true);
+    const { handlers } = make();
+    expect(await handlers['build:takeOver'](P, 'b1')).toMatchObject({
+      ok: true,
+      goesOn: false,
+    });
+    expect(lane.keep).toHaveBeenCalledWith('b1');
+    expect(lane.takeOver).not.toHaveBeenCalled();
+    given({ state: 'running' }, true);
+    await handlers['build:takeOver'](P, 'b1');
+    expect(lane.keep).toHaveBeenCalledTimes(1);
+    expect(lane.takeOver).toHaveBeenCalledWith('b1');
   });
 
   it('opens a new conversation when that session is gone', async () => {
