@@ -122,12 +122,13 @@ export async function harness(
     ...base,
     // The real lookup of `code` on PATH differs per platform and machine.
     editorCommand: (p: string) => ({ command: 'code', args: [p] }),
+    // The echo is the command as the log names it, without the flag Shellie adds.
     shellCommand: (c: string) =>
-      c === 'apm --version'
-        ? base.shellCommand(echoCmd('apm 1.0.0'))
-        : c.startsWith('apm install')
-          ? base.shellCommand(apm.fail ? failCmd(7) : echoCmd(c))
-          : base.shellCommand(c),
+      c.startsWith('apm install')
+        ? base.shellCommand(
+            apm.fail ? failCmd(7) : echoCmd(c.replace(' --verbose', '')),
+          )
+        : base.shellCommand(c),
   };
   const terminals = new TerminalManager(terminalHosts.client());
   allTerminals.push(terminals);
