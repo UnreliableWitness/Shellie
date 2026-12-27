@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import path from 'node:path';
 import type { Task } from '../../shared/types';
 import { type WorkspaceView, workspaceById } from '../../shared/workspaces';
 
@@ -26,13 +27,17 @@ export function existingWorkspace(
 
 /**
  * The workspace a watcher can follow: null when the task is not ready or its worktree folder is gone,
- * so the caller falls back to polling instead of failing (issue #181).
+ * so the caller falls back to polling instead of failing (issue #181). With `git`, also null when the folder
+ * has no `.git` (a leftover of a removed worktree, or a home without a repository; issue #712).
  */
 export function watchableWorkspace(
   task: Task,
   workspaceId: string | undefined,
+  o: { git?: boolean } = {},
 ): WorkspaceView | null {
   if (task.status !== 'ready') return null;
   const ws = workspaceById(task, workspaceId);
-  return existsSync(ws.worktreePath) ? ws : null;
+  if (!existsSync(ws.worktreePath)) return null;
+  if (o.git && !existsSync(path.join(ws.worktreePath, '.git'))) return null;
+  return ws;
 }

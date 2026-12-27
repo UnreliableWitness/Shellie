@@ -189,6 +189,18 @@ describe('GitClient', () => {
     ]);
   });
 
+  it('gitDir of a folder that is no repository or is gone throws, counted as expected (issue #712)', async () => {
+    const outside = os.tmpdir();
+    const repo = makeRepo();
+    gitReasons();
+    await expect(client.gitDir(outside)).rejects.toThrow();
+    await expect(client.gitDir(path.join(repo, 'gone'))).rejects.toThrow();
+    expect(gitReasons()).toEqual([
+      { op: 'rev-parse', outcome: 'expected', errorClass: 'not-a-repo' },
+      { op: 'rev-parse', outcome: 'expected', errorClass: 'no-folder' },
+    ]);
+  });
+
   it('currentBranch on a missing folder records no failed git.ms', async () => {
     const repo = makeRepo();
     gitSamples();
