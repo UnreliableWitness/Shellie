@@ -57,6 +57,9 @@ Put right on the way:
 
 ## Known gaps
 
+- Never tried in the running app, only in the automatic tests: Keep it, the reminder after an hour, a restart while you
+  have a build, and a build that practises. A stuck build with Claude Code was tried only before the second and third point
+  of "Put right on the way" were put right.
 - **Windows** is covered by the automatic tests only. When the terminal host was lost there, Hand back stays refused until
   Shellie restarts. Keep it works.
 - After a restart while you have a build, it gets new rounds at Hand back, also when you did nothing.
