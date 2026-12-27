@@ -103,8 +103,8 @@ function Unread({
           You can still have the task back
         </h2>
         <p>
-          Take over gives you the task as it is now. Let it go removes the task
-          if there is no work in it. When the project is not in Shellie any
+          Keep the task gives you the task as it is now. Let it go removes the
+          task if there is no work in it. When the project is not in Shellie any
           more, the work item stays as it is.
         </p>
         <div className="actions actions-start">
@@ -112,9 +112,9 @@ function Unread({
             type="button"
             className="btn"
             disabled={acts.busy !== null}
-            onClick={() => acts.press('takeOver', 'card')}
+            onClick={() => acts.press('keep', 'card')}
           >
-            {acts.busy === 'takeOver' ? BUSY_WORDS.takeOver : 'Take over'}
+            {acts.busy === 'keep' ? BUSY_WORDS.keep : 'Keep the task'}
           </button>
           <button
             type="button"

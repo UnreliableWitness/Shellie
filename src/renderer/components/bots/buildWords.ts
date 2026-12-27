@@ -64,9 +64,12 @@ export const finishWaits = (
 /** Why Finish waits, as the task's Bot view and the Finish page say it, in the words main refuses with. */
 export const finishWaitsWords = (
   bot: string,
-  build: Pick<BuildView, 'waits' | 'has'> | null,
+  build: Pick<BuildView, 'waits' | 'has' | 'canKeep'> | null,
 ): string =>
-  build?.has ? BUILD_REFUSALS.has : finishWaitsShared(bot, !build?.waits);
+  build?.has
+    ? BUILD_REFUSALS.has
+    : // One that nobody has can be kept only while the bot makes its task.
+      finishWaitsShared(bot, !build?.waits, build?.canKeep);
 
 /** What a setup that failed again and again comes to. */
 export const holdsRepositoryWords = (repository: string): string =>
@@ -86,13 +89,12 @@ const WAITING_HEADS = {
 
 const PRACTISING =
   'The bot is practising: the item stays as it is, and nothing leaves this computer until you open the pull request or take it over.';
-const COUNTS_FROM_THEN =
-  'marks the item as yours, so no bot builds it, and what this build cost counts for the customer from then on.';
-const PRACTISING_TAKE_OVER = `Take over ${COUNTS_FROM_THEN}`;
+const KEPT_COUNTS =
+  'as yours, so no bot builds it, and what this build cost counts for the customer';
 /** What `Keep the task` costs. Take over is for a while, and marks and counts nothing. */
 const keepNote = (b: BuildView): string | null =>
   b.practising && b.canKeep && !b.has
-    ? `Keep the task ${COUNTS_FROM_THEN}`
+    ? `Keep the task marks the item ${KEPT_COUNTS} from then on.`
     : null;
 
 /** What goes on while a person has it, a sentence each. */
@@ -119,7 +121,7 @@ export function keepWords(b: BuildView): string[] {
     ];
   return [
     `${done} It counts as taken over.`,
-    ...(b.practising ? [PRACTISING_TAKE_OVER] : []),
+    ...(b.practising ? [`The item is marked ${KEPT_COUNTS} from now on.`] : []),
   ];
 }
 

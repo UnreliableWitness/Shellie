@@ -94,6 +94,7 @@ const make = (over: Partial<Parameters<typeof createBuildHandlers>[0]> = {}) =>
       return { id: P, project: 'Shop' } as Connection;
     },
     connection: () => ({ id: P, project: 'Shop' }) as Connection,
+    canShow: async (project) => project === P,
     botsOf: async () => [
       page('implementer', 'implementer'),
       page('triage', 'triage'),
@@ -436,6 +437,40 @@ describe('Take over', () => {
       goesOn: false,
     });
     expect(lane.keep).toHaveBeenCalledWith('b1');
+  });
+
+  it('is kept at once when no page can show the build, and only then', async () => {
+    const taken = { ok: true, taskId: 't1', terminalId: 'tab1' };
+    const no = { ok: false, reason: BUILD_REFUSALS.notTaken };
+    // Its project is not in Shellie any more.
+    given({ project: 'c2', state: 'running' }, true);
+    expect(await make().handlers['build:keep']('c2', 'b1')).toMatchObject(
+      taken,
+    );
+    // It is, and cannot be read.
+    given({ state: 'stuck' });
+    const unread = make({ canShow: async () => false });
+    expect(await unread.handlers['build:keep'](P, 'b1')).toMatchObject(taken);
+    expect(lane.keep).toHaveBeenCalledTimes(2);
+    // A press from before a hand back, on a build that goes on.
+    given({ state: 'running' }, true);
+    expect(await make().handlers['build:keep'](P, 'b1')).toEqual(no);
+    expect(lane.keep).toHaveBeenCalledTimes(2);
+  });
+
+  it('is not kept without a page either when it has no task, or is over', async () => {
+    const canShow = async () => false;
+    given({ state: 'stuck' });
+    expect(
+      await make({ canShow, tasks: () => [] }).handlers['build:keep'](P, 'b1'),
+    ).toMatchObject({ ok: false });
+    for (const state of ['failed', 'let-go', 'opened'] as const) {
+      given({ state });
+      expect(
+        await make({ canShow }).handlers['build:keep'](P, 'b1'),
+      ).toMatchObject({ ok: false });
+    }
+    expect(lane.keep).not.toHaveBeenCalled();
   });
 
   it('opens a new conversation when that session is gone', async () => {

@@ -486,6 +486,23 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     expect(JSON.stringify(s.events)).not.toMatch(/Item 7|shop-api|c1/);
   });
 
+  it('says to keep the task, not to take it over, while it is made', async () => {
+    const s = await shellie();
+    const agent = endless(s);
+    await s.give();
+    await until(() => agent.calls === 1);
+    const b = s.builds.get('b1')!;
+    await s.builds.save({ ...b, step: 'task' });
+    expect(s.lane.whyNotFinish('t-b1')).toBe(
+      'The Implementer is working here. Keep the task first, or wait until it is done.',
+    );
+    await s.builds.save({ ...b, step: 'build' });
+    expect(s.lane.whyNotFinish('t-b1')).toBe(
+      'The Implementer is working here. Take the task over first, or wait until it is done.',
+    );
+    await s.lane.quit();
+  });
+
   it('builds one at a time', async () => {
     const s = await shellie();
     const agent = endless(s);

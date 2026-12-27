@@ -119,6 +119,8 @@ type Deps = BuildHandlerNeeds & {
   /** Throws for a project that is not in Shellie. */
   connectionOf: (project: string) => Connection;
   connection: (project: string) => Connection | null;
+  /** Whether a page can show the project's builds: the view the pages ask for can be made. */
+  canShow: (project: string) => Promise<boolean>;
   botsOf: (project: string) => Promise<BotPage[]>;
   update: (
     project: string,
@@ -412,7 +414,10 @@ export function createBuildHandlers(d: Deps) {
     // A press after the one that opened them gets what that one did.
     const isAgain = what === 'openPulls' && b.state === 'opened';
     const why = isAgain ? null : buildRefusal(what, b, facts);
-    if (why !== null) return no(why);
+    // Without a page there is no Take over to press first, and the task is to be had back all the same.
+    const isUnseen =
+      why === BUILD_REFUSALS.notTaken && !(await d.canShow(project));
+    if (why !== null && !isUnseen) return no(why);
     try {
       const r = await run(lane, b);
       return r.ok ? r : { ...r, reason: hiding(facts.folders)(r.reason) };

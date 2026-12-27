@@ -215,8 +215,13 @@ describe('the Bot view of a task', () => {
       }),
     });
     expect(
-      await screen.findByRole('button', { name: 'Take over' }),
+      await screen.findByRole('button', { name: 'Keep the task' }),
     ).toBeEnabled();
+    expect(
+      screen.getByText(
+        'Keep the task gives you the task as it is now. Let it go removes the task if there is no work in it. When the project is not in Shellie any more, the work item stays as it is.',
+      ),
+    ).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Let it go' }));
     expect(screen.getByText('Let go of #1423?')).toBeVisible();
     await userEvent.click(
@@ -233,6 +238,31 @@ describe('the Bot view of a task', () => {
         'Nothing was changed on the work item.',
       ),
     );
+  });
+
+  it('keeps the task for good, at once, when the build cannot be shown', async () => {
+    const { calls } = show('building', {
+      'bot:get': () => {
+        throw new Error('The project is not in Shellie any more');
+      },
+      'build:keep': () => ({
+        ok: true,
+        taskId: BUILD_TASK,
+        terminalId: null,
+        goesOn: false,
+        tabError: null,
+      }),
+    });
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Keep the task' }),
+    );
+    await waitFor(() =>
+      expect(calls.find((c) => c.channel === 'build:keep')?.args).toEqual([
+        'c1',
+        'b1423',
+      ]),
+    );
+    expect(calls.map((c) => c.channel)).not.toContain('build:takeOver');
   });
 
   it('is loading while the build is not in the list yet', async () => {

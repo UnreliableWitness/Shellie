@@ -296,9 +296,9 @@ describe('where a build stands', () => {
     expect(
       buildHead(sampleBuild('building', { practising: true })).note,
     ).toBeNull();
-    expect(
-      buildHead(sampleBuild('settingUp', { practising: true })).note,
-    ).toContain(says);
+    expect(buildHead(sampleBuild('settingUp', { practising: true })).note).toBe(
+      `Keep the task marks the item as yours, so no bot builds it, and what this build cost ${says}.`,
+    );
     expect(buildHead(sampleBuild('settingUp')).note).toBeNull();
     expect(buildHead(sampleBuild('practising')).words.join(' ')).toContain(
       'until you open the pull request or take it over',
@@ -364,7 +364,7 @@ describe('where a build stands', () => {
     const done =
       'The bot is done with it and the task is yours. It counts as taken over.';
     const costs =
-      'Take over marks the item as yours, so no bot builds it, and what this build cost counts for the customer from then on.';
+      'The item is marked as yours, so no bot builds it, and what this build cost counts for the customer from now on.';
     expect(keepWords(b)).toEqual([done]);
     expect(keepWords({ ...b, practising: true })).toEqual([done, costs]);
     expect(
@@ -429,7 +429,12 @@ describe('Finish', () => {
     const says = (b: Parameters<typeof finishWaitsWords>[1]) =>
       finishWaitsWords('Implementer', b);
     expect(says(sampleBuild('building'))).toContain('is working here.');
-    expect(says(null)).toContain('is working here.');
+    expect(says(null)).toContain('is working here. Take the task over first');
+    expect(says(sampleBuild('building'))).toContain('Take the task over first');
+    // Its button then is Keep the task.
+    expect(says(sampleBuild('settingUp'))).toBe(
+      'The Implementer is working here. Keep the task first, or wait until it is done.',
+    );
     expect(says(sampleBuild('stopped'))).toBe(
       'The Implementer is not done here. Take the task over, or let go of the item, first.',
     );

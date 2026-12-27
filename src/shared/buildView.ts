@@ -463,10 +463,17 @@ export const YOU_STOPPED = 'You stopped it.';
 /** Why a build waits that a person took over for a while. */
 export const YOU_HAVE_IT = 'You have it.';
 
-/** Why a person cannot finish the task of a build that goes on; one that waits is not called working. */
-export const finishWaitsWords = (bot: string, isWorking: boolean): string =>
+/**
+ * Why a person cannot finish the task of a build that goes on; one that waits is not called working. `isMaking`: the bot
+ * still makes the task, which can be kept then and not be taken over.
+ */
+export const finishWaitsWords = (
+  bot: string,
+  isWorking: boolean,
+  isMaking = false,
+): string =>
   isWorking
-    ? `The ${bot} is working here. Take the task over first, or wait until it is done.`
+    ? `The ${bot} is working here. ${isMaking ? 'Keep the task' : 'Take the task over'} first, or wait until it is done.`
     : `The ${bot} is not done here. Take the task over, or let go of the item, first.`;
 
 /** What a call about builds refuses with, beside `buildRefusal`; the screens show these words as they are. */

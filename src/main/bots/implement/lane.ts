@@ -941,7 +941,11 @@ export function createLane(d: LaneDeps) {
       const b = buildIn(taskId);
       if (b !== null && personHas(b)) return BUILD_REFUSALS.has;
       if (b !== null && holdsLane(b))
-        return finishWaitsWords('Implementer', going?.id === b.id);
+        return finishWaitsWords(
+          'Implementer',
+          going?.id === b.id,
+          b.step === 'task',
+        );
       const unread = builds.unreadable();
       if (unread.some((u) => u.taskId === taskId)) return buildUnreadHere(true);
       const task = d.tasks().find((t) => t.id === taskId);
