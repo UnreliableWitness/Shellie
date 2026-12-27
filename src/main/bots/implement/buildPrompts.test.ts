@@ -2,7 +2,7 @@ import { TIDY_WAY_GIVEN } from '../../brain/ways/beforeReview';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Ask } from '../../../shared/botAsked';
-import type { TestOutcome } from '../../../shared/botBuild';
+import type { Steer, TestOutcome } from '../../../shared/botBuild';
 import {
   aBuild,
   aCheck,
@@ -601,6 +601,33 @@ describe('a person who steered it', () => {
     expect(p).toContain('Keep the header.');
     expect(p).toContain('Use the old exporter.');
     expect(p.split('## What you do now')).toHaveLength(2);
+  });
+
+  const IN_ORDER =
+    'They took over more than once: what stands above is in that order, the oldest first, and where two times differ the later one goes.';
+  const FOR_ALL =
+    '`direction` covers every time that has no "What they decided" above.';
+  it('is told that there were several times, that the last one goes, and to cover them all', () => {
+    const p = direct({ steers: [{ ...steer, note: 'First.' }, steer] });
+    expect(p).toContain(`${IN_ORDER} ${FOR_ALL}`);
+    expect(direct()).not.toContain('more than once');
+  });
+
+  it('is told the same in a new session, that knows of the earlier ones too', () => {
+    const first = (steers: Steer[]) =>
+      directionFirstPrompt({
+        job: 'Work.',
+        out: '/out',
+        itemFile: '/task/task.md',
+        brain: null,
+        criteria,
+        approach: null,
+        repositories: [],
+        baseline: [],
+        steers,
+      });
+    expect(first([told, steer])).toContain(`${IN_ORDER} ${FOR_ALL}`);
+    expect(first([steer])).not.toContain('more than once');
   });
 
   it('is asked about again with why, and with what was answered', () => {

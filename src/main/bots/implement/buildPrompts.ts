@@ -610,13 +610,16 @@ ${why.length > 0 ? `${why.join('\n\n')}\n\n` : ''}${understandingAsked(o)}
 `;
 }
 
+const MORE_THAN_ONCE =
+  'They took over more than once: what stands above is in that order, the oldest first, and where two times differ the later one goes. `direction` covers every time that has no "What they decided" above.';
+
 /** The report on what a person decided, and what to do for it. */
 const directionAsked = (
-  o: { out: string; ideas?: BuildIdea[] },
+  o: { out: string; ideas?: BuildIdea[]; steers?: Steer[] },
   where: string,
 ): string => `## What you do now
 
-Write no code yet, and change and commit nothing. ${where} Look at \`git status\` and \`git log\` in every repository too: the work may have been stopped halfway when they took over. Then write down what they decided and make the plan from here.
+Write no code yet, and change and commit nothing. ${where} Look at \`git status\` and \`git log\` in every repository too: the work may have been stopped halfway when they took over.${(o.steers?.length ?? 0) > 1 ? ` ${MORE_THAN_ONCE}` : ''} Then write down what they decided and make the plan from here.
 
 ## What you hand back
 
