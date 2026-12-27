@@ -582,6 +582,12 @@ describe('a person who steered it', () => {
     expect(p).not.toContain('````');
   });
 
+  it('is to be said with what no longer holds of the item, also when that is built already', () => {
+    expect(direct()).toContain(
+      'Begin with what they decided that differs from the work item, from what done means or from your earlier plan, and say which part of it no longer holds, also when it is built already.',
+    );
+  });
+
   it('is no reason to be stuck when they said and changed nothing', () => {
     const p = direct({ steers: [aSteer({ until: 'x' })] });
     expect(p).toContain('What they said to you, if anything,');

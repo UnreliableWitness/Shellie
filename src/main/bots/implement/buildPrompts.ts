@@ -630,7 +630,7 @@ Write one JSON file: the report file ${path.join(o.out, 'report.json')}. It lies
 }
 \`\`\`
 
-- \`direction\` is what the person decided, in at most three short lines and ${BUILD_LIMITS.direction} characters. The team and the reviewer read it, and they were not there: say it so that they understand it, without names of people. It is null when the person decided nothing.
+- \`direction\` is what the person decided, in at most three short lines and ${BUILD_LIMITS.direction} characters. The team and the reviewer read it, and they were not there: say it so that they understand it, without names of people. Begin with what they decided that differs from the work item, from what done means or from your earlier plan, and say which part of it no longer holds, also when it is built already. It is null when the person decided nothing.
 - They may have said and changed nothing, or only looked. Then \`direction\` is null, and \`plan\` is what was left to do before they took over; when all was done, it is one part that says so. That is no reason to write \`stuck\`.
 - \`plan\` is all that is still to be done, and takes the place of your earlier plan. It has at most ${BUILD_LIMITS.parts} parts of ${BUILD_LIMITS.part} characters, in order.${(o.ideas?.length ?? 0) > 0 ? ` \`idea\` is ${IDEA_FIELD}.` : ' Leave `idea` null.'}
 ${PLAIN_SENTENCES}
