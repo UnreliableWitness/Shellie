@@ -6,18 +6,27 @@ import {
   aFinding,
   aReview,
   aRound,
+  aSteer,
+  aTidy,
 } from '../main/test-helpers/build';
 import {
   again,
   answeredFindings,
+  backAsWas,
   BuildSchema,
   failedChecks,
   goOn,
+  handedBack,
   holdsLane,
   isOpenBuild,
   mustFix,
+  owesDirection,
+  personHas,
+  steerOver,
+  steersOf,
   uncheckedHere,
   uncommitted,
+  type Build,
   type BuildState,
   type CheckOutcome,
 } from './botBuild';
@@ -259,5 +268,190 @@ describe('a build', () => {
       answer('second'),
     ];
     expect(answeredFindings(rounds).map((a) => a.reason)).toEqual(['second']);
+  });
+});
+
+describe('a build a person took over for a while', () => {
+  const AT = '2026-12-23T10:20:00.000Z';
+  const nothing = { note: null, commits: [], files: [], changed: false };
+  /** The build as it is while a person has it. */
+  const taken = (b: Build, now: Partial<Build> = {}): Build => ({
+    ...b,
+    ...now,
+    steers: [
+      aSteer({
+        was: {
+          state: b.state as 'waiting' | 'stuck' | 'ready',
+          waitsFor: b.waitsFor,
+          reason: b.reason,
+        },
+      }),
+    ],
+  });
+  const HAS = {
+    state: 'waiting',
+    waitsFor: 'person',
+    reason: 'You have it.',
+  } as const;
+
+  it('goes on in new rounds with what the person said and changed', () => {
+    const asked = [
+      {
+        at: 'then',
+        asks: [],
+        end: null,
+        reason: null,
+        tries: 0,
+        seen: false,
+        taken: false,
+      },
+    ];
+    const over = aRound({ endedAt: 'then' });
+    const b = taken(
+      aBuild({
+        state: 'waiting',
+        waitsFor: 'restart',
+        step: 'review',
+        rounds: [over, aRound({ session: 's1' })],
+        replies: ['Yes.'],
+        tidy: aTidy({ round: 2 }),
+        asked,
+      }),
+      HAS,
+    );
+    const did = {
+      note: 'Use the old exporter.',
+      commits: ['shop-api: Use the old exporter'],
+      files: ['shop-api/src/export.ts'],
+      changed: true,
+    };
+    const back = handedBack(b, did, AT);
+    expect(back).toEqual({
+      ...b,
+      state: 'running',
+      step: 'build',
+      waitsFor: null,
+      reason: null,
+      rounds: [over, aRound({ session: 's1', endedAt: AT })],
+      roundsBefore: 2,
+      replies: [],
+      tidy: aTidy({ round: 2, at: 'over' }),
+      steers: [{ ...b.steers![0], ...did, until: AT, told: false }],
+    });
+    expect(back.asked).toEqual(asked);
+    expect(personHas(b)).toEqual(b.steers![0]);
+    expect(personHas(back)).toBeNull();
+    expect(owesDirection(b)).toBeNull();
+    expect(owesDirection(back)).toEqual(back.steers![0]);
+  });
+
+  it('is no longer stuck, and stays in the task it has', () => {
+    const b = taken(
+      aBuild({
+        state: 'stuck',
+        step: 'task',
+        stuck: { reason: 'r', question: 'q' },
+        endedAt: 'then',
+      }),
+    );
+    expect(handedBack(b, nothing, AT)).toMatchObject({
+      state: 'running',
+      step: 'build',
+      taskId: 't1',
+      setUp: true,
+      stuck: null,
+      endedAt: null,
+    });
+  });
+
+  it.each<[string, Build, Partial<Build>]>([
+    [
+      'ready',
+      aBuild({ state: 'ready', step: 'pull-request', endedAt: 'then' }),
+      {},
+    ],
+    [
+      'stuck',
+      aBuild({
+        state: 'stuck',
+        stuck: { reason: 'r', question: null },
+        endedAt: 'then',
+      }),
+      {},
+    ],
+    [
+      'cut off in a round',
+      aBuild({
+        state: 'waiting',
+        waitsFor: 'restart',
+        rounds: [aRound({ session: 's1' })],
+      }),
+      HAS,
+    ],
+    [
+      'waiting for a person',
+      aBuild({
+        state: 'waiting',
+        waitsFor: 'person',
+        reason: 'Install the program.',
+      }),
+      HAS,
+    ],
+  ])('is as it was when nothing happened: %s', (_, before, now) => {
+    const b = taken(before, now);
+    const back = backAsWas(b, AT);
+    const steers = [{ ...b.steers![0], until: AT, told: true, changed: false }];
+    expect(back).toEqual({ ...before, steers });
+    expect(personHas(back)).toBeNull();
+    expect(owesDirection(back)).toBeNull();
+    expect(steersOf(back)).toEqual([]);
+  });
+
+  it('closes the entry only, for a build the bot does not go on with', () => {
+    const b = taken(aBuild({ state: 'ready' }));
+    const over = steerOver(b, AT);
+    expect(over).toEqual({
+      ...b,
+      steers: [{ ...b.steers![0], until: AT, told: true }],
+    });
+    expect(steersOf(over)).toEqual([]);
+    // What is over stays as it is, and so does a build nobody took.
+    expect(steerOver(over, 'later')).toEqual(over);
+    expect(backAsWas(over, 'later')).toEqual(over);
+    expect(steerOver(aBuild(), AT)).toEqual(aBuild());
+    expect(backAsWas(aBuild(), AT)).toEqual(aBuild());
+  });
+
+  it('was steered by a direction, a note or a change, once it is over', () => {
+    const over = { until: AT, told: true };
+    const steers = [
+      aSteer({ ...over, direction: 'The old exporter.' }),
+      aSteer({ ...over, note: 'Not the new one.' }),
+      aSteer({ ...over, changed: true }),
+    ];
+    expect(
+      steersOf({ steers: [...steers, aSteer(over), aSteer({ note: 'n' })] }),
+    ).toEqual(steers);
+    expect(steersOf({})).toEqual([]);
+  });
+
+  it('owes the oldest direction first, so that the newest has the last word', () => {
+    const first = aSteer({ until: 'a', note: '1' });
+    const second = aSteer({ until: 'b', note: '2' });
+    expect(owesDirection({ steers: [first, second] })).toEqual(first);
+    expect(
+      owesDirection({ steers: [{ ...first, told: true }, second] }),
+    ).toEqual(second);
+  });
+
+  it('is read back as it was kept, and without what cannot be read', () => {
+    const left = [
+      { repoId: 'r1', head: 'c1', branch: 'b', tip: 'c1', files: [] },
+    ];
+    const b = aBuild({ steers: [aSteer({ left, note: 'n'.repeat(3000) })] });
+    expect(BuildSchema.parse(b)).toEqual(b);
+    const read = BuildSchema.parse({ ...aBuild(), steers: [{ from: 1 }] });
+    expect(read.steers).toBeUndefined();
+    expect(read).toEqual(aBuild());
   });
 });

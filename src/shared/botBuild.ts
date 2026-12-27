@@ -397,6 +397,39 @@ const UnderstandingSchema = z.object({
 /** What the builder found before it built. */
 export type Understanding = z.infer<typeof UnderstandingSchema>;
 
+const WaitsForSchema = z
+  .enum(['limit', 'computer', 'person', 'paused', 'restart'])
+  .nullable();
+
+const SteerSchema = z.object({
+  from: z.string(),
+  /** Null while the person has the build. */
+  until: z.string().nullable(),
+  /** What the build was before, for when nothing happened. */
+  was: z.object({
+    state: z.enum(['waiting', 'stuck', 'ready']),
+    waitsFor: WaitsForSchema,
+    reason: z.string().nullable(),
+  }),
+  /** The task as it was at the take over; null when that cannot be told. */
+  left: z.array(TidyLeftSchema).nullable(),
+  /** What the person wrote when they handed it back, in their own words. */
+  note: z.string().nullable(),
+  /** What the person committed, as "repo: subject", and the files they changed, as "repo/path"; not all of many. */
+  commits: z.array(z.string()),
+  files: z.array(z.string()),
+  /** The code changed while they had it. */
+  changed: z.boolean(),
+  /** The builder was asked for the direction and that is over, or it need not be asked. */
+  told: z.boolean(),
+  /** Why its last report of the direction was not taken; it is asked once more. */
+  refused: z.string().nullable(),
+  /** What the person decided, as the builder wrote it down; null when that is nothing, or not known. */
+  direction: z.string().nullable(),
+});
+/** One time a person took the build over for a while. */
+export type Steer = z.infer<typeof SteerSchema>;
+
 export const BuildSchema = z.object({
   id: z.string(),
   /** The project it belongs to, by the same key as the bot's runs (`BotStore`). */
@@ -442,9 +475,7 @@ export const BuildSchema = z.object({
     'failed',
   ]),
   /** `person`: only a person can put it right, or must look why it fails time after time. `goOn` is their word. */
-  waitsFor: z
-    .enum(['limit', 'computer', 'person', 'paused', 'restart'])
-    .nullable(),
+  waitsFor: WaitsForSchema,
   /** Why it waits, failed or was let go, in plain words. Why it is stuck is in `stuck`. */
   reason: z.string().nullable().default(null),
   /** Who had the item when it was checked; with anybody else on it since, it is no longer the bot's. */
@@ -538,6 +569,11 @@ export const BuildSchema = z.object({
   byItself: z.literal(true).optional(),
   /** What was asked on its pull requests, a round at a time, oldest first. One that cannot be read costs only itself. */
   asked: z.array(AskedSchema).optional().catch(undefined),
+  /**
+   * The times a person took it over for a while, oldest first. An older Shellie keeps them, and shows a build that a
+   * person has as it stands in `state`.
+   */
+  steers: z.array(SteerSchema).optional().catch(undefined),
   startedAt: z.string(),
   endedAt: z.string().nullable(),
 });
@@ -634,6 +670,63 @@ export const withAsked = (b: Build, asks: Ask[], at: string): Build => ({
     { at, asks, end: null, reason: null, tries: 0, seen: false, taken: false },
   ],
 });
+
+type WithSteers = Pick<Build, 'steers'>;
+
+/** The time that goes on now: a person has the build, and the bot does nothing with it. Null when nobody has it. */
+export const personHas = (b: WithSteers): Steer | null =>
+  b.steers?.find((s) => s.until === null) ?? null;
+
+/** The time that is over and whose direction the builder still has to write down, the oldest first; null for none. */
+export const owesDirection = (b: WithSteers): Steer | null =>
+  b.steers?.find((s) => s.until !== null && !s.told) ?? null;
+
+/** The times that are over and in which the person steered it: they decided, wrote or changed something. */
+export const steersOf = (b: WithSteers): Steer[] =>
+  (b.steers ?? []).filter(
+    (s) =>
+      s.until !== null &&
+      (s.direction !== null || s.note !== null || s.changed),
+  );
+
+/** The build without a person who has it: `change` is what is known of that time now. */
+const steerEnded = (b: Build, at: string, change: Partial<Steer>): Build =>
+  personHas(b)
+    ? {
+        ...b,
+        steers: b.steers?.map((s) =>
+          s.until === null ? { ...s, ...change, until: at } : s,
+        ),
+      }
+    : b;
+
+/** A build a person had, as it ends or stays with them: there is no builder to ask what they decided. */
+export const steerOver = (b: Build, at: string): Build =>
+  steerEnded(b, at, { told: true });
+
+/**
+ * A build as a person hands it back: new rounds in the same task, as after Try again, that begin with what they decided.
+ * A tidying up that was under way is over, for what it was of has changed.
+ */
+export function handedBack(
+  b: Build,
+  s: Pick<Steer, 'note' | 'commits' | 'files' | 'changed'>,
+  at: string,
+): Build {
+  // With its step first: `again` would make a new task for one that was still at that.
+  const next = again({ ...steerEnded(b, at, s), step: 'build' }, []);
+  return {
+    ...next,
+    rounds: b.rounds.map((r) => ({ ...r, endedAt: r.endedAt ?? at })),
+    ...(b.tidy && { tidy: { ...b.tidy, at: 'over' } }),
+  };
+}
+
+/** A build as a person hands it back when nothing was said or changed: as if nobody took it over. */
+export function backAsWas(b: Build, at: string): Build {
+  const has = personHas(b);
+  return has ? { ...steerOver(b, at), ...has.was } : b;
+}
 
 /** A waiting build after a person said to go on: what failed before no longer counts. It is to be advanced then. */
 export const goOn = (b: Build): Build => ({ ...b, failures: null });

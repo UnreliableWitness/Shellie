@@ -10,6 +10,7 @@ import {
   holdsLane,
   isEnded,
   isOpenBuild,
+  personHas,
   type Build,
   type BuildRound,
 } from '../../../shared/botBuild';
@@ -304,6 +305,20 @@ export class BuildStore {
       if (this.current()) throw new Error(ANOTHER);
       const at = new Date(this.now()).toISOString();
       return { next: withAsked(was, asks, at) };
+    });
+  }
+
+  /**
+   * The bot goes on with a build that a person had (`handedBack`). It throws when nobody has it, as at a second press,
+   * and when another one holds the lane: a build that was stuck or ready did not keep it.
+   */
+  handBack(id: string, make: (was: Build) => Build): Promise<Build> {
+    return this.change(id, (was) => {
+      if (!was) throw new Error('This build is no longer there.');
+      if (isEnded(was)) throw new Error('This build has ended.');
+      if (!personHas(was)) throw new Error('This build is with nobody.');
+      if ((this.current()?.id ?? id) !== id) throw new Error(ANOTHER);
+      return { next: make(was) };
     });
   }
 

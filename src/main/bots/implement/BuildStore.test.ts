@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Build } from '../../../shared/botBuild';
+import { handedBack, type Build } from '../../../shared/botBuild';
 import {
   aBuild,
   aCheck,
@@ -10,6 +10,7 @@ import {
   aFinding,
   aReview,
   aRound,
+  aSteer,
   aTidy,
   aTest,
 } from '../../test-helpers/build';
@@ -494,5 +495,49 @@ describe('BuildStore', () => {
       await s.save(aBuild({ id: state, state: 'failed' }));
       expect((await s.save(aBuild({ id: state, state }))).state).toBe(state);
     }
+  });
+
+  describe('hands a build back to the bot', () => {
+    const back = (b: Build) =>
+      handedBack(
+        b,
+        { note: 'n', commits: [], files: [], changed: false },
+        'now',
+      );
+
+    it.each(['stuck', 'ready', 'waiting'] as const)(
+      'that was %s, once',
+      async (state) => {
+        const s = await open();
+        const build = aBuild({ state, steers: [aSteer()] });
+        await s.save(build);
+        if (state !== 'waiting')
+          await expect(s.save({ ...build, state: 'running' })).rejects.toThrow(
+            'This build has stopped.',
+          );
+        expect(await s.handBack('b1', back)).toEqual(back(build));
+        expect((await open()).current()).toEqual(back(build));
+        // Pressed twice.
+        await expect(s.handBack('b1', back)).rejects.toThrow(
+          'This build is with nobody.',
+        );
+        await expect(s.handBack('b9', back)).rejects.toThrow('no longer there');
+      },
+    );
+
+    it('not while another one is going, and not one that ended', async () => {
+      const s = await open();
+      const build = aBuild({ state: 'stuck', steers: [aSteer()] });
+      await s.save(build);
+      await s.save(aBuild({ id: 'b2' }));
+      await expect(s.handBack('b1', back)).rejects.toThrow(
+        'Another build is going on this computer.',
+      );
+      expect(s.get('b1')).toEqual(build);
+      await s.save({ ...build, state: 'let-go' });
+      await expect(s.handBack('b1', back)).rejects.toThrow(
+        'This build has ended.',
+      );
+    });
   });
 });
