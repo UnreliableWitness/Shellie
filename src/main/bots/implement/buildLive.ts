@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import {
+  directionOver,
   failedChecks,
   holdsLane,
   mustFix,
@@ -509,7 +510,17 @@ export function marksOf(was: Build, now: Build): Mark[] {
     say(`Round ${round} of at most ${roundsOf(now)} begins`);
   const [a, b] = [was.rounds.at(now.rounds.length - 1), now.rounds.at(-1)];
   const looked = now.understanding;
-  if (looked?.came && !was.understanding?.came) {
+  const asked = directionOver(was, now);
+  if (asked) {
+    if (asked.direction) say('It wrote down what you decided', 'good');
+    else if (asked.refused === null)
+      say('It read what you did, and goes on', 'good');
+    else
+      say(
+        'It could not write down what you decided, so it goes on with your own words',
+        'warn',
+      );
+  } else if (looked?.came && !was.understanding?.came) {
     if (looked.came === 'understood')
       say('The builder found what is going on, and has a plan', 'good');
     else if (looked.came === 'time')

@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { handedBack, type Build } from '../../../shared/botBuild';
+import {
+  backAsWas,
+  handedBack,
+  type Build,
+  type Steer,
+} from '../../../shared/botBuild';
 import {
   LIVE_LINES,
   type BuildLiveChange,
@@ -14,6 +19,7 @@ import {
   aRound,
   aSteer,
   aTidy,
+  anUnderstanding,
 } from '../../test-helpers/build';
 import { LeakMatcher } from '../../secrets/LeakMatcher';
 import { createBuildLive, marksOf, type MaskPart } from './buildLive';
@@ -463,6 +469,36 @@ describe('what a save of the build says', () => {
       { text: `The builder’s report was not taken: ${refused}`, tone: 'warn' },
     ]);
     expect(marksOf(now, now)).toEqual([]);
+  });
+
+  it.each<[string, Partial<Steer>, string, 'good' | 'warn']>([
+    [
+      'a direction',
+      { direction: 'The old one.' },
+      'It wrote down what you decided',
+      'good',
+    ],
+    ['nothing decided', {}, 'It read what you did, and goes on', 'good'],
+    [
+      'no report',
+      { refused: 'No report.' },
+      'It could not write down what you decided, so it goes on with your own words',
+      'warn',
+    ],
+  ])('says what asking for the direction came to: %s', (_, end, text, tone) => {
+    const steer = aSteer({ until: 'x' });
+    const was = at({ rounds: [round], steers: [steer] });
+    const now = {
+      ...was,
+      steers: [{ ...steer, told: true, ...end }],
+      understanding: anUnderstanding(),
+    };
+    expect(marksOf(was, now)).toEqual([{ text, tone }]);
+  });
+  it('says nothing of a direction when the build is given back as it was', () => {
+    const was = at({ rounds: [round], steers: [aSteer()] });
+    const texts = marksOf(was, backAsWas(was, 'x')).map((m) => m.text);
+    expect(texts.join()).not.toMatch(/decided|you did/);
   });
 
   it('ends what went on when the build stops', async () => {

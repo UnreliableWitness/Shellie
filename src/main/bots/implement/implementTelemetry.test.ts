@@ -7,7 +7,9 @@ import {
   aDone,
   aReview,
   aRound,
+  aSteer,
   aTidy,
+  anUnderstanding,
 } from '../../test-helpers/build';
 import { checkProps, stepCounter } from './implementTelemetry';
 
@@ -127,6 +129,34 @@ describe('checkProps', () => {
 });
 
 describe('stepCounter', () => {
+  it('does not count the call after a hand back as looking for the cause', () => {
+    const sent: Record<string, unknown>[] = [];
+    const steps = stepCounter({
+      event: (_name, props) => void sent.push(props),
+      now: () => 0,
+    });
+    const steer = aSteer({ until: 'x', note: 'SECRET note' });
+    const working = anUnderstanding({ at: 'working', came: null });
+    const was = aBuild({
+      understanding: working,
+      steers: [steer],
+      rounds: [aRound()],
+    });
+    const steers = [{ ...steer, told: true, direction: 'SECRET direction' }];
+    steps.saved(was, { ...was, steers, understanding: anUnderstanding() });
+    expect(sent).toEqual([]);
+    const report = {
+      result: 'stuck' as const,
+      reason: 'SECRET',
+      tried: null,
+      question: null,
+      leftAlone: [],
+    };
+    steps.saved(was, { ...was, rounds: [aRound({ report })] });
+    expect(sent).toMatchObject([{ step: 'build', outcome: 'stuck' }]);
+    expect(JSON.stringify(sent)).not.toContain('SECRET');
+  });
+
   it('counts neither the tidying up as a check, nor its tokens as the review’s', () => {
     const sent: Record<string, unknown>[] = [];
     let now = 0;

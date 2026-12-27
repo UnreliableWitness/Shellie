@@ -69,6 +69,8 @@ function setUp() {
     jobOf: async () => 'Work as we do here.',
     brainOf: () => null,
     sessionOfMark: () => null,
+    beforeReview: async () => [],
+    git: { resolveBase: async () => 'c0ffee' },
     room: () => ({ kind: 'tokens', left: 1000 }),
     live: { phase, came: () => undefined, agent: () => undefined },
     root,
@@ -153,8 +155,8 @@ it('asks about the oldest of two times, also when they only talked then', async 
 it('tells a later session of the builder, and the reviewer, what was decided', async () => {
   const w = setUp();
   const b = steeredBuild({
-    // The call for the direction came to nothing: what was found before is still told.
-    understanding: anUnderstanding({ came: 'time' }),
+    // It never found the cause, but made a plan of what was decided.
+    understanding: anUnderstanding({ came: 'time', cause: null, saw: [] }),
     steers: [{ ...steer, told: true, direction: `Keep ${SECRET} out.` }],
   });
   await w.steps.build(
@@ -177,4 +179,44 @@ it('tells a later session of the builder, and the reviewer, what was decided', a
     expect(prompt).not.toContain(SECRET);
   }
   expect(reviewer).toContain('their direction goes first');
+});
+
+it.each([
+  ['goes by its new plan', null, 'Shellie has your plan.'],
+  ['goes by what it knows', 'No report.', 'with what you know'],
+])(
+  'commits what they changed as it begins to build, and %s',
+  async (_, refused, says) => {
+    const w = setUp();
+    const steers = [{ ...steer, told: true, askedMs: 5, refused }];
+    // Looking for the cause came to nothing before: that says nothing of the plan it has now.
+    const understanding = anUnderstanding({
+      came: refused ? 'understood' : 'time',
+    });
+    const b = steeredBuild({ steers, understanding });
+    await w.steps.build(b, { ...ASK, begins: true }, HEARD, signal);
+    await w.steps.build(b, { ...ASK, begins: false }, HEARD, signal);
+    const [begins, next] = w.run.mock.calls.map(([c]) => c.prompt);
+    expect(begins).toContain(says);
+    for (const prompt of [begins, next]) {
+      expect(prompt).toContain('commit what belongs to this work');
+      expect(prompt).toContain(
+        'The files they changed (when there are many, not all are here): `shop-api/[KEY].ts`.',
+      );
+    }
+  },
+);
+
+it('tells a new session that tidies up what was decided', async () => {
+  const w = setUp();
+  const steers = [{ ...steer, told: true }];
+  await w.steps.tidy.run(
+    steeredBuild({ steers }),
+    { resume: null, cutOff: false, timeLeftMs: 60_000 },
+    HEARD,
+    signal,
+  );
+  const [{ prompt }] = w.run.mock.calls[0];
+  expect(prompt).toContain('A person of the team took over for a while');
+  expect(prompt).toContain('Log in with [KEY].');
 });

@@ -497,9 +497,16 @@ export function createSteps(d: StepsDeps): PipelineSteps {
     }));
   };
 
-  /** What it found before it builds; also when it took in later what a person decided, and that came to nothing. */
+  /** What it found before it builds, or only the plan it made after a hand back. */
   const foundOf = ({ understanding: u }: Build) =>
-    u && (u.came === 'understood' || u.cause) ? u : null;
+    u && (u.cause || u.plan.length > 0) ? u : null;
+  /** Whether it has a plan for what it builds now: of the last hand back, else of when it looked for the cause. */
+  const hasPlan = (b: Build): boolean => {
+    const asked = b.steers?.findLast((s) => s.told && s.askedMs !== undefined);
+    return asked
+      ? asked.refused === null
+      : b.understanding?.came === 'understood';
+  };
 
   /** What a new session of the builder is told of the build, whatever it is to do. */
   const toldNew = async (b: Build, task: Task, out: string) => {
@@ -821,7 +828,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
 
     build: async (b, ask, heard, signal) => {
       const out = path.join(buildDir(d.root, b.id), 'build', 'out');
-      const { criteria, ideas = [], understanding } = b;
+      const { criteria, ideas = [] } = b;
       const asks = openAsked(b)?.asks;
       const last = ask.last ?? undefined;
       const refused = ask.refused ?? undefined;
@@ -832,9 +839,10 @@ export function createSteps(d: StepsDeps): PipelineSteps {
           out,
           criteria,
           ideas,
-          understood: understanding?.came === 'understood',
+          understood: hasPlan(b),
           cutOff,
           asks,
+          steers: await steersTold(b),
         });
       else if (ask.resume !== null)
         prompt = nextRoundPrompt({
@@ -846,6 +854,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
           cutOff,
           replies,
           asks,
+          steers: await steersTold(b),
         });
       else
         prompt = buildPrompt({
@@ -894,6 +903,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
               : null,
           cutOff: ask.cutOff,
           minutes: Math.max(1, Math.floor(ask.timeLeftMs / 60_000)),
+          steers: await steersTold(b),
         });
         return builderCall(b, 'tidy', ask, { prompt, out }, heard, signal);
       },

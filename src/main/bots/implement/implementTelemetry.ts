@@ -6,7 +6,9 @@
 import { isDeepStrictEqual } from 'node:util';
 import {
   failedChecks,
+  directionOver,
   isUnderstanding,
+  owesDirection,
   mustFix,
   openTidy,
   type Build,
@@ -57,12 +59,15 @@ function finished(
   if (!a || !b) return null;
   if (now.looked && !was.looked)
     return { step: 'look', outcome: now.looked.came };
+  // Not a step of its own: its time and tokens go with the building after it.
+  if (directionOver(was, now)) return null;
   const looked = now.understanding;
   if (looked?.came && !was.understanding?.came)
     return { step: 'understand', outcome: looked.came };
   if (!a.report && b.report)
     return {
-      step: isUnderstanding(now) ? 'understand' : 'build',
+      step:
+        isUnderstanding(now) && !owesDirection(now) ? 'understand' : 'build',
       outcome: b.report.result,
     };
   if (!a.usedUp && b.usedUp) return { step: 'build', outcome: b.usedUp };

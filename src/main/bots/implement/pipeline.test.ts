@@ -2706,8 +2706,9 @@ describe('after a hand back it first writes down what the person decided', () =>
     });
     expect(b).toMatchObject({
       state: 'ready',
-      steers: [{ told: true, direction: null }],
-      understanding: { at: 'over', came: 'refused', round: 3 },
+      steers: [{ told: true, direction: null, refused: 'There is no report.' }],
+      // The cause was found before: that stays so.
+      understanding: { at: 'over', came: 'understood', round: 3 },
     });
     expect(b.understanding?.cause).toBe(FOUND.cause);
     expect(w.asks[0]).toMatchObject({ begins: true, refused: null });
@@ -2717,12 +2718,56 @@ describe('after a hand back it first writes down what the person decided', () =>
     const w = world({ start: back(), direct: [{ end: 'timeout' }] });
     expect(await w.go()).toMatchObject({
       state: 'ready',
-      steers: [{ told: true, direction: null }],
-      understanding: { at: 'over', came: 'time', round: 3 },
+      steers: [
+        {
+          told: true,
+          direction: null,
+          refused: 'It was not done in its time.',
+        },
+      ],
+      understanding: { at: 'over', came: 'understood', round: 3 },
       rounds: [{}, {}, { understandMs: DIRECTION_MS, workedMs: 0 }],
     });
     expect(w.log.slice(1, 3)).toEqual(['direct', 'build']);
   });
+
+  it('has all of its time again after Try again, also when limits made it stuck', async () => {
+    let now = 0;
+    const full = (): AgentEnd => {
+      now += 4 * 60_000;
+      return { end: 'limit', unused: true };
+    };
+    const w = world({
+      start: back(),
+      direct: [full, full, said(STEERED)],
+      over: { now: () => now },
+    });
+    expect((await w.go()).waitsFor).toBe('limit');
+    const b = await w.go();
+    expect(w.directs[1].timeLeftMs).toBe(DIRECTION_MS - 4 * 60_000);
+    expect(b).toMatchObject({ state: 'stuck', steers: [{ told: false }] });
+    w.end('running');
+    expect((await w.go(undefined, again(b, []))).state).toBe('ready');
+    expect(w.directs[2].timeLeftMs).toBe(DIRECTION_MS);
+  });
+
+  it.each<[string, AgentEnd, string]>([
+    ['with a plan', said(STEERED), 'understood'],
+    ['without', { end: 'timeout' }, 'time'],
+  ])(
+    'fills in what looking came to only when that is not known, %s',
+    async (_, end, came) => {
+      const go = async (was: 'refused' | null) =>
+        (
+          await world({
+            start: back({ understanding: anUnderstanding({ came: was }) }),
+            direct: [end],
+          }).go()
+        ).understanding?.came;
+      expect(await go(null)).toBe(came);
+      expect(await go('refused')).toBe('refused');
+    },
+  );
 
   it('waits after a failure and asks again in the same round', async () => {
     const w = world({

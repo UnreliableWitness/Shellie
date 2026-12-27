@@ -431,10 +431,16 @@ function limited(run: Run, unused: boolean): Promise<void> {
   const fullLimits = unused ? run.build.fullLimits + 1 : 0;
   if (fullLimits < FULL_LIMITS)
     return wait(run, { waitsFor: 'limit', fullLimits });
-  return stuck(run, {
-    reason: `${run.build.step === 'review' ? 'The review' : 'Building'} used up a whole limit twice and was not done. This item is too big for the limit.`,
-    question: null,
-  });
+  return stuck(
+    run,
+    {
+      reason: `${run.build.step === 'review' ? 'The review' : 'Building'} used up a whole limit twice and was not done. This item is too big for the limit.`,
+      question: null,
+    },
+    {},
+    // Try again gives the call for a direction all of its time again.
+    owesDirection(run.build) ? steered(run, { askedMs: 0 }) : {},
+  );
 }
 
 // Step 2: the task
@@ -692,10 +698,10 @@ async function askBuilder(
   }
 }
 
-/** It is over, and the same round goes on to build. */
+/** It is over, and the same round goes on to build. What looking for the cause came to before stays. */
 const understood = (
   run: Run,
-  found: Partial<Understanding>,
+  found: Partial<Understanding> & Pick<Understanding, 'came'>,
   change: Partial<Build> = {},
 ): Promise<void> => {
   run.cutOff = false;
@@ -708,6 +714,7 @@ const understood = (
       understanding: {
         ...(run.build.understanding ?? NOT_KNOWN),
         ...found,
+        came: run.build.understanding?.came ?? found.came,
         at: 'over',
         round: run.build.rounds.length,
         refused: null,
@@ -793,9 +800,12 @@ const steered = (run: Run, change: Partial<Steer>): Pick<Build, 'steers'> => {
     ),
   };
 };
-/** It is over, and is not asked again. */
-const told = (run: Run, direction: string | null): Pick<Build, 'steers'> =>
-  steered(run, { told: true, refused: null, direction });
+/** It is over, and is not asked again. `refused`: why it came to nothing. */
+const told = (
+  run: Run,
+  direction: string | null,
+  refused: string | null = null,
+): Pick<Build, 'steers'> => steered(run, { told: true, refused, direction });
 
 async function direct(run: Run): Promise<void> {
   // It was taken over before it was asked anything.
@@ -804,7 +814,8 @@ async function direct(run: Run): Promise<void> {
     run.signal.throwIfAborted();
     await save(run, { ideas });
   }
-  const late = () => buildAnyway(run, 'time', told(run, null));
+  const late = () =>
+    buildAnyway(run, 'time', told(run, null, 'It was not done in its time.'));
   if ((steerOf(run).askedMs ?? 0) >= DIRECTION_MS) return late();
   return askBuilder(run, {
     call: (resume, isLost) => callToDirect(run, resume, isLost || run.cutOff),
@@ -819,7 +830,7 @@ async function takeDirection(run: Run, text: string): Promise<void> {
     // An agent that was stopped had no time to write a good one.
     run.signal.throwIfAborted();
     if (steerOf(run).refused !== null)
-      return buildAnyway(run, 'refused', told(run, null));
+      return buildAnyway(run, 'refused', told(run, null, found.failed));
     return saveRound(
       run,
       { failedResumes: 0 },

@@ -424,7 +424,10 @@ const SteerSchema = z.object({
   changed: z.boolean(),
   /** The builder was asked for the direction and that is over, or it need not be asked. */
   told: z.boolean(),
-  /** Why its last report of the direction was not taken; it is asked once more. */
+  /**
+   * Why its last report of the direction was not taken; it is asked once more. With `told`: why there is no direction,
+   * and no new plan either.
+   */
   refused: z.string().nullable(),
   /** How long it was asked for that, over all its calls; it has a limit. */
   askedMs: z.number().nonnegative().optional().catch(undefined),
@@ -686,6 +689,13 @@ export const personHas = (b: WithSteers): Steer | null =>
 /** The time that is over and whose direction the builder still has to write down, the oldest first; null for none. */
 export const owesDirection = (b: WithSteers): Steer | null =>
   b.steers?.find((s) => s.until !== null && !s.told) ?? null;
+
+/** The time of which asking for the direction was over with the save from `was` to `now`; null when that was not so. */
+export function directionOver(was: WithSteers, now: WithSteers): Steer | null {
+  const asked = owesDirection(was);
+  const then = asked && now.steers?.[was.steers?.indexOf(asked) ?? -1];
+  return then?.told ? then : null;
+}
 
 /** The times that are over and in which the person steered it: they decided, wrote or changed something. */
 export const steersOf = (b: WithSteers): Steer[] =>

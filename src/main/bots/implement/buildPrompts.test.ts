@@ -648,6 +648,102 @@ describe('a person who steered it', () => {
     expect(build({ steers: [] })).toBe(build());
   });
 
+  describe('may commit what they changed', () => {
+    const FIRST =
+      'What the person changed while they had this work is part of it, and this goes before the next rule: commit what belongs to this work, never undo it, and name a file of theirs in `leftAlone` only when it clearly has nothing to do with this work.';
+    const input: BuildPromptInput = {
+      job: 'Work.',
+      out: '/out',
+      itemFile: '/task/task.md',
+      brain: null,
+      criteria,
+      approach: null,
+      repositories: [],
+      baseline: [],
+      halfDone: true,
+    };
+    const on = {
+      out: '/out',
+      criteria,
+      ideas: [],
+      understood: true,
+      cutOff: false,
+    };
+    const dirty = aRound({
+      checks: [
+        aCheck({ what: 'clean', state: 'failed', says: 'Not committed: a.ts' }),
+      ],
+    });
+    const tidying = {
+      out: '/out',
+      repositories: [],
+      fresh: null,
+      cutOff: false,
+      minutes: 20,
+      rules: [TIDY_WAY_GIVEN],
+    };
+    type With = { steers?: (typeof told)[] };
+    it.each<[string, (o: With) => string]>([
+      ['as it begins to build', (o) => buildOnPrompt({ ...on, ...o })],
+      ['in the next round', (o) => next({ last: dirty, ...o })],
+      ['in a new session', (o) => build({ last: dirty, halfDone: true, ...o })],
+      [
+        'as it looks for the cause',
+        (o) => understandPrompt({ ...input, ...o }),
+      ],
+      [
+        'in a new session that is asked for the direction',
+        (o) => directionFirstPrompt({ ...input, last: dirty, ...o }),
+      ],
+      ['as it tidies up', (o) => tidyPrompt({ ...tidying, ...o })],
+    ])('%s', (_, prompt) => {
+      const p = prompt({ steers: [told] });
+      expect(p).toContain(
+        `- ${FIRST} The files they changed (when there are many, not all are here): \`shop-api/src/export.ts\`.\n- A person may have changed or committed something in this folder.`,
+      );
+      // No other sentence says the opposite.
+      if (p.includes('`leftAlone` names every file'))
+        expect(p).toContain(
+          'This is not about what the person changed while they had this work.',
+        );
+      if (p.includes('Commit your own changes only'))
+        expect(p).toContain(
+          'What the person changed while they had this work is yours to commit too.',
+        );
+      if (p.includes("the rest is a person's"))
+        expect(p).toContain(
+          "the rest is a person's, and what they changed while they had this work is yours to commit too",
+        );
+      expect(prompt({ steers: [] })).toBe(prompt({}));
+      expect(prompt({})).not.toContain('while they had this work');
+    });
+    it('and says nothing of files when they changed none', () => {
+      const p = buildOnPrompt({ ...on, steers: [{ ...told, files: [] }] });
+      expect(p).toContain(FIRST);
+      expect(p).not.toContain('nothing to do with this work. The files');
+    });
+    it('and hears so while the direction is asked, of what the check found', () => {
+      expect(direct({ last: dirty })).toContain('is yours to commit too.');
+    });
+  });
+
+  it('is told to a new session that tidies up', () => {
+    const tidy = (fresh: Parameters<typeof tidyPrompt>[0]['fresh']) =>
+      tidyPrompt({
+        out: '/out',
+        repositories: [],
+        fresh,
+        cutOff: false,
+        minutes: 20,
+        rules: [TIDY_WAY_GIVEN],
+        steers: [told],
+      });
+    const p = tidy({ itemFile: '/task/task.md', brain: null });
+    expect(p).toContain(TO_BUILDER);
+    expect(p).toContain('The old exporter stays.');
+    expect(tidy(null)).not.toContain(TO_BUILDER);
+  });
+
   it('gives a new session the plan of one that never found the cause', () => {
     const p = build({ understood: anUnderstanding({ cause: null, saw: [] }) });
     expect(p).toContain('1. Keep the code.');
