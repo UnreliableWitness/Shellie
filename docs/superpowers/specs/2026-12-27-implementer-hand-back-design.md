@@ -1,6 +1,6 @@
 # Take over a build for a while, and hand it back
 
-Date: 2026-12-27. Status: draft for the owner.
+Date: 2026-12-27. Status: approved by the owner, 2026-12-27.
 
 ## Why
 
@@ -172,8 +172,7 @@ write on the item. A restart of Shellie changes nothing about it.
 - **A practising build** stays practising. What the bot did, and all AI cost in its conversation, costs the customer nothing
   until it is used; billable is kept per conversation, so the steering in it cannot be told apart. The person's own hours,
   the agent hours of their tab, and any other conversation they begin count at once, as in every task: a person worked.
-  The bar says so while the build practises. Keep it makes the rest count, as today. _Open: this is Claude's proposal, for
-  the owner to decide._
+  The bar says so while the build practises. Keep it makes the rest count, as today. (Owner, 2026-12-27.)
 
 ## How it is kept
 
@@ -199,7 +198,7 @@ from which state and for how long, and never a word of the direction.
 - A real build on the test project, sent the wrong way on purpose, steered, handed back, and reviewed by the new direction.
 - Windows: stopping the tab and going on in its folder.
 
-## Claude's calls, for the owner to check
+## Claude's calls, approved with the design
 
 1. During setup, Take over is for good.
 2. A stuck or ready build cannot be handed back while another build is going.
