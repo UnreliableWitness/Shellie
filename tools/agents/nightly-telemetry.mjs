@@ -10,10 +10,10 @@ const execFile = promisify(execFileCb);
 
 const RECENT = 'let recent = ago(1d);\n';
 // a GUID or a number in a message makes every occurrence its own group
-const NORMALISE = String.raw`@"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|\d+"`;
-const OS = `os = iff(client_OS startswith "10.", "windows", "macos")`;
+export const NORMALISE = String.raw`@"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|\d+"`;
+export const OS = `os = iff(client_OS startswith "10.", "windows", "macos")`;
 // values above 10 minutes are a laptop that slept mid-operation, not a slow operation
-const SLEEP_MS = 600000;
+export const SLEEP_MS = 600000;
 
 export const QUERIES = [
   {
@@ -245,60 +245,58 @@ export function toRows(result) {
 }
 
 /**
- * @param {{ query: (kql: string) => Promise<any>, now: Date }} o
+ * @param {{ query: (kql: string) => Promise<any>, now: Date, list?: { name: string, about: string, kql: string }[],
+ *   prelude?: string, window?: string }} o `list`, `prelude`, `window`: the weekly run's own (weekly-telemetry.mjs)
  * @returns {Promise<{ generatedAt: string, window: string, queries: { name: string, about: string, rows?: any[], error?: string }[] }>}
  *   one failed query is reported in place, the others still run
  */
-export async function collectTelemetry({ query, now }) {
-  const queries = [];
-  for (const q of QUERIES) {
-    try {
-      queries.push({
-        name: q.name,
-        about: q.about,
-        rows: toRows(await query(RECENT + q.kql)),
-      });
-    } catch (e) {
-      queries.push({
-        name: q.name,
-        about: q.about,
-        error: String(e.message).slice(0, 300),
-      });
-    }
-  }
+export async function collectTelemetry({
+  query,
+  now,
+  list = QUERIES,
+  prelude = RECENT,
+  window = 'last24h = the 24 hours before generatedAt; before = the 13 days before that',
+}) {
+  const queries = await Promise.all(
+    list.map(async ({ name, about, kql }) => {
+      try {
+        return { name, about, rows: toRows(await query(prelude + kql)) };
+      } catch (e) {
+        return { name, about, error: String(e.message).slice(0, 300) };
+      }
+    }),
+  );
   return {
     generatedAt: now.toISOString(),
-    window:
-      'last24h = the 24 hours before generatedAt; before = the 13 days before that',
+    window,
     queries,
   };
 }
 
 /** Runs KQL against App Insights with the Azure CLI's login (`azure/login` in CI, the owner's `az login` locally). */
-export function azureQuery(appId) {
+export function azureQuery(appId, timespan = 'P14D') {
   let token;
   return async (kql) => {
-    token ??= (
-      await execFile('az', [
-        'account',
-        'get-access-token',
-        '--resource',
-        'https://api.applicationinsights.io',
-        '--query',
-        'accessToken',
-        '-o',
-        'tsv',
-      ])
-    ).stdout.trim();
+    // one sign-in for all queries, which run at the same time
+    token ??= execFile('az', [
+      'account',
+      'get-access-token',
+      '--resource',
+      'https://api.applicationinsights.io',
+      '--query',
+      'accessToken',
+      '-o',
+      'tsv',
+    ]).then((r) => r.stdout.trim());
     const res = await fetch(
       `https://api.applicationinsights.io/v1/apps/${appId}/query`,
       {
         method: 'POST',
         headers: {
-          authorization: `Bearer ${token}`,
+          authorization: `Bearer ${await token}`,
           'content-type': 'application/json',
         },
-        body: JSON.stringify({ query: kql, timespan: 'P14D' }),
+        body: JSON.stringify({ query: kql, timespan }),
       },
     );
     if (!res.ok)

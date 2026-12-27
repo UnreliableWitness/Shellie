@@ -8,6 +8,7 @@ Agents triage GitHub issues, implement them as pull requests and review those PR
 | Implement (stage 2) | `agents-implement.yml` | takes one `agent:ready` issue (bugs first) and opens a PR with the fix |
 | PR (stages 2-3) | `agents-pr.yml`, `agents-pr-task.yml` | reviews each new commit of an agent PR; then fixes red CI, review findings, your comments and conflicts; tests a parked PR with the verifier (fix and verify runs in `agents-pr-task.yml`, two at a time); merges in `full` mode |
 | Notify (stage 3) | `agents-notify.yml` | after CI on `main`, and twice a day (11:41 and 16:41 UTC): tells the reporter which release has the fix |
+| Weekly | `agents-weekly.yml` | once a week (Sunday 00:17 UTC): looks back at how the agents' own work ended and proposes rules to learn; looks for what gets slower, what is not used, flaky tests and weaknesses ([below](#the-weekly-agent)) |
 | Nightly | `agents-nightly.yml` | once a night (03:27 UTC): files issues for problems in App Insights telemetry and for simpler code in the day's merges ([below](#the-nightly-agent)) |
 
 They run on the owner's **Claude subscription**, never on an API key, and only on free GitHub runners. Nothing they do costs money beyond the subscription.
@@ -62,7 +63,7 @@ Run a poller by hand: Actions › Agents · triage (or · implement, · PR, · n
 | PR | CI finished on any branch (a new or fixed agent PR, or `main`); a review or comment on a PR (not the agents' own) |
 | Notify | CI finished on `main` |
 | Project board | started by triage, implement, the PR poller and notify when they changed an issue's labels or state, or an agent PR's labels |
-| Nightly | only its schedule (and Run workflow) |
+| Nightly, Weekly | only their schedule (and Run workflow) |
 
 The scripts ignore whatever does not concern them, so an extra start costs a minute of free runner time and no Claude usage. The pollers start each other with `gh workflow run` only after a change the other one acts on, not on every finished run (until 2026-12-22 every finished triage run started the implementer and every agent run started the board sync, about 700 board runs a day). A GitHub call that fails with a 503 or "No server is currently available" is tried again after 2, 4 and 8 seconds; other 5xx answers only for reads, since a write may have happened. A PR poll that could not handle a PR still handles the others, then ends red. Every agent job checks out `main`, whatever the event, so a PR's own code never runs with the App token.
 
@@ -79,6 +80,9 @@ The scripts ignore whatever does not concern them, so an extra start costs a min
 | `agent:stop` | Agents leave this issue alone for good. |
 | `kind:*`, `risk:*` | Triage's call. Features and high-risk changes never merge without your approval. |
 | `source:health`, `source:simplify` | Opened by the nightly agent, from telemetry or from its review of the day's merges. |
+| `source:performance`, `source:gardener` | Opened by the weekly agent: something gets slower, or a flaky test or known gap. |
+| `source:product` | An idea of the weekly agent from how the app is used. Triage writes the spec and asks you; only `agent:go` has it built. |
+| `agent:learned` | A pull request with rules the agents want to learn. Only you merge it. |
 
 The agents keep one **status comment** per issue that they edit in place. Its hidden `<!-- shellie-agent … -->` block is their memory; it is trusted only in comments by the app.
 
@@ -204,6 +208,35 @@ APPINSIGHTS_CONNECTION_STRING="$(gh variable get APPINSIGHTS_CONNECTION_STRING -
   node tools/agents/nightly-telemetry.mjs /tmp/telemetry.json
 node tools/agents/nightly.mjs --dry-run /tmp/telemetry.json
 ```
+
+## The weekly agent
+
+Spec: `docs/superpowers/specs/2026-12-27-agents-improve-themselves-design.md`. Five looks, one after the other, Sunday from 00:17 UTC:
+
+- **Look back** (`sdlc-lookback`, Opus; `lookback.mjs`): code gathers how the agents' pull requests of the last six weeks ended: what the reviews asked, what the verifier said, what you wrote, which problems were filed again. The agent proposes at most 3 rules, or takes one away. For triage, implementer and reviewer each rule is **tried on a past case** (`replay.mjs`): the same agent answers it with and without the rule, and a third run that does not know which is which says whether each answer holds what was expected. A rule the agent did not need, that did not help or that made a good case go wrong is left out. The rest comes as **one pull request with the label `agent:learned`**, with the reason, the trial and a table of the weeks.
+  - **Merge it to say yes, close it to say no, or edit the lines first.** The poller never touches it, and no new one is made while it is open.
+  - The rules stand in one marked section, "Learned rules", at the end of the agent's `SKILL.md`; those that hold for the code whoever works on it in `.claude/rules/learned.md`, which your own Claude Code sessions read too. Code writes that section and can change nothing else. A rule that reads as taking a check away is refused.
+- **Performance** (`sdlc-performance`, Opus): eight weeks of `ipc.ms`, `git.ms`, start-up, memory, stalls and setup steps, week by week (`weekly-telemetry.mjs`). For what creeps, or was slow all along; the nightly look sees jumps. At most 2 issues.
+- **Product** (`sdlc-product`, Sonnet): which screens and actions are used. At most 1 idea, which waits for your `agent:go`.
+- **Garden** (`sdlc-garden`, Sonnet): tests that needed a second try in the last week's CI runs, known gaps in the change notes, docs that are no longer true. At most 2 issues.
+- **Safety** (`sdlc-safety`, Opus): the week's merges and one part of the app, the next part each week (`safety-io.mjs`). This repository is public, so **a weakness is never in an issue, a log or a run summary**: it is a private alert under Security › Code scanning, tool "Shellie safety". An alert that is gone from the code closes by itself after the next look. Nobody fixes these by themselves: that is yours, or a session's you start.
+
+**Mode:** the repo variable **`AGENTS_WEEKLY_MODE`**: unset or `shadow` runs everything and writes nothing (what it would do is in the run's summary), `live` writes, `off` stops it. Switch it on with `gh variable set AGENTS_WEEKLY_MODE -R UnreliableWitness/Shellie --body live`.
+
+A week takes 5 runs and up to 4 for each rule that is tried, all counted against `maxAgentRunsPerDay`.
+
+Try it locally (nothing is written; use a clone, because trying old cases adds worktrees):
+
+```sh
+node tools/agents/lookback.mjs run --dry-run
+APPINSIGHTS_CONNECTION_STRING="$(gh variable get APPINSIGHTS_CONNECTION_STRING -R UnreliableWitness/Shellie)" \
+  node tools/agents/weekly-telemetry.mjs /tmp/weekly.json
+WEEKLY_TELEMETRY_FILE=/tmp/weekly.json node tools/agents/weekly.mjs performance --dry-run
+```
+
+## What every agent is told
+
+Its own `SKILL.md`, then `CLAUDE.md`, then `.claude/rules/learned.md` (`systemPrompt` in `claude.mjs`), from `main`, never from the pull request it looks at.
 
 ## Limits
 

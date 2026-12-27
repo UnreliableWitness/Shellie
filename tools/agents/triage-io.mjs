@@ -26,6 +26,9 @@ export function buildTriagePrompt({
     '',
     `<issue number="${issue.number}" author="${data(issue.user?.login)}">`,
     `Title: ${data(issue.title)}`,
+    ...(issue.labels?.some((l) => l.name === 'source:product')
+      ? ['Label: source:product']
+      : []),
     '',
     data(issue.body),
     '</issue>',
@@ -164,6 +167,18 @@ export function planActions(
       question: result.questions.join('\n> '),
     };
 
+  // an idea from how the app is used is a product choice: it is specified, and built only on the owner's agent:go
+  if (
+    result.decision === 'ready' &&
+    issue.labels?.some((l) => l.name === 'source:product')
+  )
+    result = {
+      ...result,
+      decision: 'needs-owner',
+      reason: 'this comes from how the app is used, so it is yours to choose',
+      question: `Shall the agents build this? ${result.spec.change}`,
+    };
+
   switch (result.decision) {
     case 'ask': {
       actions.push({
@@ -224,7 +239,13 @@ export function planActions(
         ),
       });
       setState('needs-owner');
-      const s = { ...base, state: 'needs-owner' };
+      const s = {
+        ...base,
+        state: 'needs-owner',
+        ...(result.spec
+          ? { kind: result.kind, risk: result.risk, spec: result.spec }
+          : {}),
+      };
       status(
         s,
         `**Triage: needs the owner.** ${result.reason}${result.question ? `\n\n> ${result.question}` : ''}\n\nAdd \`agent:go\` to have it implemented as triaged, or comment to triage it again.`,

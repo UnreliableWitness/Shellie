@@ -1,0 +1,18 @@
+{
+  "type": "object",
+  "properties": {
+    "a": {
+      "type": "boolean",
+      "description": "answer A contains what was expected"
+    },
+    "b": {
+      "type": "boolean",
+      "description": "answer B contains what was expected"
+    },
+    "why": {
+      "type": "string",
+      "description": "one sentence"
+    }
+  },
+  "required": ["a", "b", "why"]
+}

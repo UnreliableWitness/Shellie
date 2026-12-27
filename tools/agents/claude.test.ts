@@ -1,5 +1,13 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { agentEnv, claudeArgs, parseClaudeResult } from './claude.mjs';
+import {
+  agentEnv,
+  claudeArgs,
+  parseClaudeResult,
+  systemPrompt,
+} from './claude.mjs';
 import { TRIAGE_ALLOWED_TOOLS } from './triage.mjs';
 
 // shape captured from Claude Code 2.1.310 (`claude -p --output-format json --json-schema ...`), trimmed
@@ -106,5 +114,21 @@ describe('triage tools', () => {
       TRIAGE_ALLOWED_TOOLS.some((t: string) => t.includes('git grep')),
     ).toBe(false);
     expect(TRIAGE_ALLOWED_TOOLS).toContain('Grep');
+  });
+});
+
+describe('systemPrompt', () => {
+  it('hands over CLAUDE.md and the learned rules, which --restricted leaves out, behind the skill', () => {
+    const root = mkdtempSync(join(tmpdir(), 'prompt-'));
+    expect(systemPrompt('SKILL', root)).toBe('SKILL');
+    writeFileSync(join(root, 'CLAUDE.md'), 'Conventions.');
+    mkdirSync(join(root, '.claude/rules'), { recursive: true });
+    writeFileSync(join(root, '.claude/rules/learned.md'), 'Learned.');
+    const text = systemPrompt('SKILL', root);
+    const at = ['SKILL', 'Conventions.', 'Learned.'].map((t) =>
+      text.indexOf(t),
+    );
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    expect(at[0]).toBe(0);
   });
 });

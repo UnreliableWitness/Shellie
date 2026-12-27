@@ -1,0 +1,238 @@
+# The weekly agent: how the agents and the app get better over weeks (docs/agents.md, "The weekly agent").
+#   lookback   how the agents' own work ended; proposed rules are tried on past work (no GitHub token near the agents
+#              once they run), then lookback-publish opens one pull request that only the owner merges
+#   telemetry  fixed App Insights queries over 56 days; no agent, no GitHub token
+#   issues     performance, product and gardener, one after the other; a few issues, which triage picks up
+#   safety     weaknesses, as private code scanning alerts: this repository is public, so never in an issue or a log
+# AGENTS_WEEKLY_MODE: unset or `shadow` runs everything and writes nothing, `live` writes, `off` stops it.
+# Runs on the owner's Claude subscription (CLAUDE_CODE_OAUTH_TOKEN). Never add an ANTHROPIC_API_KEY.
+name: Agents · weekly
+on:
+  # Sunday 00:17 UTC: hours before the nightly run, so a usage limit is over by the working week
+  schedule:
+    - cron: '17 0 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agents-weekly
+  cancel-in-progress: false
+
+jobs:
+  lookback:
+    if: vars.AGENTS_MODE != '' && vars.AGENTS_MODE != 'off' && vars.AGENTS_WEEKLY_MODE != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm install -g @anthropic-ai/claude-code@2.1.310
+      - id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ vars.AGENTS_APP_ID }}
+          private-key: ${{ secrets.AGENTS_APP_PRIVATE_KEY }}
+      - name: Hand the App token to the script in a file
+        env:
+          TOKEN: ${{ steps.app-token.outputs.token }}
+        run: umask 077 && printf '%s' "$TOKEN" > "$RUNNER_TEMP/agents-gh-token"
+      - name: Look back, and try the rules on past work
+        env:
+          AGENTS_MODE: ${{ vars.AGENTS_MODE }}
+          AGENTS_WEEKLY_MODE: ${{ vars.AGENTS_WEEKLY_MODE }}
+          AGENTS_GH_TOKEN_FILE: ${{ runner.temp }}/agents-gh-token
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          LOOKBACK_FILE: ${{ runner.temp }}/lookback/result.json
+        run: node tools/agents/lookback.mjs run
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lookback
+          path: ${{ runner.temp }}/lookback/result.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+  lookback-publish:
+    needs: lookback
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v8
+        continue-on-error: true # no file: the look back did not run
+        with:
+          name: lookback
+          path: ${{ runner.temp }}/lookback
+      - id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ vars.AGENTS_APP_ID }}
+          private-key: ${{ secrets.AGENTS_APP_PRIVATE_KEY }}
+      - name: Hand the App token to the script in a file
+        env:
+          TOKEN: ${{ steps.app-token.outputs.token }}
+        run: umask 077 && printf '%s' "$TOKEN" > "$RUNNER_TEMP/agents-gh-token"
+      - name: Open the pull request
+        env:
+          AGENTS_MODE: ${{ vars.AGENTS_MODE }}
+          AGENTS_WEEKLY_MODE: ${{ vars.AGENTS_WEEKLY_MODE }}
+          AGENTS_GH_TOKEN_FILE: ${{ runner.temp }}/agents-gh-token
+          LOOKBACK_FILE: ${{ runner.temp }}/lookback/result.json
+        run: node tools/agents/lookback.mjs publish
+
+  telemetry:
+    if: vars.AGENTS_MODE != '' && vars.AGENTS_MODE != 'off' && vars.AGENTS_WEEKLY_MODE != 'off' && vars.AZURE_HEALTH_CLIENT_ID != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Azure login (OIDC)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_HEALTH_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_HEALTH_TENANT_ID }}
+          allow-no-subscriptions: true
+      - name: Query App Insights
+        env:
+          APPINSIGHTS_CONNECTION_STRING: ${{ vars.APPINSIGHTS_CONNECTION_STRING }}
+        run: node tools/agents/weekly-telemetry.mjs "$RUNNER_TEMP/telemetry.json"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: telemetry
+          path: ${{ runner.temp }}/telemetry.json
+          retention-days: 7
+
+  issues:
+    needs: [lookback-publish, telemetry]
+    # a skipped or failed job before this one only skips what needs its file
+    if: always() && vars.AGENTS_MODE != '' && vars.AGENTS_MODE != 'off' && vars.AGENTS_WEEKLY_MODE != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        source: [performance, product, gardener]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm install -g @anthropic-ai/claude-code@2.1.310
+      - uses: actions/download-artifact@v8
+        if: matrix.source != 'gardener' && needs.telemetry.result == 'success'
+        with:
+          name: telemetry
+          path: ${{ runner.temp }}/weekly
+      - name: Test reports of the last CI runs
+        if: matrix.source == 'gardener'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/reports"
+          for id in $(gh run list --workflow ci.yml --created ">=$(date -u -d '7 days ago' +%F)" --status completed --limit 25 --json databaseId --jq '.[].databaseId'); do
+            gh run download "$id" --pattern 'test-report-*' --dir "$RUNNER_TEMP/reports/$id" || true
+          done
+      - id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ vars.AGENTS_APP_ID }}
+          private-key: ${{ secrets.AGENTS_APP_PRIVATE_KEY }}
+      - name: Hand the App token to the script in a file
+        env:
+          TOKEN: ${{ steps.app-token.outputs.token }}
+        run: umask 077 && printf '%s' "$TOKEN" > "$RUNNER_TEMP/agents-gh-token"
+      - name: Look and file
+        env:
+          AGENTS_MODE: ${{ vars.AGENTS_MODE }}
+          AGENTS_WEEKLY_MODE: ${{ vars.AGENTS_WEEKLY_MODE }}
+          AGENTS_GH_TOKEN_FILE: ${{ runner.temp }}/agents-gh-token
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          WEEKLY_TELEMETRY_FILE: ${{ runner.temp }}/weekly/telemetry.json
+          TEST_REPORTS_DIR: ${{ runner.temp }}/reports
+        run: node tools/agents/weekly.mjs ${{ matrix.source }}
+
+  safety:
+    needs: issues
+    if: always() && vars.AGENTS_MODE != '' && vars.AGENTS_MODE != 'off' && vars.AGENTS_WEEKLY_MODE != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm install -g @anthropic-ai/claude-code@2.1.310
+      - id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ vars.AGENTS_APP_ID }}
+          private-key: ${{ secrets.AGENTS_APP_PRIVATE_KEY }}
+      - name: Hand the App token to the script in a file
+        env:
+          TOKEN: ${{ steps.app-token.outputs.token }}
+        run: umask 077 && printf '%s' "$TOKEN" > "$RUNNER_TEMP/agents-gh-token"
+      - name: Hand the workflow token, for reading the open alerts, to the script in a file
+        env:
+          TOKEN: ${{ github.token }}
+        run: umask 077 && printf '%s' "$TOKEN" > "$RUNNER_TEMP/alerts-gh-token"
+      - id: look
+        name: Look for weaknesses
+        env:
+          AGENTS_MODE: ${{ vars.AGENTS_MODE }}
+          AGENTS_WEEKLY_MODE: ${{ vars.AGENTS_WEEKLY_MODE }}
+          AGENTS_GH_TOKEN_FILE: ${{ runner.temp }}/agents-gh-token
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          ALERTS_GH_TOKEN_FILE: ${{ runner.temp }}/alerts-gh-token
+          SARIF_FILE: ${{ runner.temp }}/shellie-safety.sarif
+        run: node tools/agents/weekly.mjs safety
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
+        if: steps.look.outputs.sarif == 'true'
+        with:
+          sarif_file: ${{ runner.temp }}/shellie-safety.sarif
+          category: shellie-safety

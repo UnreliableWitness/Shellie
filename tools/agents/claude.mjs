@@ -1,6 +1,20 @@
 // Runs Claude Code headless for an agent, on the owner's subscription only (spec 1.1, 6.1a).
 // Never --bare: it accepts only ANTHROPIC_API_KEY, and an API key bills per use.
 import { spawn } from 'node:child_process';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
+/** What every agent is told about the repository, besides its own skill. */
+export const PROJECT_FILES = ['CLAUDE.md', '.claude/rules/learned.md'];
 
 const STRIPPED = [
   'GH_TOKEN',
@@ -60,6 +74,23 @@ export function claudeArgs({
   ];
 }
 
+/**
+ * The agent's own instructions with the repository's behind them. `--restricted` leaves CLAUDE.md and .claude/rules
+ * out (measured 2026-12-27 on 2.1.310 and 2.1.358), so they are handed over here. They come from this script's own
+ * checkout, not from the folder the agent works in, which can be a pull request's.
+ * @param {string} skill the text of the agent's SKILL.md
+ * @param {string} [root]
+ */
+export function systemPrompt(skill, root = ROOT) {
+  return [
+    skill.trim(),
+    ...PROJECT_FILES.filter((f) => existsSync(join(root, f))).map(
+      (f) =>
+        `# The repository's instructions: ${f}\n\nThey hold for the code. Where they differ from your own instructions above, yours go first.\n\n${readFileSync(join(root, f), 'utf8').trim()}`,
+    ),
+  ].join('\n\n---\n\n');
+}
+
 const LIMIT_TEXT =
   /usage limit|rate limit|limit reached|out of (extra )?usage/i;
 
@@ -108,14 +139,22 @@ export function runClaude({
   cwd,
   env = process.env,
   timeoutMs = 20 * 60000,
+  systemPromptFile,
   ...args
 }) {
+  const dir = mkdtempSync(join(tmpdir(), 'agent-prompt-'));
+  const file = join(dir, 'system.md');
+  writeFileSync(file, systemPrompt(readFileSync(systemPromptFile, 'utf8')));
   return new Promise((resolve) => {
-    const child = spawn('claude', claudeArgs(args), {
-      cwd,
-      env: agentEnv(env),
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    const child = spawn(
+      'claude',
+      claudeArgs({ ...args, systemPromptFile: file }),
+      {
+        cwd,
+        env: agentEnv(env),
+        stdio: ['pipe', 'pipe', 'pipe'],
+      },
+    );
     let out = '';
     let err = '';
     const timer = setTimeout(() => child.kill('SIGTERM'), timeoutMs);
@@ -131,5 +170,5 @@ export function runClaude({
       resolve(r.ok || out ? r : { ...r, error: err.slice(-500) || r.error });
     });
     child.stdin.end(prompt);
-  });
+  }).finally(() => rmSync(dir, { recursive: true, force: true }));
 }

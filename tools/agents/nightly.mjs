@@ -6,18 +6,16 @@ import { execFile as execFileCb } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { canRunAgent, recordPause, recordRun } from './activity.mjs';
-import { budgetFor, loadActivity, saveActivity } from './activityStore.mjs';
+import { loadActivity, saveActivity } from './activityStore.mjs';
 import { runClaude } from './claude.mjs';
 import { parseConfig } from './config.mjs';
 import { createGitHub, readTokenFile } from './github.mjs';
+import { issuePass } from './issue-pass.mjs';
 import { missingLabels } from './labels.mjs';
 import {
   buildHealthPrompt,
   buildSimplifyPrompt,
   knownIssues,
-  planIssues,
-  validateNightly,
 } from './nightly-io.mjs';
 import { TRIAGE_ALLOWED_TOOLS } from './triage.mjs';
 
@@ -81,70 +79,30 @@ export async function runNightly({
       ...(await gh.listIssuesByLabel('source:simplify')),
     ]);
 
-    /** @returns {Promise<'done' | 'skipped' | 'failed' | 'limited'>} */
-    const pass = async (source, prompt, context) => {
-      const can = canRunAgent(
-        budgetFor(store, own),
-        now,
-        config.maxAgentRunsPerDay,
-      );
-      if (!can.ok) {
-        summary(`${source}: no run (${can.reason}).`);
-        return 'skipped';
-      }
-      own = recordRun(own, now);
-      const r = await runAgent[source](prompt);
-      if (r.limited) {
-        own = recordPause(own, now, config.pauseMinutes);
-        summary(
-          `${source}: usage limit; agents paused until ${own.pausedUntil}`,
-        );
-        return 'limited';
-      }
-      if (!r.ok) {
-        summary(`${source}: the agent failed: ${r.error}`);
-        return 'failed';
-      }
-      const max = config.maxIssuesPerDay[source];
-      const v = validateNightly(r.output, max);
-      if (!v.ok) {
-        summary(`${source}: invalid answer (${v.error}), nothing filed`);
-        return 'failed';
-      }
-      summary(
-        `${source}: ${v.value.summary.replace(/\s+/g, ' ')} (${r.tokens.toLocaleString('en')} tokens)`,
-      );
-      const plan = planIssues(v.value.issues, {
-        source,
-        known,
-        max,
-        now,
-        context,
-      });
-      for (const s of plan.skipped)
-        summary(`${source}: not filed \`${s.signature}\` (${s.why})`);
-      for (const i of plan.file) {
-        if (!live) {
-          summary(`${source}: would open "${i.title}" \`${i.signature}\``);
-          continue;
-        }
-        try {
-          const created = await gh.createIssue(i.title, i.body, i.labels);
-          known.push({
-            number: created.number,
-            state: 'open',
-            title: i.title,
-            source,
-            signature: i.signature,
-            closedAt: null,
-          });
-          summary(`${source}: opened #${created.number} "${i.title}"`);
-        } catch (e) {
-          summary(`${source}: opening "${i.title}" failed: ${e.message}`);
-        }
-      }
-      return 'done';
+    const acc = {
+      get own() {
+        return own;
+      },
+      set own(v) {
+        own = v;
+      },
     };
+    const pass = (source, prompt, context) =>
+      issuePass({
+        gh,
+        runAgent: runAgent[source],
+        config,
+        store,
+        acc,
+        known,
+        live,
+        now,
+        summary,
+        source,
+        prompt,
+        context,
+        max: config.maxIssuesPerDay[source],
+      });
 
     let health = 'skipped';
     if (telemetry?.queries?.length)

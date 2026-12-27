@@ -264,6 +264,53 @@ export function createGitHub(repo, token, { exec = execFile, sleep } = {}) {
           `${r}/issues?state=closed&labels=${encodeURIComponent(label)}&per_page=100&since=${new Date(Date.now() - days * 86400000).toISOString()}`,
         ),
       ),
+    // the agents' own finished pull requests, merged or not
+    listClosedPullsByLabel: async (label, days) =>
+      (
+        await list(
+          `${r}/issues?state=closed&labels=${encodeURIComponent(label)}&per_page=100&since=${new Date(Date.now() - days * 86400000).toISOString()}`,
+        )
+      ).filter((i) => i.pull_request),
+    // [] when nothing was ever uploaded for the tool (GitHub answers 404 then)
+    listCodeAlerts: async (tool) => {
+      const alerts = await list(
+        `${r}/code-scanning/alerts?state=open&tool_name=${encodeURIComponent(tool)}&per_page=100`,
+      ).catch((e) => {
+        if (/404|no analysis found/i.test(e.message)) return [];
+        throw e;
+      });
+      return Promise.all(
+        alerts.map((a) => api(`${r}/code-scanning/alerts/${a.number}`)),
+      );
+    },
+    createBranch: (name, sha) =>
+      api(`${r}/git/refs`, {
+        method: 'POST',
+        body: { ref: `refs/heads/${name}`, sha },
+      }),
+    /** @returns {Promise<{ text: string, sha?: string }>} empty without a sha when the file does not exist */
+    readFile: async (path, ref) => {
+      try {
+        const f = await api(`${r}/contents/${path}?ref=${ref}`);
+        return {
+          text: Buffer.from(f.content, 'base64').toString('utf8'),
+          sha: f.sha,
+        };
+      } catch (e) {
+        if (/404|Not Found/i.test(e.message)) return { text: '' };
+        throw e;
+      }
+    },
+    writeFile: (path, { branch, text, sha, message }) =>
+      api(`${r}/contents/${path}`, {
+        method: 'PUT',
+        body: {
+          branch,
+          message,
+          content: Buffer.from(text, 'utf8').toString('base64'),
+          ...(sha ? { sha } : {}),
+        },
+      }),
     reopen: (n) =>
       api(`${r}/issues/${n}`, { method: 'PATCH', body: { state: 'open' } }),
     getCommit: (sha) => api(`${r}/commits/${sha}`),
