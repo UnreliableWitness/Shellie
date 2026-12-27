@@ -2056,6 +2056,56 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
           expect(o.closeTabs).not.toHaveBeenCalled();
         });
 
+        describe('after it could not be pushed three times', () => {
+          const notSent = async () => {
+            const s = await opened();
+            ask(s, said('a', 20));
+            s.flags.build = answers('Done.');
+            s.openAll.mockRejectedValue(new Error('a hook said no'));
+            await s.later(11 * MIN);
+            await until(() => !s.lane.busy() && last(s)?.tries === 1);
+            for (let i = 0; i < 3 && last(s)?.reason === null; i += 1)
+              await s.later(16 * MIN);
+            expect(last(s)).toMatchObject({
+              end: null,
+              reason: expect.stringContaining('could not get it onto'),
+            });
+            expect(await s.lane.takeOver('b1')).toMatchObject({ ok: true });
+            s.openAll.mockReset();
+            return s;
+          };
+
+          it('what was steered is pushed at once, and answered as done', async () => {
+            const s = await notSent();
+            s.flags.build = answers('It counts once now.');
+            s.flags.since = CHANGED;
+            s.openAll.mockResolvedValue([
+              { workspaceId: 'w', result: { ok: true, error: null } },
+            ]);
+            expect(await s.lane.handBack('b1', back())).toEqual({
+              ok: true,
+              asWas: false,
+            });
+            await until(() => last(s)?.end != null && !s.lane.busy());
+            expect(s.openAll).toHaveBeenCalledTimes(1);
+            expect(last(s)).toMatchObject({ end: 'answered', reason: null });
+            expect(
+              s.flags.pulls.answer.mock.calls.map((c) => String(c[4])),
+            ).toEqual(['It counts once now.\n\nImplementer, by Shellie']);
+          });
+
+          it('one that comes back as it was still says that it was not pushed', async () => {
+            const s = await notSent();
+            expect(await s.lane.handBack('b1', back())).toMatchObject({
+              asWas: true,
+            });
+            expect(last(s)).toMatchObject({
+              end: null,
+              reason: expect.stringContaining('could not get it onto'),
+            });
+          });
+        });
+
         it('does not push or answer for one that was done but not pushed yet', async () => {
           const s = await opened();
           ask(s, said('a', 20));

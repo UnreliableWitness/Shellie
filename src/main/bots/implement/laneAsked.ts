@@ -310,6 +310,8 @@ export function createLaneAsked(core: LaneCore, isOff: () => boolean) {
 
   return {
     settle,
+    /** What failed before no longer counts: the end of its round does not wait for the next try. */
+    again: (id: string): void => void notBefore.delete(id),
     /** The person has it from here on: the build is over, and its pull requests are as they were last pushed. */
     toPerson: (b: Build, reason: string): Promise<Build> =>
       close(b, { end: 'person', reason, seen: true, taken: true }),

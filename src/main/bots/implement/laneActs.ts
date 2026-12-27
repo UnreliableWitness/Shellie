@@ -290,6 +290,7 @@ export function createLaneActs(core: LaneCore) {
           free();
         }
         await core.forget(id);
+        core.askedAgain(id);
         core.proceed(id);
         return { ok: true as const, asWas: false };
       }),

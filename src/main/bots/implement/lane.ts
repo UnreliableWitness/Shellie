@@ -187,6 +187,8 @@ export type LaneCore = {
   proceed: (id: string) => void;
   /** The person has a build from here on that was changing its open pull requests. */
   askedToPerson: (build: Build, reason: string) => Promise<Build>;
+  /** What was asked on its pull requests is due again as soon as the build is done. */
+  askedAgain: (id: string) => void;
   opened: (build: Build, ok: boolean) => void;
   /** The items of the project are read once more before anything goes on: its builds were left alone for a while. */
   doubt: (project: string) => void;
@@ -780,6 +782,7 @@ export function createLane(d: LaneDeps) {
     },
     opened: counter.opened,
     askedToPerson: (b, reason) => asked.toPerson(b, reason),
+    askedAgain: (id) => asked.again(id),
     doubt,
   };
   const asked = createLaneAsked(core, isOff);

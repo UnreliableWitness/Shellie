@@ -4,7 +4,7 @@
  */
 
 import { LookedSchema } from './botLook';
-import { AskedSchema, type Ask } from './botAsked';
+import { AskedSchema, changeAsked, openAsked, type Ask } from './botAsked';
 import { z } from 'zod';
 import type { ImplementResult } from './botImplement';
 import { BOT_AGENTS } from './bots';
@@ -744,7 +744,8 @@ export const steerOver = (b: Build, at: string): Build =>
 /**
  * A build as a person hands it back: new rounds in the same task, as after Try again, that begin with what they decided.
  * A tidying up that was under way is over and came to nothing: whether it was put back is not known. What was kept in
- * git before that stays named, for a person to get back.
+ * git before that stays named, for a person to get back. What was asked on its pull request is tried afresh too: that an
+ * earlier change could not be pushed says nothing of this one.
  */
 export function handedBack(
   b: Build,
@@ -756,6 +757,10 @@ export function handedBack(
   return {
     ...next,
     rounds: b.rounds.map((r) => ({ ...r, endedAt: r.endedAt ?? at })),
+    ...(b.asked &&
+      openAsked(b) && {
+        asked: changeAsked(b.asked, { reason: null, tries: 0 }),
+      }),
     ...(b.tidy &&
       b.tidy.at !== 'over' && {
         tidy: { ...b.tidy, at: 'over', came: null },
