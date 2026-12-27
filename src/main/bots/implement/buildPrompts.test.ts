@@ -837,5 +837,8 @@ describe('a person who steered it', () => {
 });
 
 it('tells a reviewer this when nobody steered or asked', () => {
-  expect(review()).toMatchSnapshot();
+  // Windows writes the path of the report file with its own slashes.
+  expect(
+    review().replaceAll('\\out\\report.json', '/out/report.json'),
+  ).toMatchSnapshot();
 });
