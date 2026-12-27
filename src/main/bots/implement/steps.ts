@@ -8,7 +8,10 @@ import { SETUP_MAX_MS } from '../../../shared/buildLive';
 import {
   holdsLane,
   isUnbilled,
+  owesDirection,
+  steersOf,
   type Build,
+  type Steer,
   type TestOutcome,
 } from '../../../shared/botBuild';
 import { botItemKey } from '../../../shared/botTracker';
@@ -43,6 +46,8 @@ import type { BuildTeller, Came, MaskPart } from './buildLive';
 import {
   buildOnPrompt,
   buildPrompt,
+  directionFirstPrompt,
+  directionPrompt,
   lookPrompt,
   nextRoundPrompt,
   reviewPrompt,
@@ -441,7 +446,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
   /** A call in the builder's session, or in one that takes its place. */
   const builderCall = (
     b: Build,
-    what: 'understand' | 'agent' | 'tidy',
+    what: 'understand' | 'direction' | 'agent' | 'tidy',
     ask: { resume: string | null; timeLeftMs: number },
     texts: { prompt: string; out: string },
     heard: Heard,
@@ -475,6 +480,27 @@ export function createSteps(d: StepsDeps): PipelineSteps {
         )
       : null;
 
+  /** The times a person steered it, without secrets: with the one that is asked about, whatever they did then. */
+  const steersTold = async (b: Build): Promise<Steer[]> => {
+    const owed = owesDirection(b);
+    const over = steersOf(b);
+    const all = (b.steers ?? []).filter((s) => s === owed || over.includes(s));
+    if (all.length === 0) return [];
+    await leaks.prepare(b.taskId ?? '');
+    const mask = maskOf(b);
+    return all.map((s) => ({
+      ...s,
+      note: s.note && mask(s.note),
+      direction: s.direction && mask(s.direction),
+      commits: s.commits.map(mask),
+      files: s.files.map(mask),
+    }));
+  };
+
+  /** What it found before it builds; also when it took in later what a person decided, and that came to nothing. */
+  const foundOf = ({ understanding: u }: Build) =>
+    u && (u.came === 'understood' || u.cause) ? u : null;
+
   /** What a new session of the builder is told of the build, whatever it is to do. */
   const toldNew = async (b: Build, task: Task, out: string) => {
     const places = await placesOf(b);
@@ -494,6 +520,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
       ],
       baseline: b.baseline,
       looked: b.looked?.found ?? null,
+      steers: await steersTold(b),
     };
   };
 
@@ -760,6 +787,38 @@ export function createSteps(d: StepsDeps): PipelineSteps {
       return builderCall(b, 'understand', ask, { prompt, out }, heard, signal);
     },
 
+    direct: async (b, ask, heard, signal) => {
+      const out = path.join(buildDir(d.root, b.id), 'build', 'out');
+      const last = ask.last ?? undefined;
+      const refused = ask.refused ?? undefined;
+      const { cutOff, replies } = ask;
+      let prompt: string;
+      if (ask.resume === null)
+        prompt = directionFirstPrompt({
+          ...(await toldNew(b, taskOf(b), out)),
+          understood: foundOf(b),
+          halfDone: cutOff,
+          last,
+          refused,
+          replies,
+          asks: openAsked(b)?.asks,
+        });
+      else {
+        const steer = owesDirection({ steers: await steersTold(b) });
+        if (!steer) throw new Error('Nobody steered this build.');
+        prompt = directionPrompt({
+          out,
+          steer,
+          ideas: b.ideas ?? [],
+          last,
+          refused,
+          cutOff,
+          replies,
+        });
+      }
+      return builderCall(b, 'direction', ask, { prompt, out }, heard, signal);
+    },
+
     build: async (b, ask, heard, signal) => {
       const out = path.join(buildDir(d.root, b.id), 'build', 'out');
       const { criteria, ideas = [], understanding } = b;
@@ -775,6 +834,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
           ideas,
           understood: understanding?.came === 'understood',
           cutOff,
+          asks,
         });
       else if (ask.resume !== null)
         prompt = nextRoundPrompt({
@@ -790,8 +850,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
       else
         prompt = buildPrompt({
           ...(await toldNew(b, taskOf(b), out)),
-          understood:
-            understanding?.came === 'understood' ? understanding : null,
+          understood: foundOf(b),
           halfDone: cutOff,
           last,
           refused,
@@ -925,6 +984,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
         checks: b.rounds.at(-1)?.checks ?? [],
         rounds: b.rounds,
         asks: openAsked(b)?.asks,
+        steers: await steersTold(b),
       });
       return during(
         b,

@@ -206,6 +206,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
         end: 'report',
         text: JSON.stringify(FOUND),
       }),
+      direct: async () => ({ end: 'report', text: '' }),
       build: (_b, _a, heard, signal) => {
         order.push('built');
         return flags.build(heard, signal);

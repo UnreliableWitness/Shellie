@@ -7,6 +7,7 @@ import {
   type BuildReport,
   type Evidence,
   type Finding,
+  type PlanPart,
   type Understanding,
   type ReviewReport,
 } from '../../../shared/botBuild';
@@ -145,6 +146,18 @@ function stuckOf(
   };
 }
 
+/** The parts of a plan; empty when it has none. */
+const planOf = (v: unknown, ideas: readonly BuildIdea[]): PlanPart[] =>
+  list(v)
+    .flatMap((x) => {
+      const p = obj(x);
+      const part = short(p ? p.do : x, BUILD_LIMITS.part);
+      return part
+        ? [{ do: part, idea: ideaOf(p?.idea, ideas)?.page ?? null }]
+        : [];
+    })
+    .slice(0, BUILD_LIMITS.parts);
+
 /** What the builder found before it builds: what it says of the cause, with what it saw, and its plan. */
 export function readUnderstanding(
   report: string,
@@ -164,20 +177,38 @@ export function readUnderstanding(
   const saw = evidenceOf(r.saw);
   if (saw.length === 0)
     return { failed: 'The report does not say what you looked at and saw.' };
-  const plan = list(r.plan)
-    .flatMap((x) => {
-      const p = obj(x);
-      const part = short(p ? p.do : x, BUILD_LIMITS.part);
-      return part
-        ? [{ do: part, idea: ideaOf(p?.idea, ideas)?.page ?? null }]
-        : [];
-    })
-    .slice(0, BUILD_LIMITS.parts);
+  const plan = planOf(r.plan, ideas);
   if (plan.length === 0) return { failed: 'The report has no plan.' };
   return {
     result: 'understood',
     cause: clip(oneLine(cause), BUILD_LIMITS.cause),
     saw,
+    plan,
+  };
+}
+
+/** What a person decided while they had the build, as the builder took it in, and its plan from there. */
+export function readDirection(
+  report: string,
+  ideas: readonly BuildIdea[],
+):
+  | { result: 'steered'; direction: string | null; plan: PlanPart[] }
+  | Extract<BuildReport, { result: 'stuck' }>
+  | Unread {
+  const r = parsed(report);
+  if (typeof r === 'string') return { failed: r };
+  if (r.result === 'stuck') return stuckOf(r, []);
+  if (r.result !== 'steered')
+    return { failed: 'The report says neither steered nor stuck.' };
+  // "Nothing" is said with null: one that is left out may be a decision that is lost.
+  if (r.direction !== null && typeof r.direction !== 'string')
+    return { failed: 'The report does not say what the person decided.' };
+  const direction = text(r.direction);
+  const plan = planOf(r.plan, ideas);
+  if (plan.length === 0) return { failed: 'The report has no plan.' };
+  return {
+    result: 'steered',
+    direction: direction && clip(direction, BUILD_LIMITS.direction),
     plan,
   };
 }

@@ -26,6 +26,10 @@ it('says each phase, with the repository of tests', () => {
   expect(phaseWords({ what: 'agent', repo: null, spoken: true })).toBe(
     'The builder works',
   );
+  for (const spoken of [false, true])
+    expect(phaseWords({ what: 'direction', repo: null, spoken })).toBe(
+      'Taking in what you decided',
+    );
 });
 
 it('puts a line that comes again in the place of the first, and keeps the last ones', () => {

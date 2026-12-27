@@ -61,6 +61,7 @@ export function quietWords(n: BuildNow, at: number): string | null {
         : head;
     case 'look':
     case 'understand':
+    case 'direction':
     case 'agent':
     case 'review': {
       if (n.quietMs !== null)
@@ -85,8 +86,15 @@ export function lastOfAgent(
     did: null,
     said: null,
   };
-  if (!['look', 'understand', 'agent', 'tidy', 'review'].includes(now.what))
-    return last;
+  const ofAgents: BuildNow['what'][] = [
+    'look',
+    'understand',
+    'direction',
+    'agent',
+    'tidy',
+    'review',
+  ];
+  if (!ofAgents.includes(now.what)) return last;
   for (const l of lines.toReversed()) {
     if (l.who === 'shellie' || l.at === null || l.at < now.since) break;
     if (l.kind === 'did' || l.kind === 'said') last[l.kind] ??= l.text;

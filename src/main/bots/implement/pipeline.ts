@@ -10,6 +10,7 @@ import {
   isUnderstanding,
   mustFix,
   openTidy,
+  owesDirection,
   roundsOf,
   uncheckedHere,
   uncommitted,
@@ -18,6 +19,7 @@ import {
   type BuildRound,
   type CheckOutcome,
   type ReviewReport,
+  type Steer,
   type Tidy,
   type TidyLeft,
   type Understanding,
@@ -26,6 +28,7 @@ import { errorMessage } from '../../../shared/errors';
 import { clip } from '../../../shared/text';
 import {
   readBuildReport,
+  readDirection,
   readReview,
   readTidyReport,
   readUnderstanding,
@@ -70,8 +73,14 @@ export type UnderstandAsk = Pick<
 >;
 
 /**
- * What the builder is asked: `buildOnPrompt` in the session that just looked for the cause, `nextRoundPrompt` when it
- * goes on in another, else `buildPrompt`.
+ * What the builder is asked first after a person handed the build back: `directionPrompt` when it goes on in a session,
+ * else `directionFirstPrompt`. `last` as in `BuildAsk`.
+ */
+export type DirectionAsk = UnderstandAsk & Pick<BuildAsk, 'last'>;
+
+/**
+ * What the builder is asked: `buildOnPrompt` in the session that just looked for the cause or took in what a person decided,
+ * `nextRoundPrompt` when it goes on in another, else `buildPrompt`.
  */
 export type BuildAsk = {
   /** The session knows what is going on, and is to build now. */
@@ -186,6 +195,13 @@ export interface PipelineSteps {
     heard: Heard,
     signal: AbortSignal,
   ) => Promise<AgentEnd>;
+  /** The builder writes down what a person decided (`owesDirection`) and makes a new plan, in the session they were in. */
+  direct: (
+    build: Build,
+    ask: DirectionAsk,
+    heard: Heard,
+    signal: AbortSignal,
+  ) => Promise<AgentEnd>;
   build: (
     build: Build,
     ask: BuildAsk,
@@ -225,6 +241,8 @@ type Run = {
 export const BUILD_ROUND_MS = 90 * 60_000;
 /** How long it may look for the cause before that, over all its calls in a round. */
 export const UNDERSTAND_MS = 30 * 60_000;
+/** How long it may take to write down what a person decided, over all its calls for one time they had the build. */
+export const DIRECTION_MS = 10 * 60_000;
 /** How long one review may take. */
 export const REVIEW_MS = 20 * 60_000;
 /** How long the agent may tidy up its change, over all its calls. */
@@ -281,6 +299,7 @@ async function nextStep(run: Run): Promise<void> {
   if (b.step === 'build') {
     if (!round || round.endedAt !== null) return beginRound(run);
     if (round.report) return check(run);
+    if (owesDirection(b)) return direct(run);
     if (!looksFirst(b)) return buildRound(run);
     return (await wantsLook(run)) ? lookAround(run) : understand(run);
   }
@@ -517,7 +536,8 @@ async function beginRound(run: Run): Promise<void> {
     reviewRefused: null,
   };
   const begin = (taken: Partial<Build>): Promise<void> => {
-    run.cutOff = last?.usedUp === 'time';
+    // What a person was at in between is not cut off.
+    run.cutOff = last?.usedUp === 'time' && !owesDirection(run.build);
     return save(run, { ...MOVED, ...taken, rounds: [...rounds, round] });
   };
   // The first round begins right after the baseline.
@@ -626,22 +646,41 @@ async function understand(run: Run): Promise<void> {
     run.signal.throwIfAborted();
     await save(run, { ideas, understanding: NOT_KNOWN });
   }
-  const { session, failedResumes, understandMs = 0 } = lastRound(run);
+  const { understandMs = 0 } = lastRound(run);
   if (understandMs >= UNDERSTAND_MS) return buildAnyway(run, 'time');
+  return askBuilder(run, {
+    call: (resume) => callToUnderstand(run, resume),
+    take: (text) => takeUnderstanding(run, text),
+    late: () => buildAnyway(run, 'time'),
+  });
+}
+
+/** Asks the builder in its session, or in a new one when that is gone or keeps failing, and takes what comes of it. */
+async function askBuilder(
+  run: Run,
+  o: {
+    /** `isLost`: it is asked in a new session in the place of another. */
+    call: (resume: string | null, isLost: boolean) => Promise<AgentEnd>;
+    take: (text: string) => Promise<void>;
+    /** Its time was over. */
+    late: () => Promise<void>;
+  },
+): Promise<void> {
+  const { session, failedResumes } = lastRound(run);
   const anew = session !== null && failedResumes >= FAILED_RESUMES;
   let resumed = !anew && session !== null;
-  let end = await callToUnderstand(run, anew ? null : session);
+  let end = await o.call(anew ? null : session, anew);
   if (end.end === 'session-gone' && !run.signal.aborted) {
     resumed = false;
-    end = await callToUnderstand(run, null);
+    end = await o.call(null, true);
   }
   if (end.end !== 'report') run.signal.throwIfAborted();
   switch (end.end) {
     case 'report':
       run.cutOff = false;
-      return takeUnderstanding(run, end.text);
+      return o.take(end.text);
     case 'timeout':
-      return buildAnyway(run, 'time');
+      return o.late();
     case 'failed':
       return saveRound(
         run,
@@ -654,13 +693,18 @@ async function understand(run: Run): Promise<void> {
 }
 
 /** It is over, and the same round goes on to build. */
-const understood = (run: Run, found: Partial<Understanding>): Promise<void> => {
+const understood = (
+  run: Run,
+  found: Partial<Understanding>,
+  change: Partial<Build> = {},
+): Promise<void> => {
   run.cutOff = false;
   return saveRound(
     run,
     { failedResumes: 0 },
     {
       ...MOVED,
+      ...change,
       understanding: {
         ...(run.build.understanding ?? NOT_KNOWN),
         ...found,
@@ -672,8 +716,11 @@ const understood = (run: Run, found: Partial<Understanding>): Promise<void> => {
   );
 };
 /** Looking came to nothing: that is no reason not to build. */
-const buildAnyway = (run: Run, came: 'time' | 'refused'): Promise<void> =>
-  understood(run, { came });
+const buildAnyway = (
+  run: Run,
+  came: 'time' | 'refused',
+  change: Partial<Build> = {},
+): Promise<void> => understood(run, { came }, change);
 
 async function takeUnderstanding(run: Run, text: string): Promise<void> {
   const { repositories, ideas = [], understanding = NOT_KNOWN } = run.build;
@@ -730,32 +777,110 @@ async function callToUnderstand(
   return end;
 }
 
+// After a hand back: the builder writes down what the person decided and makes a new plan
+
+const steerOf = (run: Run): Steer => {
+  const steer = owesDirection(run.build);
+  if (!steer) throw new Error('Nobody steered this build.');
+  return steer;
+};
+/** What a save changes of the time that is asked about, for one with more of the build in it. */
+const steered = (run: Run, change: Partial<Steer>): Pick<Build, 'steers'> => {
+  const steer = steerOf(run);
+  return {
+    steers: run.build.steers?.map((s) =>
+      s === steer ? { ...s, ...change } : s,
+    ),
+  };
+};
+/** It is over, and is not asked again. */
+const told = (run: Run, direction: string | null): Pick<Build, 'steers'> =>
+  steered(run, { told: true, refused: null, direction });
+
+async function direct(run: Run): Promise<void> {
+  // It was taken over before it was asked anything.
+  if (!run.build.ideas) {
+    const ideas = await run.steps.ideas(run.build);
+    run.signal.throwIfAborted();
+    await save(run, { ideas });
+  }
+  const late = () => buildAnyway(run, 'time', told(run, null));
+  if ((steerOf(run).askedMs ?? 0) >= DIRECTION_MS) return late();
+  return askBuilder(run, {
+    call: (resume, isLost) => callToDirect(run, resume, isLost || run.cutOff),
+    take: (text) => takeDirection(run, text),
+    late,
+  });
+}
+
+async function takeDirection(run: Run, text: string): Promise<void> {
+  const found = readDirection(text, run.build.ideas ?? []);
+  if ('failed' in found) {
+    // An agent that was stopped had no time to write a good one.
+    run.signal.throwIfAborted();
+    if (steerOf(run).refused !== null)
+      return buildAnyway(run, 'refused', told(run, null));
+    return saveRound(
+      run,
+      { failedResumes: 0 },
+      { fullLimits: 0, ...steered(run, { refused: found.failed }) },
+    );
+  }
+  if (found.result === 'stuck')
+    return stuck(
+      run,
+      found,
+      { report: found, failedResumes: 0 },
+      // It is asked again after Try again, with what was answered.
+      steered(run, { refused: null, askedMs: 0 }),
+    );
+  return understood(
+    run,
+    { came: 'understood', plan: found.plan },
+    told(run, found.direction),
+  );
+}
+
+async function callToDirect(
+  run: Run,
+  resume: string | null,
+  cutOff: boolean,
+): Promise<AgentEnd> {
+  const { understandMs = 0 } = lastRound(run);
+  const { refused, askedMs = 0 } = steerOf(run);
+  const ask: DirectionAsk = {
+    resume,
+    last: leftToDo(run, resume, refused),
+    refused,
+    cutOff,
+    replies: run.build.replies,
+    timeLeftMs: Math.max(0, DIRECTION_MS - askedMs),
+  };
+  const clock = clockOf(run, ask.timeLeftMs);
+  const end = await callAgent(
+    run,
+    'build',
+    (session) =>
+      resume === null ? { session, failedResumes: 0 } : { session },
+    (heard, signal) =>
+      run.steps.direct(run.build, ask, clock.listen(heard), signal),
+  );
+  const worked = clock.worked(end);
+  await saveRound(
+    run,
+    { understandMs: understandMs + worked, callAt: null },
+    steered(run, { askedMs: askedMs + worked }),
+  );
+  return end;
+}
+
 async function buildRound(run: Run): Promise<void> {
-  const { session, failedResumes, workedMs } = lastRound(run);
-  if (workedMs >= BUILD_ROUND_MS) return timeOver(run);
-  const anew = session !== null && failedResumes >= FAILED_RESUMES;
-  let resumed = !anew && session !== null;
-  let end = await callBuilder(run, anew ? null : session, anew || run.cutOff);
-  if (end.end === 'session-gone' && !run.signal.aborted) {
-    resumed = false;
-    end = await callBuilder(run, null, true);
-  }
-  if (end.end !== 'report') run.signal.throwIfAborted();
-  switch (end.end) {
-    case 'report':
-      run.cutOff = false;
-      return takeBuildReport(run, end.text);
-    case 'timeout':
-      return timeOver(run);
-    case 'failed':
-      return saveRound(
-        run,
-        resumed ? { failedResumes: failedResumes + 1 } : {},
-        failed(run, end.reason),
-      );
-    default:
-      return otherEnd(run, end);
-  }
+  if (lastRound(run).workedMs >= BUILD_ROUND_MS) return timeOver(run);
+  return askBuilder(run, {
+    call: (resume, isLost) => callBuilder(run, resume, isLost || run.cutOff),
+    take: (text) => takeBuildReport(run, text),
+    late: () => timeOver(run),
+  });
 }
 
 const timeOver = (run: Run): Promise<void> =>
@@ -776,6 +901,21 @@ function otherEnd(
   }
 }
 
+/** The round with what is left to do, for a call in the last one: see `BuildAsk.last`. */
+function leftToDo(
+  run: Run,
+  resume: string | null,
+  refused: string | null,
+): BuildRound | null {
+  const earlier = run.build.rounds.slice(0, -1);
+  const previous = earlier.at(-1) ?? null;
+  // A new session knows nothing, so it gets what was last found, also when a round without a check came between.
+  if (resume === null)
+    return earlier.findLast((r) => r.checks.length > 0 || r.review) ?? previous;
+  // A session that already went on with the last round is only told why its report was not taken.
+  return refused === null ? previous : null;
+}
+
 async function callBuilder(
   run: Run,
   resume: string | null,
@@ -783,17 +923,6 @@ async function callBuilder(
 ): Promise<AgentEnd> {
   const { rounds, roundsBefore, replies } = run.build;
   const round = lastRound(run);
-  const earlier = rounds.slice(0, -1);
-  const previous = earlier.at(-1) ?? null;
-  // A new session knows nothing, so it gets what was last found, also when a round without a check came between.
-  const found = earlier.findLast((r) => r.checks.length > 0 || r.review);
-  // A session that already went on with the last round is only told why its report was not taken.
-  const last =
-    resume === null
-      ? (found ?? previous)
-      : round.refused === null
-        ? previous
-        : null;
   const { understanding } = run.build;
   const ask: BuildAsk = {
     begins:
@@ -802,8 +931,8 @@ async function callBuilder(
       understanding?.at === 'over' &&
       understanding.round === rounds.length,
     resume,
-    last,
-    refused: round.refused ?? previous?.refused ?? null,
+    last: leftToDo(run, resume, round.refused),
+    refused: round.refused ?? rounds.at(-2)?.refused ?? null,
     cutOff,
     replies:
       resume === null || rounds.length === roundsBefore + 1 ? replies : [],

@@ -4,6 +4,7 @@ import {
   holdsLane,
   mustFix,
   openTidy,
+  owesDirection,
   roundsOf,
   tidyWords,
   type Build,
@@ -516,6 +517,9 @@ export function marksOf(was: Build, now: Build): Mark[] {
     else say('What it found was not said well; it builds now', 'warn');
   }
   const refused = looked?.refused;
+  const steer = owesDirection(now)?.refused;
+  if (steer && steer !== owesDirection(was)?.refused)
+    say(`The builder’s report was not taken: ${steer}`, 'warn');
   if (refused && refused !== was.understanding?.refused)
     say(`The builder’s report was not taken: ${refused}`, 'warn');
   if (a && b) {

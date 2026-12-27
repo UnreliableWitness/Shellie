@@ -7,7 +7,8 @@
  */
 
 /**
- * What Shellie or an agent is at, in the order a build has them. `understand` comes once, and again when it was stuck. `tests-before`, `commits` and `tests` come again with
+ * What Shellie or an agent is at, in the order a build has them. `understand` comes once, and again when it was stuck. `direction` comes first
+ * after a person handed the build back. `tests-before`, `commits` and `tests` come again with
  * each round, `tidy` comes once at most, and `pulls` when a person pressed.
  */
 export type BuildPhase =
@@ -17,6 +18,7 @@ export type BuildPhase =
   | 'tests-before'
   | 'look'
   | 'understand'
+  | 'direction'
   | 'agent'
   | 'tidy'
   | 'commits'
@@ -131,6 +133,8 @@ export function phaseWords(
       return p.spoken === false
         ? 'Waiting for the builder’s first word'
         : 'The builder looks for what is going on';
+    case 'direction':
+      return 'Taking in what you decided';
     case 'agent':
       return p.spoken === false
         ? 'Waiting for the builder’s first word'

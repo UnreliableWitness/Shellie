@@ -12,6 +12,7 @@ import {
   aFinding,
   aReview,
   aRound,
+  aSteer,
   aTidy,
 } from '../../test-helpers/build';
 import { LeakMatcher } from '../../secrets/LeakMatcher';
@@ -450,6 +451,18 @@ describe('what a save of the build says', () => {
       text: 'Tidying up was stopped before it was done',
       tone: 'warn',
     });
+  });
+
+  it('says why what the builder wrote down of a person was not taken', () => {
+    const steer = aSteer({ until: 'x' });
+    const refused = 'The report has no plan.';
+    const [was, now] = [null, refused].map((r) =>
+      at({ rounds: [round], steers: [{ ...steer, refused: r }] }),
+    );
+    expect(marksOf(was, now)).toEqual([
+      { text: `The builder’s report was not taken: ${refused}`, tone: 'warn' },
+    ]);
+    expect(marksOf(now, now)).toEqual([]);
   });
 
   it('ends what went on when the build stops', async () => {

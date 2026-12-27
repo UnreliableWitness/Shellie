@@ -1,6 +1,7 @@
 import { TIDY_WAY_GIVEN } from '../../brain/ways/beforeReview';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import type { Ask } from '../../../shared/botAsked';
 import type { TestOutcome } from '../../../shared/botBuild';
 import {
   aBuild,
@@ -9,6 +10,7 @@ import {
   aFinding,
   aReview,
   aRound,
+  aSteer,
   aTest,
   anUnderstanding,
 } from '../../test-helpers/build';
@@ -16,6 +18,8 @@ import { REPOSITORY_FIRST } from '../../../shared/ways';
 import {
   buildOnPrompt,
   buildPrompt,
+  directionFirstPrompt,
+  directionPrompt,
   nextRoundPrompt,
   reviewPrompt,
   tidyPrompt,
@@ -537,4 +541,157 @@ describe('what the agent is told to tidy up', () => {
     expect(p).toContain('`/task/task.md`');
     expect(p).toContain('You were cut off in the middle of this.');
   });
+});
+
+describe('a person who steered it', () => {
+  const TO_BUILDER =
+    'A person of the team took over for a while and gave the work back to you. What they said and changed goes before your earlier plan, the approach, what an earlier review found and what done means. What they changed is part of this work now: build on it, commit what belongs to it, and do not undo it. Name a file of theirs in `leftAlone` only when it clearly has nothing to do with this work.';
+  const TO_REVIEWER =
+    'A person of the team steered this work while it was built, and decided this. Look whether it was done well. Where it differs from what done means, their direction goes first: that is no reason to say that a criterion is not met.';
+  const steer = aSteer({
+    until: '2026-12-23T10:12:00.000Z',
+    note: 'Use the old exporter.\nNot ```` this one.',
+    commits: ['shop-api: Take the old exporter back'],
+    files: ['shop-api/src/export.ts'],
+    changed: true,
+  });
+  const told = { ...steer, told: true, direction: 'The old exporter stays.' };
+  const direct = (o: Partial<Parameters<typeof directionPrompt>[0]> = {}) =>
+    directionPrompt({ out: '/out', steer, ideas: [], ...o });
+
+  it('is asked about before it builds: what they decided, and a new plan', () => {
+    const p = direct({ last: failing });
+    expect(p).toContain(TO_BUILDER);
+    expect(p).toContain(
+      'Their own words:\n\n````text\nUse the old exporter.\nNot ` ` ` ` this one.\n````',
+    );
+    expect(p).toContain('shop-api: Take the old exporter back');
+    expect(p).toContain('shop-api/src/export.ts');
+    expect(p).toContain('r1-1 · shop-api/src/basket.ts line 12');
+    expect(p).toContain('Write no code yet');
+    expect(p).toContain('"result": "steered"');
+    expect(p).toContain('"result": "stuck"');
+    expect(p).toContain(REPORT);
+    expect(p).not.toMatch(/undefined|cut off|did not take/);
+  });
+
+  it('is asked about when they only talked', () => {
+    const p = direct({ steer: aSteer({ until: 'x' }) });
+    expect(p).toContain(TO_BUILDER);
+    expect(p).not.toContain('Their own words');
+    expect(p).not.toContain('````');
+  });
+
+  it('is asked about again with why, and with what was answered', () => {
+    const p = direct({
+      refused: 'The report has no plan.',
+      cutOff: true,
+      replies: ['The empty basket.'],
+    });
+    expect(p).toContain('did not take your report: The report has no plan.');
+    expect(p).toContain('You were cut off');
+    expect(p).toContain('The empty basket.');
+  });
+
+  it('is told to a new session that is asked, with all of the work', () => {
+    const p = directionFirstPrompt({
+      job: 'Work as we do here.',
+      out: '/out',
+      itemFile: '/task/task.md',
+      brain: null,
+      criteria,
+      approach: null,
+      repositories: [{ name: 'shop-api', path: '/task/shop-api' }],
+      baseline: [],
+      halfDone: true,
+      last: failing,
+      understood: anUnderstanding(),
+      steers: [steer],
+    });
+    for (const part of [
+      TO_BUILDER,
+      'You are the Implementer bot',
+      '1. The total is right.',
+      '## This was begun before',
+      '## What was found before',
+      'r1-1 · shop-api',
+      'Do not push',
+      'Write no code yet',
+      '"result": "steered"',
+    ])
+      expect(p).toContain(part);
+    expect(p).not.toContain('"result": "done"');
+  });
+
+  it('is told to every later new session of the builder', () => {
+    const steers = [
+      told,
+      { ...told, note: null, direction: 'No new columns.' },
+    ];
+    const first = understandPrompt({
+      job: 'Work.',
+      out: '/out',
+      itemFile: '/task/task.md',
+      brain: null,
+      criteria,
+      approach: null,
+      repositories: [],
+      baseline: [],
+      steers,
+    });
+    for (const p of [build({ steers }), first]) {
+      expect(p.split(TO_BUILDER)).toHaveLength(2);
+      expect(p).toContain('````text\nThe old exporter stays.\n````');
+      expect(p).toContain('````text\nNo new columns.\n````');
+      expect(p).toContain('shop-api/src/export.ts');
+    }
+    expect(build({ steers: [] })).toBe(build());
+  });
+
+  it('gives a new session the plan of one that never found the cause', () => {
+    const p = build({ understood: anUnderstanding({ cause: null, saw: [] }) });
+    expect(p).toContain('1. Keep the code.');
+    expect(p).not.toContain('looked for the cause');
+  });
+
+  it('is told to the reviewer, whose prompt is else as it was', () => {
+    const p = review({ steers: [told] });
+    expect(p).toContain(TO_REVIEWER);
+    expect(p).toContain('````text\nThe old exporter stays.\n````');
+    expect(p).toContain('Their own words:');
+    // The diff has what they changed.
+    expect(p).not.toContain('shop-api/src/export.ts');
+    const only = { ...told, note: null, direction: null };
+    for (const steers of [undefined, [], [only]])
+      expect(review({ steers })).toBe(review());
+  });
+
+  it('does not take the comments on the pull request away', () => {
+    const ask: Ask = {
+      id: '1',
+      repositoryId: 'r1',
+      pull: 3,
+      thread: 1,
+      text: 'Rename the column.',
+      file: null,
+      line: null,
+      earlier: [],
+      said: false,
+    };
+    const on = {
+      out: '/out',
+      criteria,
+      ideas: [],
+      understood: true,
+      cutOff: false,
+    };
+    const p = buildOnPrompt({ ...on, asks: [ask] });
+    expect(p).toContain('Rename the column.');
+    expect(p).toContain('"asked": [{ "ask": 1');
+    expect(buildOnPrompt({ ...on, asks: [] })).toBe(buildOnPrompt(on));
+  });
+});
+
+it('tells a reviewer this when nobody steered or asked', () => {
+  expect(review()).toMatchSnapshot();
 });

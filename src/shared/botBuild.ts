@@ -31,6 +31,8 @@ export const BUILD_LIMITS = {
   unchecked: 300,
   uncheckeds: 10,
   summary: 2000,
+  /** What a person decided, as the builder writes it down. */
+  direction: 600,
   reason: 600,
   tried: 600,
   question: 300,
@@ -424,6 +426,8 @@ const SteerSchema = z.object({
   told: z.boolean(),
   /** Why its last report of the direction was not taken; it is asked once more. */
   refused: z.string().nullable(),
+  /** How long it was asked for that, over all its calls; it has a limit. */
+  askedMs: z.number().nonnegative().optional().catch(undefined),
   /** What the person decided, as the builder wrote it down; null when that is nothing, or not known. */
   direction: z.string().nullable(),
 });
