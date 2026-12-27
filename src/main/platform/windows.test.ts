@@ -100,6 +100,12 @@ describe('windowsPlatform', () => {
     });
   });
 
+  it('asks PowerShell whether a needed command is installed before running it', () => {
+    expect(make({}).shellCommand('apm install', 'apm').args.at(-1)).toBe(
+      `if (-not (Get-Command 'apm' -ErrorAction SilentlyContinue)) { exit 127 }\n${WRAP('apm install')}`,
+    );
+  });
+
   it('keeps a trailing comment in a setup command from swallowing the wrapper', () => {
     const args = make({}).shellCommand('npm ci # install').args;
     expect(args.at(-1)).toBe(WRAP('npm ci # install'));

@@ -649,6 +649,8 @@ export type SetupEvent =
       ms?: number;
       /** A finished copy step: the files and bytes its `copy` entries held (agent config files not counted). */
       copied?: { files: number; bytes: number };
+      /** A finished apm step: the ms its parts took (`install`, `git`, and `apm.<phase>` as apm reports them). */
+      timings?: Record<string, number>;
       /** A failed step whose git command could not sign in to its remote. */
       auth?: GitAuthHint;
     }
