@@ -43,8 +43,10 @@ export function createAgentTabs(d: Deps) {
   const hereSince = Date.now();
   d.activity?.onState((id, state) => {
     const tab = here.get(id);
-    // An agent also says that it is ready (`idle`) as it opens, and `clear` as it ends.
-    if (tab && state !== 'idle' && state !== 'clear') tab.workedAt = Date.now();
+    // Every turn says one of these two. As it opens an agent also says that it is ready (`idle`), and Claude Code asks
+    // whether the folder is trusted (`blocked`), before anybody wrote.
+    if (tab && (state === 'working' || state === 'done'))
+      tab.workedAt = Date.now();
   });
   /** Tabs that `closeAgentTab` closes or closed. */
   const closed = new Set<string>();

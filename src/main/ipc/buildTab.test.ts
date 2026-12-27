@@ -159,7 +159,7 @@ describe('wroteSince', () => {
     expect(await wrote()).toBe(true);
   });
 
-  it.each(['working', 'blocked', 'done'] as const)(
+  it.each(['working', 'done'] as const)(
     'counts work after /clear: the agent said %s, also when the tab is gone since',
     async (state) => {
       const s = await setup();
@@ -177,6 +177,15 @@ describe('wroteSince', () => {
       );
     },
   );
+
+  it('is false while Claude Code only asks whether the folder is trusted, as it opens', async () => {
+    const s = await setup();
+    const at = Date.now();
+    s.transcript('s1', [['assistant', at - 1]]);
+    const tab = await s.services.openClaude(s.id, 's1');
+    s.activity.status(tab.id, 'blocked');
+    expect(await s.services.wroteSince(s.id, 's1', at)).toBe(false);
+  });
 
   it('cannot tell when Shellie was not there all the time, unless a turn says so', async () => {
     const s = await setup();
