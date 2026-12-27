@@ -1,5 +1,6 @@
 import { useId, type Ref } from 'react';
 import {
+  whenKey,
   whenOf,
   type WayRow,
   type WaysView,
@@ -9,6 +10,7 @@ import { HelpTip } from '../../ui/HelpTip';
 import { trackBrain } from '../brainActions';
 import { useWayDraft } from './lookStore';
 import { fromLine, keepLine, kindOf } from './lookWords';
+import type { Against } from '../../../../shared/ways';
 import type { ReviewRow } from '../../../../shared/waysReview';
 import { hasWords, type RowState } from './reviewRows';
 import { useOpener, WayForm } from './WayForm';
@@ -32,6 +34,20 @@ function Other({ way }: { way: WayRow }) {
   );
 }
 
+/** A rule of a repository that says the opposite of the way above it. */
+function Rule({ rule }: { rule: Against }) {
+  const id = useId();
+  return (
+    <div role="group" aria-labelledby={id} className="brain-ways-rule">
+      <h5 id={id} className="muted small">{`The rule in ${rule.repo}`}</h5>
+      <blockquote>{rule.quote}</blockquote>
+      <p className="muted small">
+        <code>{rule.file}</code>
+      </p>
+    </div>
+  );
+}
+
 /** One proposal of the look: what it is, why it is here, the way itself, and what a person can say to it. */
 export function Proposal({
   brainId,
@@ -52,8 +68,8 @@ export function Proposal({
   words: WayWords;
   state: RowState;
   heading: Ref<HTMLHeadingElement>;
-  /** Kept, with these words when a person changed them, or left out. */
-  onChoose: (keep: boolean, words?: WayWords) => void;
+  /** Kept, with these words when a person changed them, or left out. `pin`: it is right, and the rule against it is not. */
+  onChoose: (keep: boolean, words?: WayWords, pin?: boolean) => void;
   /** Takes back what was said. */
   onUndo: () => void;
   /** On to the next without a word; null when there is none. */
@@ -73,6 +89,8 @@ export function Proposal({
   const held = state === 'held';
   const canKeep = !lost && !held;
   const editable = hasWords(row, state);
+  /** A person says which is right; one that can only be left out asks nothing more. */
+  const clashes = canKeep && row.against.length > 0;
   /** The open form; not one of a row whose words cannot be kept now, which is there again once they can. */
   const editing = editable ? draft : null;
   const opener = useOpener(editing !== null);
@@ -83,7 +101,14 @@ export function Proposal({
       draft={editing}
       labelledBy={id}
       onDraft={onDraft}
-      save="Keep it with these words"
+      save={
+        clashes ? 'Keep both, with these words' : 'Keep it with these words'
+      }
+      needs={(w) =>
+        clashes && whenKey(w.when) === whenKey(row.when)
+          ? 'Say in "When" how this case differs from the one the rule is about.'
+          : null
+      }
       onSave={(w) => {
         onDraft(null);
         onChoose(true, w);
@@ -155,7 +180,7 @@ export function Proposal({
             <Worded text={whenLine(change ?? words)} />
           )}
         </h4>
-        {kind === 'new' && own}
+        {(kind === 'new' || kind === 'clash') && own}
         {kind === 'new' && !editing && (
           <p>{`Agents get it: ${momentWords(words.moment).toLowerCase()}.`}</p>
         )}
@@ -200,6 +225,9 @@ export function Proposal({
               </div>
             </div>
           ))}
+        {row.against.map((a) => (
+          <Rule key={`${a.repoId} ${a.file} ${a.rule}`} rule={a} />
+        ))}
         {(kind === 'merge' || kind === 'again') && now && (
           <>
             <WayText steps={now.steps} ends={now.ends} />
@@ -226,7 +254,59 @@ export function Proposal({
         </p>
       )}
       <div className="brain-ways-choose">
-        {!editing && (
+        {clashes && (
+          <>
+            <button
+              type="button"
+              className="btn"
+              aria-describedby={id}
+              onClick={() => {
+                onDraft(null);
+                onChoose(false);
+              }}
+            >
+              Keep the rule
+            </button>
+            {!editing && (
+              <>
+                <button
+                  type="button"
+                  className="btn"
+                  aria-describedby={id}
+                  onClick={() => onChoose(true, undefined, true)}
+                >
+                  The way is right
+                </button>
+                <button
+                  ref={opener}
+                  type="button"
+                  className="btn"
+                  aria-describedby={id}
+                  onClick={() => onDraft({})}
+                >
+                  Both, in different cases
+                </button>
+              </>
+            )}
+            <HelpTip label="Which of them is right?">
+              <p>
+                Keep the rule: the way is left out, or taken out of the brain
+                when it is there already, and you are not asked this again.
+              </p>
+              <p>
+                The way is right: it becomes one of your rules, and
+                Shellie&apos;s next dream proposes a pull request that changes
+                the rule in the repository. When dreams may not change that
+                file, change it yourself: until then agents follow the rule
+                there.
+              </p>
+              <p>
+                Both: you say when the way applies. The rule stays as it is.
+              </p>
+            </HelpTip>
+          </>
+        )}
+        {!clashes && !editing && (
           <>
             {canKeep && (
               <button
@@ -254,17 +334,19 @@ export function Proposal({
             )}
           </>
         )}
-        <button
-          type="button"
-          className="btn"
-          aria-describedby={id}
-          onClick={() => {
-            onDraft(null);
-            onChoose(false);
-          }}
-        >
-          Leave it out
-        </button>
+        {!clashes && (kind !== 'clash' || lost) && (
+          <button
+            type="button"
+            className="btn"
+            aria-describedby={id}
+            onClick={() => {
+              onDraft(null);
+              onChoose(false);
+            }}
+          >
+            Leave it out
+          </button>
+        )}
         {!canKeep && onLater && (
           <button type="button" className="btn" onClick={onLater}>
             Decide later

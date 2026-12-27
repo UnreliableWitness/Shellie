@@ -39,6 +39,7 @@ export function Look({
   onDone: () => void;
 }) {
   const { rows, listed, removed, states, words, row, toDo } = proposals;
+  const pins = useLook(brainId, (l) => l.pins);
   const { busy, error, run } = useWaysAct(reread);
   /** The button was pressed though a kept row lacks words. */
   const [tried, setTried] = useState(false);
@@ -86,14 +87,16 @@ export function Look({
 
   const index = row ? rows.indexOf(row) : rows.length;
   const next = rows[index + 1]?.key ?? END;
-  const choose = (r: ReviewRow, keep: boolean, own?: WayWords) =>
+  const choose = (r: ReviewRow, keep: boolean, own?: WayWords, pin = false) =>
     go(next, (was) => ({
+      pins: withPin(was.pins, r.key, pin),
       ticks: tickRow(rows, was.ticks, r, keep),
       ...(own && { words: new Map(was.words).set(r.key, own) }),
     }));
   const undo = (r: ReviewRow) => {
     updateLook(brainId, (was) => ({
       ...was,
+      pins: withPin(was.pins, r.key, false),
       ticks: tickRow(rows, was.ticks, r, null),
     }));
     heading.current?.focus();
@@ -108,9 +111,12 @@ export function Look({
     const keep = kept.flatMap((r) =>
       r.ids.map((way) => {
         const own = wordsOf(r, words);
-        return way === r.key && !sameWords(own, r)
-          ? { id: way, way: cleanWords(own) }
-          : { id: way };
+        if (way !== r.key) return { id: way };
+        // The way as it was proposed is what a person said is right.
+        if (pins.has(r.key)) return { id: way, pin: true as const };
+        return sameWords(own, r)
+          ? { id: way }
+          : { id: way, way: cleanWords(own) };
       }),
     );
     const drop = [...dropped.flatMap((r) => r.ids), ...removed];
@@ -185,7 +191,7 @@ export function Look({
           words={words.get(row.key) ?? row}
           state={states.get(row.key) ?? 'open'}
           heading={heading}
-          onChoose={(keep, own) => choose(row, keep, own)}
+          onChoose={(keep, own, pin) => choose(row, keep, own, pin)}
           onUndo={() => undo(row)}
           onLater={rows.length > 1 ? () => go(next) : null}
           onBack={index > 0 ? () => go(rows[index - 1].key) : null}
@@ -291,6 +297,19 @@ function Card({
     </section>
   );
 }
+
+/** The rows said to be right, with this one or without it. */
+const withPin = (
+  pins: LookState['pins'],
+  key: string,
+  pin: boolean,
+): LookState['pins'] => {
+  if (pins.has(key) === pin) return pins;
+  const next = new Set(pins);
+  if (pin) next.add(key);
+  else next.delete(key);
+  return next;
+};
 
 type Words = LookState['words'];
 /** The words that are sent: those a person kept, else as they were found. Never those of an open form. */

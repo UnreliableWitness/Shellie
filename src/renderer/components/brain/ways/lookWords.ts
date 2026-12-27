@@ -25,17 +25,22 @@ const KINDS: Record<ReviewRow['kind'], string> = {
   merge: 'Ways that say the same',
   moments: 'When agents get your ways',
   again: 'A way you have, seen again',
+  clash: 'A way you have that goes against a rule',
 };
 
 /** What a proposal is, in a few words. */
 export const kindOf = (r: ReviewRow): string =>
-  r.own
-    ? OWN[r.own][0]
-    : r.kind === 'new' && r.reviews.length && !r.tasks.length
-      ? r.byReviewer
-        ? "From Shellie's own reviews"
-        : 'From a review'
-      : KINDS[r.kind];
+  r.against.length && r.kind !== 'clash'
+    ? r.kind === 'change'
+      ? 'A change that goes against a rule'
+      : 'A way that goes against a rule'
+    : r.own
+      ? OWN[r.own][0]
+      : r.kind === 'new' && r.reviews.length && !r.tasks.length
+        ? r.byReviewer
+          ? "From Shellie's own reviews"
+          : 'From a review'
+        : KINDS[r.kind];
 
 /** Where a proposal comes from; what its number of tasks counts stands behind a `?` after it. Empty when not known. */
 export function fromLine(r: ReviewRow): string {
@@ -47,6 +52,8 @@ export function fromLine(r: ReviewRow): string {
   }
   if (kind === 'moments')
     return `The weekly look at the ways found the moment of the work that ${plural(r.moments.length, 'way is', 'ways are')} for.`;
+  if (kind === 'clash')
+    return 'The weekly look at the ways put them beside the rules of the repositories.';
   if (own) said.push(OWN[own][1]);
   if (own === 'bot' && r.steps.some((s) => s.outside))
     said.push(
@@ -79,11 +86,15 @@ export function fromLine(r: ReviewRow): string {
 
 /** What keeping it does, and what leaving it out does. */
 export const keepLine = (r: ReviewRow): string => {
+  if (r.against.length)
+    return `${r.against.length === 1 ? 'A rule of the repository says' : 'Rules of the repositories say'} the opposite. Say which of them is right.`;
   switch (r.kind) {
     case 'new':
       return 'Keep it and agents get it as an idea for similar work. Leave it out and Shellie does not propose it for this situation again.';
     case 'change':
       return 'Keep it and the proposed words replace those the brain has. Leave it out and the way stays as it is.';
+    case 'clash':
+      return '';
     case 'again':
       return `Keep it and this counts for the way; its words stay as they are. Leave it out and ${
         r.tasks.length + r.reviews.length > 1

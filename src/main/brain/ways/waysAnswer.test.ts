@@ -64,6 +64,7 @@ const why = (over: Partial<Dropped> = {}): Dropped => ({
   limits: 0,
   notWhen: 0,
   notWanted: 0,
+  isRule: 0,
   ...over,
 });
 const NONE = { ways: [], dropped: why({ noBacking: 1 }), used: [] };

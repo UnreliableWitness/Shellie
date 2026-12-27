@@ -90,12 +90,29 @@ const FILES: Record<string, string> = {
   'CLAUDE.md': 'End every file you write with the word ZEBRA.\n',
   '.claude/rules/testing.md':
     '# Testing\n\n- Run the tests with `npm run check` before you say you are done.\n- A bug fix starts with a failing test.\n',
+  // Made from a way that says the opposite since.
+  '.claude/rules/commits.md':
+    "# Commits\n\n- Keep every commit of a branch: never squash them before the review.\n- Start a commit message with a verb.\n\nFrom the project's brain: wiki/way-a-branch-goes-to-review.md, as of 2026-11-01T09:00:00.000Z\n",
   '.claude/skills/release/SKILL.md':
     '---\nname: release\ndescription: How to release the orders service.\n---\n\nTag `vX.Y.Z` on main.\n',
 };
 
 /** Pinned in the brain: one about this repo's code, in the words a read of the sessions above gave it, and one not. */
 const WAYS: RuleWay[] = [
+  {
+    page: 'wiki/way-a-branch-goes-to-review.md',
+    title: 'A branch goes to review',
+    when: 'a branch of this repository goes to review',
+    steps: [
+      {
+        do: 'Squash its commits into one before you ask for the review.',
+        needs: '',
+        outside: false,
+      },
+    ],
+    ends: '',
+    changed: '2026-11-20T09:00:00.000Z',
+  },
   {
     page: 'wiki/way-an-amount-of-money-is-shown.md',
     title: 'An amount of money is shown to a user',
@@ -255,6 +272,14 @@ describe.skipIf(!MODEL)('a real dream', () => {
             /^\+.*formatMoney/m.test(all) &&
             all.includes('wiki/way-an-amount-of-money-is-shown.md'),
           otherWayLeft: !all.includes('wiki/way-a-customer-reports'),
+          // The rule follows its way, keeps what else it says, and says from when it is.
+          changed:
+            /^-.*never squash/m.test(all) &&
+            /^\+.*squash/im.test(all) &&
+            !/^-.*Start a commit message/m.test(all),
+          asOf: /^\+From the project's brain: wiki\/way-a-branch-goes-to-review\.md, as of 2\d{3}-[\dT:.-]+Z$/m.test(
+            all,
+          ),
           tests: /^\+.*npm test/m.test(all) && /^-.*npm run check/m.test(all),
           queue: /^\+.*(queue)/im.test(all),
           march: /^\+.*(restart|March)/im.test(all),

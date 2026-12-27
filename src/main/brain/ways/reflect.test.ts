@@ -393,6 +393,8 @@ describe('reflectAnswer', () => {
       merges: [{ keep: A, drop: [B] }],
       sharper: [{ page: C, when: 'a parcel is late', steps: null }],
       moments: [],
+      clashes: [],
+      moreClashes: expect.any(Function),
       dropped: noneDropped(),
     });
   });
@@ -404,6 +406,8 @@ describe('reflectAnswer', () => {
       merges: [],
       sharper: [],
       moments: [],
+      clashes: [],
+      moreClashes: expect.any(Function),
       dropped: noneDropped(),
     });
   });
@@ -555,6 +559,7 @@ describe('reflectAnswer', () => {
       limits: 1,
       notWhen: 1,
       notWanted: 0,
+      isRule: 0,
     });
     const six = Array.from({ length: 6 }, (_, i) => row(`wiki/way-${i}.md`));
     const sharper = six.map((w) => ({ page: w.page, when: 'it is late' }));

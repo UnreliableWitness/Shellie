@@ -9,6 +9,8 @@ const way = (page: string, over: Partial<Way> = {}): Way => ({
   page,
   state: 'trying',
   when: 'it is tidy',
+  steps: [],
+  ends: '',
   into: null,
   setByPerson: false,
   ...over,

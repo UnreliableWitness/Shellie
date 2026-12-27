@@ -1791,6 +1791,191 @@ describe('without a yes', () => {
   });
 });
 
+describe('a clash with a rule of a repository', () => {
+  const RULE = {
+    repoId: 'r1',
+    repo: 'shop',
+    // Nothing of it is on this computer any more.
+    file: '.apm/instructions/gone.md',
+    quote: 'Mock every call.',
+    rule: 'f00d',
+  };
+  const one = () => brain('b1');
+  const stage = async (
+    t: ReturnType<typeof setup>,
+    work: string,
+    w: Omit<StagedWay, 'id'>,
+  ) => {
+    await t.queue.stageDone(
+      'b1',
+      { work, title: work, from: 'finish', ways: [w] },
+      [],
+    );
+    return t.queue.staged('b1').at(-1)!.ways[0].id;
+  };
+  const pair = (page: string, answer: string) => ({
+    page,
+    repoId: 'r1',
+    file: RULE.file,
+    rule: RULE.rule,
+    answer,
+  });
+
+  it('is asked, also of a shared brain and of a change, and never goes in by itself', async () => {
+    const t = setup([]);
+    const own = (over: Partial<Brain> = {}) =>
+      brain('b1', {
+        options: { waysByItself: true } as Brain['options'],
+        sharing: null,
+        ...over,
+      });
+    await stage(t, 'item-1', way('one'));
+    await t.actions.settle(own());
+    await stage(t, 'item-2', { ...way('two'), against: [RULE] });
+    await stage(t, 'item-3', {
+      ...way('one is other', 'wiki/way-one.md'),
+      against: [RULE],
+    });
+    for (const sharing of [null, {} as Brain['sharing']]) {
+      expect(await t.actions.settle(own({ sharing }))).toBe(0);
+      const v = await t.actions.view(own({ sharing }));
+      expect(v.staged).toHaveLength(2);
+      expect(v.waits).toEqual([]);
+    }
+  });
+
+  it('puts the way in as a rule on this project, in one commit', async () => {
+    const t = setup([]);
+    const id = await stage(t, 'w1', { ...way('a'), against: [RULE] });
+    const before = await commits();
+    await t.actions.accept(one(), [{ id, pin: true }], []);
+    expect(await commits()).toBe(before + 1);
+    expect(await readWays(brainDir)).toMatchObject([
+      { page: 'wiki/way-a.md', state: 'pinned', setByPerson: false },
+    ]);
+    expect(t.queue.settledPairs('b1')).toEqual([pair('wiki/way-a.md', 'way')]);
+  });
+
+  it('pins the page of a change, or of words the brain has', async () => {
+    const t = setup([]);
+    await t.actions.accept(one(), as(await stage(t, 'w0', way('a'))), []);
+    const page = 'wiki/way-a.md';
+    const id = await stage(t, 'w1', { ...way('b', page), against: [RULE] });
+    const before = await commits();
+    await t.actions.accept(one(), [{ id, pin: true }], []);
+    // The change, and that it was seen.
+    expect(await commits()).toBe(before + 2);
+    expect(await readWays(brainDir)).toMatchObject([
+      { page, state: 'pinned', when: 'When b.' },
+    ]);
+    await setWay(git, brainDir, page, null);
+    const same = await stage(t, 'w2', { ...way('b'), against: [RULE] });
+    await t.actions.accept(one(), [{ id: same, pin: true }], []);
+    expect(await readWays(brainDir)).toMatchObject([{ page, state: 'pinned' }]);
+  });
+
+  describe('of a way the brain has', () => {
+    const PAGE = 'wiki/way-a.md';
+    const waiting = async () => {
+      const t = setup([]);
+      await t.actions.accept(one(), as(await stage(t, 'w0', way('a'))), []);
+      await t.queue.stageReflect('b1', {
+        work: 'reflect-2026-w52',
+        title: 'The weekly look',
+        ways: [{ ...seen(PAGE), when: 'When a.', against: [RULE] }],
+      });
+      return { t, id: t.queue.staged('b1')[0].ways[0].id };
+    };
+    const state = async () =>
+      (await readWays(brainDir)).map((w) => [w.page, w.state, whenOf(w.when)]);
+
+    it('takes it out when the rule stays', async () => {
+      const { t, id } = await waiting();
+      expect(await t.actions.accept(one(), [], [id])).toMatchObject({
+        left: 0,
+      });
+      expect(await state()).toEqual([[PAGE, 'removed', 'a']]);
+      expect(t.queue.settledPairs('b1')).toEqual([pair(PAGE, 'rule')]);
+      expect(t.queue.staged('b1')).toEqual([]);
+    });
+
+    it('makes it a rule on this project when it is right', async () => {
+      const { t, id } = await waiting();
+      expect(
+        await t.actions.accept(one(), [{ id, pin: true }], []),
+      ).toMatchObject({ changes: 1 });
+      expect(await state()).toEqual([[PAGE, 'pinned', 'a']]);
+      expect(t.queue.settledPairs('b1')).toEqual([pair(PAGE, 'way')]);
+    });
+
+    it('gives it the words of a person for both', async () => {
+      const { t, id } = await waiting();
+      const words = { ...way('a'), when: 'it is a in the evening' };
+      await t.actions.accept(one(), [{ id, way: words }], []);
+      expect(await state()).toEqual([
+        [PAGE, 'trying', 'it is a in the evening'],
+      ]);
+      expect(t.queue.settledPairs('b1')).toEqual([pair(PAGE, 'both')]);
+    });
+
+    it('records no answer for a page a person took out meanwhile, and does not bring it back', async () => {
+      const own = brain('b1', {
+        options: { waysByItself: true } as Brain['options'],
+        sharing: null,
+      });
+      const { t } = await waiting();
+      await setWay(git, brainDir, PAGE, 'removed');
+      await t.actions.settle(own);
+      expect(t.queue.staged('b1')).toEqual([]);
+      expect(t.queue.settledPairs('b1')).toEqual([]);
+    });
+
+    it('does not bring back a page that was taken out when it is said to be right', async () => {
+      const { t, id } = await waiting();
+      await setWay(git, brainDir, PAGE, 'removed');
+      await t.actions.accept(one(), [{ id, pin: true }], []);
+      expect((await state())[0][1]).toBe('removed');
+      expect(t.queue.settledPairs('b1')).toEqual([]);
+    });
+
+    it('never takes it out by itself', async () => {
+      const { t } = await waiting();
+      const own = brain('b1', {
+        options: { waysByItself: true } as Brain['options'],
+        sharing: null,
+      });
+      await t.actions.settle(own);
+      expect(await state()).toEqual([[PAGE, 'trying', 'a']]);
+      expect((await t.actions.view(own)).staged).toHaveLength(1);
+    });
+  });
+
+  it('remembers the rule that a repeat of the way brought', async () => {
+    const t = setup([]);
+    const id = await stage(t, 'w1', way('a'));
+    const again = await stage(t, 'w2', {
+      ...seen(stagedKey(id)),
+      against: [RULE],
+    });
+    await t.actions.accept(one(), [{ id, pin: true }, { id: again }], []);
+    expect(t.queue.settledPairs('b1')).toEqual([pair('wiki/way-a.md', 'way')]);
+  });
+
+  it('remembers both, and that a changed way gave in to the rule', async () => {
+    const t = setup([]);
+    const id = await stage(t, 'w1', { ...way('a'), against: [RULE] });
+    const words = { ...way('a'), when: 'it is a in the evening' };
+    await t.actions.accept(one(), [{ id, way: words }], []);
+    const [{ page, state }] = await readWays(brainDir);
+    expect(state).toBe('trying');
+    const other = await stage(t, 'w2', { ...way('b', page), against: [RULE] });
+    expect(t.queue.settledPairs('b1')).toEqual([pair(page, 'both')]);
+    await t.actions.accept(one(), [], [other]);
+    // One answer for a pair: the last.
+    expect(t.queue.settledPairs('b1')).toEqual([pair(page, 'rule')]);
+  });
+});
+
 describe('gitTopOf', () => {
   it('gives git a time limit, and tells no repository from no answer', async () => {
     const commonDir = vi.fn(async () => '/made-up/.git');

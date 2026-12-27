@@ -46,6 +46,7 @@ export function WayForm({
   labelledBy,
   busy = false,
   save = 'Save',
+  needs,
   onSave,
   onCancel,
 }: {
@@ -56,6 +57,8 @@ export function WayForm({
   busy?: boolean;
   /** What the button that keeps the words says. */
   save?: string;
+  /** What these words lack still, besides what every way needs; null: nothing. */
+  needs?: (words: WayWords) => string | null;
   onSave: (words: WayWords) => void;
   onCancel: () => void;
 }) {
@@ -150,7 +153,7 @@ export function WayForm({
       </label>
     );
   };
-  const lacks = lacking(draft);
+  const lacks = lacking(draft) ?? needs?.(draft) ?? null;
 
   return (
     <form

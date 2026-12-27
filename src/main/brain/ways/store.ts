@@ -490,6 +490,8 @@ export type LearnedWork = {
     example?: string | null;
     /** A new way's words are a person's. */
     setBy?: 'person';
+    /** A new way is a rule on this project from the start. */
+    set?: 'pinned';
   }[];
 };
 type LearnedHow = {
@@ -754,7 +756,8 @@ export async function saveWay(
     today,
     at,
     agents = false,
-  }: Pick<LearnedHow, 'today' | 'at'> & { agents?: boolean },
+    pin = false,
+  }: Pick<LearnedHow, 'today' | 'at'> & { agents?: boolean; pin?: boolean },
 ): Promise<void> {
   const when = wayLine(w.when, WAY_LIMITS.when);
   const ends = wayLine(w.ends, WAY_LIMITS.ends);
@@ -788,6 +791,7 @@ export async function saveWay(
     front.set('changed', at);
     if (agents) front.delete('setBy');
     else front.set('setBy', 'person');
+    if (pin) front.set('set', 'pinned');
     return steps;
   });
 }

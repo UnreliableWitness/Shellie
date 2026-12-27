@@ -15,6 +15,7 @@ import {
   endAsk,
 } from '../../shared/dreams';
 import { JsonFileStore } from '../usage/JsonFileStore';
+import { chosenKey } from './ruleWays';
 
 const SIGHTING_DAYS = 90;
 const JOURNAL_KEEP = 100;
@@ -219,7 +220,15 @@ export class DreamStore {
       r.result = result;
       // Proposed once: kept, it is a rule; left out, it is not asked again.
       const ways = (result?.proposals ?? []).flatMap((p) => p.way ?? []);
-      r.ruledWays = [...new Set([...r.ruledWays, ...ways.map((w) => w.page)])];
+      r.ruledWays = [
+        ...new Set([
+          ...r.ruledWays,
+          ...ways.flatMap((w) => [
+            w.page,
+            ...(w.chosen ?? []).map((rule) => chosenKey(w.page, rule)),
+          ]),
+        ]),
+      ];
       for (const w of ways) if (w.changed) r.ruledChanges[w.page] = w.changed;
     });
   }

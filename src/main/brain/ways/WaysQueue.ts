@@ -8,7 +8,9 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {
+  type Against,
   joinGiven,
+  isClash,
   momentProposed,
   StagedSchema,
   type Staged,
@@ -17,6 +19,8 @@ import {
   WayDoneSchema,
   WayStepSchema,
   whenKey,
+  SettledPairSchema,
+  type SettledPair,
 } from '../../../shared/ways';
 import { samePath } from '../../paths';
 import { JsonFileStore } from '../../usage/JsonFileStore';
@@ -169,6 +173,19 @@ const FileSchema = z.object({
   notWanted: z.record(z.string(), z.array(z.string())).default({}).catch({}),
   /** Brain id -> the findings of Shellie's own reviewer a way was proposed from (`AskedFinding.key`): never again from those. */
   findings: z.record(z.string(), z.array(z.string())).default({}).catch({}),
+  /** Brain id -> what a person said of a way beside a rule of a repository, the newest last. */
+  settled: z
+    .record(z.string(), z.array(SettledPairSchema))
+    .default({})
+    .catch({}),
+  /** Brain id -> the rules the weekly look last compared the ways with, and which ways it had, all by hash. */
+  rulesLooked: z
+    .record(
+      z.string(),
+      z.object({ rules: z.string(), ways: z.array(z.string()) }),
+    )
+    .default({})
+    .catch({}),
   /** Brain id -> what Shellie put in without a yes, the newest last. */
   byItself: z.record(z.string(), z.array(DoneSchema)).default({}).catch({}),
   /** Brain id -> how many of those were new ways since they were last looked at together. */
@@ -189,6 +206,12 @@ const MAX_UNREAD = 3;
 
 /** So many left out proposals are remembered per brain. */
 const MAX_LEFT_OUT = 200;
+
+/** Of so many ways it is remembered that the rules were compared with them. */
+const MAX_LOOKED = 2000;
+
+/** So many answers about a way and a rule are remembered per brain. */
+const MAX_SETTLED = 500;
 
 /** So much work that was not to be learned from is remembered. */
 const MAX_NOT_ASKED = 200;
@@ -353,9 +376,34 @@ function hold(
   f.held.push({ brainId, work, taskId, by, title, from, ways: fresh });
 }
 
+export const isPairOf =
+  (page: string | null, a: Against) =>
+  (p: Omit<SettledPair, 'answer'>): boolean =>
+    p.page === page &&
+    p.repoId === a.repoId &&
+    p.file === a.file &&
+    p.rule === a.rule;
+
+/**
+ * A change of a page without the rules a person answered about before: that is asked once. Null when the rule was right:
+ * then there is nothing to change.
+ */
+export function besideSettled<
+  W extends { known: string | null; against?: Against[] },
+>(w: W, settled: readonly SettledPair[]): W | null {
+  if (!w.against || w.known === null) return w;
+  const answers = w.against.map(
+    (a) => settled.find(isPairOf(w.known, a))?.answer,
+  );
+  if (answers.includes('rule')) return null;
+  const { against, ...rest } = w;
+  const left = against.filter((_a, i) => answers[i] === undefined);
+  return (left.length ? { ...rest, against: left } : rest) as W;
+}
+
 /**
  * The work is let go of: what is held for it of the sessions of `show` waits for a look, the rest is gone; whether any
- * waits. A change of a page that is `pinned` by now is gone too.
+ * waits. A change of a page that is `pinned` by now is gone too, and one of which a person said that the rule is right.
  */
 function letGo(
   f: File,
@@ -368,9 +416,12 @@ function letGo(
   const no = new Set((f.notWanted[w.brainId] ?? []).map(whenKey));
   let any = false;
   for (const { work, title, from, ways, by } of mine) {
-    const left = ways.filter((x) =>
-      x.known === null ? !no.has(whenKey(x.when)) : !pinned.has(x.known),
-    );
+    const left = ways
+      .filter((x) =>
+        x.known === null ? !no.has(whenKey(x.when)) : !pinned.has(x.known),
+      )
+      // A person can have answered while it was held.
+      .flatMap((x) => besideSettled(x, f.settled[w.brainId] ?? []) ?? []);
     any ||= left.length > 0;
     stage(f, w.brainId, {
       work,
@@ -406,6 +457,12 @@ export function proposalKey(w: ToStage['ways'][number]): string | null {
     ]);
   // Whatever the moment: a person who left one out is not asked about that page again.
   if (momentProposed(w)) return JSON.stringify(['moment', w.known]);
+  if (isClash(w))
+    return JSON.stringify([
+      'clash',
+      w.known,
+      ...(w.against ?? []).map((a) => a.rule).sort(),
+    ]);
   return w.steps.length
     ? JSON.stringify(['when', w.known, whenKey(w.when)])
     : null;
@@ -431,6 +488,8 @@ export class WaysQueue {
       leftOut: {},
       notWanted: {},
       findings: {},
+      settled: {},
+      rulesLooked: {},
       byItself: {},
       unmerged: {},
       held: [],
@@ -891,6 +950,52 @@ export class WaysQueue {
   /** The `when` of the newest new ways a person left out on this computer (`WAY_FIGURES.leftOut`), the newest last. */
   notWanted(brainId: string): string[] {
     return this.store.value.notWanted[brainId] ?? [];
+  }
+
+  /** What a person said of ways beside the rules of the repositories. */
+  settledPairs(brainId: string): SettledPair[] {
+    return this.store.value.settled[brainId] ?? [];
+  }
+
+  /** Which ways, by their words, were compared with these rules. */
+  rulesLooked(brainId: string, rules: string): ReadonlySet<string> {
+    const had = this.store.value.rulesLooked[brainId];
+    return new Set(had?.rules === rules ? had.ways : []);
+  }
+
+  /** These were compared with these rules; what was compared with others is forgotten. */
+  async lookedAtRules(
+    brainId: string,
+    rules: string,
+    ways: readonly string[],
+  ): Promise<void> {
+    await this.change((f) => {
+      const had = f.rulesLooked[brainId];
+      const before = had?.rules === rules ? had.ways : [];
+      f.rulesLooked[brainId] = {
+        rules,
+        ways: [...new Set([...before, ...ways])].slice(-MAX_LOOKED),
+      };
+    });
+  }
+
+  /** Keeps what a person said of these; of one pair the last answer. */
+  async settlePairs(
+    brainId: string,
+    pairs: readonly SettledPair[],
+  ): Promise<void> {
+    if (!pairs.length) return;
+    const isPair = (a: SettledPair) => (b: SettledPair) =>
+      a.page === b.page &&
+      a.repoId === b.repoId &&
+      a.file === b.file &&
+      a.rule === b.rule;
+    await this.change((f) => {
+      const others = (f.settled[brainId] ?? []).filter(
+        (p) => !pairs.some(isPair(p)),
+      );
+      f.settled[brainId] = [...others, ...pairs].slice(-MAX_SETTLED);
+    });
   }
 
   /** New ways may be proposed again for what a person left out. */

@@ -4,6 +4,8 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { errorMessage } from '../../../shared/errors';
+import type { GitClient } from '../../services/GitClient';
 import {
   isRuleFile,
   RULE_FILES,
@@ -70,6 +72,48 @@ export async function rulesIn(dir: string): Promise<RuleFile[]> {
   return read.flat();
 }
 
+/**
+ * The rules a branch has, by path: as `rulesIn`, whatever a checkout of the repository has now. None when git cannot
+ * say; never throws.
+ */
+export async function rulesAt(
+  git: Pick<GitClient, 'run'>,
+  repoPath: string,
+  ref: string,
+): Promise<RuleFile[]> {
+  // Every line of every rule in one call: git on Windows is slow to start.
+  const out = await git
+    .run(repoPath, [
+      '--literal-pathspecs',
+      'grep',
+      '--no-line-number',
+      '--no-column',
+      '--no-color',
+      '--full-name',
+      '-zIe',
+      '',
+      ref,
+      '--',
+      ...RULE_FILES,
+      ...RULE_FOLDERS,
+    ])
+    .catch(() => '');
+  const lines = new Map<string, string[]>();
+  for (const line of out.split('\n')) {
+    const at = line.indexOf('\0');
+    if (at < 0) continue;
+    const file = line.slice(ref.length + 1, at);
+    const of = lines.get(file) ?? [];
+    of.push(line.slice(at + 1));
+    lines.set(file, of);
+  }
+  return [...lines]
+    .map(([file, of]) => ({ file, text: of.join('\n') }))
+    .filter((r) => isRuleFile(r.file) && r.text.length <= RULE_LIMITS.bytes)
+    .sort((a, b) => (a.file < b.file ? -1 : 1))
+    .slice(0, RULE_LIMITS.files);
+}
+
 const MADE_FROM =
   /From the project['’]s brain:[\s`*_]*(wiki\/way-[^\s`*,]+?\.md)[`*_]*(?:, as of ([\dT:.Z-]+?))?[\s`*_.)]*$/gm;
 
@@ -125,3 +169,27 @@ export async function ruledBy(
     }),
   );
 }
+
+/**
+ * The rules of these repositories, each at its base branch (`baseOf`). One whose branch or rules cannot be read has none,
+ * and costs the others nothing.
+ */
+export const rulesOfAll = <
+  R extends { id: string; name: string; path: string },
+>(
+  git: Pick<GitClient, 'run'>,
+  repos: readonly R[],
+  baseOf: (repo: R) => Promise<string>,
+): Promise<{ repoId: string; repo: string; rules: RuleFile[] }[]> =>
+  Promise.all(
+    repos.map(async (r) => ({
+      repoId: r.id,
+      repo: r.name,
+      rules: await baseOf(r)
+        .then((ref) => rulesAt(git, r.path, ref))
+        .catch((e: unknown) => {
+          console.error('[brain] rules were not read', errorMessage(e));
+          return [];
+        }),
+    })),
+  );

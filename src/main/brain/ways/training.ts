@@ -10,6 +10,7 @@ import { signalsReady, type Brain } from '../../../shared/brain';
 import { dayKey } from '../../../shared/time';
 import type { Repo, Task } from '../../../shared/types';
 import {
+  isClash,
   canMerge,
   isLive,
   isWayPath,
@@ -96,7 +97,11 @@ const WordsSchema = z.object({
   example: z.string().nullable().optional(),
 });
 const KeepSchema = z.array(
-  z.object({ id: z.string(), way: z.unknown().optional() }),
+  z.object({
+    id: z.string(),
+    way: z.unknown().optional(),
+    pin: z.literal(true).optional(),
+  }),
 );
 
 /** How long git may take in one folder: one on a drive that is gone would hold up the survey for good. */
@@ -581,7 +586,7 @@ export function createWaysActions(
      */
     accept: async (
       b: AboutBrain,
-      keep: { id: string; way?: WayWords }[],
+      keep: { id: string; way?: WayWords; pin?: true }[],
       drop: string[],
       /** Nobody said yes: the words are no person's, a page with a person's stays, and what is done is kept to be taken back. */
       byItself = false,
@@ -592,6 +597,7 @@ export function createWaysActions(
       const kept = new Map(
         asked.map((k) => [k.id, k.way === undefined ? null : sentWords(k.way)]),
       );
+      const pins = new Set(asked.flatMap((k) => (k.pin ? k.id : [])));
       await d.queue.load();
       const install = await d.installId();
       const at = d.now();
@@ -626,7 +632,10 @@ export function createWaysActions(
         /** The ids to keep that wait on. */
         const left = new Set<string>();
         /** Page -> its new words: those of the first given. */
-        const changes = new Map<string, { words: WayWords; agents: boolean }>();
+        const changes = new Map<
+          string,
+          { words: WayWords; agents: boolean; pin: boolean }
+        >();
         const change = (page: string, sent: WayWords | null, w: StagedWay) => {
           // Nor does an agent's own route change a way that was pinned since.
           if (changes.has(page) || ((w.own || byItself) && pinned.has(page)))
@@ -635,6 +644,7 @@ export function createWaysActions(
             changes.set(page, {
               words: sent ?? w,
               agents: byItself || isAgents(sent, w),
+              pin: pins.has(w.id),
             });
         };
         for (const [id, sent] of kept) {
@@ -692,17 +702,29 @@ export function createWaysActions(
             const setBy =
               sent && !isAgents(sent, w) ? { setBy: 'person' as const } : {};
             const example = sent?.example;
+            const set = pins.has(w.id) ? { set: 'pinned' as const } : {};
             return [
-              { known, key, when, steps, ends, moment, example, ...setBy },
+              {
+                known,
+                key,
+                when,
+                steps,
+                ends,
+                moment,
+                example,
+                ...setBy,
+                ...set,
+              },
             ];
           });
           return chosen.length ? [{ work, title, from, ways: chosen }] : [];
         });
-        for (const [page, { words, agents }] of changes)
+        for (const [page, { words, agents, pin }] of changes)
           await saveWay(d.git, b.path, page, words, {
             today,
             at: at.toISOString(),
             agents,
+            pin,
           });
         const written = await keepLearnedMany(d.git, b.path, {
           install,
@@ -720,6 +742,22 @@ export function createWaysActions(
             }),
           ),
         );
+        // The brain had its words already: that page becomes the rule.
+        const had = new Map(all.map((w) => [w.page, w]));
+        for (const id of pins) {
+          const w = byId.get(id);
+          const isOfPage = w && isClash(w);
+          if (isOfPage && states.get(w.known ?? '') !== 'live') continue;
+          const page = isOfPage ? w.known : became.get(stagedKey(id));
+          if (page && had.has(page) && had.get(page)?.state !== 'pinned')
+            await setWay(d.git, b.path, page, 'pinned');
+        }
+        // The rule stays, a person said: the way that says the opposite goes.
+        for (const id of byItself ? [] : dropped) {
+          const w = byId.get(id);
+          if (w?.known && isClash(w) && states.get(w.known) === 'live')
+            await setWay(d.git, b.path, w.known, 'removed');
+        }
         // Last: a page that goes takes no more sightings.
         const merged = new Set<string>();
         for (const id of kept.keys()) {
@@ -755,7 +793,6 @@ export function createWaysActions(
         if (!cleared.length)
           return { counts: null, looks: [], left: left.size };
         if (byItself) {
-          const had = new Map(all.map((w) => [w.page, w]));
           const done = cleared.flatMap((id): Done[] => {
             const w = byId.get(id);
             if (!w || !kept.has(id) || momentProposed(w)) return [];
@@ -809,6 +846,35 @@ export function createWaysActions(
           const state = known === null ? undefined : states.get(known);
           return state !== 'removed' && state !== 'gone';
         });
+        // Each clash a person answered is not asked again; one that went with its page was not answered.
+        const answered = byItself
+          ? []
+          : cleared.filter((id) => kept.has(id) || leftOut.includes(id));
+        await d.queue.settlePairs(
+          b.id,
+          answered.flatMap((id) => {
+            const w = byId.get(id);
+            const root = w && (rootOf(w, byKey) ?? w);
+            const page =
+              root?.known && isWayPath(root.known)
+                ? root.known
+                : became.get(stagedKey(root?.id ?? id));
+            if (!w?.against || !root || !page) return [];
+            if (root.known === page && states.get(page) !== 'live') return [];
+            const answer = !kept.has(id)
+              ? 'rule'
+              : pins.has(root.id)
+                ? 'way'
+                : 'both';
+            return w.against.map(({ repoId, file, rule }) => ({
+              page,
+              repoId,
+              file,
+              rule,
+              answer,
+            }));
+          }),
+        );
         // As it was proposed, and as the person worded it.
         const wanted = cleared.flatMap((id) => {
           const w = byId.get(id);
@@ -816,13 +882,22 @@ export function createWaysActions(
           return [w.when, kept.get(id)?.when ?? []].flat();
         });
         await d.queue.clearStaged(b.id, cleared, became, leftOut, wanted);
+        const clashes = cleared.flatMap((id) => {
+          const w = byId.get(id);
+          return w?.known && isClash(w) && kept.has(id) ? w.known : [];
+        });
         const isTicked = (w: StagedWay) =>
           kept.has(w.id) && cleared.includes(w.id);
         const counts = {
           work: written.filter((w) => w.pages.some((p) => p !== null)).length,
           ways: new Set([...became.values()].filter((p) => !changes.has(p)))
             .size,
-          changes: new Set([...changes.keys(), ...merged, ...placed]).size,
+          changes: new Set([
+            ...changes.keys(),
+            ...merged,
+            ...placed,
+            ...clashes,
+          ]).size,
           dropped: dropped.length,
           fromReviews: staged
             .filter((s) => s.from === 'review')

@@ -5753,6 +5753,23 @@ button.brain-reads-row:hover {
 .brain-ways-beside h5 {
   font-weight: 600;
 }
+/* A rule of a repository that says the opposite of the way above it. */
+.brain-ways-rule {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.brain-ways-rule h5 {
+  font-weight: 600;
+}
+.brain-ways-rule blockquote {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
 
 /* The Dreams tab: what waits for a look by kind, one proposal at a time, then how dreaming stands. */
 .brain-dreams,

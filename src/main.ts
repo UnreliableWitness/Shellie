@@ -66,6 +66,7 @@ import {
   agentReady,
   brainTaskId,
   findingsReady,
+  rulesReady,
   projectReady,
   type Brain,
   lessonsReady,
@@ -133,6 +134,7 @@ import { LessonStore } from './main/brain/lessons/LessonStore';
 import { lessonsAsk } from './main/brain/lessons/lessonPages';
 import { readWayPages } from './main/brain/ways/store';
 import { findingsOf } from './main/brain/ways/findings';
+import { rulesOfAll } from './main/brain/ways/ruleFiles';
 import { createWaysHooks } from './main/brain/ways/waysHooks';
 import { WaysQueue } from './main/brain/ways/WaysQueue';
 import { taskFileOf } from './main/docs/worktreeFiles';
@@ -1954,6 +1956,21 @@ async function boot(): Promise<void> {
             ),
         };
       },
+      rules: async (id, repoIds) => {
+        const b = brains.get(id);
+        if (!b || !rulesReady(b)) return [];
+        return rulesOfAll(
+          git,
+          repos
+            .list()
+            .filter((r) =>
+              repoIds
+                ? repoIds.includes(r.id)
+                : r.connectionId && projectBrain(r.connectionId)?.id === id,
+            ),
+          (r) => configBase(r.path),
+        );
+      },
       lessons: {
         store: lessonStore,
         ask: async (w) => {
@@ -3640,7 +3657,13 @@ async function boot(): Promise<void> {
         brainOf: dreamBrainOf,
         pinnedWays: async (repoId) => {
           const b = dreamBrainOf(repoId);
-          return b ? pinnedWays(await readWayPages(b.dir)) : [];
+          return b
+            ? pinnedWays(
+                await readWayPages(b.dir),
+                repoId,
+                waysQueue.settledPairs(b.id),
+              )
+            : [];
         },
         // A keep of the repository switches its folder: no dream starts in it meanwhile.
         repoHeld: (repoId) => fetchQueue?.keeping(repoId) ?? false,

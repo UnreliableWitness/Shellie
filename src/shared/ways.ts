@@ -566,6 +566,28 @@ export const canMerge = (
   );
 };
 
+/** A rule of a repository that says the opposite of a way, in the rule's own words. */
+const AgainstSchema = z.object({
+  repoId: z.string(),
+  repo: z.string(),
+  /** By its path in the repository. */
+  file: z.string(),
+  quote: z.string(),
+  /** sha256 of the rule's text at that time: with other words it is asked again. */
+  rule: z.string(),
+});
+export type Against = z.infer<typeof AgainstSchema>;
+
+/** What a person said of a way and a rule that say the opposite: which of them is right, or both, in different cases. */
+export const SettledPairSchema = z.object({
+  page: z.string(),
+  repoId: z.string(),
+  file: z.string(),
+  rule: z.string(),
+  answer: z.enum(['rule', 'way', 'both']),
+});
+export type SettledPair = z.infer<typeof SettledPairSchema>;
+
 const StagedWaySchema = z.object({
   id: z.string(),
   /**
@@ -593,6 +615,8 @@ const StagedWaySchema = z.object({
    * that page.
    */
   moment: WayMomentSchema.optional().catch(undefined),
+  /** The rules of the work's repositories that say the opposite: a person says which of them is right. */
+  against: z.array(AgainstSchema).optional(),
 });
 export type StagedWay = z.infer<typeof StagedWaySchema>;
 /** The moment the weekly look proposes for a page; null for any other staged way. */
@@ -600,6 +624,15 @@ export const momentProposed = (
   w: Pick<StagedWay, 'known' | 'steps' | 'merge' | 'moment'>,
 ): WayMoment | null =>
   w.known !== null && !w.steps.length && !w.merge ? (w.moment ?? null) : null;
+/** Whether it asks about a way the brain has as it is, beside a rule of a repository that says the opposite. */
+export const isClash = (
+  w: Pick<StagedWay, 'known' | 'steps' | 'merge' | 'against'>,
+): boolean =>
+  w.known !== null &&
+  isWayPath(w.known) &&
+  !w.steps.length &&
+  !w.merge &&
+  !!w.against?.length;
 /** A way's words as a person sends them. `moment` and `example`: null for none; absent: as it is. */
 export type WayWords = {
   when: string;

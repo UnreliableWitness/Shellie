@@ -18,6 +18,8 @@ import {
   WAY_LIMITS,
   whenKey,
   withoutHidden,
+  isWayPath,
+  type Against,
   type WayMoment,
   type WayRow,
   type WayStep,
@@ -30,6 +32,7 @@ import {
   isLocalCommand,
   isLocalRun,
 } from './localWork';
+import { ruleHash, type ShownRule } from './shownRules';
 import { hasRealValue, isReadCommand, isReadRun } from './outsideReads';
 
 /** A way an answer names: `known` is the page (or the waiting way) that says the same, null for a new one. */
@@ -44,6 +47,8 @@ export type LearnedWay = {
   own?: true;
   /** The moment of a new way; of one the brain has, its page says it. */
   moment?: WayMoment;
+  /** The rules of the work's repositories that say the opposite. */
+  against?: Against[];
 };
 
 /**
@@ -56,7 +61,8 @@ export type DropReason =
   | 'copied'
   | 'limits'
   | 'notWhen'
-  | 'notWanted';
+  | 'notWanted'
+  | 'isRule';
 export type Dropped = Record<DropReason, number>;
 export const noneDropped = (): Dropped => ({
   noBacking: 0,
@@ -64,6 +70,7 @@ export const noneDropped = (): Dropped => ({
   limits: 0,
   notWhen: 0,
   notWanted: 0,
+  isRule: 0,
 });
 
 const ZERO_WIDTH = '\u200B';
@@ -535,6 +542,65 @@ export function sharperWhen(
   return isBacked(when, WAY_LIMITS.when, own) ? { when } : { no: 'noBacking' };
 }
 
+/** The rules a job was shown, by the ids they had there, and the repositories of the work. */
+export type RulesShown = {
+  byId: ReadonlyMap<string, ShownRule>;
+  repoIds: readonly string[];
+};
+const RULE_QUOTE = { min: 10, max: 200 } as const;
+/** Words as one is found in the other, whatever the lines they stand on. */
+const evened = (s: string): string => comparable(s).replace(/\s+/g, ' ').trim();
+
+/** The words of a rule that an answer quotes, evened; null when they are not in it, or too few or many to tell. */
+export function ruleQuote(rule: ShownRule, quote: unknown): string | null {
+  const words = typeof quote === 'string' ? evened(quote) : '';
+  return words.length >= RULE_QUOTE.min &&
+    words.length <= RULE_QUOTE.max &&
+    evened(rule.text).includes(words)
+    ? words
+    : null;
+}
+/** A rule that says the opposite of a way, as it is kept with that way. */
+export const againstOf = (rule: ShownRule, quote: string): Against => ({
+  repoId: rule.repoId,
+  repo: rule.repo,
+  file: rule.file,
+  quote,
+  rule: ruleHash(rule.text),
+});
+
+/**
+ * A way beside the rules its entry names, each by words that stand in it. What every repository of the work has as a rule
+ * is no way too; of one the brain has, only its change goes. What says the opposite is told with it.
+ */
+function besideRules(
+  way: LearnedWay,
+  entry: unknown,
+  { byId, repoIds }: RulesShown,
+): LearnedWay | DropReason {
+  const isRepeat = way.known !== null && !way.steps.length;
+  // Of a page only that it was seen; of one that waits still, a person has to know what goes against it.
+  if (isRepeat && isWayPath(way.known ?? '')) return way;
+  const said = listOf(fieldsOf(entry).rules).flatMap((x) => {
+    const { id, says, quote } = fieldsOf(x);
+    const rule = typeof id === 'string' ? byId.get(id) : undefined;
+    const words = rule ? ruleQuote(rule, quote) : null;
+    return rule && words !== null ? [{ rule, says, words }] : [];
+  });
+  const same = new Set(
+    said.flatMap((x) => (x.says === 'same' ? x.rule.repoId : [])),
+  );
+  if (!isRepeat && repoIds.length > 0 && repoIds.every((id) => same.has(id)))
+    // The agent's own route is no sighting.
+    return way.known === null || way.own
+      ? 'isRule'
+      : { known: way.known, when: '', ends: '', steps: [] };
+  const against = said.flatMap(({ rule, says, words }) =>
+    says === 'against' ? [againstOf(rule, words)] : [],
+  );
+  return against.length ? { ...way, against } : way;
+}
+
 /**
  * The first `max` ways that hold, without a new one for a situation of which a person left a way out (`refused`: the
  * `when` of those), and why the others were dropped.
@@ -544,6 +610,7 @@ function firstOf(
   judge: (entry: unknown) => LearnedWay | DropReason,
   max: number,
   refused: readonly string[] = [],
+  rules?: RulesShown,
 ): { ways: LearnedWay[]; dropped: Dropped } {
   const no = new Set(refused.map(keyOf));
   const ways: LearnedWay[] = [];
@@ -553,7 +620,11 @@ function firstOf(
       dropped.limits += entries.length - i;
       break;
     }
-    const way = judge(entry);
+    const held = judge(entry);
+    const way =
+      typeof held === 'string' || !rules
+        ? held
+        : besideRules(held, entry, rules);
     if (typeof way === 'string') dropped[way] += 1;
     else if (way.known === null && no.has(keyOf(way.when)))
       dropped.notWanted += 1;
@@ -571,7 +642,7 @@ function firstOf(
  * those go). Eight such words that run on from one of its fields into the next cost it the step or the `ends` they end
  * in. A known way loses only what it proposes to change then, and is still seen again; so it
  * is when no step of it is new or changed. A new way with a `when` of `o.notWanted`, what a person left out before, is
- * dropped too. `used`: see `usedAnswer`; none when nothing was `given`. Null when it is not
+ * dropped too. `rules`: see `besideRules`. `used`: see `usedAnswer`; none when nothing was `given`. Null when it is not
  * the form's object.
  *
  * `own`: the agent was asked for its own routes too. One that says so needs no quote; each step rests on a line of what
@@ -594,6 +665,7 @@ export function waysAnswer(
     bot?: boolean;
     about?: readonly string[] | null;
     pinned?: ReadonlySet<string>;
+    rules?: RulesShown;
   },
 ): {
   ways: LearnedWay[];
@@ -670,6 +742,7 @@ export function waysAnswer(
     },
     WAY_LIMITS.learned,
     o.notWanted,
+    o.rules,
   );
   const used = o.given && usedAnswer(raw, { given: o.given, lines: o.lines });
   return { ...found, used: used ?? [] };
@@ -687,6 +760,7 @@ export function reviewAnswer(
     known: ReadonlyMap<string, readonly WayStep[] | null>;
     lines: readonly DigestLine[];
     notWanted?: readonly string[];
+    rules?: RulesShown;
   },
 ): { ways: LearnedWay[]; dropped: Dropped } | null {
   const { ways } = fieldsOf(raw);
@@ -702,5 +776,6 @@ export function reviewAnswer(
     }),
     WAY_LIMITS.reviewed,
     o.notWanted,
+    o.rules,
   );
 }

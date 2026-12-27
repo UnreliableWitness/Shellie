@@ -1642,6 +1642,183 @@ describe('BrainWays: the look', () => {
     act(() => s.emit('brain:changed', { brainId: 'b1' }));
   };
 
+  describe('a way that goes against a rule of a repository', () => {
+    const RULE = {
+      repoId: 'r1',
+      repo: 'shop-api',
+      file: '.apm/instructions/tests.md',
+      quote: 'Mock every call.',
+      rule: 'f00d',
+    };
+    const CLASH = only({
+      id: 'x',
+      known: null,
+      when: 'a test calls another system',
+      ...steps('Let it connect to dev.'),
+      against: [RULE],
+    });
+    const names = async () =>
+      (await look()).getAllByRole('button').map((b) => b.textContent);
+
+    it('shows the rule beside it, and asks which of them is right', async () => {
+      const s = setup(CLASH, ACCEPT);
+      const card = await look();
+      expect(
+        card.getByText('A way that goes against a rule'),
+      ).toBeInTheDocument();
+      const rule = within(
+        card.getByRole('group', { name: 'The rule in shop-api' }),
+      );
+      expect(rule.getByText('Mock every call.')).toBeInTheDocument();
+      expect(rule.getByText('.apm/instructions/tests.md')).toBeInTheDocument();
+      expect((await names()).filter((n) => n && n !== '?')).toEqual([
+        'Keep the rule',
+        'The way is right',
+        'Both, in different cases',
+      ]);
+      expect(
+        card.getByRole('button', { name: /which of them is right/i }),
+      ).toBeInTheDocument();
+      await click('The way is right');
+      await put();
+      expect(accepts(s)).toEqual([['b1', [{ id: 'x', pin: true }], []]]);
+    });
+
+    it('asks it of a way the brain has too, with its steps', async () => {
+      const s = setup(
+        view({
+          ways: [way('dispute')],
+          staged: [
+            {
+              id: 'r',
+              work: 'reflect-2026-w52',
+              title: WEEKLY,
+              from: 'reflect',
+              ways: [
+                {
+                  id: 'k',
+                  known: 'wiki/way-dispute.md',
+                  when: 'it is dispute',
+                  steps: [],
+                  ends: '',
+                  against: [RULE],
+                },
+              ],
+            },
+          ],
+        }),
+        ACCEPT,
+      );
+      const card = await look();
+      expect(
+        card.getByText('A way you have that goes against a rule'),
+      ).toBeInTheDocument();
+      expect(card.getByText('Do what dispute asks.')).toBeInTheDocument();
+      await click('Both, in different cases');
+      fireEvent.change(box('When'), {
+        target: { value: 'it is dispute abroad' },
+      });
+      await click('Keep both, with these words');
+      await put();
+      expect(accepts(s)).toMatchObject([
+        [
+          'b1',
+          [
+            {
+              id: 'k',
+              way: {
+                when: 'it is dispute abroad',
+                steps: [{ do: 'Do what dispute asks.' }],
+              },
+            },
+          ],
+          [],
+        ],
+      ]);
+    });
+
+    it('can be left out when its way was folded into another', async () => {
+      const s = setup(
+        view({
+          ways: [
+            way('dispute', { state: 'removed', into: 'wiki/way-refund.md' }),
+            way('refund'),
+          ],
+          staged: [
+            task(
+              'w',
+              WEEKLY,
+              [
+                {
+                  id: 'k',
+                  known: 'wiki/way-dispute.md',
+                  when: 'it is dispute',
+                  steps: [],
+                  ends: '',
+                  against: [RULE],
+                },
+              ],
+              'reflect',
+            ),
+          ],
+        }),
+        ACCEPT,
+      );
+      await look();
+      expect(
+        screen.queryByRole('button', { name: 'Keep the rule' }),
+      ).toBeNull();
+      await click('Leave it out');
+      await click('Leave them out');
+      expect(accepts(s)).toEqual([['b1', [], ['k']]]);
+    });
+
+    it('leaves the way out when the rule stays', async () => {
+      const s = setup(CLASH, ACCEPT);
+      await look();
+      await click('Keep the rule');
+      await click('Leave them out');
+      expect(accepts(s)).toEqual([['b1', [], ['x']]]);
+    });
+
+    it('takes both once the way says when it applies', async () => {
+      const s = setup(CLASH, ACCEPT);
+      await look();
+      // What was said before does not stay on it.
+      await click('The way is right');
+      await click('Look again');
+      await click('Both, in different cases');
+      const save = () =>
+        screen.getByRole('button', { name: 'Keep both, with these words' });
+      expect(save()).toBeDisabled();
+      expect(
+        screen.getByText(/Say in "When" how this case differs/),
+      ).toBeInTheDocument();
+      fireEvent.change(box('When'), {
+        target: { value: 'A test calls  another system. ' },
+      });
+      expect(save()).toBeDisabled();
+      fireEvent.change(box('When'), {
+        target: { value: 'an integration test calls another system' },
+      });
+      await click('Keep both, with these words');
+      await put();
+      expect(accepts(s)).toMatchObject([
+        [
+          'b1',
+          [
+            {
+              id: 'x',
+              way: { when: 'an integration test calls another system' },
+            },
+          ],
+          [],
+        ],
+      ]);
+      expect(accepts(s)[0][1]).not.toMatchObject([{ pin: true }]);
+    });
+  });
+
   it('asks about all moments at once, and sends them together', async () => {
     const at = (id: string, page: string, moment: WayMoment) => ({
       id,
