@@ -1152,7 +1152,10 @@ export class GitClient {
 
   /** The worktree's own git dir (`.git/worktrees/<name>` for a linked worktree), absolute. */
   async gitDir(worktree: string): Promise<string> {
-    const out = await this.run(worktree, ['rev-parse', '--absolute-git-dir']);
+    // A worktree folder that is gone or no longer a worktree is an answer (issue #712); it still throws.
+    const out = await this.run(worktree, ['rev-parse', '--absolute-git-dir'], {
+      expected: ['not-a-repo', 'no-folder'],
+    });
     return nativePath(out.trim());
   }
 

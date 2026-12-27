@@ -82,7 +82,7 @@ export function createReviewHandlers(
         return { live: false };
       }
       const { taskId, workspaceId } = parseDocsTarget(target);
-      const ws = watchableWorkspace(task(taskId), workspaceId);
+      const ws = watchableWorkspace(task(taskId), workspaceId, { git: true });
       if (!ws) return { live: false };
       const files = d.docsWatcher.start(target, ws.worktreePath);
       const gitDir = await d.gitDirWatcher.start(target, ws.worktreePath);

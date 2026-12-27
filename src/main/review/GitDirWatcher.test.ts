@@ -78,6 +78,36 @@ describe('GitDirWatcher', () => {
     expect(await w.start('t1', '/definitely/not/here')).toBe(false);
   });
 
+  it('asks git again about a failed target only after the retry window (issue #712)', async () => {
+    let now = 1000;
+    const gitDir = vi.fn(() => Promise.reject(new Error('not a git repo')));
+    const w = new GitDirWatcher(
+      gitDir,
+      () => undefined,
+      20,
+      undefined,
+      undefined,
+      () => now,
+    );
+    expect(await w.start('t1', '/gone')).toBe(false);
+    now += 29_000;
+    expect(await w.start('t1', '/gone')).toBe(false);
+    expect(gitDir).toHaveBeenCalledTimes(1);
+    // another target is its own question
+    expect(await w.start('t2', '/gone')).toBe(false);
+    expect(gitDir).toHaveBeenCalledTimes(2);
+    now += 2000;
+    expect(await w.start('t1', '/gone')).toBe(false);
+    expect(gitDir).toHaveBeenCalledTimes(3);
+    // releasing a hold keeps the failure (the renderer holds again on every show), closing the target forgets it
+    w.stop('t1');
+    expect(await w.start('t1', '/gone')).toBe(false);
+    expect(gitDir).toHaveBeenCalledTimes(3);
+    w.stopTarget('t1');
+    expect(await w.start('t1', '/gone')).toBe(false);
+    expect(gitDir).toHaveBeenCalledTimes(4);
+  });
+
   it('stopTask closes the task and its workspaces, stopTarget one target', async () => {
     const a = makeRepo('a');
     const emit = vi.fn();
