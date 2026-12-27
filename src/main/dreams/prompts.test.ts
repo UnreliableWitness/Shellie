@@ -29,7 +29,7 @@ describe('prompts', () => {
     check: checkPrompt(o),
   };
   it('has a version', () => {
-    expect(DREAM_PROMPT_VERSION).toBe(6);
+    expect(DREAM_PROMPT_VERSION).toBe(7);
   });
   it.each(Object.entries(texts))(
     '%s names data dir, folders and report',
@@ -99,6 +99,13 @@ describe('new rules', () => {
     expect(t).toContain('comes only from /data/dreams/d1/ways.md');
     expect(t).toContain("From the project's brain: <the page");
     expect(checkPrompt(ways)).toContain('/data/dreams/d1/ways.md');
+  });
+  it('say that a way with a rule here changes that file', () => {
+    expect(proposePrompt(ways)).toContain('"It is a rule here already"');
+    // The old words it takes out are no source it contradicts.
+    expect(checkPrompt(ways)).toContain(
+      'is meant to say something else than the lines it takes out',
+    );
   });
   it('are not asked for without pinned ways', () => {
     expect(proposePrompt(o)).toContain('Propose nothing new');

@@ -16,6 +16,7 @@ import {
   type WayRow,
   type WayStep,
 } from '../../../shared/ways';
+import type { RuledWay } from './ruleFiles';
 import { rankPages, rankWords, type RankDoc } from '../rank';
 
 /**
@@ -34,6 +35,8 @@ export type GivenWay = {
   loose: boolean;
   /** The full path of the file that shows how it should look, when the work's checkout has it (`examples.ts`). */
   example?: string;
+  /** The repository's rule that was made from this way, when the work's checkouts have it (`ruledBy`). */
+  rule?: RuledWay;
 };
 
 /** How many ways a task is given. */
@@ -273,15 +276,29 @@ const PAGE_SAYS: Record<GivenWay['as'], string> = {
   try: 'worth trying: an idea, not an order',
 };
 
-/** A way's steps and how it ends well. */
+/**
+ * A way's steps and how it ends well; of one that is a rule of the repository only where that is, unless the way
+ * changed since: then its own words go first.
+ */
 export const wayLines = (w: GivenWay, bot: boolean): string[] => [
+  ...(w.rule && !bot
+    ? [
+        w.rule.behind
+          ? `The repository's rule made from this, \`${w.rule.file}\`, is older than these words: go by these.`
+          : `This is a rule of the repository: \`${w.rule.file}\`. Read it there and follow it.`,
+      ]
+    : []),
   ...(w.example && !bot
     ? [
         `A good example here: \`${w.example}\`. Read it before you begin, and follow its shape.`,
       ]
     : []),
-  ...w.steps.map((s, i) => stepLines(s, i + 1, bot)),
-  ...(w.ends ? [`Ends well when ${w.ends}.`] : []),
+  ...(w.rule && !w.rule.behind && !bot
+    ? []
+    : [
+        ...w.steps.map((s, i) => stepLines(s, i + 1, bot)),
+        ...(w.ends ? [`Ends well when ${w.ends}.`] : []),
+      ]),
 ];
 
 /**

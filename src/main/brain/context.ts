@@ -8,7 +8,7 @@ import type { BrainStore } from './BrainStore';
 import { withBrainGit } from './gitMutex';
 import { NOTHING_RELATED, relatedFor } from './ontology/related';
 import { plural } from '../../shared/text';
-import { joinGiven } from '../../shared/ways';
+import { joinGiven, REPOSITORY_FIRST } from '../../shared/ways';
 import { AZURE_INDEX_HEADING } from './indexPage';
 import { placeMoments } from './ways/momentFiles';
 import { toldWays, type GivenWay } from './ways/offer';
@@ -109,7 +109,8 @@ export async function appendBrainContext(
     () => NOTHING_RELATED,
   );
   const files = await placeMoments(taskMdPath, moments, `${b.path}/`);
-  const all = [ways, files.text].filter(Boolean).join('\n');
+  const told = [ways, files.text].filter(Boolean);
+  const all = told.length ? [...told, REPOSITORY_FIRST].join('\n') : '';
   await appendContext(
     taskMdPath,
     contextSection(b.name, b.path, indexMd, text, all),

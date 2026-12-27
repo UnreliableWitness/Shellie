@@ -25,6 +25,7 @@ const state = (over: Partial<DreamRepoState> = {}): DreamRepoState => ({
   merged: {},
   overLimit: 0,
   ruledWays: [],
+  ruledChanges: {},
   result: null,
   ...over,
 });

@@ -470,6 +470,8 @@ const DreamWaySchema = z.object({
   /** `wiki/way-<slug>.md` in the project's brain. */
   page: z.string(),
   title: z.string(),
+  /** When a person last changed its words, as it was given to the dream; absent when nobody did. */
+  changed: z.string().optional(),
 });
 export type DreamWay = z.infer<typeof DreamWaySchema>;
 
@@ -710,6 +712,8 @@ export const DreamRepoStateSchema = z.object({
   overLimit: z.number().int().min(0).default(0),
   /** The pages of the pinned ways a rule was proposed from: each once, whatever came of it. */
   ruledWays: z.array(z.string()).default([]),
+  /** Page to when the way was last changed (`DreamWay.changed`) as a rule was last proposed from it: each change once. */
+  ruledChanges: z.record(z.string(), z.string()).default({}),
 });
 export type DreamRepoState = z.infer<typeof DreamRepoStateSchema>;
 

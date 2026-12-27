@@ -425,7 +425,7 @@ export class DreamRunner {
             state: d.store.repo(m.repo.id),
             config,
           });
-    await writeRuleWays(m.dataDir, ways);
+    await writeRuleWays(m.dataDir, ways, new Date(m.startedAt).toISOString());
     const brainConfig = brainGitConfig(config);
     const changesOf = (worktree: string, reason: string, c = config) =>
       step(reason, async () => {
@@ -560,7 +560,13 @@ export class DreamRunner {
     // The way a rule was made from: one the dream was given, and that each file it adds names.
     const wayOf = (page: string | undefined): DreamWay | undefined => {
       const w = page && ways.find((x) => x.page === page);
-      return w ? { page: w.page, title: w.title } : undefined;
+      return w
+        ? {
+            page: w.page,
+            title: w.title,
+            ...(w.changed ? { changed: w.changed } : {}),
+          }
+        : undefined;
     };
     const changedFiles = new Set(allowed);
     const repoFiles = [

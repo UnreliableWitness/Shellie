@@ -7,7 +7,7 @@ import type { DreamMode } from './material';
 import { MAX_BRAIN_PROPOSALS, MAX_PROPOSALS } from './report';
 import { clip, oneLine } from '../../shared/text';
 
-export const DREAM_PROMPT_VERSION = 6;
+export const DREAM_PROMPT_VERSION = 7;
 
 const REPORT_SHAPE = `{
   "proposals": [
@@ -134,7 +134,8 @@ const newRules = (o: PromptOptions): string =>
   o.ways
     ? `
 Something new, a rule, skill or agent the repo does not have, comes only from ${o.dataDir}/ways.md: the ways of working a person pinned for this project. Read them all. For each, ask whether it is about this repo's own code: how code is written, tested, built or released here, naming things this repo has. Look in the repo to be sure, and name what it really has (files, commands, functions).
-- When it is, and no skill, rule or agent says it yet: propose it, in the form that fits. A habit of a line or two belongs in a rule, steps to walk through in a skill. Give its page in "way", with "evidence" an empty list or the quotes that show it. The file you add or change ends with this line: From the project's brain: <the page, as wiki/way-....md>
+- When it says "It is a rule here already": change the file it names so that it says what the way says now, as a "changed-rule", "changed-skill" or "changed-agent" with its page in "way". Keep what the file says about other things. Its last line becomes the one that ways.md gives. When the file says it already, leave it.
+- When it is, and no skill, rule or agent says it yet: propose it, in the form that fits. A habit of a line or two belongs in a rule, steps to walk through in a skill. Give its page in "way", with "evidence" an empty list or the quotes that show it. The file you add or change ends with the last line that ways.md gives for it, word for word: From the project's brain: <the page, as wiki/way-....md>, as of <the moment>
 - When one there already says it, or says something else about it, change that one the same way.
 - When it is about how people work together, about another system or about another repo: leave it.
 A habit you see in the sessions that is not in that file is not yours to propose: Shellie offers it to the developer as a way of working, and it becomes a rule once they pin it.
@@ -161,7 +162,7 @@ The files in the worktree already contain the proposed changes. ${o.dataDir}/cha
 
 For each proposal ask:
 - Is the evidence really in the sessions (${o.dataDir}/tasks/), with those words? Each quote must be found word for word in a line that starts with **Developer:**. A ${o.brain ? 'rule, skill or agent ' : ''}proposal without such a quote, or with a quote that is not found word for word in the session files: fail it${o.ways ? `, unless it names a "way": then judge it by that way in ${o.dataDir}/ways.md instead, and fail it when the rule says something else than the way, when it is not about this repo's own code, or when it names a file, command or function the repo does not have` : ''}.${o.brain ? ' A brain proposal needs such a quote or a commit listed in the code files; a quote of the agent alone is not evidence.' : ''}
-- Does it repeat, or contradict, a skill, rule or agent that already exists? "Repeats or contradicts an existing source" means something that was in the repo before these changes: lines without a leading + in changes.diff, and files it does not list. Never fail a proposal because its own added text is now in the file.
+- Does it repeat, or contradict, a skill, rule or agent that already exists? "Repeats or contradicts an existing source" means something that was in the repo before these changes: lines without a leading + in changes.diff, and files it does not list. Never fail a proposal because its own added text is now in the file.${o.ways ? ` A proposal for a way that ${o.dataDir}/ways.md calls "a rule here already" is meant to say something else than the lines it takes out: that is no contradiction.` : ''}
 - Is the file well formed for its kind (frontmatter, name)?${o.brain ? brainCheck(o.brain, o.dataDir) : ''}
 
 You must change no source file: edit no file in the allowed folders. The only file you write is ${o.dataDir}/report.json: keep its content as it is and add to each proposal

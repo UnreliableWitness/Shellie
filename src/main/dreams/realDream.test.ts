@@ -108,6 +108,7 @@ const WAYS: RuleWay[] = [
       },
     ],
     ends: '',
+    changed: null,
   },
   {
     page: 'wiki/way-a-customer-reports-a-wrong-order.md',
@@ -126,6 +127,7 @@ const WAYS: RuleWay[] = [
       },
     ],
     ends: 'the customer has an answer within a day',
+    changed: null,
   },
 ];
 

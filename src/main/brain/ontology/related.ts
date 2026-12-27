@@ -12,6 +12,7 @@ import {
   type MomentWays,
 } from '../ways/offer';
 import { withExamples } from '../ways/examples';
+import { ruledBy } from '../ways/ruleFiles';
 import { readWays } from '../ways/store';
 import { loadOntology } from './modules';
 import { validateOntology, type OntologyCheck } from './validate';
@@ -271,7 +272,7 @@ export async function relatedFor(
   brainDir: string,
   texts: string[],
   prefix: string,
-  /** `bot`: the text is for a bot (`waysText`). `dirs`: the work's checkouts, for the examples of ways. */
+  /** `bot`: the text is for a bot (`waysText`). `dirs`: the work's checkouts, for the examples of ways and the rules made from them. */
   o: { bot?: boolean; builds?: boolean; dirs?: readonly string[] } = {},
 ): Promise<Related> {
   try {
@@ -305,8 +306,13 @@ export async function relatedFor(
     };
     edges = edges.filter((e) => !ofWay(e.from) && !ofWay(e.to));
     const starts = relevantPages(rankDocs(known), rankWords(texts));
-    const examples = (of: GivenWay[]) =>
-      withExamples(of, allWays, o.bot ? [] : (o.dirs ?? []));
+    const dirs = o.bot ? [] : (o.dirs ?? []);
+    const ruled = await ruledBy(dirs, allWays);
+    const examples = async (of: GivenWay[]) =>
+      (await withExamples(of, allWays, dirs)).map((w) => {
+        const rule = ruled.get(w.page);
+        return rule && !rule.file.includes('`') ? { ...w, rule } : w;
+      });
     const given = await examples(waysFor(allWays, texts, o));
     return {
       ...build({ modules, nodes, edges, pages: known, starts, prefix }),

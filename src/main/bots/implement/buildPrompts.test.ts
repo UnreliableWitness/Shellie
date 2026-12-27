@@ -12,6 +12,7 @@ import {
   aTest,
   anUnderstanding,
 } from '../../test-helpers/build';
+import { REPOSITORY_FIRST } from '../../../shared/ways';
 import {
   buildOnPrompt,
   buildPrompt,
@@ -178,7 +179,7 @@ it.each([
 it('tells the builder every round to work by the ways, with the real systems', () => {
   for (const p of [build(), next()]) {
     expect(p).toContain(
-      'the ways of working in `task.md` come first, also a step that reaches another system',
+      'the ways of working in `task.md` come before your own habits, also a step that reaches another system',
     );
     expect(p).toContain(
       'the development environment, also from a test you run',
@@ -230,7 +231,9 @@ describe('what the builder is told before it builds', () => {
     expect(p).toContain('1. The total is right.');
     expect(p).toContain(REPORT);
     expect(p).toContain('Do not push');
-    expect(p).toContain('come first, also a step that reaches another system');
+    expect(p).toContain(
+      'come before your own habits, also a step that reaches another system',
+    );
     expect(p).toContain('do not guess');
     expect(p).not.toContain('Commit in sensible pieces');
     expect(p).not.toMatch(/undefined|\$\{/);
@@ -239,7 +242,9 @@ describe('what the builder is told before it builds', () => {
     const p = understandPrompt({ ...input, ideas });
     expect(p).toContain('W1: When a total is off (a rule on this project)');
     expect(p).toContain('W2: When a mapper changes (worth trying)');
+    expect(p.split(REPOSITORY_FIRST)).toHaveLength(2);
     expect(understandPrompt(input)).not.toContain('W1');
+    expect(understandPrompt(input)).not.toContain(REPOSITORY_FIRST);
   });
   it('goes on with what was answered, or with why its report was refused', () => {
     const p = understandOnPrompt({

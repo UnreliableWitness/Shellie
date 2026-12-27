@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { DreamRepoState } from '../../shared/dreams';
 import { withoutHidden, type WayPageRow } from '../../shared/ways';
+import { madeFrom, madeFromLine } from '../brain/ways/ruleFiles';
 import { configFlags, GitError, type GitClient } from '../services/GitClient';
 
 /** The file in a dream's data folder that holds them. */
@@ -17,28 +18,35 @@ export const MAX_RULE_WAYS = 20;
 /** A pinned way as a dream reads it. */
 export type RuleWay = Pick<
   WayPageRow,
-  'page' | 'title' | 'when' | 'steps' | 'ends'
->;
+  'page' | 'title' | 'when' | 'steps' | 'ends' | 'changed'
+> & {
+  /** The rule this repo has of it, by its path, when the way changed since: that file is to follow. */
+  ruleFile?: string;
+};
 
 /** The ways a rule may be made from: pinned, and with steps that can be read. */
 export const pinnedWays = (ways: readonly WayPageRow[]): RuleWay[] =>
   ways.filter((w) => w.state === 'pinned' && !w.loose && w.steps.length > 0);
 
-/** The pages among `ways` that a file in the allowed folders of the worktree names: their rule is there. */
+/** The pages among `ways` that a file in the allowed folders of the worktree names, with those files, by path. */
 async function named(
   git: Pick<GitClient, 'run'>,
   worktree: string,
   folders: string[],
   ways: readonly RuleWay[],
   config: string[],
-): Promise<Set<string>> {
-  if (ways.length === 0 || folders.length === 0) return new Set();
+): Promise<Map<string, string[]>> {
+  if (ways.length === 0 || folders.length === 0) return new Map();
   const out = await git
     .run(worktree, [
       ...configFlags(config),
       '--literal-pathspecs',
       'grep',
-      '-hoF',
+      // The person's own settings add these.
+      '--no-line-number',
+      '--no-column',
+      '--no-color',
+      '-zoF',
       ...ways.flatMap((w) => ['-e', w.page]),
       '--',
       ...folders,
@@ -48,35 +56,103 @@ async function named(
       if (e instanceof GitError && e.code === 1) return '';
       throw e;
     });
-  return new Set(out.split('\n').map((l) => l.trim()));
+  const files = new Map<string, string[]>();
+  for (const line of out.split('\n')) {
+    const [file, page] = line.split('\0').map((x) => x.trim());
+    if (page) files.set(page, [...(files.get(page) ?? []), file]);
+  }
+  return files;
 }
 
-/** The pinned ways that are still to be judged for this repo: no rule there names them, and none was proposed before. */
+/** The rule made from the way among these files, and from when its words are; null when they only mention it. */
+async function ruleOf(
+  git: Pick<GitClient, 'run'>,
+  worktree: string,
+  files: readonly string[],
+  page: string,
+  config: string[],
+): Promise<{ file: string; asOf: number | null } | null> {
+  for (const file of files) {
+    const text = await fs
+      .readFile(path.join(worktree, ...file.split('/')), 'utf8')
+      .catch(() => '');
+    const from = madeFrom(text).find((x) => x.page === page);
+    if (from)
+      return {
+        file,
+        asOf: from.asOf ?? (await committedAt(git, worktree, file, config)),
+      };
+  }
+  return null;
+}
+
+/** When a file of the worktree was last committed, in ms; null when git does not say. */
+async function committedAt(
+  git: Pick<GitClient, 'run'>,
+  worktree: string,
+  file: string,
+  config: string[],
+): Promise<number | null> {
+  const out = await git.run(worktree, [
+    ...configFlags(config),
+    '--literal-pathspecs',
+    'log',
+    '-1',
+    '--format=%cI',
+    '--',
+    file,
+  ]);
+  const at = Date.parse(out.trim());
+  return Number.isNaN(at) ? null : at;
+}
+
+/**
+ * The pinned ways that are still to be judged for this repo: those a person changed after the rule here was made from
+ * them, each change once, and those that no rule here names and none was proposed for before.
+ */
 export async function waysForRules(
   git: Pick<GitClient, 'run'>,
   o: {
     worktree: string;
     folders: string[];
     ways: readonly RuleWay[];
-    state: Pick<DreamRepoState, 'ruledWays'>;
+    state: Pick<DreamRepoState, 'ruledWays' | 'ruledChanges'>;
     config: string[];
   },
 ): Promise<RuleWay[]> {
-  const open = o.ways.filter((w) => !o.state.ruledWays.includes(w.page));
-  const there = await named(git, o.worktree, o.folders, open, o.config);
-  return open.filter((w) => !there.has(w.page)).slice(0, MAX_RULE_WAYS);
+  const there = await named(git, o.worktree, o.folders, o.ways, o.config);
+  const changed: RuleWay[] = [];
+  for (const w of o.ways) {
+    const files = there.get(w.page);
+    if (!files || !w.changed) continue;
+    if (o.state.ruledChanges[w.page] === w.changed) continue;
+    const rule = await ruleOf(git, o.worktree, files, w.page, o.config);
+    if (rule && rule.asOf !== null && Date.parse(w.changed) > rule.asOf)
+      changed.push({ ...w, ruleFile: rule.file });
+  }
+  const fresh = o.ways.filter(
+    (w) => !there.has(w.page) && !o.state.ruledWays.includes(w.page),
+  );
+  return [...changed, ...fresh].slice(0, MAX_RULE_WAYS);
 }
 
-/** Writes the ways for the agent to read; no file when there are none. */
+/** Writes the ways for the agent to read, as they are at `asOf`; no file when there are none. */
 export async function writeRuleWays(
   dataDir: string,
   ways: readonly RuleWay[],
+  asOf: string,
 ): Promise<void> {
   if (ways.length === 0) return;
   const text = ways.map((w) =>
     [
       `## ${w.page}`,
       '',
+      ...(w.ruleFile
+        ? [
+            `It is a rule here already, in \`${w.ruleFile}\`. The way changed since: bring that file in line with it.`,
+            '',
+          ]
+        : []),
       `When ${withoutHidden(w.when)}:`,
       '',
       ...w.steps.map(
@@ -84,6 +160,8 @@ export async function writeRuleWays(
           `${i + 1}. ${withoutHidden(s.do)}${s.needs ? ` (needs: ${withoutHidden(s.needs)})` : ''}`,
       ),
       ...(w.ends ? ['', `It ends well when: ${withoutHidden(w.ends)}`] : []),
+      '',
+      `The last line of its file: ${madeFromLine(w.page, asOf)}`,
       '',
     ].join('\n'),
   );
