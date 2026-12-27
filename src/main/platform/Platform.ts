@@ -44,9 +44,10 @@ export interface Platform {
   interactiveShell(): Command;
   /**
    * Run one setup command line non-interactively, with the user's PATH loaded. Its output goes to pipes
-   * (SetupRunner), and the exit code reports success.
+   * (SetupRunner), and the exit code reports success. With `needs`, the exit code is 127 when no command of
+   * that name is installed: a POSIX shell says so by itself, PowerShell is asked first.
    */
-  shellCommand(cmd: string): Command;
+  shellCommand(cmd: string, needs?: string): Command;
   /**
    * Run one command line in a terminal (a pty, e.g. the dev server), with the user's PATH loaded. The
    * program keeps the console: no pipe in between, so colour, UTF-8 output and unbuffered logs survive.

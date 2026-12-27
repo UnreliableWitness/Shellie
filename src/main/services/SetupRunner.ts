@@ -370,8 +370,10 @@ const homeCommands = (plan: SetupPlan): string[] =>
 
 const NPM_CI = 'npm ci';
 
-/** A version check that takes longer than this is treated as apm not being usable. */
-const APM_VERSION_TIMEOUT_MS = 30_000;
+/** The exit code of a shell whose command is not installed (`Platform.shellCommand`). */
+const NOT_INSTALLED = 127;
+/** A line of `apm install --verbose`: "Phase: resolve -> 0.496s". */
+const APM_PHASE = /\bPhase: ([a-z_]{1,40}) -> (\d+(?:\.\d+)?)s\b/;
 /** How long output may still arrive after a command exits before its pipes are closed (#148). */
 const EXIT_DRAIN_MS = 2_000;
 
@@ -546,6 +548,7 @@ export class SetupRunner {
           status: out && out.warn ? 'warn' : 'done',
           ...(out && out.detail ? { detail: out.detail } : {}),
           ...(out && out.copied ? { copied: out.copied } : {}),
+          ...(out && out.timings ? { timings: out.timings } : {}),
           ms: Date.now() - started,
         });
       } catch (e) {
@@ -579,6 +582,7 @@ export class SetupRunner {
     detail?: string;
     warn?: boolean;
     copied?: { files: number; bytes: number };
+    timings?: Record<string, number>;
   } | void> {
     if (step.workspaceId !== undefined) {
       const n = plan.extraNew?.find((r) => r.workspaceId === step.workspaceId);
@@ -700,6 +704,7 @@ export class SetupRunner {
     detail?: string;
     warn?: boolean;
     copied?: { files: number; bytes: number };
+    timings?: Record<string, number>;
   } | void> {
     switch (step.kind) {
       case 'fetch': {
@@ -999,50 +1004,73 @@ export class SetupRunner {
   /**
    * `apm install --target <t>` per target. A missing apm or a failing install is a warning, so the task
    * still starts without the packages (#550); the full apm output is in the log. Nothing is retried or
-   * cleaned: a hash mismatch may be a supply-chain attack, so the user decides.
+   * cleaned: a hash mismatch may be a supply-chain attack, so the user decides. `timings` says in ms where
+   * the step's time went: the installs, git before and after, and apm's own phases.
    */
   private async installAgentPackages(
     plan: SetupPlan,
     log: Log,
-  ): Promise<{ detail: string; warn?: boolean }> {
+  ): Promise<{
+    detail: string;
+    warn?: boolean;
+    timings?: Record<string, number>;
+  }> {
     if (!(await pathExists(path.join(plan.worktreePath, 'apm.yml')))) {
       log('no apm.yml in the worktree');
       return { detail: 'No apm.yml in the worktree' };
     }
-    try {
-      await this.spawnLogged(
-        this.platform.shellCommand('apm --version'),
-        plan.worktreePath,
-        () => {},
-        'apm --version',
-        APM_VERSION_TIMEOUT_MS,
-      );
-    } catch {
-      const detail = 'apm is not installed, skipped';
-      log(`${detail} (see https://microsoft.github.io/apm/)`);
-      return { detail, warn: true };
-    }
     const targets = plan.apmTargets ?? [];
-    const changedBefore = await this.changedTrackedFiles(plan.worktreePath);
+    const timings: Record<string, number> = {};
+    const add = (key: string, ms: number) => {
+      timings[key] = (timings[key] ?? 0) + ms;
+    };
+    const timed = async <T>(key: string, work: () => Promise<T>) => {
+      const t0 = Date.now();
+      try {
+        return await work();
+      } finally {
+        add(key, Date.now() - t0);
+      }
+    };
+    const changedBefore = await timed('git', () =>
+      this.changedTrackedFiles(plan.worktreePath),
+    );
     let restored: string[] = [];
     const installed: string[] = [];
     const failed: string[] = [];
     let firstError = '';
+    let missing = false;
+    // apm's own account of where its time went, one line per phase.
+    const phases: Log = Object.assign(
+      (line: string) => {
+        const phase = APM_PHASE.exec(line);
+        if (phase) add(`apm.${phase[1]}`, Math.round(Number(phase[2]) * 1000));
+        log(line);
+      },
+      { signal: log.signal },
+    );
     try {
       for (const target of targets) {
         log.signal?.throwIfAborted();
-        const cmd = `apm install --target ${target}`;
-        log(`$ ${cmd}`);
+        const shown = `apm install --target ${target}`;
+        log(`$ ${shown}`);
         try {
-          await this.spawnLogged(
-            this.platform.shellCommand(cmd),
-            plan.worktreePath,
-            log,
-            cmd,
+          // No `apm --version` first: starting apm takes seconds on Windows, and the shell says when it is missing.
+          await timed('install', () =>
+            this.spawnLogged(
+              this.platform.shellCommand(`${shown} --verbose`, 'apm'),
+              plan.worktreePath,
+              phases,
+              shown,
+            ),
           );
           installed.push(target);
         } catch (e) {
           const message = errorMessage(e);
+          if (message === `${shown} exited with code ${NOT_INSTALLED}`) {
+            missing = true;
+            break;
+          }
           log(message);
           if (failed.length === 0) firstError = message.split(/\r?\n/)[0];
           failed.push(target);
@@ -1052,21 +1080,26 @@ export class SetupRunner {
       if (installed.includes('opencode'))
         await normalizeOpenCodeAgents(plan.worktreePath, log);
     } finally {
-      restored = await this.restoreTouched(
-        plan.worktreePath,
-        changedBefore,
-        log,
-      );
+      if (!missing)
+        restored = await timed('git', () =>
+          this.restoreTouched(plan.worktreePath, changedBefore, log),
+        );
+    }
+    if (missing) {
+      const detail = 'apm is not installed, skipped';
+      log(`${detail} (see https://microsoft.github.io/apm/)`);
+      return { detail, warn: true };
     }
     const kept =
       restored.length > 0 ? `; kept ${restored.join(', ')} as committed` : '';
     if (failed.length === 0)
-      return { detail: `Installed for ${targets.join(', ')}${kept}` };
+      return { detail: `Installed for ${targets.join(', ')}${kept}`, timings };
     const rest =
       installed.length > 0 ? `. Installed for ${installed.join(', ')}` : '';
     return {
       detail: `apm install failed for ${failed.join(', ')}: ${firstError}; continuing without it${rest}${kept}`,
       warn: true,
+      timings,
     };
   }
 

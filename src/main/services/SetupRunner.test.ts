@@ -998,7 +998,7 @@ describe('SetupRunner: node_modules clone', () => {
   });
 });
 
-/** A fake `apm` on the PATH: logs its arguments, fails `--version` when missing, fails one target on request. */
+/** A fake `apm` on the PATH: logs its arguments, says where its time went, exits as a missing command on request, fails one target on request. */
 function fakeApm(dir: string) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(
@@ -1007,6 +1007,7 @@ function fakeApm(dir: string) {
       '#!/bin/sh',
       '[ -n "$FAKE_APM_MISSING" ] && exit 127',
       'echo "$*" >> "$FAKE_APM_LOG"',
+      'echo "Phase: resolve -> 0.250s"',
       'if [ -n "$FAKE_APM_TOUCH" ] && [ "$1" = "install" ]; then echo "$3" >> apm.lock.yaml; mkdir -p .claude; echo deployed > .claude/deployed.md; fi',
       'if [ -n "$FAKE_APM_FAIL" ] && [ "$3" = "$FAKE_APM_FAIL" ]; then echo "install failed" >&2; exit 2; fi',
       'exit 0',
@@ -1020,6 +1021,7 @@ function fakeApm(dir: string) {
       '@echo off',
       'if defined FAKE_APM_MISSING exit /b 127',
       'echo %*>> "%FAKE_APM_LOG%"',
+      'echo Phase: resolve -^> 0.250s',
       'if defined FAKE_APM_TOUCH if "%1"=="install" (echo %3>> apm.lock.yaml & if not exist .claude mkdir .claude & echo deployed> .claude\\deployed.md)',
       'if defined FAKE_APM_FAIL if "%3"=="%FAKE_APM_FAIL%" (echo install failed 1>&2 & exit /b 2)',
       'exit /b 0',
@@ -1073,13 +1075,24 @@ describe('SetupRunner: apm step', () => {
     });
     expect(result).toEqual({ ok: true });
     expect(calls()).toEqual([
-      '--version',
-      'install --target claude',
-      'install --target copilot',
+      'install --target claude --verbose',
+      'install --target copilot --verbose',
     ]);
     expect(apmStep(events)).toMatchObject({
       status: 'done',
       detail: 'Installed for claude, copilot',
+    });
+  });
+
+  it("says where the time of the apm step went, with apm's own phases added up", async () => {
+    const { p } = setup();
+    const { events, onEvent } = collect();
+    await runner.run(p, { onEvent, startTerminals: async () => {} });
+    const step = apmStep(events) as { timings?: Record<string, number> };
+    expect(step.timings).toEqual({
+      git: expect.any(Number),
+      install: expect.any(Number),
+      'apm.resolve': 500,
     });
   });
 
@@ -1169,9 +1182,8 @@ describe('SetupRunner: apm step', () => {
     );
     expect(result).toEqual({ ok: true });
     expect(calls()).toEqual([
-      '--version',
-      'install --target claude',
-      'install --target copilot',
+      'install --target claude --verbose',
+      'install --target copilot --verbose',
     ]);
     expect(apmStep(events)).toMatchObject({
       status: 'warn',

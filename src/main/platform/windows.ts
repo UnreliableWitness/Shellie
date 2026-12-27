@@ -369,7 +369,13 @@ export function windowsPlatform(
       command: shell,
       args: [...BASE_ARGS],
     }),
-    shellCommand: (cmd) => nonInteractive(psSetupWrapper(cmd)),
+    // Looking a command up costs far less than starting it to find out.
+    shellCommand: (cmd, needs) =>
+      nonInteractive(
+        needs
+          ? `if (-not (Get-Command ${psQuote(needs)} -ErrorAction SilentlyContinue)) { exit 127 }\n${psSetupWrapper(cmd)}`
+          : psSetupWrapper(cmd),
+      ),
     // The arguments travel as JSON in an env var, read as data and splatted: never part of the command text.
     runCommand: (cmd, args = []) =>
       args.length === 0

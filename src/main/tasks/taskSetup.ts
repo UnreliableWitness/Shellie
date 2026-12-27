@@ -304,6 +304,9 @@ export function createTaskSetup(deps: TaskSetupDeps) {
                 status: e.status,
               },
             );
+          if (e.type === 'step' && e.timings)
+            for (const [part, ms] of Object.entries(e.timings))
+              tel.metric('setup.apm.ms', ms, { part });
           if (e.type === 'step' && e.copied) {
             tel.metric('setup.copy.files', e.copied.files);
             tel.metric('setup.copy.bytes', e.copied.bytes);
