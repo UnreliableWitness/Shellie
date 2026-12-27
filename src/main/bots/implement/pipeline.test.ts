@@ -2904,6 +2904,25 @@ describe('after a hand back it first writes down what the person decided', () =>
     ]);
   });
 
+  it.each<[string, AgentEnd, string, number]>([
+    ['is refused twice', NO_REPORT, 'There is no report.', 2],
+    ['times out', { end: 'timeout' }, 'It was not done in its time.', 1],
+  ])('closes both times when the asking %s', async (_, end, refused, asked) => {
+    const b = back();
+    const older = aSteer({ from: 'a', until: 'b', note: 'First.' });
+    const w = world({
+      start: { ...b, steers: [older, ...b.steers!] },
+      direct: [end],
+    });
+    const on = await w.go();
+    expect(on.state).toBe('ready');
+    expect(w.directs).toHaveLength(asked);
+    expect(on.steers).toMatchObject([
+      { note: 'First.', told: true, direction: null, refused: null },
+      { note: DID.note, told: true, direction: null, refused },
+    ]);
+  });
+
   it('is not asked of a build that was given back as it was', async () => {
     const w = world({
       start: aBuild({ steers: [aSteer({ until: 'x', told: true })] }),
