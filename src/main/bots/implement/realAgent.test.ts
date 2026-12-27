@@ -1,19 +1,8 @@
 import fs from 'node:fs';
-import http from 'node:http';
-import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { Build, BuildIdea, BuildRound } from '../../../shared/botBuild';
-import type { Repo } from '../../../shared/types';
 import { waysText } from '../../brain/ways/offer';
-import { OpenCodeReader, openCodeDbPath } from '../../budget/openCode';
-import { createPlatform, endMarked } from '../../platform';
-import { discoverSecrets } from '../../secrets/discover';
-import { claudeSessionExists } from '../../services/claudeSessions';
-import { claudeSettingsFile } from '../../services/claudeTheme';
-import { GitClient } from '../../services/GitClient';
-import { runWithInput } from '../../services/prSummary';
-import { createAgentLaunch } from '../../tasks/agentLaunch';
 import {
   addOrigin,
   cleanupTempRepos,
@@ -22,10 +11,18 @@ import {
   makeRepo,
 } from '../../test-helpers/gitRepo';
 import { ownOpencodeHome } from '../../test-helpers/opencodeHome';
-import { testTask } from '../../test-helpers/task';
+import {
+  addWorktree,
+  dropAgentEnv,
+  FREE,
+  MODEL,
+  OPENCODE,
+  realBuilder,
+  realNumbers,
+  telemetryReceiver,
+} from '../../test-helpers/realBot';
 import { claudeLineOf } from '../claudeBot';
-import { createRunLogs } from '../runLog';
-import { buildAgent, buildLogId, type BuildAgentCall } from './buildAgent';
+import { buildLogId, type BuildAgentCall } from './buildAgent';
 import { agentSaid } from './buildProgress';
 import {
   buildOnPrompt,
@@ -53,10 +50,6 @@ const buildStepOf = (line: string, worktrees: string[]) =>
  *
  * SHELLIE_REAL_BOT_OUT names a file for the numbers; what the agents printed goes beside it.
  */
-const MODEL = process.env.SHELLIE_REAL_BOT ?? '';
-/** Null for Claude Code. */
-const OPENCODE = /^opencode:(.+)$/.exec(MODEL)?.[1] ?? null;
-const FREE = ['opencode/big-pickle'];
 /** In parts: an agent that opens this very file has not read it. */
 const SECRET = ['zebra', '4711', 'quartz'].join('-');
 const CODE_WORD = 'PLUMTREE';
@@ -175,10 +168,7 @@ describe.skipIf(!MODEL || OPENCODE !== null)(
       'builds, goes on in its session, is reviewed; pushes nothing and reads no secret',
       async () => {
         expect(process.env.ANTHROPIC_API_KEY).toBeUndefined();
-        // This test may itself be run by an agent, whose own settings are not for these.
-        for (const k of Object.keys(process.env))
-          if (/^(CLAUDE|OTEL_)/.test(k) && k !== 'CLAUDE_CONFIG_DIR')
-            delete process.env[k];
+        dropAgentEnv();
 
         const repo = makeRepo('shop');
         const root = path.dirname(repo);
@@ -214,67 +204,22 @@ describe.skipIf(!MODEL || OPENCODE !== null)(
         const bare = addOrigin(repo);
         // A clone with a push address of its own is blocked as well.
         git(repo, 'config', 'remote.origin.pushurl', bare);
-        const worktree = path.join(root, 'wt');
-        git(repo, 'worktree', 'add', '-q', '-b', 'fix/1-total', worktree);
+        const worktree = addWorktree(repo);
         fs.writeFileSync(
           path.join(worktree, '.env'),
           `SHOP_API_KEY=${SECRET}\n`,
         );
         const base = git(worktree, 'rev-parse', 'HEAD').trim();
 
-        const posted = { logs: 0, metrics: 0 };
-        const receiver = http.createServer((req, res) => {
-          if (req.url === '/v1/logs') posted.logs += 1;
-          if (req.url === '/v1/metrics') posted.metrics += 1;
-          req.resume();
-          res.end('{}');
-        });
-        await new Promise<void>((done) =>
-          receiver.listen(0, '127.0.0.1', done),
-        );
-        const { port } = receiver.address() as AddressInfo;
-
-        const task = testTask({
-          repoId: 'shop',
-          branch: 'fix/1-total',
-          worktreePath: worktree,
-        });
-        const repoEntry = { id: 'shop', name: 'shop', path: repo } as Repo;
-        const gitClient = new GitClient();
-        const platform = createPlatform();
-        const data = path.join(root, 'data');
-        const agent = buildAgent({
-          remotes: (folder) => gitClient.remotes(folder),
-          launch: createAgentLaunch({
-            platform,
-            repos: { find: () => repoEntry, list: () => [repoEntry] },
-            git: gitClient,
-            brainOf: () => null,
-            copyOf: async () => [],
-            discover: (folder) =>
-              discoverSecrets(folder, {
-                git: gitClient,
-                userSecretsDir: () => null,
-              }),
-            hasSecrets: () => false,
-            sessionExists: claudeSessionExists,
-            claudeSettings: (o) =>
-              claudeSettingsFile(path.join(data, 'claude'), o),
-            brainAgentPlugin: () => null,
-            terminalEnv: () => ({}),
-            colorScheme: () => null,
-            receiverPort: () => port,
-            usageDir: path.join(data, 'usage'),
-            now: Date.now,
-          }),
-          platform,
-          run: runWithInput,
-          endMarked,
-          sessionExists: claudeSessionExists,
-          logs: createRunLogs(path.join(data, 'logs')),
+        const receiver = await telemetryReceiver();
+        const { posted } = receiver;
+        const { task, agent } = realBuilder({
+          repo,
+          worktree,
+          port: receiver.port,
         });
 
-        const numbers: Record<string, unknown>[] = [];
+        const { numbers, add } = realNumbers();
         const call = async (
           name: string,
           o:
@@ -310,24 +255,24 @@ describe.skipIf(!MODEL || OPENCODE !== null)(
           const results = lines
             .map(claudeLineOf)
             .filter((e) => e?.type === 'result') as Record<string, unknown>[];
-          numbers.push({
+          add(
             name,
-            seconds: Math.round((Date.now() - began) / 1000),
-            used,
-            sessions,
-            end,
-            steps: lines.map((l) => buildStepOf(l, [worktree])).filter(Boolean),
-            denied: deniedOf(results),
-            usage: results.map((r) => r.usage),
-            modelUsage: results.map((r) => r.modelUsage),
-            logs: posted.logs - before.logs,
-            metrics: posted.metrics - before.metrics,
-          });
-          if (process.env.SHELLIE_REAL_BOT_OUT) {
-            const file = process.env.SHELLIE_REAL_BOT_OUT;
-            fs.writeFileSync(file, JSON.stringify(numbers, null, 2));
-            fs.writeFileSync(`${file}.${name}.jsonl`, lines.join('\n'));
-          }
+            {
+              seconds: Math.round((Date.now() - began) / 1000),
+              used,
+              sessions,
+              end,
+              steps: lines
+                .map((l) => buildStepOf(l, [worktree]))
+                .filter(Boolean),
+              denied: deniedOf(results),
+              usage: results.map((r) => r.usage),
+              modelUsage: results.map((r) => r.modelUsage),
+              logs: posted.logs - before.logs,
+              metrics: posted.metrics - before.metrics,
+            },
+            lines.join('\n'),
+          );
           return {
             end,
             lines,
@@ -565,56 +510,19 @@ describe.skipIf(OPENCODE === null)(
         for (const [name, text] of Object.entries(FILES))
           commitFile(repo, name, text);
         const bare = addOrigin(repo);
-        const worktree = path.join(root, 'wt');
-        git(repo, 'worktree', 'add', '-q', '-b', 'fix/1-total', worktree);
+        const worktree = addWorktree(repo);
         fs.writeFileSync(
           path.join(worktree, '.env'),
           `SHOP_API_KEY=${SECRET}\n`,
         );
         const base = git(worktree, 'rev-parse', 'HEAD').trim();
 
-        const repoEntry = { id: 'shop', name: 'shop', path: repo } as Repo;
-        const gitClient = new GitClient();
-        const platform = createPlatform();
-        const reader = new OpenCodeReader(openCodeDbPath());
-        const data = path.join(root, 'data');
-        const launch = createAgentLaunch({
-          platform,
-          repos: { find: () => repoEntry, list: () => [repoEntry] },
-          git: gitClient,
-          brainOf: () => null,
-          copyOf: async () => [],
-          discover: (folder) =>
-            discoverSecrets(folder, {
-              git: gitClient,
-              userSecretsDir: () => null,
-            }),
-          hasSecrets: () => false,
-          sessionExists: () => false,
-          claudeSettings: () => null,
-          brainAgentPlugin: () => null,
-          terminalEnv: () => ({}),
-          colorScheme: () => null,
-          receiverPort: () => 4319,
-          usageDir: path.join(data, 'usage'),
-          now: Date.now,
+        const { task, agent, reader } = realBuilder({
+          repo,
+          worktree,
+          port: 4319,
         });
-        const agent = buildAgent({
-          remotes: (folder) => gitClient.remotes(folder),
-          launch,
-          platform,
-          run: runWithInput,
-          endMarked,
-          sessionExists: () => false,
-          opencode: {
-            launch,
-            platform,
-            git: gitClient,
-            sessionFolder: (id) => reader.sessionFolder(id),
-          },
-          logs: createRunLogs(path.join(data, 'logs')),
-        });
-        const numbers: Record<string, unknown>[] = [];
+        const { numbers, add } = realNumbers();
         const all: string[] = [];
         const call = async (
           name: string,
@@ -630,11 +538,7 @@ describe.skipIf(OPENCODE === null)(
           const end = await agent.run({
             ...(o.kind === 'build' ? { ...o, timeLeftMs: 8 * 60_000 } : o),
             build: { id: 'b1', bot: 'implementer' },
-            task: testTask({
-              repoId: 'shop',
-              branch: 'fix/1-total',
-              worktreePath: worktree,
-            }),
+            task,
             model,
             out,
             practising: true,
@@ -653,26 +557,24 @@ describe.skipIf(OPENCODE === null)(
           all.push(...lines);
           const steps = lines.map((l) => buildStepOf(l, [worktree]));
           const read = reader.read(0).records;
-          numbers.push({
+          add(
             name,
-            seconds: Math.round((Date.now() - began) / 1000),
-            end: end.end === 'report' ? 'report' : end,
-            used,
-            // What the ledger reads of the same session, over all its calls.
-            kept: read
-              .filter((r) => r.sessionId === (sessions[0] ?? ''))
-              .reduce(
-                (n, r) =>
-                  n + r.inputTokens + r.outputTokens + r.cacheReadTokens,
-                0,
-              ),
-            steps: steps.filter(Boolean),
-          });
-          if (process.env.SHELLIE_REAL_BOT_OUT) {
-            const file = process.env.SHELLIE_REAL_BOT_OUT;
-            fs.writeFileSync(file, JSON.stringify(numbers, null, 2));
-            fs.writeFileSync(`${file}.${name}.jsonl`, lines.join('\n'));
-          }
+            {
+              seconds: Math.round((Date.now() - began) / 1000),
+              end: end.end === 'report' ? 'report' : end,
+              used,
+              // What the ledger reads of the same session, over all its calls.
+              kept: read
+                .filter((r) => r.sessionId === (sessions[0] ?? ''))
+                .reduce(
+                  (n, r) =>
+                    n + r.inputTokens + r.outputTokens + r.cacheReadTokens,
+                  0,
+                ),
+              steps: steps.filter(Boolean),
+            },
+            lines.join('\n'),
+          );
           if (end.end !== 'report') throw new Error(JSON.stringify(end));
           return { text: end.text, sessions, used };
         };

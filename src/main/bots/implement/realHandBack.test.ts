@@ -1,33 +1,29 @@
 import fs from 'node:fs';
-import http from 'node:http';
-import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { afterAll, describe, expect, it } from 'vitest';
-import type { Repo } from '../../../shared/types';
-import { OpenCodeReader, openCodeDbPath } from '../../budget/openCode';
-import { createPlatform, endMarked } from '../../platform';
-import { discoverSecrets } from '../../secrets/discover';
-import {
-  claudeSessionExists,
-  claudeSessionFile,
-} from '../../services/claudeSessions';
-import { claudeSettingsFile } from '../../services/claudeTheme';
-import { GitClient } from '../../services/GitClient';
-import { runWithInput } from '../../services/prSummary';
+import { claudeSessionFile } from '../../services/claudeSessions';
 import { TerminalManager } from '../../services/TerminalManager';
 import { readClaudeTurns, type TurnAt } from '../../sessions/claudeTranscript';
-import { createAgentLaunch, type LaunchDef } from '../../tasks/agentLaunch';
+import type { LaunchDef } from '../../tasks/agentLaunch';
 import {
   addOrigin,
   cleanupTempRepos,
-  git,
   makeRepo,
 } from '../../test-helpers/gitRepo';
 import { ownOpencodeHome } from '../../test-helpers/opencodeHome';
-import { testTask } from '../../test-helpers/task';
+import {
+  addWorktree,
+  dropAgentEnv,
+  FREE,
+  MODEL,
+  OPENCODE,
+  realBuilder,
+  realNumbers,
+  telemetryReceiver,
+} from '../../test-helpers/realBot';
 import { tempTerminalHosts } from '../../test-helpers/terminalHost';
-import { buildAgent, buildLogId, type BuildAgentCall } from './buildAgent';
+import { buildLogId, type BuildAgentCall } from './buildAgent';
 
 /**
  * A conversation of the builder that goes there and back, for real: begun without a screen, gone on with by a person in a
@@ -39,10 +35,6 @@ import { buildAgent, buildLogId, type BuildAgentCall } from './buildAgent';
  * Claude Code runs on the subscription this computer is signed in with, OpenCode in folders of its own and with its free
  * model only. SHELLIE_REAL_BOT_OUT names a file for the numbers; what the agents and the tabs printed goes beside it.
  */
-const MODEL = process.env.SHELLIE_REAL_BOT ?? '';
-/** Null for Claude Code. */
-const OPENCODE = /^opencode:(.+)$/.exec(MODEL)?.[1] ?? null;
-const FREE = ['claude-code:haiku', 'opencode:opencode/big-pickle'];
 const CODE_WORD = 'PLUMTREE';
 const PERSONS_WORD = 'QUINCE';
 const SAID = `The person's word is ${PERSONS_WORD}. Answer only: ok`;
@@ -76,91 +68,25 @@ describe.skipIf(!MODEL)('a conversation of a real builder', () => {
   it(
     'goes on in a tab of a person, and then in the builder again',
     async () => {
-      expect(FREE).toContain(MODEL);
+      expect([...FREE, 'claude-code:haiku']).toContain(OPENCODE ?? MODEL);
       expect(process.env.ANTHROPIC_API_KEY).toBeUndefined();
-      // This test may itself be run by an agent, whose own settings are not for these.
-      for (const k of Object.keys(process.env))
-        if (/^(CLAUDE|OTEL_)/.test(k) && k !== 'CLAUDE_CONFIG_DIR')
-          delete process.env[k];
+      dropAgentEnv();
 
       const repo = makeRepo('shop');
       const root = path.dirname(repo);
       if (OPENCODE) ownOpencodeHome(root);
       addOrigin(repo);
-      const worktree = path.join(root, 'wt');
-      git(repo, 'worktree', 'add', '-q', '-b', 'fix/1-total', worktree);
-
-      // Not the port of a Shellie that runs here.
-      const receiver = http.createServer((req, res) => {
-        req.resume();
-        res.end('{}');
-      });
-      await new Promise<void>((done) => receiver.listen(0, '127.0.0.1', done));
-      const { port } = receiver.address() as AddressInfo;
-
-      const task = testTask({
-        repoId: 'shop',
-        branch: 'fix/1-total',
-        worktreePath: worktree,
-      });
-      const repoEntry = { id: 'shop', name: 'shop', path: repo } as Repo;
-      const gitClient = new GitClient();
-      const platform = createPlatform();
-      const reader = new OpenCodeReader(openCodeDbPath());
-      const data = path.join(root, 'data');
-      const launch = createAgentLaunch({
-        platform,
-        repos: { find: () => repoEntry, list: () => [repoEntry] },
-        git: gitClient,
-        brainOf: () => null,
-        copyOf: async () => [],
-        discover: (folder) =>
-          discoverSecrets(folder, {
-            git: gitClient,
-            userSecretsDir: () => null,
-          }),
-        hasSecrets: () => false,
-        sessionExists: claudeSessionExists,
-        opencodeSessionExists: (id) => reader.sessionExists(id),
-        claudeSettings: (o) => claudeSettingsFile(path.join(data, 'claude'), o),
-        brainAgentPlugin: () => null,
-        // A tab that goes on is given no model and would take the person's own, which costs more.
-        terminalEnv: (): Record<string, string> =>
-          OPENCODE ? {} : { ANTHROPIC_MODEL: 'haiku' },
-        colorScheme: () => null,
-        receiverPort: () => port,
-        usageDir: path.join(data, 'usage'),
-        now: Date.now,
-      });
-      const agent = buildAgent({
-        remotes: (folder) => gitClient.remotes(folder),
-        launch,
-        platform,
-        run: runWithInput,
-        endMarked,
-        sessionExists: claudeSessionExists,
-        opencode: {
-          launch,
-          platform,
-          git: gitClient,
-          sessionFolder: (id) => reader.sessionFolder(id),
-        },
-        logs: { start: () => {}, add: () => {}, end: async () => {} },
+      const receiver = await telemetryReceiver();
+      const { task, launch, agent, reader } = realBuilder({
+        repo,
+        worktree: addWorktree(repo),
+        port: receiver.port,
+        // The app gives a Claude Code tab that goes on no model: it could take the person's own, which costs more.
+        terminalEnv: OPENCODE ? {} : { ANTHROPIC_MODEL: 'haiku' },
       });
       const terminals = new TerminalManager(hosts.client());
 
-      const numbers: Record<string, unknown>[] = [];
-      const note = (
-        name: string,
-        n: Record<string, unknown>,
-        printed: string,
-      ) => {
-        numbers.push({ name, ...n });
-        const file = process.env.SHELLIE_REAL_BOT_OUT;
-        if (!file) return;
-        fs.writeFileSync(file, JSON.stringify(numbers, null, 2));
-        fs.writeFileSync(`${file}.${name}.txt`, printed);
-      };
+      const { numbers, add } = realNumbers();
 
       const out = path.join(root, 'build', 'out');
       const report = path.join(out, 'report.json');
@@ -200,7 +126,7 @@ describe.skipIf(!MODEL)('a conversation of a real builder', () => {
             return typeof id === 'string' ? [id] : [];
           }),
         );
-        note(
+        add(
           name,
           { ms: Date.now() - began, end, sessions, named: [...named] },
           lines.join('\n'),
@@ -234,8 +160,8 @@ describe.skipIf(!MODEL)('a conversation of a real builder', () => {
           task,
           def,
           await launch.prepare(task, def),
-          // For OpenCode without a model, as `openOpencode` starts one that goes on.
-          { resume: true },
+          // As `openClaude` and `openOpencode` do for a session that goes on.
+          { resume: true, ...(OPENCODE ? { opencodeModel: OPENCODE } : {}) },
         );
         expect(start.args.join(' ')).toContain(session);
         let last = Date.now();
@@ -259,19 +185,19 @@ describe.skipIf(!MODEL)('a conversation of a real builder', () => {
             },
             screen,
           );
-        let ended = false;
         let n: Record<string, unknown> = {};
-        let printed = '';
-        try {
+        const use = async () => {
           await settled('the tab to open');
           // Claude Code asks a person this once for each repository; the builder without a screen is not asked. The
           // repository is this test's own. "No, exit" is what Enter alone would choose.
           const asksTrust = TRUST.test(shown());
           if (asksTrust) {
+            const before = screen().length;
             terminals.write(id, '\x1b[B');
             await until(
               'the answer about trust to be chosen',
-              () => (/❯\W*Yes,Itrust/.test(shown()) ? true : null),
+              // Without colours only the mark is drawn again, not the line it moves to.
+              () => (screen().slice(before).includes('❯') ? true : null),
               screen,
               10_000,
             );
@@ -290,25 +216,35 @@ describe.skipIf(!MODEL)('a conversation of a real builder', () => {
               screen,
             }),
           );
-        } finally {
-          printed = terminals.buffer(id) ?? '';
+        };
+        const failed = await use().then(
+          () => null,
+          (e: unknown) => ({ e }),
+        );
+        // The tab ends whatever happened, and what goes wrong there does not hide what went wrong before.
+        try {
+          const printed = terminals.buffer(id) ?? '';
           const ending = Date.now();
-          ended = await terminals.end(id);
+          const ended = await terminals.end(id);
+          const endMs = Date.now() - ending;
           terminals.off('data', heard);
-          const after = await turns();
-          note(
+          add(
             id,
             {
               ...n,
-              endMs: Date.now() - ending,
+              command: start.args.at(-1),
+              endMs,
               ended,
-              turns: after,
+              turns: await turns(),
               grewBytes: file ? fs.statSync(file).size - size : null,
             },
             printed,
           );
+          expect(ended).toBe(true);
+        } catch (e) {
+          if (!failed) throw e;
         }
-        expect(ended).toBe(true);
+        if (failed) throw failed.e;
         return turns();
       };
 
