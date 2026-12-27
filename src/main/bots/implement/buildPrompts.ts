@@ -631,12 +631,13 @@ Write one JSON file: the report file ${path.join(o.out, 'report.json')}. It lies
 \`\`\`
 
 - \`direction\` is what the person decided, in at most three short lines and ${BUILD_LIMITS.direction} characters. The team and the reviewer read it, and they were not there: say it so that they understand it, without names of people. It is null when the person decided nothing.
+- They may have said and changed nothing, or only looked. Then \`direction\` is null, and \`plan\` is what was left to do before they took over; when all was done, it is one part that says so. That is no reason to write \`stuck\`.
 - \`plan\` is all that is still to be done, and takes the place of your earlier plan. It has at most ${BUILD_LIMITS.parts} parts of ${BUILD_LIMITS.part} characters, in order.${(o.ideas?.length ?? 0) > 0 ? ` \`idea\` is ${IDEA_FIELD}.` : ' Leave `idea` null.'}
 ${PLAIN_SENTENCES}
 
 ${YOURS_TO_CHOOSE}
 
-When you cannot tell what they want, or something is missing that only a person can give, do not guess. Write this instead; it is put on the work item for the team:
+When they said something and you cannot tell what they want, or something is missing that only a person can give, do not guess. Write this instead; it is put on the work item for the team:
 
 ${STUCK_BEFORE_BUILDING}
 
@@ -645,7 +646,8 @@ ${REPORT_WRITTEN}`;
 /** What the builder's own session is told first after a person handed the build back. */
 export function directionPrompt(o: {
   out: string;
-  steer: Steer;
+  /** The times that are asked about (`directionsOwed`). */
+  steers: Steer[];
   ideas: BuildIdea[];
   /** The round before this one. */
   last?: Pick<BuildRound, 'checks' | 'review'>;
@@ -657,7 +659,7 @@ export function directionPrompt(o: {
   const left = o.last ? leftOver(o.last, true) : '';
   const replies = answeredOnItem(o.replies);
   return `${[
-    steeredBlock([o.steer], STEERED_BUILDER),
+    steeredBlock(o.steers, STEERED_BUILDER),
     ...(left ? [left] : []),
     ...(replies ? [replies] : []),
     ...(o.cutOff
@@ -668,7 +670,10 @@ export function directionPrompt(o: {
           `Shellie did not take your report: ${o.refused} Put that right, and write the report again.`,
         ]
       : []),
-    directionAsked(o, 'What they said to you is in this conversation.'),
+    directionAsked(
+      o,
+      'What they said to you, if anything, is in this conversation.',
+    ),
   ].join('\n\n')}
 `;
 }

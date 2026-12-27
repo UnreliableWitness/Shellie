@@ -2889,18 +2889,17 @@ describe('after a hand back it first writes down what the person decided', () =>
     },
   );
 
-  it('asks of two times one after the other, the oldest first, each with its own time', async () => {
+  it('is asked once for two times: when a person took it over again before it was written down', async () => {
     const b = back();
     const older = aSteer({ from: 'a', until: 'b', note: 'First.' });
     const w = world({
       start: { ...b, steers: [older, ...b.steers!] },
-      direct: [{ end: 'timeout' }, said(STEERED)],
+      direct: [said(STEERED)],
     });
     const on = await w.go();
-    expect(w.log.slice(1, 4)).toEqual(['direct', 'direct', 'build']);
-    expect(w.directs[1].timeLeftMs).toBe(DIRECTION_MS);
+    expect(w.log.slice(1, 3)).toEqual(['direct', 'build']);
     expect(on.steers).toMatchObject([
-      { note: 'First.', told: true, direction: null },
+      { note: 'First.', told: true, direction: null, askedMs: 0 },
       { note: DID.note, told: true, direction: 'The old exporter stays.' },
     ]);
   });

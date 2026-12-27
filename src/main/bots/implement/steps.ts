@@ -8,7 +8,7 @@ import { SETUP_MAX_MS } from '../../../shared/buildLive';
 import {
   holdsLane,
   isUnbilled,
-  owesDirection,
+  directionsOwed,
   steersOf,
   type Build,
   type Steer,
@@ -486,11 +486,10 @@ export function createSteps(d: StepsDeps): PipelineSteps {
         )
       : null;
 
-  /** The times a person steered it, without secrets: with the one that is asked about, whatever they did then. */
+  /** The times a person steered it, without secrets: with those that are asked about, whatever they did then. */
   const steersTold = async (b: Build): Promise<Steer[]> => {
-    const owed = owesDirection(b);
-    const over = steersOf(b);
-    const all = (b.steers ?? []).filter((s) => s === owed || over.includes(s));
+    const known = new Set([...directionsOwed(b), ...steersOf(b)]);
+    const all = (b.steers ?? []).filter((s) => known.has(s));
     if (all.length === 0) return [];
     await leaks.prepare(b.taskId ?? '');
     const mask = maskOf(b);
@@ -817,11 +816,11 @@ export function createSteps(d: StepsDeps): PipelineSteps {
           asks: openAsked(b)?.asks,
         });
       else {
-        const steer = owesDirection({ steers: await steersTold(b) });
-        if (!steer) throw new Error('Nobody steered this build.');
+        const steers = directionsOwed({ steers: await steersTold(b) });
+        if (steers.length === 0) throw new Error('Nobody steered this build.');
         prompt = directionPrompt({
           out,
-          steer,
+          steers,
           ideas: b.ideas ?? [],
           last,
           refused,

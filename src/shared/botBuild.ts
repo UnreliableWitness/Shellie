@@ -689,9 +689,19 @@ type WithSteers = Pick<Build, 'steers'>;
 export const personHas = (b: WithSteers): Steer | null =>
   b.steers?.find((s) => s.until === null) ?? null;
 
-/** The time that is over and whose direction the builder still has to write down, the oldest first; null for none. */
+/**
+ * The times that are over and that the builder was not told of to the end, oldest first. More than one when a person
+ * took it over again before it wrote down what they decided.
+ */
+export const directionsOwed = (b: WithSteers): Steer[] =>
+  (b.steers ?? []).filter((s) => s.until !== null && !s.told);
+
+/**
+ * The time whose direction the builder still has to write down; null for none. The last of `directionsOwed`: it is
+ * asked once for all of them, as it cannot tell in which of them something was said.
+ */
 export const owesDirection = (b: WithSteers): Steer | null =>
-  b.steers?.find((s) => s.until !== null && !s.told) ?? null;
+  directionsOwed(b).at(-1) ?? null;
 
 /** The time of which asking for the direction was over with the save from `was` to `now`; null when that was not so. */
 export function directionOver(was: WithSteers, now: WithSteers): Steer | null {

@@ -141,7 +141,7 @@ describe.each(['claude-code:haiku', 'opencode:lab/m1'])(
   },
 );
 
-it('asks about the oldest of two times, also when they only talked then', async () => {
+it('asks about two times at once, also when they only talked in the first', async () => {
   const w = setUp();
   const talked = aSteer({ from: 'a', until: 'b' });
   await w.steps.direct(
@@ -152,7 +152,7 @@ it('asks about the oldest of two times, also when they only talked then', async 
   );
   const [{ prompt }] = w.run.mock.calls[0];
   expect(prompt).toContain('A person of the team took over for a while');
-  expect(prompt).not.toContain('Log in with');
+  expect(prompt).toContain('Log in with [KEY].');
 });
 
 it('tells a later session of the builder, and the reviewer, what was decided', async () => {

@@ -10,6 +10,7 @@ import {
   isUnderstanding,
   mustFix,
   openTidy,
+  directionsOwed,
   owesDirection,
   roundsOf,
   uncheckedHere,
@@ -806,12 +807,24 @@ const steered = (run: Run, change: Partial<Steer>): Pick<Build, 'steers'> => {
     ),
   };
 };
-/** It is over, and is not asked again. `refused`: why it came to nothing. */
+/** It is over, for the times before it too, and is not asked again. `refused`: why it came to nothing. */
 const told = (
   run: Run,
   direction: string | null,
   refused: string | null = null,
-): Pick<Build, 'steers'> => steered(run, { told: true, refused, direction });
+): Pick<Build, 'steers'> => {
+  const last = steerOf(run);
+  const owed = directionsOwed(run.build);
+  return {
+    steers: run.build.steers?.map((s) =>
+      s === last
+        ? { ...s, told: true, refused, direction }
+        : owed.includes(s)
+          ? { ...s, told: true, refused: null, askedMs: s.askedMs ?? 0 }
+          : s,
+    ),
+  };
+};
 
 async function direct(run: Run): Promise<void> {
   // It was taken over before it was asked anything.

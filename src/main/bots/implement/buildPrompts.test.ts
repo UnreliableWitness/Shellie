@@ -557,7 +557,7 @@ describe('a person who steered it', () => {
   });
   const told = { ...steer, told: true, direction: 'The old exporter stays.' };
   const direct = (o: Partial<Parameters<typeof directionPrompt>[0]> = {}) =>
-    directionPrompt({ out: '/out', steer, ideas: [], ...o });
+    directionPrompt({ out: '/out', steers: [steer], ideas: [], ...o });
 
   it('is asked about before it builds: what they decided, and a new plan', () => {
     const p = direct({ last: failing });
@@ -576,10 +576,25 @@ describe('a person who steered it', () => {
   });
 
   it('is asked about when they only talked', () => {
-    const p = direct({ steer: aSteer({ until: 'x' }) });
+    const p = direct({ steers: [aSteer({ until: 'x' })] });
     expect(p).toContain(TO_BUILDER);
     expect(p).not.toContain('Their own words');
     expect(p).not.toContain('````');
+  });
+
+  it('is no reason to be stuck when they said and changed nothing', () => {
+    const p = direct({ steers: [aSteer({ until: 'x' })] });
+    expect(p).toContain('What they said to you, if anything,');
+    expect(p).toContain('That is no reason to write `stuck`.');
+  });
+
+  it('is asked about once for all the times that were not written down yet', () => {
+    const p = direct({
+      steers: [aSteer({ until: 'x', note: 'Keep the header.' }), steer],
+    });
+    expect(p).toContain('Keep the header.');
+    expect(p).toContain('Use the old exporter.');
+    expect(p.split('## What you do now')).toHaveLength(2);
   });
 
   it('is asked about again with why, and with what was answered', () => {

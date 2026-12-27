@@ -20,6 +20,7 @@ import {
   holdsLane,
   isOpenBuild,
   mustFix,
+  directionsOwed,
   owesDirection,
   personHas,
   steerOver,
@@ -500,13 +501,17 @@ describe('a build a person took over for a while', () => {
     expect(steersOf({})).toEqual([]);
   });
 
-  it('owes the oldest direction first, so that the newest has the last word', () => {
+  it('owes one direction, of the last time, however many were not written down yet', () => {
     const first = aSteer({ until: 'a', note: '1' });
     const second = aSteer({ until: 'b', note: '2' });
-    expect(owesDirection({ steers: [first, second] })).toEqual(first);
+    expect(owesDirection({ steers: [first, second] })).toEqual(second);
     expect(
-      owesDirection({ steers: [{ ...first, told: true }, second] }),
-    ).toEqual(second);
+      owesDirection({ steers: [first, { ...second, told: true }] }),
+    ).toEqual(first);
+    expect(directionsOwed({ steers: [first, second] })).toEqual([
+      first,
+      second,
+    ]);
   });
 
   it('is read back as it was kept, and without what cannot be read', () => {
