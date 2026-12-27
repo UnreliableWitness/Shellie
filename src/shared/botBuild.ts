@@ -708,6 +708,14 @@ export const steersOf = (b: WithSteers): Steer[] =>
       (s.direction !== null || s.note !== null || s.changed),
   );
 
+/**
+ * Whether the bot was given the build back to go on with (`handedBack`), whatever it wrote down of it. One given back as
+ * it was, kept or let go was never asked for a direction (`steerOver`).
+ */
+export const isHandedBack = (
+  s: Pick<Steer, 'until' | 'told' | 'askedMs'>,
+): boolean => s.until !== null && (!s.told || s.askedMs !== undefined);
+
 /** The build without a person who has it: `change` is what is known of that time now. */
 const steerEnded = (b: Build, at: string, change: Partial<Steer>): Build =>
   personHas(b)

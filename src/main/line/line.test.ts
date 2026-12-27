@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { Build } from '../../shared/botBuild';
+import {
+  again,
+  backAsWas,
+  handedBack,
+  type Build,
+  type Steer,
+} from '../../shared/botBuild';
 import type { BotItem, BotPr } from '../../shared/botTracker';
 import type { CostReportRow } from '../../shared/costReport';
 import { lineSummary, steppedIn } from '../../shared/line';
@@ -236,7 +242,12 @@ describe('buildLine', () => {
       return v.items[0].steps;
     };
     const [AT, NEXT] = ['2026-12-23T10:00:00.000Z', '2026-12-23T11:00:00.000Z'];
-    const steered = aSteer({ until: AT, told: true, direction: 'The old.' });
+    const steered = aSteer({
+      until: AT,
+      told: true,
+      askedMs: 5,
+      direction: 'The old.',
+    });
     const round = aRound();
     const later = aRound({ startedAt: NEXT });
 
@@ -262,6 +273,39 @@ describe('buildLine', () => {
           roundsBefore: 2,
         }),
       ).toMatchObject({ steered: 1, triedAgain: true });
+    });
+
+    it('says that a stuck one was tried again after it was handed back as it was', () => {
+      const has = aBuild({
+        state: 'stuck',
+        rounds: [round, round],
+        steers: [
+          aSteer({ was: { state: 'stuck', waitsFor: null, reason: null } }),
+        ],
+      });
+      const steps = stepsWith(again(backAsWas(has, AT), []));
+      expect(steps).toMatchObject({ steered: 0, triedAgain: true });
+      expect(steppedIn(steps)).toBe(true);
+    });
+
+    it('does not say so of a hand back from which nothing came that was decided', () => {
+      const did = { note: null, commits: [], files: [], changed: false };
+      const going = handedBack(
+        aBuild({ state: 'stuck', rounds: [round], steers: [aSteer()] }),
+        did,
+        AT,
+      );
+      const asked = (over: Partial<Steer>) =>
+        going.steers?.map((s) => ({ ...s, told: true, askedMs: 0, ...over }));
+      for (const steers of [
+        going.steers,
+        asked({}),
+        asked({ refused: 'No report.' }),
+      ])
+        expect(stepsWith({ ...going, steers })).toMatchObject({
+          steered: 0,
+          triedAgain: false,
+        });
     });
 
     it('nobody stepped in when it was handed back as it was', () => {

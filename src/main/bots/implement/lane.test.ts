@@ -2495,6 +2495,8 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
             files: CHANGED.files,
             changed: true,
             told: true,
+            // By this the line tells it from one handed back as it was.
+            askedMs: expect.any(Number),
             direction: STEERED.direction,
           },
         ]);

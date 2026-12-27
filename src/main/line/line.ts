@@ -1,4 +1,4 @@
-import { steersOf, type Build } from '../../shared/botBuild';
+import { isHandedBack, steersOf, type Build } from '../../shared/botBuild';
 import { hasTag, IMPLEMENTER_MARKS } from '../../shared/botTags';
 import type { BotItem, BotPr } from '../../shared/botTracker';
 import type { CostReportRow } from '../../shared/costReport';
@@ -90,15 +90,15 @@ const prKeyOf = (p: { repoId: string; id: number }) =>
   `${p.repoId.toLowerCase()}#${p.id}`;
 
 /**
- * Whether a person said to try it again. A hand back gives new rounds too, and counts as steered: only the last of both
- * is known.
+ * Whether a person said to try it again. A hand back gives new rounds too, but for one as it was: only the last of both is
+ * known.
  */
 const isTriedAgain = (b: Build): boolean =>
   b.roundsBefore > 0 &&
   !b.steers?.some(
-    ({ until }) =>
-      until !== null &&
-      b.rounds.filter((r) => Date.parse(r.startedAt) < Date.parse(until))
+    (s) =>
+      isHandedBack(s) &&
+      b.rounds.filter((r) => Date.parse(r.startedAt) < Date.parse(s.until!))
         .length === b.roundsBefore,
   );
 

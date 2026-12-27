@@ -37,7 +37,10 @@ const personsTimes = (b: Build): Interval[] =>
     return [Date.parse(from), isKept ? Infinity : Date.parse(until)];
   });
 
-/** The times between the runs of one session: whoever went on in it then was a person. */
+/**
+ * The times between the runs of one session, taken to be a person's who went on in it. A run that a crash of Shellie lost
+ * leaves such a gap too: what the bot used in it then counts as the person's.
+ */
 function betweenRuns(runs: Interval[]): Interval[] {
   const sorted = runs.toSorted((a, b) => a[0] - b[0]);
   return sorted

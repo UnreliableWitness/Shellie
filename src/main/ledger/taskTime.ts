@@ -48,7 +48,8 @@ export const seeUse = (
  * The tasks whose time a query counts, for the report and the Work items file alike. With "Billable only", a task
  * whose AI use in the period is all own work (every session marked not billable) is left out, so its hours leave
  * with its cost. Shellie marks sessions, never a whole task, so this is how a task is known to be own work; a task
- * with some billable use, or with no AI use at all, keeps its hours.
+ * with some billable use, or with no AI use at all, keeps its hours. So does one whose only use that is not billable is
+ * in the conversation of a build that costs nothing yet (`seeUse`).
  *
  * `use` comes from the caller's own walk over the ledger (`seeUse` on every record of the period): the app hands
  * the ledger over as records that can be walked once, so nothing here walks it again.
