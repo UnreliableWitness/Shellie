@@ -13,11 +13,7 @@ import {
   type WayRow,
   type WayUse,
 } from '../../../shared/ways';
-import {
-  clash,
-  reviewRows,
-  type ReviewRow,
-} from '../../../renderer/components/brain/ways/reviewRows';
+import { clash, reviewRows, type ReviewRow } from '../../../shared/waysReview';
 import { isOutside } from './offer';
 
 /** `go`: it goes in now, or away when it can only be left out; `wait`: it may still, nobody is asked; `ask`: a person says. */

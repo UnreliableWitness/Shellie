@@ -1,12 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Staged } from '../../../../shared/ways';
-import {
-  firstTicks,
-  reviewRows,
-  rowStates,
-  tickRow,
-  type ReviewRow,
-} from './reviewRows';
+import { reviewRows, type ReviewRow } from '../../../../shared/waysReview';
+import { firstTicks, rowStates, tickRow } from './reviewRows';
 import { fromLine, kindOf } from './lookWords';
 
 type Way = Parameters<typeof reviewRows>[1][number];
@@ -35,21 +30,8 @@ const staged = (...known: (string | null)[]): Staged[] =>
       },
     ],
   }));
-const PAGE = 'wiki/way-tidy.md';
-const rowsOf = (s: Staged[]) => reviewRows(s, [way(PAGE)]).rows;
-const ids = (s: Staged[]) =>
-  reviewRows(s, [way(PAGE)]).rows.map((r) => [r.kind, ...r.ids]);
 
 describe('reviewRows', () => {
-  it('follows a chain, also to a page', () => {
-    expect(ids(staged(null, 'staged:0', 'staged:1'))).toEqual([
-      ['new', '0', '1', '2'],
-    ]);
-    expect(ids(staged(PAGE, 'staged:0', PAGE))).toEqual([
-      ['again', '0', '1', '2'],
-    ]);
-  });
-
   it("knows what Shellie's own reviewer asked in two work items as one row", () => {
     const all = staged(null, 'staged:0').map((s) => ({
       ...s,
@@ -62,119 +44,6 @@ describe('reviewRows', () => {
     expect(fromLine(rows[0])).toBe(
       'Shellie\'s reviewer sent the Implementer back for the same thing in 2 work items, "Task 0" and "Task 1".',
     );
-  });
-
-  it('gives a way that repeats nothing that is there a row of its own', () => {
-    expect(
-      ids(staged('staged:gone', 'wiki/way-gone.md', 'wiki/way-gone.md')),
-    ).toEqual([
-      ['new', '0'],
-      ['new', '1'],
-      ['new', '2'],
-    ]);
-  });
-
-  it('gives no row to a way a person removed, or one that repeats it', () => {
-    const r = reviewRows(staged(PAGE, 'staged:0', null), [
-      way(PAGE, { state: 'removed' }),
-    ]);
-    expect(r.rows.map((x) => x.ids)).toEqual([['2']]);
-    expect(r.removed).toEqual(['0', '1']);
-  });
-
-  it('gives a proposed change its own words, apart from the way only seen again', () => {
-    const s = staged(PAGE, PAGE, 'staged:1', PAGE);
-    const steps = [{ do: 'Do it so.', needs: '', outside: false }];
-    s[1].ways[0].steps = steps;
-    expect(rowsOf(s)).toMatchObject([
-      { key: PAGE, ids: ['0', '3'], kind: 'again', when: 'it is tidy' },
-      {
-        key: '1',
-        ids: ['1', '2'],
-        kind: 'change',
-        page: PAGE,
-        when: 'it is 1',
-        steps,
-      },
-    ]);
-  });
-
-  it('gives each change of one page a row', () => {
-    const s = staged(PAGE, PAGE, null);
-    for (const i of [0, 1])
-      s[i].ways[0].steps = [{ do: `Do ${i}.`, needs: '', outside: false }];
-    expect(rowsOf(s).map((r) => [r.key, r.page])).toEqual([
-      ['0', PAGE],
-      ['1', PAGE],
-      ['2', null],
-    ]);
-  });
-
-  it('ends on ways that name each other', () => {
-    expect(ids(staged('staged:1', 'staged:0')).flat()).toContain('0');
-  });
-
-  it("tells the agent's own route apart", () => {
-    const s = staged(null, null);
-    s[1].ways[0].own = true;
-    expect(rowsOf(s).map((r) => r.own)).toEqual([null, 'person']);
-    s[1].ways[0].ownBy = 'bot';
-    expect(rowsOf(s).map((r) => r.own)).toEqual([null, 'bot']);
-  });
-
-  it('counts a task once, however often the way was found in it', () => {
-    const [one] = staged(null);
-    const twice = {
-      ...one,
-      ways: [...one.ways, { ...one.ways[0], id: 'x', known: 'staged:0' }],
-    };
-    expect(reviewRows([twice], []).rows[0].tasks).toEqual([
-      { work: 'item-0', title: 'Task 0' },
-    ]);
-  });
-
-  it('says apart which work it was found in, which review asked for it, and the weekly look', () => {
-    const s = staged(null, 'staged:0', 'staged:0', 'staged:0');
-    s[1].from = 'review';
-    s[2].from = 'reflect';
-    s[3].from = 'training';
-    expect(rowsOf(s)).toMatchObject([
-      {
-        tasks: [
-          { work: 'item-0', title: 'Task 0' },
-          { work: 'item-3', title: 'Task 3' },
-        ],
-        reviews: [{ work: 'item-1', title: 'Task 1' }],
-        weekly: true,
-      },
-    ]);
-  });
-
-  it('counts a sighting of a way that was folded into another for that one', () => {
-    const KEPT = 'wiki/way-kept.md';
-    const r = reviewRows(staged(PAGE, KEPT), [
-      way(PAGE, { state: 'removed', into: KEPT }),
-      way(KEPT, { when: 'it is kept' }),
-    ]);
-    expect(r.removed).toEqual([]);
-    expect(r.rows).toMatchObject([
-      { key: KEPT, page: KEPT, ids: ['0', '1'], kind: 'again', lost: false },
-    ]);
-    expect(r.rows[0].when).toBe('it is kept');
-  });
-
-  it('keeps a change of a way that was folded into another on the list, with nothing to tick', () => {
-    const KEPT = 'wiki/way-kept.md';
-    const s = staged(PAGE, 'staged:0');
-    s[0].ways[0].steps = [{ do: 'Do it so.', needs: '', outside: false }];
-    const { rows, removed } = reviewRows(s, [
-      way(PAGE, { state: 'removed', into: KEPT }),
-      way(KEPT),
-    ]);
-    expect(removed).toEqual([]);
-    expect(rows).toMatchObject([
-      { kind: 'change', ids: ['0', '1'], lost: true },
-    ]);
   });
 });
 
@@ -246,14 +115,6 @@ describe('a proposal to make one way of several', () => {
     ]);
     expect(rows).toMatchObject([{ kind: 'merge', page: A, lost: false }]);
     expect(states(rows, new Map([['m0', true]]))).toEqual(['ticked']);
-  });
-
-  it('may keep a way a person pinned or changed', () => {
-    const { rows } = reviewRows(merging([A, B]), [
-      way(A, { state: 'pinned', setByPerson: true }),
-      way(B),
-    ]);
-    expect(rows[0].lost).toBe(false);
   });
 
   it('is not ticked beside a change of a way it takes away, in either order', () => {

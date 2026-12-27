@@ -97,7 +97,7 @@ import { createWaysActions, type WaysDeps } from './ways/training';
 import { SKILLS_NOT_READY } from '../../shared/pageLinks';
 import { WAYS_SKILLS_NOT_READY } from '../../shared/ways';
 // Pure, and the one place that says what is a row: the tab's number is the length of the list it opens.
-import { reviewRows } from '../../renderer/components/brain/ways/reviewRows';
+import { reviewRows } from '../../shared/waysReview';
 import {
   leaveBrain,
   shareBrain,

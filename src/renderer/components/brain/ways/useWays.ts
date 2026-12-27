@@ -5,7 +5,7 @@ import { api } from '../../../api';
 import { useBrainQuery } from '../../../hooks/useBrains';
 import { useWindowHidden } from '../../../hooks/useWindowHidden';
 import { trackBrain, type BrainAction } from '../brainActions';
-import { reviewRows } from './reviewRows';
+import { reviewRows } from '../../../../shared/waysReview';
 
 /**
  * A brain's ways of working, its training and what waits for a look; read again when the brain changes, or once
