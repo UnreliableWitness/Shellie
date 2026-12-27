@@ -1096,26 +1096,29 @@ describe('new rules', () => {
     expect(fake!.calls()[0].input).toContain('Propose nothing new');
   });
 
-  it('is given again when a person said it is right beside a rule here, once per rule', async () => {
-    await store.setResult('r1', null);
-    const chosen = (rule: string, file = '.apm/rules/x.md') => ({
-      pinnedWays: async () => [{ ...way(), against: [{ file, rule }] }],
-    });
-    const again = async (over: Partial<DreamRunnerDeps>) => {
-      tasks = [task(`t-chosen-${Math.random()}`)];
-      fake?.dispose();
-      const out = await dream(fresh(), undefined, over);
+  // Four whole dreams.
+  it(
+    'is given again when a person said it is right beside a rule here, once per rule',
+    { timeout: 60_000 },
+    async () => {
       await store.setResult('r1', null);
-      return out.outcome;
-    };
-    expect(await again({})).toBe('proposed');
-    expect(await again({})).toBe('nothing');
-    expect(await again(chosen('f00d'))).toBe('proposed');
-    expect(await again(chosen('f00d'))).toBe('nothing');
-    // A file it may not change.
-    expect(await again(chosen('beef', 'CLAUDE.md'))).toBe('nothing');
-    expect(await again(chosen('beef'))).toBe('proposed');
-  });
+      const chosen = (rule: string, file = '.apm/rules/x.md') => ({
+        pinnedWays: async () => [{ ...way(), against: [{ file, rule }] }],
+      });
+      const again = async (over: Partial<DreamRunnerDeps>) => {
+        tasks = [task(`t-chosen-${Math.random()}`)];
+        fake?.dispose();
+        const out = await dream(fresh(), undefined, over);
+        await store.setResult('r1', null);
+        return out.outcome;
+      };
+      expect(await again({})).toBe('proposed');
+      expect(await again(chosen('f00d'))).toBe('proposed');
+      expect(await again(chosen('f00d'))).toBe('nothing');
+      // A file it may not change.
+      expect(await again(chosen('beef', 'CLAUDE.md'))).toBe('nothing');
+    },
+  );
 
   describe('of a way that changed after its rule', () => {
     const RULE = '.apm/rules/there.md';

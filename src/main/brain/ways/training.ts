@@ -746,8 +746,9 @@ export function createWaysActions(
         const had = new Map(all.map((w) => [w.page, w]));
         for (const id of pins) {
           const w = byId.get(id);
-          const page =
-            (w && isClash(w) ? w.known : null) ?? became.get(stagedKey(id));
+          const isOfPage = w && isClash(w);
+          if (isOfPage && states.get(w.known ?? '') !== 'live') continue;
+          const page = isOfPage ? w.known : became.get(stagedKey(id));
           if (page && had.has(page) && had.get(page)?.state !== 'pinned')
             await setWay(d.git, b.path, page, 'pinned');
         }
@@ -791,27 +792,6 @@ export function createWaysActions(
         const cleared = gone.filter((id) => !left.has(id));
         if (!cleared.length)
           return { counts: null, looks: [], left: left.size };
-        // Each clash a person answered is not asked again.
-        await d.queue.settlePairs(
-          b.id,
-          cleared.flatMap((id) => {
-            const w = byId.get(id);
-            const page = w?.known ?? became.get(stagedKey(id));
-            if (!w?.against || !page || !isWayPath(page)) return [];
-            const answer = !kept.has(id)
-              ? 'rule'
-              : pins.has(id)
-                ? 'way'
-                : 'both';
-            return w.against.map(({ repoId, file, rule }) => ({
-              page,
-              repoId,
-              file,
-              rule,
-              answer,
-            }));
-          }),
-        );
         if (byItself) {
           const done = cleared.flatMap((id): Done[] => {
             const w = byId.get(id);
@@ -866,6 +846,35 @@ export function createWaysActions(
           const state = known === null ? undefined : states.get(known);
           return state !== 'removed' && state !== 'gone';
         });
+        // Each clash a person answered is not asked again; one that went with its page was not answered.
+        const answered = byItself
+          ? []
+          : cleared.filter((id) => kept.has(id) || leftOut.includes(id));
+        await d.queue.settlePairs(
+          b.id,
+          answered.flatMap((id) => {
+            const w = byId.get(id);
+            const root = w && (rootOf(w, byKey) ?? w);
+            const page =
+              root?.known && isWayPath(root.known)
+                ? root.known
+                : became.get(stagedKey(root?.id ?? id));
+            if (!w?.against || !root || !page) return [];
+            if (root.known === page && states.get(page) !== 'live') return [];
+            const answer = !kept.has(id)
+              ? 'rule'
+              : pins.has(root.id)
+                ? 'way'
+                : 'both';
+            return w.against.map(({ repoId, file, rule }) => ({
+              page,
+              repoId,
+              file,
+              rule,
+              answer,
+            }));
+          }),
+        );
         // As it was proposed, and as the person worded it.
         const wanted = cleared.flatMap((id) => {
           const w = byId.get(id);

@@ -18,6 +18,7 @@ import {
   WAY_LIMITS,
   whenKey,
   withoutHidden,
+  isWayPath,
   type Against,
   type WayMoment,
   type WayRow,
@@ -577,7 +578,9 @@ function besideRules(
   entry: unknown,
   { byId, repoIds }: RulesShown,
 ): LearnedWay | DropReason {
-  if (way.known !== null && !way.steps.length) return way;
+  const isRepeat = way.known !== null && !way.steps.length;
+  // Of a page only that it was seen; of one that waits still, a person has to know what goes against it.
+  if (isRepeat && isWayPath(way.known ?? '')) return way;
   const said = listOf(fieldsOf(entry).rules).flatMap((x) => {
     const { id, says, quote } = fieldsOf(x);
     const rule = typeof id === 'string' ? byId.get(id) : undefined;
@@ -587,8 +590,9 @@ function besideRules(
   const same = new Set(
     said.flatMap((x) => (x.says === 'same' ? x.rule.repoId : [])),
   );
-  if (repoIds.length > 0 && repoIds.every((id) => same.has(id)))
-    return way.known === null
+  if (!isRepeat && repoIds.length > 0 && repoIds.every((id) => same.has(id)))
+    // The agent's own route is no sighting.
+    return way.known === null || way.own
       ? 'isRule'
       : { known: way.known, when: '', ends: '', steps: [] };
   const against = said.flatMap(({ rule, says, words }) =>

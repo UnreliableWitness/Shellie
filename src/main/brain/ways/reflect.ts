@@ -195,7 +195,12 @@ export function reflectPrompt(
   figures = false,
   otherWay = false,
   moments = false,
-  more?: { findings?: string; notWanted?: string[]; rules?: object[] },
+  more?: {
+    findings?: string;
+    notWanted?: string[];
+    rules?: object[];
+    asked?: object[];
+  },
 ): { prompt: string; shown: WayRow[] } | null {
   const live = ways.filter(isLive).sort((a, b) => compareNames(a.page, b.page));
   if (live.length < 2 && !more) return null;
@@ -233,6 +238,8 @@ export type Reflected = {
   moments: { page: string; moment: WayMoment }[];
   /** Ways that say the opposite of a rule of a repository, each with those rules. */
   clashes: { page: string; against: Against[] }[];
+  /** Whether a way it did not name may have a clash too: it named as many as it may, or one that does not hold. */
+  moreClashes: (page: string) => boolean;
   /** Why the others were dropped; one about a page it cannot be about has no backing. */
   dropped: Dropped;
 };
@@ -326,6 +333,7 @@ export function reflectAnswer(
     else if (!moments.has(way.page)) moments.set(way.page, moment);
   }
   const clashes = new Map<string, Against[]>();
+  const unclear = new Set<string>();
   for (const entry of listOf(opposite)) {
     const { page, id, quote } = fieldsOf(entry);
     const way = wayOf(page);
@@ -339,6 +347,7 @@ export function reflectAnswer(
       !rule ||
       words === null
     ) {
+      if (way) unclear.add(way.page);
       dropped.noBacking += 1;
       continue;
     }
@@ -356,9 +365,11 @@ export function reflectAnswer(
     }
     clashes.set(way.page, [...had, against]);
   }
+  const isFull = clashes.size === WAY_LIMITS.reflected;
   return {
     merges,
     sharper,
+    moreClashes: (page) => unclear.has(page) || (isFull && !clashes.has(page)),
     clashes: [...clashes].map(([page, against]) => ({ page, against })),
     moments: [...moments].map(([page, moment]) => ({ page, moment })),
     dropped,

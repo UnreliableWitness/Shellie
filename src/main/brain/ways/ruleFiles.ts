@@ -4,6 +4,7 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { errorMessage } from '../../../shared/errors';
 import type { GitClient } from '../../services/GitClient';
 import {
   isRuleFile,
@@ -168,3 +169,27 @@ export async function ruledBy(
     }),
   );
 }
+
+/**
+ * The rules of these repositories, each at its base branch (`baseOf`). One whose branch or rules cannot be read has none,
+ * and costs the others nothing.
+ */
+export const rulesOfAll = <
+  R extends { id: string; name: string; path: string },
+>(
+  git: Pick<GitClient, 'run'>,
+  repos: readonly R[],
+  baseOf: (repo: R) => Promise<string>,
+): Promise<{ repoId: string; repo: string; rules: RuleFile[] }[]> =>
+  Promise.all(
+    repos.map(async (r) => ({
+      repoId: r.id,
+      repo: r.name,
+      rules: await baseOf(r)
+        .then((ref) => rulesAt(git, r.path, ref))
+        .catch((e: unknown) => {
+          console.error('[brain] rules were not read', errorMessage(e));
+          return [];
+        }),
+    })),
+  );

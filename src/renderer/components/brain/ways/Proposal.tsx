@@ -334,7 +334,7 @@ export function Proposal({
             )}
           </>
         )}
-        {!clashes && kind !== 'clash' && (
+        {!clashes && (kind !== 'clash' || lost) && (
           <button
             type="button"
             className="btn"

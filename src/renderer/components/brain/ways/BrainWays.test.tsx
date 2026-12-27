@@ -1737,6 +1737,42 @@ describe('BrainWays: the look', () => {
       ]);
     });
 
+    it('can be left out when its way was folded into another', async () => {
+      const s = setup(
+        view({
+          ways: [
+            way('dispute', { state: 'removed', into: 'wiki/way-refund.md' }),
+            way('refund'),
+          ],
+          staged: [
+            task(
+              'w',
+              WEEKLY,
+              [
+                {
+                  id: 'k',
+                  known: 'wiki/way-dispute.md',
+                  when: 'it is dispute',
+                  steps: [],
+                  ends: '',
+                  against: [RULE],
+                },
+              ],
+              'reflect',
+            ),
+          ],
+        }),
+        ACCEPT,
+      );
+      await look();
+      expect(
+        screen.queryByRole('button', { name: 'Keep the rule' }),
+      ).toBeNull();
+      await click('Leave it out');
+      await click('Leave them out');
+      expect(accepts(s)).toEqual([['b1', [], ['k']]]);
+    });
+
     it('leaves the way out when the rule stays', async () => {
       const s = setup(CLASH, ACCEPT);
       await look();

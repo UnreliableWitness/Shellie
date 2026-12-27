@@ -628,7 +628,11 @@ export const momentProposed = (
 export const isClash = (
   w: Pick<StagedWay, 'known' | 'steps' | 'merge' | 'against'>,
 ): boolean =>
-  w.known !== null && !w.steps.length && !w.merge && !!w.against?.length;
+  w.known !== null &&
+  isWayPath(w.known) &&
+  !w.steps.length &&
+  !w.merge &&
+  !!w.against?.length;
 /** A way's words as a person sends them. `moment` and `example`: null for none; absent: as it is. */
 export type WayWords = {
   when: string;

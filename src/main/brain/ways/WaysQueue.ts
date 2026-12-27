@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import {
+  type Against,
   joinGiven,
   isClash,
   momentProposed,
@@ -375,9 +376,34 @@ function hold(
   f.held.push({ brainId, work, taskId, by, title, from, ways: fresh });
 }
 
+export const isPairOf =
+  (page: string | null, a: Against) =>
+  (p: Omit<SettledPair, 'answer'>): boolean =>
+    p.page === page &&
+    p.repoId === a.repoId &&
+    p.file === a.file &&
+    p.rule === a.rule;
+
+/**
+ * A change of a page without the rules a person answered about before: that is asked once. Null when the rule was right:
+ * then there is nothing to change.
+ */
+export function besideSettled<
+  W extends { known: string | null; against?: Against[] },
+>(w: W, settled: readonly SettledPair[]): W | null {
+  if (!w.against || w.known === null) return w;
+  const answers = w.against.map(
+    (a) => settled.find(isPairOf(w.known, a))?.answer,
+  );
+  if (answers.includes('rule')) return null;
+  const { against, ...rest } = w;
+  const left = against.filter((_a, i) => answers[i] === undefined);
+  return (left.length ? { ...rest, against: left } : rest) as W;
+}
+
 /**
  * The work is let go of: what is held for it of the sessions of `show` waits for a look, the rest is gone; whether any
- * waits. A change of a page that is `pinned` by now is gone too.
+ * waits. A change of a page that is `pinned` by now is gone too, and one of which a person said that the rule is right.
  */
 function letGo(
   f: File,
@@ -390,9 +416,12 @@ function letGo(
   const no = new Set((f.notWanted[w.brainId] ?? []).map(whenKey));
   let any = false;
   for (const { work, title, from, ways, by } of mine) {
-    const left = ways.filter((x) =>
-      x.known === null ? !no.has(whenKey(x.when)) : !pinned.has(x.known),
-    );
+    const left = ways
+      .filter((x) =>
+        x.known === null ? !no.has(whenKey(x.when)) : !pinned.has(x.known),
+      )
+      // A person can have answered while it was held.
+      .flatMap((x) => besideSettled(x, f.settled[w.brainId] ?? []) ?? []);
     any ||= left.length > 0;
     stage(f, w.brainId, {
       work,

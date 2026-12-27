@@ -394,6 +394,7 @@ describe('reflectAnswer', () => {
       sharper: [{ page: C, when: 'a parcel is late', steps: null }],
       moments: [],
       clashes: [],
+      moreClashes: expect.any(Function),
       dropped: noneDropped(),
     });
   });
@@ -406,6 +407,7 @@ describe('reflectAnswer', () => {
       sharper: [],
       moments: [],
       clashes: [],
+      moreClashes: expect.any(Function),
       dropped: noneDropped(),
     });
   });

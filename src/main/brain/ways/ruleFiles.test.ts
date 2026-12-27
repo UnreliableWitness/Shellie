@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { GitClient } from '../../services/GitClient';
 import { cleanupTempRepos, git, makeRepo } from '../../test-helpers/gitRepo';
-import { ruledBy, rulesAt, rulesIn } from './ruleFiles';
+import { ruledBy, rulesAt, rulesIn, rulesOfAll } from './ruleFiles';
 
 let dir: string;
 beforeEach(async () => {
@@ -88,6 +88,31 @@ describe('rulesAt', () => {
     expect(await rulesAt(client, repo, 'main')).toEqual([]);
     expect(await rulesAt(client, repo, 'gone')).toEqual([]);
     expect(await rulesAt(client, path.join(repo, 'gone'), 'main')).toEqual([]);
+  });
+});
+
+describe('rulesOfAll', () => {
+  afterEach(cleanupTempRepos);
+
+  it('gives the rules of the others when one has no branch to read them from', async () => {
+    const repo = makeRepo();
+    await fs.writeFile(path.join(repo, 'AGENTS.md'), 'Agents');
+    git(repo, 'add', '.');
+    git(repo, 'commit', '-q', '-m', 'rules');
+    const at = (id: string) => ({ id, name: `shop-${id}`, path: repo });
+    expect(
+      await rulesOfAll(new GitClient(), [at('r1'), at('r2')], async (r) => {
+        if (r.id === 'r1') throw new Error('Its page cannot be read.');
+        return 'main';
+      }),
+    ).toEqual([
+      { repoId: 'r1', repo: 'shop-r1', rules: [] },
+      {
+        repoId: 'r2',
+        repo: 'shop-r2',
+        rules: [{ file: 'AGENTS.md', text: 'Agents' }],
+      },
+    ]);
   });
 });
 

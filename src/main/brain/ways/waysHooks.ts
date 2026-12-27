@@ -40,7 +40,6 @@ import {
   type WayRow,
   type WaysView,
   type WayUse,
-  type SettledPair,
   type Against,
 } from '../../../shared/ways';
 import { errorMessage } from '../../../shared/errors';
@@ -98,6 +97,7 @@ import {
   type LearnedWork,
 } from './store';
 import {
+  againstOf,
   fieldsOf,
   noneDropped,
   reviewAnswer,
@@ -111,6 +111,8 @@ import {
   type UsedWay,
 } from './waysAnswer';
 import {
+  besideSettled,
+  isPairOf,
   stagedKey,
   workBy,
   type ReviewWork,
@@ -310,34 +312,10 @@ export type LessonsOf = {
   } | null>;
 };
 
-const isPairOf =
-  (page: string | null, a: Against) =>
-  (p: SettledPair): boolean =>
-    p.page === page &&
-    p.repoId === a.repoId &&
-    p.file === a.file &&
-    p.rule === a.rule;
 /** A way by its words. */
 const wayHash = (w: Pick<WayRow, 'page' | 'when' | 'steps'>): string =>
   ruleHash(JSON.stringify([w.page, w.when, w.steps]));
 const NO_RULES = { text: {}, rules: null };
-
-/**
- * A change of a page without the rules a person answered about before: that is asked once. When the rule was right the
- * change goes, and the way was only seen.
- */
-function besideSettled(
-  w: LearnedWay,
-  settled: readonly SettledPair[],
-): LearnedWay {
-  if (!w.against || w.known === null) return w;
-  const answerTo = (a: Against) => settled.find(isPairOf(w.known, a))?.answer;
-  if (w.against.some((a) => answerTo(a) === 'rule'))
-    return { known: w.known, when: '', steps: [], ends: '' };
-  const { against, ...rest } = w;
-  const left = against.filter((a) => answerTo(a) === undefined);
-  return left.length ? { ...rest, against: left } : rest;
-}
 
 export function createWaysHooks(d: {
   git: Pick<GitClient, 'run'>;
@@ -547,7 +525,13 @@ export function createWaysHooks(d: {
     const look: LearnedWay[] = [];
     const settled = d.queue.settledPairs(brainId);
     for (const found of ways) {
-      const w = besideSettled(found, settled);
+      const w = besideSettled(found, settled) ?? {
+        // The rule was right: the change goes, and the way was only seen.
+        known: found.known,
+        when: '',
+        steps: [],
+        ends: '',
+      };
       if (w.known === null || waiting.has(w.known)) {
         look.push(w);
         continue;
@@ -703,7 +687,7 @@ export function createWaysHooks(d: {
           was && was.when === w.when && isDeepStrictEqual(was.steps, w.steps)
         );
       });
-      const settled = d.queue.settledPairs(brainId);
+      const isAsked = askedPairs(brainId);
       const found = reflectAnswer(
         answer,
         rows,
@@ -711,7 +695,7 @@ export function createWaysHooks(d: {
           ? {
               byId: rules.byId,
               isSettled: (page, a) =>
-                settled.some(isPairOf(page, a)) ||
+                isAsked(page, a) ||
                 // Made from the way itself: a dream brings that one in line.
                 rules.all.some(
                   (r) =>
@@ -771,7 +755,9 @@ export function createWaysHooks(d: {
         await d.queue.lookedAtRules(
           brainId,
           rules.hash,
-          [...shown.values()].map(wayHash),
+          [...shown.values()]
+            .filter((w) => !found.moreClashes(w.page))
+            .map(wayHash),
         );
       const added = proposed + again.ways.length;
       d.event?.('brain.ways', waysProps('reflect', { changes: added }));
@@ -1007,6 +993,19 @@ export function createWaysHooks(d: {
     );
   };
 
+  /** Whether a person was asked about this page and this rule: it was answered, or waits. */
+  const askedPairs = (brainId: string) => {
+    const settled = d.queue.settledPairs(brainId);
+    const waiting = d.queue.staged(brainId).flatMap((s) => s.ways);
+    return (page: string, a: Against): boolean =>
+      settled.some(isPairOf(page, a)) ||
+      waiting.some(
+        (w) =>
+          w.known === page &&
+          !!w.against?.some((x) => isPairOf(page, a)({ ...x, page })),
+      );
+  };
+
   /**
    * The rules of the project's repositories for a weekly look, when it has a way that was not compared with them as they
    * both are now.
@@ -1029,7 +1028,18 @@ export function createWaysHooks(d: {
       live.flatMap((w) => [w.when, ...w.steps.map((s) => s.do)]),
       maskFor(d.matcher(all.map((r) => r.repoId))),
     );
-    return byId.size ? { text, rules: { byId, all, hash } } : NO_RULES;
+    if (!byId.size) return NO_RULES;
+    // What is asked or was answered takes no place of what was not.
+    const isAsked = askedPairs(brainId);
+    const asked = live.flatMap(({ page }) =>
+      [...byId].flatMap(([id, rule]) =>
+        isAsked(page, againstOf(rule, '')) ? [{ page, id }] : [],
+      ),
+    );
+    return {
+      text: { ...text, ...(asked.length ? { asked } : {}) },
+      rules: { byId, all, hash },
+    };
   };
 
   /** Prepares the weekly look at the brain's ways as they are now. */

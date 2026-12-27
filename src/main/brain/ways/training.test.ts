@@ -1918,6 +1918,26 @@ describe('a clash with a rule of a repository', () => {
       expect(t.queue.settledPairs('b1')).toEqual([pair(PAGE, 'both')]);
     });
 
+    it('records no answer for a page a person took out meanwhile, and does not bring it back', async () => {
+      const own = brain('b1', {
+        options: { waysByItself: true } as Brain['options'],
+        sharing: null,
+      });
+      const { t } = await waiting();
+      await setWay(git, brainDir, PAGE, 'removed');
+      await t.actions.settle(own);
+      expect(t.queue.staged('b1')).toEqual([]);
+      expect(t.queue.settledPairs('b1')).toEqual([]);
+    });
+
+    it('does not bring back a page that was taken out when it is said to be right', async () => {
+      const { t, id } = await waiting();
+      await setWay(git, brainDir, PAGE, 'removed');
+      await t.actions.accept(one(), [{ id, pin: true }], []);
+      expect((await state())[0][1]).toBe('removed');
+      expect(t.queue.settledPairs('b1')).toEqual([]);
+    });
+
     it('never takes it out by itself', async () => {
       const { t } = await waiting();
       const own = brain('b1', {
@@ -1928,6 +1948,17 @@ describe('a clash with a rule of a repository', () => {
       expect(await state()).toEqual([[PAGE, 'trying', 'a']]);
       expect((await t.actions.view(own)).staged).toHaveLength(1);
     });
+  });
+
+  it('remembers the rule that a repeat of the way brought', async () => {
+    const t = setup([]);
+    const id = await stage(t, 'w1', way('a'));
+    const again = await stage(t, 'w2', {
+      ...seen(stagedKey(id)),
+      against: [RULE],
+    });
+    await t.actions.accept(one(), [{ id, pin: true }, { id: again }], []);
+    expect(t.queue.settledPairs('b1')).toEqual([pair('wiki/way-a.md', 'way')]);
   });
 
   it('remembers both, and that a changed way gave in to the rule', async () => {

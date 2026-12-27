@@ -154,7 +154,7 @@ export function AutoRuns({ brain }: { brain: BrainView }) {
           toggleRow(
             'waysByItself',
             'Accept ways by itself',
-            'what changes your own words or reaches another system is still asked',
+            'what changes your own words, reaches another system or goes against a rule of a repository is still asked',
             true,
           )}
         {ontologyReady(brain) &&

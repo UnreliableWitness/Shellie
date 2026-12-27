@@ -148,10 +148,23 @@ export function reviewRows(
         byReviewer: !!root.byReviewer,
         weekly: false,
         own: root.own ? (root.ownBy ?? 'person') : null,
-        against: root.against ?? [],
+        against: [],
       };
       rows.set(key, row);
       row.ids.push(w.id);
+      // Of the page itself, or of the way each time it was found.
+      if (kind !== 'again')
+        row.against.push(
+          ...(w.against ?? []).filter(
+            (a) =>
+              !row.against.some(
+                (x) =>
+                  x.repoId === a.repoId &&
+                  x.file === a.file &&
+                  x.rule === a.rule,
+              ),
+          ),
+        );
       if (kind === 'moments' && own && at)
         row.moments.push({ page: own.page, moment: at });
       if (from === 'reflect') row.weekly = true;
