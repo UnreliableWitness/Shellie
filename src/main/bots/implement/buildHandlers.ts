@@ -238,12 +238,14 @@ export function createBuildHandlers(d: Deps) {
         (r) => r.until === null && r.build === b.id,
       ),
       working:
-        task?.terminals.some(
+        (session !== null || tabs.length > 0) &&
+        (task?.terminals.some(
           (t) =>
             ((session !== null && t.sessionId === session) ||
               tabs.includes(t.id)) &&
             d.tabWorking?.(t.id) === true,
-        ) ?? false,
+        ) ??
+          false),
       forgotten: now.forgotten.includes(b.id),
     };
   };
