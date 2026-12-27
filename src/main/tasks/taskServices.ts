@@ -23,7 +23,7 @@ export type TaskServices = {
   openClaude: (taskId: string, session: string | null) => Promise<TerminalDef>;
   /**
    * The same with OpenCode, with the person's own settings and permissions. `model`: the one that conversation was
-   * with, which OpenCode would else change for the person's own.
+   * with, which OpenCode would else change for the person's own. A new conversation starts with it too.
    */
   openOpencode: (
     taskId: string,
