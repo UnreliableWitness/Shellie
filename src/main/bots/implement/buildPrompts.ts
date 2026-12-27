@@ -17,6 +17,7 @@ import {
   type Understanding,
 } from '../../../shared/botBuild';
 import { oneLine } from '../../../shared/text';
+import { REPOSITORY_FIRST } from '../../../shared/ways';
 import { wayLines, type GivenWay } from '../../brain/ways/offer';
 import { brainReading, type BrainFiles } from '../brainFolder';
 import {
@@ -72,7 +73,7 @@ const DATA =
 
 /** Said to the builder every time: it works as the team does, also where that takes another system. */
 const AS_THE_TEAM_WORKS =
-  'Work as the developers of this team do: the ways of working in `task.md` come first, also a step that reaches another system. You may use what they use from this computer: another repository or service of the project, an API, the development environment, also from a test you run. Before you make a stand-in for something, look in `task.md`, the brain and the code whether the project has the real one, and use that. When you cannot reach it, name it in `unchecked` and go on with the smallest stand-in that will do.';
+  'Work as the developers of this team do: the ways of working in `task.md` come before your own habits, also a step that reaches another system. You may use what they use from this computer: another repository or service of the project, an API, the development environment, also from a test you run. Before you make a stand-in for something, look in `task.md`, the brain and the code whether the project has the real one, and use that. When you cannot reach it, name it in `unchecked` and go on with the smallest stand-in that will do.';
 
 /** Said to the builder every time: what it reaches with a person's sign-ins is real. */
 const WHAT_IS_REAL =
@@ -162,7 +163,7 @@ const IN_FILES = `
 export const ideasNamed = (ideas: BuildIdea[]): string =>
   ideas.length > 0
     ? `${namedInBrief(ideas)}${ideas.some((w) => w.inFile) ? IN_FILES : ''}
-A rule on this project binds you. The others are ideas from earlier work, not orders: use what helps, and take a better route when you see one.
+A rule on this project binds you. The others are ideas from earlier work, not orders: use what helps, and take a better route when you see one. ${REPOSITORY_FIRST}
 `
     : '';
 

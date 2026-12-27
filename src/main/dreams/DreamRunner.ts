@@ -560,7 +560,13 @@ export class DreamRunner {
     // The way a rule was made from: one the dream was given, and that each file it adds names.
     const wayOf = (page: string | undefined): DreamWay | undefined => {
       const w = page && ways.find((x) => x.page === page);
-      return w ? { page: w.page, title: w.title } : undefined;
+      return w
+        ? {
+            page: w.page,
+            title: w.title,
+            ...(w.changed ? { changed: w.changed } : {}),
+          }
+        : undefined;
     };
     const changedFiles = new Set(allowed);
     const repoFiles = [

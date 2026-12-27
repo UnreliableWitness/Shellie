@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
@@ -1001,6 +1002,7 @@ describe('new rules', () => {
     when: 'money is shown',
     steps: [{ do: 'Use the helper.', needs: '', outside: false }],
     ends: '',
+    changed: null,
   });
   const FILE = '.apm/rules/money.md';
   const fresh = (over: Record<string, unknown> = {}) => ({
@@ -1086,6 +1088,67 @@ describe('new rules', () => {
       (await dream(fresh(), undefined, { pinnedWays: pinned })).outcome,
     ).toBe('nothing');
     expect(fake!.calls()[0].input).toContain('Propose nothing new');
+  });
+
+  describe('of a way that changed after its rule', () => {
+    const RULE = '.apm/rules/there.md';
+    const THERE = 'wiki/way-there.md';
+    const text = (words: string) =>
+      `${words}\n\nFrom the project's brain: ${THERE}\n`;
+    const commitRule = (at: string) => {
+      writeFileSync(path.join(repo, ...RULE.split('/')), text('Old.'));
+      git(repo, 'add', '.');
+      execFileSync('git', ['commit', '-q', '-m', 'a rule from a way'], {
+        cwd: repo,
+        env: { ...process.env, GIT_COMMITTER_DATE: at, GIT_AUTHOR_DATE: at },
+      });
+      git(repo, 'push', '-q', 'origin', 'main');
+    };
+    let asked = 0;
+    const ask = (changed: string) => {
+      // A task that was read is not read again: each dream has one of its own.
+      tasks = [task(`t-ask-${(asked += 1)}`)];
+      fake?.dispose();
+      return runner(
+        [
+          {
+            sessionId: 'ses_p',
+            edits: { [RULE]: text('New.') },
+            report: report({
+              ...proposal('The helper has a new name', RULE),
+              kind: 'changed-rule',
+              evidence: [],
+              way: THERE,
+            }),
+          },
+          { sessionId: 'ses_c', verdicts: ['pass'] },
+        ],
+        { pinnedWays: async () => [{ ...way(THERE), changed }] },
+      ).dream(repoArg(), opts());
+    };
+
+    it('changes the file, without a quote, and once for each change', async () => {
+      commitRule('2026-12-20T10:00:00Z');
+      const changed = '2026-12-21T10:00:00.000Z';
+      expect(await ask(changed)).toMatchObject({
+        outcome: 'proposed',
+        result: { proposals: [{ kind: 'changed-rule', way: { page: THERE } }] },
+      });
+      const { dataDir } = store.repo('r1').result!;
+      expect(readFileSync(path.join(dataDir, 'ways.md'), 'utf8')).toContain(
+        `## ${THERE}\n\nIt is a rule here already, in \`${RULE}\`. The way changed since: bring that file in line with it.\n\nWhen money is shown:`,
+      );
+      expect(store.repo('r1').ruledChanges).toEqual({ [THERE]: changed });
+      // Left out: only another change brings it back.
+      await store.setResult('r1', null);
+      expect((await ask(changed)).outcome).toBe('nothing');
+      expect((await ask('2026-12-22T10:00:00.000Z')).outcome).toBe('proposed');
+    });
+
+    it('leaves a rule alone that is newer than the way', async () => {
+      commitRule('2026-12-20T10:00:00Z');
+      expect((await ask('2026-12-19T10:00:00.000Z')).outcome).toBe('nothing');
+    });
   });
 
   it('goes on without ways when the brain cannot be read', async () => {

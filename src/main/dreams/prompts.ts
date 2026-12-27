@@ -7,7 +7,7 @@ import type { DreamMode } from './material';
 import { MAX_BRAIN_PROPOSALS, MAX_PROPOSALS } from './report';
 import { clip, oneLine } from '../../shared/text';
 
-export const DREAM_PROMPT_VERSION = 6;
+export const DREAM_PROMPT_VERSION = 7;
 
 const REPORT_SHAPE = `{
   "proposals": [
@@ -134,6 +134,7 @@ const newRules = (o: PromptOptions): string =>
   o.ways
     ? `
 Something new, a rule, skill or agent the repo does not have, comes only from ${o.dataDir}/ways.md: the ways of working a person pinned for this project. Read them all. For each, ask whether it is about this repo's own code: how code is written, tested, built or released here, naming things this repo has. Look in the repo to be sure, and name what it really has (files, commands, functions).
+- When it says "It is a rule here already": change the file it names so that it says what the way says now, as a "changed-rule", "changed-skill" or "changed-agent" with its page in "way". Keep what the file says about other things, and its last line. When the file says it already, leave it.
 - When it is, and no skill, rule or agent says it yet: propose it, in the form that fits. A habit of a line or two belongs in a rule, steps to walk through in a skill. Give its page in "way", with "evidence" an empty list or the quotes that show it. The file you add or change ends with this line: From the project's brain: <the page, as wiki/way-....md>
 - When one there already says it, or says something else about it, change that one the same way.
 - When it is about how people work together, about another system or about another repo: leave it.

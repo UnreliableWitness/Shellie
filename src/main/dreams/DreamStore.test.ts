@@ -48,6 +48,7 @@ describe('DreamStore', () => {
       merged: {},
       overLimit: 0,
       ruledWays: [],
+      ruledChanges: {},
     });
   });
 

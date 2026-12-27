@@ -46,6 +46,7 @@ export const emptyState = (
   merged: {},
   overLimit: 0,
   ruledWays: [],
+  ruledChanges: {},
   result: null,
   ...patch,
 });
