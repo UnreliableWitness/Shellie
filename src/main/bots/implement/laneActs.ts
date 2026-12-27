@@ -33,8 +33,6 @@ const PRACTISES =
 const NOT_SAID =
   'The project’s connection is not in Shellie any more, so nothing was changed on the work item.';
 const NO_TASK = 'There is no task to take over. Let go of the item.';
-const STILL_MAKING = 'The bot is still making this task. You can keep it.';
-const NOT_YOURS = 'You do not have this build.';
 const LANE_TAKEN =
   'Another build is going on this computer. Hand it back when that is done.';
 const NO_ANSWER =
@@ -204,7 +202,8 @@ export function createLaneActs(core: LaneCore) {
           return taken;
         },
         // Before the first round there is no conversation, and the tests before the change need untouched code.
-        (b) => (holdsLane(b) && b.step === 'task' ? STILL_MAKING : null),
+        (b) =>
+          holdsLane(b) && b.step === 'task' ? BUILD_REFUSALS.making : null,
       ),
 
     /**
@@ -218,7 +217,7 @@ export function createLaneActs(core: LaneCore) {
       alone(id, async () => {
         const b = builds.get(id);
         const has = b && personHas(b);
-        if (!b || !has) return no(NOT_YOURS);
+        if (!b || !has) return no(BUILD_REFUSALS.notYours);
         const look = () =>
           d.steps.since(b, has.left, new AbortController().signal);
         const note = clip(o.note?.trim() ?? '', BUILD_LIMITS.note) || null;
@@ -313,7 +312,7 @@ export function createLaneActs(core: LaneCore) {
         // It was handed back while this press waited.
         (b) =>
           pressed !== null && had(b) !== pressed && !isEnded(b)
-            ? NOT_YOURS
+            ? BUILD_REFUSALS.notYours
             : null,
       );
     },

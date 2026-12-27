@@ -273,6 +273,8 @@ export function buildButtons(b: BuildView): {
     letGo: b.canLetGo,
     goOn: b.canGoOn,
     openTab: b.canOpenTab,
+    handBack: b.canHandBack,
+    keep: b.canKeep,
     task: b.taskId !== null,
     changes: b.taskId !== null,
   };
@@ -331,6 +333,10 @@ export function buttonWords(b: BuildView, button: BuildButton): string {
       return 'Go on';
     case 'openTab':
       return 'Open the task’s tab';
+    case 'handBack':
+      return 'Hand back';
+    case 'keep':
+      return b.has ? 'Keep it' : 'Keep the task';
     case 'task':
       return 'Open the task';
     case 'changes':
@@ -347,6 +353,8 @@ export const BUSY_WORDS: Record<BuildAct, string> = {
   letGo: 'Letting go…',
   goOn: 'Going on…',
   openTab: 'Opening…',
+  handBack: 'Handing back…',
+  keep: 'Keeping it…',
 };
 
 /** What stays and what goes when the bot lets go of an item. */

@@ -2180,10 +2180,34 @@ export type Channels = {
       | { ok: true; pulls: BuildView['pulls'] }
       | { ok: false; reason: string; leak?: true };
   };
-  /** Ends the agent, and opens a Claude Code tab in the task that goes on in its session, as the person's own. */
+  /**
+   * The build is the person's for a while: ends the agent, and opens a tab in the task that goes on in its session, as
+   * the person's own. For a build that they have or kept, it shows that tab or opens it again.
+   */
   'build:takeOver': {
     args: [connectionId: string, buildId: string];
     result: BuildTakenOver;
+  };
+  /**
+   * Closes that tab, and the bot goes on by what the person said and changed. `note`: what they write for the bot, may
+   * be empty. `asWas`: nothing was said or changed, so the build is again what it was.
+   */
+  'build:handBack': {
+    args: [connectionId: string, buildId: string, note: string];
+    result: BuildActed & { asWas?: boolean };
+  };
+  /** The task is the person's for good, with the tab of `build:takeOver`. */
+  'build:keep': {
+    args: [connectionId: string, buildId: string];
+    result: BuildTakenOver;
+  };
+  /**
+   * How many files are not committed in the task of a build that a person has, over all its worktrees; null when that
+   * cannot be told, or nobody has the build.
+   */
+  'build:uncommitted': {
+    args: [connectionId: string, buildId: string];
+    result: number | null;
   };
   /** Ends the agent; the build waits until `build:goOn`. The bot itself is not paused. */
   'build:stop': {

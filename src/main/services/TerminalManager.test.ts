@@ -157,6 +157,54 @@ describe('TerminalManager', () => {
     },
   );
 
+  it.skipIf(isWindows)(
+    'endFully also ends one that was killed before and took no notice',
+    async () => {
+      const m = create({ killWaitMs: 50 });
+      await m.spawn({
+        id: 'deaf',
+        taskId: 'task',
+        cwd: os.tmpdir(),
+        ...sh(`trap '' HUP; echo pid:$$; while :; do sleep 1; done`),
+      });
+      await vi.waitFor(() => expect(m.buffer('deaf')).toMatch(/pid:\d+/), 5000);
+      const pid = Number(/pid:(\d+)/.exec(m.buffer('deaf')!)![1]);
+      await sleep(100);
+      expect(await m.kill('deaf')).toBe(false);
+      expect(() => process.kill(pid, 0)).not.toThrow();
+      expect(await m.endFully('deaf', 5000)).toBe(true);
+      expect(() => process.kill(pid, 0)).toThrow();
+    },
+  );
+
+  it('endFully says no when the process stays, also when it is asked again, and yes for one that is not there', async () => {
+    let listeners: PtyListeners | undefined;
+    const host = {
+      spawn: (_o: unknown, l: PtyListeners) => {
+        listeners = l;
+        return {
+          proc: { pid: undefined, kill: () => undefined },
+          started: Promise.resolve(),
+        };
+      },
+    } as unknown as TerminalHost;
+    const m = new TerminalManager(host, { killWaitMs: 10 });
+    await m.spawn({
+      id: 'stays',
+      taskId: 't',
+      cwd: '/',
+      command: 'x',
+      args: [],
+    });
+    expect(await m.endFully('stays', 60)).toBe(false);
+    expect(await m.endFully('stays', 60)).toBe(false);
+    const third = m.endFully('stays', 5000);
+    listeners?.exit(0);
+    expect(await third).toBe(true);
+    expect(await m.endFully('stays', 60)).toBe(true);
+    expect(await m.endFully('never there', 60)).toBe(true);
+  });
+
   it('sets the task id under the new and the pre-rename name', async () => {
     const m = create();
     const exited = waitFor(m, 'env1');

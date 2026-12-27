@@ -412,6 +412,11 @@ import { ShownWork } from '../projects/workAtRisk';
 
 export { itemKeyOf };
 
+/** How long closing the tab of a build waits for its process. */
+const CLOSE_TAB_MS = 30_000;
+const TAB_STAYS =
+  'The terminal could not be closed. Close it, and hand it back again.';
+
 export type Services = {
   /** Given what works on tasks, once: main's bots build with the same ones. */
   onTaskServices?: (services: TaskServices) => void;
@@ -712,7 +717,10 @@ export type Services = {
     since: number,
   ) => { id: string; updatedAt: number } | null;
   /** One OpenCode session's turns from `since` (epoch ms) on (main); none when absent. */
-  opencodeTurnsSince?: (sessionId: string, since: number) => Turn[];
+  opencodeTurnsSince?: (
+    sessionId: string,
+    since: number,
+  ) => (Turn & { at?: number | null })[];
   /** Where Claude Code saved a session id's transcript (default: looks in ~/.claude/projects). */
   claudeSessionFile?: (sessionId: string) => string | null;
   /** Runs a command with stdin and a time limit (default: runWithInput); tests stub Claude Code's print mode. */
@@ -1911,6 +1919,31 @@ export function createHandlers(s: Services): Handlers {
   };
 
   /**
+   * The tabs that had a conversation of an agent since Shellie started, and when their agent last worked. Kept after
+   * the tab is closed, as its process may still be there, and what happened in it still counts.
+   */
+  const agentTabsHere = new Map<
+    string,
+    { taskId: string; session: string; workedAt: number }
+  >();
+  const hereSince = Date.now();
+  const noteAgentTab = (taskId: string, def: TerminalDef) => {
+    if (def.sessionId && !agentTabsHere.has(def.id))
+      agentTabsHere.set(def.id, {
+        taskId,
+        session: def.sessionId,
+        workedAt: 0,
+      });
+  };
+  s.tabActivity?.onState((id, state) => {
+    const tab = agentTabsHere.get(id);
+    // An agent also says that it is ready (`idle`) as it opens, and `clear` as it ends.
+    if (tab && state !== 'idle' && state !== 'clear') tab.workedAt = Date.now();
+  });
+  /** Tabs that `closeAgentTab` closes or closed: a restart that was under way does not start their agent again. */
+  const closedTabs = new Set<string>();
+
+  /**
    * Spawns at once (no await), so a caller holding a task claim keeps it only for the spawn itself. The returned
    * promise rejects when the terminal host could not start the process; callers await it after the claim.
    */
@@ -1922,6 +1955,8 @@ export function createHandlers(s: Services): Handlers {
     extraEnv: Record<string, string> = {},
     opencodeModel?: string,
   ): Promise<void> => {
+    if (closedTabs.has(def.id)) throw new Error('This tab was closed');
+    noteAgentTab(task.id, def);
     const spawnEnvironment = task.environment;
     let started: Promise<void>;
     try {
@@ -3471,6 +3506,78 @@ export function createHandlers(s: Services): Handlers {
     session === null
       ? undefined
       : taskById(taskId).terminals.find((t) => t.sessionId === session);
+  const closeAgentTab = async (
+    taskId: string,
+    session: string,
+  ): Promise<void> => {
+    const listed = taskById(taskId).terminals.filter(
+      (t) => t.sessionId === session,
+    );
+    // Also one that the person closed a moment ago: its process may not be gone yet.
+    const closed = [...agentTabsHere].flatMap(([id, t]) =>
+      t.taskId === taskId && t.session === session ? [id] : [],
+    );
+    const ids = [...new Set([...listed.map((t) => t.id), ...closed])];
+    for (const id of ids) closedTabs.add(id);
+    const gone = await Promise.all(
+      ids.map((id) => s.terminals.endFully(id, CLOSE_TAB_MS)),
+    );
+    if (gone.includes(false)) {
+      for (const id of ids) closedTabs.delete(id);
+      throw new Error(TAB_STAYS);
+    }
+    for (const { id } of listed) {
+      s.runs?.tabGone(id);
+      // The process is gone: this tells the view, and whoever keeps something of the tab.
+      await stopTab(id);
+    }
+    if (listed.length > 0)
+      await updateTerminals(taskId, (list) =>
+        list.filter((t) => !ids.includes(t.id)),
+      );
+  };
+
+  const wroteSince = async (
+    taskId: string,
+    session: string,
+    at: number,
+  ): Promise<boolean | null> => {
+    const isAfter = (turns: { at?: number | null }[]) =>
+      turns.some((t) => typeof t.at === 'number' && t.at > at);
+    for (const t of agentTabsHere.values())
+      if (t.taskId === taskId && t.session === session && t.workedAt > at)
+        return true;
+    const file = sessionFile(session);
+    let isKnown = false;
+    if (file) {
+      const { turns, size } = await readClaudeTurns(file);
+      if (isAfter(turns)) return true;
+      isKnown = size > 0;
+    } else if (s.opencodeTurnsSince && s.opencodeSessionExists?.(session)) {
+      try {
+        if (isAfter(s.opencodeTurnsSince(session, at))) return true;
+        isKnown = true;
+      } catch (e) {
+        console.warn('[terminals] a conversation was not read', e);
+      }
+    }
+    // What an agent did after `/clear` while another Shellie had its tab is known to nobody.
+    return isKnown && s.tabActivity && hereSince <= at ? false : null;
+  };
+
+  const activeAt = (taskId: string): number | null => {
+    const task = s.store.state.tasks.find((t) => t.id === taskId);
+    const printed = (task?.terminals ?? []).flatMap((t) => {
+      const view = s.tabActivity?.view(t.id);
+      return view ? [Date.now() - view.quietFor] : [];
+    });
+    const times = [
+      ...s.time.activeIntervals(taskId).map(([, end]) => end),
+      ...printed,
+    ];
+    return times.length > 0 ? times.reduce((a, b) => Math.max(a, b)) : null;
+  };
+
   s.onTaskServices?.({
     ops,
     setup: taskSetup,
@@ -3487,6 +3594,9 @@ export function createHandlers(s: Services): Handlers {
         session,
         session === null ? undefined : model,
       ),
+    closeAgentTab,
+    wroteSince,
+    activeAt,
     commandsFor,
     testsEnv: (repo) =>
       secretsEnv(
@@ -5028,6 +5138,7 @@ export function createHandlers(s: Services): Handlers {
         t.terminals.some((x) => x.id === id),
       );
       const def = owner?.terminals.find((x) => x.id === id);
+      if (owner && def) noteAgentTab(owner.id, def);
       if (owner)
         await updateTerminals(owner.id, (list) =>
           list.filter((x) => x.id !== id),

@@ -2519,6 +2519,13 @@ async function boot(): Promise<void> {
         if (!taskServices) throw new Error(BOT_REFUSALS.notStarted);
         return taskServices.openOpencode(taskId, session, model);
       },
+      closeAgentTab: async (taskId, session) => {
+        if (!taskServices) throw new Error(BOT_REFUSALS.notStarted);
+        return taskServices.closeAgentTab(taskId, session);
+      },
+      wroteSince: async (taskId, session, at) =>
+        taskServices?.wroteSince(taskId, session, at) ?? null,
+      tabWorking: (id) => tabActivity.view(id)?.state === 'working',
       work: (work) => broadcast('bot:work', work),
       buildLive: (change) => broadcast('build:live', change),
       onItems: (items) => broadcast('bot:onItems', items),

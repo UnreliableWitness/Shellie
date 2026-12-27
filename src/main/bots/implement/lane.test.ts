@@ -35,7 +35,7 @@ import type { BuildBlock } from '../scheduler';
 import { BuildStore } from './BuildStore';
 import { handOver, putRight } from './handOver';
 import { isOurs, markOf, type ItemDeps } from './item';
-import { createLane, type LaneDeps } from './lane';
+import { createLane, type Lane, type LaneDeps } from './lane';
 import { createBuildLookBack } from './lookBack';
 import type { AgentEnd, Heard, PipelineSteps } from './pipeline';
 import type { SinceLeft } from './tidyBack';
@@ -84,6 +84,8 @@ const until = (seen: () => unknown) =>
 describe.each(TRACKERS)('the lane, on %s', (name) => {
   let world: TrackedItem;
   let root: string;
+  /** Every lane of the test: one that goes on after a failure would make the next tests fail too. */
+  const lanes: Lane[] = [];
   beforeEach(async () => {
     world = await trackedItem(name);
     world.retag(CLEAR);
@@ -92,6 +94,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     );
   });
   afterEach(async () => {
+    await Promise.all(lanes.splice(0).map((l) => l.quit()));
     await world.close();
     fs.rmSync(root, {
       recursive: true,
@@ -381,6 +384,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
         };
       },
     });
+    lanes.push(lane);
     /** Hands a build over as the check does. */
     const give = async (over: Partial<Build> = {}) => {
       const build = aBuild({

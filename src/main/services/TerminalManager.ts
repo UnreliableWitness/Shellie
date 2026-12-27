@@ -106,6 +106,8 @@ export class TerminalManager extends EventEmitter<{
   restart: [id: string];
 }> {
   private readonly entries = new Map<string, Entry>();
+  /** Terminals that were killed and whose process was not seen to exit yet. */
+  private readonly leaving = new Set<Entry>();
   /** The last size the view gave each terminal, kept over kill so a respawn starts at it, not 120x30 (#162). */
   private readonly sizes = new Map<
     string,
@@ -394,6 +396,8 @@ export class TerminalManager extends EventEmitter<{
       // Already gone; the exit (or the timeout) settles the wait.
     }
     if (e.exited) return Promise.resolve(true);
+    this.leaving.add(e);
+    void e.exit.then(() => this.leaving.delete(e));
     return withTimeout(
       e.exit.then(() => true),
       this.killWaitMs,
@@ -444,6 +448,36 @@ export class TerminalManager extends EventEmitter<{
         () => false,
       )
     );
+  }
+
+  /**
+   * Ends a terminal as `end` does, and waits until its process is really gone; so too for one that was killed before
+   * and is there still. False when it still is after `ms`: it can be asked again. True for one that is not there.
+   */
+  endFully(id: string, ms: number): Promise<boolean> {
+    const gone = async (): Promise<boolean> => {
+      await this.end(id);
+      await Promise.all(
+        [...this.leaving]
+          .filter((e) => e.options.id === id)
+          .map(async (e) => {
+            const { pid } = e.proc;
+            // Not seen to exit, so the pid is still its own.
+            await new Promise<void>((resolve) =>
+              this.killTreeOf(pid, () => undefined, resolve),
+            );
+            if (ownGroupSpawn && pid && this.leaving.has(e))
+              killGroup(
+                pid,
+                () => undefined,
+                () => undefined,
+              );
+            await e.exit;
+          }),
+      );
+      return true;
+    };
+    return withTimeout(gone(), ms, () => false);
   }
 
   /** Spawns the terminal again with its options; rejects as spawn does. */

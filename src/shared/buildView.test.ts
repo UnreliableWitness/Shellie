@@ -10,7 +10,7 @@ import {
   aTest,
   anUnderstanding,
 } from '../main/test-helpers/build';
-import type { Build } from './botBuild';
+import type { Build, Steer } from './botBuild';
 import {
   buildRefusal,
   buildView,
@@ -49,9 +49,136 @@ const CAN = {
   letGo: 'canLetGo',
   goOn: 'canGoOn',
   openTab: 'canOpenTab',
+  handBack: 'canHandBack',
+  keep: 'canKeep',
 } as const satisfies Record<BuildAct, keyof BuildView>;
 const ACTS = Object.keys(CAN) as BuildAct[];
 const acts = (v: BuildView): BuildAct[] => ACTS.filter((a) => v[CAN[a]]);
+
+const FROM = '2026-12-27T14:20:00.000Z';
+const aSteer = (over: Partial<Steer> = {}): Steer => ({
+  from: FROM,
+  until: null,
+  was: { state: 'waiting', waitsFor: 'restart', reason: null },
+  left: [],
+  note: null,
+  commits: [],
+  files: [],
+  changed: false,
+  told: false,
+  refused: null,
+  direction: null,
+  ...over,
+});
+
+describe('a build that a person has', () => {
+  const had: Partial<Build> = {
+    state: 'waiting',
+    waitsFor: 'person',
+    reason: 'You have it.',
+    steers: [aSteer()],
+  };
+
+  it('is refused what is the bot’s in the words of the lane, and what needs a person who has it otherwise', () => {
+    const ask = (act: BuildAct, b: Partial<Build>) =>
+      buildRefusal(act, aBuild(b), facts());
+    for (const act of ['stop', 'goOn', 'tryAgain', 'openPulls'] as const)
+      expect(ask(act, had)).toBe(
+        'You have this build. Hand it back or keep it first.',
+      );
+    expect(ask('handBack', { state: 'running' })).toBe(
+      'You do not have this build.',
+    );
+    expect(ask('takeOver', { state: 'running', step: 'task' })).toBe(
+      'The bot is still making this task. You can keep it.',
+    );
+    expect(ask('keep', { state: 'running' })).toBe(
+      'Take this build over first. Then you can keep it.',
+    );
+  });
+
+  it('says since when, whether the agent works, and whether it was forgotten', () => {
+    expect(view(had, { working: true }).has).toEqual({
+      since: FROM,
+      working: true,
+      holdsLane: true,
+      forgotten: false,
+    });
+    expect(
+      view({ state: 'ready', steers: [aSteer()] }, { forgotten: true }).has,
+    ).toEqual({
+      since: FROM,
+      working: false,
+      holdsLane: false,
+      forgotten: true,
+    });
+    expect(view({ state: 'running' })).toMatchObject({ has: null, steers: [] });
+  });
+
+  it('shows on its task that the person has it, whatever it was before', () => {
+    for (const b of [
+      had,
+      { ...had, state: 'ready' },
+      { ...had, state: 'stuck' },
+    ])
+      expect(taskWork(aBuild(b as Partial<Build>), facts())).toMatchObject({
+        state: 'waiting',
+        yours: false,
+        says: 'You have it',
+      });
+    expect(
+      taskWork(aBuild({ ...had, state: 'taken-over' }), facts()),
+    ).toBeNull();
+  });
+
+  it('says what ends the wait, on its own page and on that of another project', () => {
+    const waits = buildWaits(aBuild(had), facts());
+    expect(waits).toEqual({
+      why: 'person',
+      says: 'You have it.',
+      yours: true,
+      holds:
+        'Nothing else is built on this computer until you hand it back or keep it.',
+    });
+    expect(elsewhere(waits, aBuild(had), 'Shop', 'off')?.says).toBe(
+      'You have #7 Item 7 in Shop. Hand it back or keep it there.',
+    );
+  });
+
+  it('gives no reason why Try again must wait', () => {
+    expect(
+      view({ state: 'stuck', steers: [aSteer()] }).tryAgainLater,
+    ).toBeNull();
+  });
+
+  it('lists the times it was steered, without the folders of this computer', () => {
+    const until = '2026-12-27T14:32:00.000Z';
+    const v = view(
+      {
+        steers: [
+          aSteer({
+            until,
+            told: true,
+            direction: 'Use /home/robin/tasks/7/export.ts.',
+            note: 'See /home/robin/tasks/7.',
+          }),
+          aSteer({ until, told: true }),
+          aSteer({ until, told: true, changed: true }),
+        ],
+      },
+      { folders: [{ path: '/home/robin/tasks/7', as: 'shop-api' }] },
+    );
+    expect(v.steers).toEqual([
+      {
+        at: FROM,
+        ms: 12 * 60_000,
+        direction: 'Use shop-api/export.ts.',
+        note: 'See shop-api.',
+      },
+      { at: FROM, ms: 12 * 60_000, direction: null, note: null },
+    ]);
+  });
+});
 
 describe('what a person can do', () => {
   const holding = { laneTaken: true };
@@ -93,6 +220,35 @@ describe('what a person can do', () => {
       ['openPulls', 'takeOver', 'letGo'],
     ],
     ['ready, task gone', { state: 'ready' }, { task: null }, ['letGo']],
+    [
+      'making its task, which is there',
+      { state: 'running', step: 'task' },
+      { ...holding, going: true },
+      ['stop', 'letGo', 'keep'],
+    ],
+    [
+      'a person’s, going before',
+      {
+        state: 'waiting',
+        waitsFor: 'person',
+        reason: 'You have it.',
+        steers: [aSteer()],
+      },
+      holding,
+      ['takeOver', 'letGo', 'openTab', 'handBack', 'keep'],
+    ],
+    [
+      'a person’s, ready before',
+      { state: 'ready', step: 'pull-request', steers: [aSteer()] },
+      {},
+      ['takeOver', 'letGo', 'openTab', 'handBack', 'keep'],
+    ],
+    [
+      'a person’s, task gone',
+      { state: 'stuck', steers: [aSteer()] },
+      { task: null },
+      ['letGo'],
+    ],
     ['stuck, task gone', { state: 'stuck' }, { task: null }, ['letGo']],
     [
       'stuck, task finished',

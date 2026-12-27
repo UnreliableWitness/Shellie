@@ -2938,6 +2938,7 @@ describe('the Brain keeper on the screens', () => {
         unreadable: [],
         owed: [],
         resting: [],
+        forgotten: [],
       }),
     };
     const on = h({
@@ -2972,6 +2973,7 @@ describe('the Brain keeper on the screens', () => {
         unreadable: [],
         owed: [],
         resting: [],
+        forgotten: [],
       }),
     };
     const on = h({
@@ -4875,7 +4877,7 @@ it('a task says what its bot does by the name the bot has', async () => {
     ...scheduler.bots,
     lane: {
       all: () => [build],
-      state: () => ({ current: null, owed: [], resting: [] }),
+      state: () => ({ current: null, owed: [], resting: [], forgotten: [] }),
     },
   } as unknown as Bots;
   const task = { id: 't1', repoId: 'r1', extraWorkspaces: [] } as never;

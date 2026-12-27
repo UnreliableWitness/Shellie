@@ -30,6 +30,22 @@ export type TaskServices = {
     session: string | null,
     model: string,
   ) => Promise<TerminalDef>;
+  /**
+   * Closes the task's tabs that have this conversation, for good. Resolves once their processes are gone, and throws,
+   * in words for the person, when one is still there after a while: the tab then stays on the task.
+   */
+  closeAgentTab: (taskId: string, session: string) => Promise<void>;
+  /**
+   * Whether anybody wrote in this conversation after `at` (epoch ms), or in another one that its tab went on with, as
+   * after `/clear`. Null when that cannot be told.
+   */
+  wroteSince: (
+    taskId: string,
+    session: string,
+    at: number,
+  ) => Promise<boolean | null>;
+  /** When a person last did something in the task or an agent's tab there last printed; null when neither is known. */
+  activeAt: (taskId: string) => number | null;
   /** What may run of a repository's settings on this computer. */
   commandsFor: (repo: Repo) => Promise<GatedConfig>;
   /** What a repository's tests get in their environment on Development, as its Tests tab does. */
