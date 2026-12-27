@@ -198,7 +198,7 @@ export function useBuildActs(
       else if (!r.goesOn && !(act === 'keep' && b.has))
         notify(
           'info',
-          'The bot’s own session is not there any more, so the terminal starts a new one.',
+          'The bot has no conversation to go on in, so the terminal starts a new one.',
         );
       if (r.note) notify('info', r.note);
       // Not when the person went to another page meanwhile.

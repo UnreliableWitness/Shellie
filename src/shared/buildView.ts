@@ -448,7 +448,7 @@ export type BuildTakenOver =
       taskId: string;
       /** The tab to show; null when it could not be opened, and `tabError` says why. */
       terminalId: string | null;
-      /** The tab goes on in the bot's session; false: it is a new one. */
+      /** The tab goes on in a conversation that is there: the bot's, or the one begun before. False: a new one began. */
       goesOn: boolean;
       tabError: string | null;
       /** What could not be done with it. */

@@ -387,7 +387,7 @@ describe('Take over', () => {
     const m = make({ tasks: () => [{ ...TASK, terminals: [tab] }] });
     expect(await m.handlers['build:takeOver'](P, 'b1')).toMatchObject({
       terminalId: 'tab9',
-      goesOn: false,
+      goesOn: true,
     });
     expect(order).toEqual([]);
     expect(await make().handlers['build:takeOver'](P, 'b1')).toMatchObject({
@@ -590,14 +590,14 @@ describe('a build a person has', () => {
       });
       expect(
         await withTabs().handlers['build:takeOver'](P, 'b1'),
-      ).toMatchObject({ terminalId: 'its' });
+      ).toMatchObject({ terminalId: 'its', goesOn: true });
       const closed = [{ ...TASK, terminals: [TABS[0]!] }];
       expect(
         await withTabs({ tasks: () => closed }).handlers['build:takeOver'](
           P,
           'b1',
         ),
-      ).toMatchObject({ terminalId: 'tab1' });
+      ).toMatchObject({ terminalId: 'tab1', goesOn: false });
       expect(order).toEqual(['tab null']);
     });
 

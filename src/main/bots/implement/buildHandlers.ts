@@ -530,7 +530,7 @@ export function createBuildHandlers(d: Deps) {
           )
         : undefined;
     if (there)
-      return { ...taken, terminalId: there.id, goesOn, tabError: null };
+      return { ...taken, terminalId: there.id, goesOn: true, tabError: null };
     try {
       if (!d.openClaude || !d.openOpencode)
         throw new Error(BOT_REFUSALS.notStarted);
