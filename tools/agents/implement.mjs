@@ -143,14 +143,15 @@ export async function runPick({
       now.getTime() - Date.parse(status.implementStartedAt ?? '') >
         STALE_LOCK_MS
     ) {
-      await gh.removeLabel(issue.number, 'claude-working');
-      issue.labels = issue.labels.filter((l) => l.name !== 'claude-working');
       const last =
         (status.implementAttempts ?? 0) >= config.maxImplementAttempts;
       if (last) {
         await gh.addLabels(issue.number, ['agent:needs-owner']);
         await gh.removeLabel(issue.number, 'agent:ready');
       }
+      // the lock last, so the issue never looks ready in between
+      await gh.removeLabel(issue.number, 'claude-working');
+      issue.labels = issue.labels.filter((l) => l.name !== 'claude-working');
       await writeStatus(
         gh,
         issue.number,
@@ -310,10 +311,10 @@ export async function runPublish({
   const fail = async (reason, { toOwner = false } = {}) => {
     summary(`#${n}: no PR: ${reason}`);
     const attempts = status?.implementAttempts ?? 1;
-    await removeLabels('claude-working');
     if (toOwner || attempts >= config.maxImplementAttempts) {
       await gh.addLabels(n, ['agent:needs-owner']);
-      await removeLabels('agent:ready');
+      // the lock last, so the issue never looks ready in between
+      await removeLabels('agent:ready', 'claude-working');
       await writeStatus(
         gh,
         n,
@@ -322,6 +323,7 @@ export async function runPublish({
         `**Needs the owner:** the implementer could not make a PR (attempt ${attempts}).\n\n> ${reason}\n\nAdd \`agent:go\` to try again as triaged, or comment.`,
       );
     } else {
+      await removeLabels('claude-working');
       await writeStatus(
         gh,
         n,

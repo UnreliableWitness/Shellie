@@ -103,6 +103,68 @@ describe('classifyPaths', () => {
   });
 });
 
+describe('files that run in the release and agent jobs', () => {
+  it('refuses the build, packaging and signing scripts', () => {
+    const files = [
+      'tools/ci/make-mac.sh',
+      'tools/ci/retried.mjs',
+      'tools/forge/smoke.mjs',
+      'tools/forge/packageFilter.mjs',
+      'tools/windows-sign/sign.cjs',
+    ];
+    expect(classifyPaths(files).denied).toEqual(files);
+  });
+  it('leaves a config that a tool would pick up by its name to the owner, also a new one', () => {
+    const files = [
+      'forge.config.js',
+      'vite.config.ts',
+      'vitest.config.mts',
+      'postcss.config.mjs',
+      '.postcssrc.json',
+      'npm-shrinkwrap.json',
+      'binding.gyp',
+    ];
+    expect(classifyPaths(files).ownerOnly).toEqual(files);
+  });
+  it('sees a path in other capitals: Windows and macOS write it to the same file', () => {
+    expect(classifyPaths(['Tools/CI/make-mac.sh']).denied).toHaveLength(1);
+    expect(classifyPaths(['Package.json']).ownerOnly).toHaveLength(1);
+  });
+  it('refuses a node_modules at any depth, a link by that name too', () => {
+    const files = [
+      'node_modules/a/index.js',
+      'src/node_modules/a/index.js',
+      'tools/agents/node_modules/yaml/index.js',
+      'reader/site/x/node_modules/@a/b/package.json',
+      'src/main/node_modules',
+      'node_modules',
+    ];
+    expect(classifyPaths(files).denied).toEqual(files);
+    expect(classifyPaths(['src/node_modules.ts']).denied).toEqual([]);
+  });
+  it('leaves the lint and format configs to the owner, in every folder', () => {
+    const files = [
+      '.oxlintrc.json',
+      'src/.oxlintrc.jsonc',
+      'oxlint.config.ts',
+      'src/main/oxlint.config.mts',
+      '.oxfmtrc.json',
+      'src/.oxfmtrc.jsonc',
+      'oxfmt.config.ts',
+      'src/oxfmt.config.mts',
+    ];
+    expect(classifyPaths(files).ownerOnly).toEqual(files);
+  });
+  it('leaves app code to the agents', () => {
+    const files = ['src/main/x.ts', 'src/renderer/App.tsx', 'docs/agents.md'];
+    expect(classifyPaths(files)).toEqual({
+      denied: [],
+      ownerOnly: [],
+      ownerOnlyTests: [],
+    });
+  });
+});
+
 describe('countChangedLines', () => {
   it('adds additions and deletions, skipping the lock file, CLAUDE.md and binaries', () => {
     const numstat = [

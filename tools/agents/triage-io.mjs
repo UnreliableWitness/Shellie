@@ -1,5 +1,6 @@
 // The triage agent's input (a prompt with the issue as data) and what the script does with its answer (spec 5.1).
 import { imageLines } from './images.mjs';
+import { waitsForOwner } from './sources.mjs';
 import { defang, renderStatus } from './state.mjs';
 
 const TAGS = /<(\/?)(issue|comment|possible-duplicates|previous-triage)\b/gi;
@@ -26,9 +27,9 @@ export function buildTriagePrompt({
     '',
     `<issue number="${issue.number}" author="${data(issue.user?.login)}">`,
     `Title: ${data(issue.title)}`,
-    ...(issue.labels?.some((l) => l.name === 'source:product')
-      ? ['Label: source:product']
-      : []),
+    ...(issue.labels ?? [])
+      .filter((l) => l.name.startsWith('source:'))
+      .map((l) => `Label: ${l.name}`),
     '',
     data(issue.body),
     '</issue>',
@@ -116,19 +117,99 @@ const STATE_LABELS = ['agent:needs-info', 'agent:ready', 'agent:needs-owner'];
 const footer = (s) =>
   `<sub>Shellie agents · triage round ${s.triageRounds} · ${s.tokens.toLocaleString('en')} tokens so far</sub>`;
 
+const specText = (spec) =>
+  [
+    `### Problem\n${spec.problem}`,
+    `### Cause\n${spec.cause}`,
+    `### Planned change\n${spec.change}`,
+    `### Test\n${spec.test}`,
+    spec.docs ? `### Docs\n${spec.docs}` : '',
+    spec.outOfScope ? `### Not in this fix\n${spec.outOfScope}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+/** Why an issue that waits for the owner is asked about, and what the owner is asked. */
+const ownerQuestion = (issue, spec) => ({
+  reason: issue.labels?.some((l) => l.name === 'source:product')
+    ? 'this comes from how the app is used, so it is yours to choose'
+    : "this was written from the app's telemetry, not from the code alone, so it is built only when you say so",
+  question: `Shall the agents build this? ${spec.change}`,
+});
+
+const setStateLabels = (state) => [
+  { type: 'addLabels', labels: [`agent:${state}`] },
+  {
+    type: 'removeLabels',
+    labels: STATE_LABELS.filter((l) => l !== `agent:${state}`),
+  },
+];
+
+/**
+ * Asks the owner. `next.spec`, when there is one, is shown whole: it is what agent:go has built.
+ * @param {{ next: any, reason: string, question?: string, owner?: string }} o `next`: the status block without its state
+ */
+function askOwnerActions({ next, reason, question, owner }) {
+  const why = `${reason}${question ? `\n\n> ${question}` : ''}`;
+  const s = { ...next, state: 'needs-owner' };
+  return [
+    // a new comment, not only the edited status: an edit sends no notification, so the owner never heard
+    // that triage needs them (again, after they answered)
+    {
+      type: 'comment',
+      body: defang(
+        `${owner ? `@${owner} ` : ''}triage needs your decision: ${why}\n\nAnswer here (it is triaged again), or add \`agent:go\` to have it built as triaged.`,
+      ),
+    },
+    // a go that came in meanwhile was for what was asked before. The label goes off and on again, also when it was on
+    // already: GitHub then dates it to this question, and a card moved to Ready earlier is no answer (ownerIntent).
+    // `always`: whatever the labels were when this run started
+    {
+      type: 'removeLabels',
+      labels: ['agent:go', 'agent:needs-owner'],
+      always: true,
+    },
+    ...setStateLabels('needs-owner'),
+    {
+      type: 'status',
+      body: renderStatus(
+        s,
+        [
+          `**Triage: needs the owner.** ${why}`,
+          'Add `agent:go` to have it implemented as triaged, or comment to triage it again.',
+          s.spec ? specText(s.spec) : '',
+          footer(s),
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
+      ),
+    },
+  ];
+}
+
+/** An issue that is ready but waits for the owner: asked as a fresh triage would, with the spec it has. */
+export const askOwnerAboutReady = (issue, status, owner) =>
+  askOwnerActions({
+    next: status,
+    ...ownerQuestion(issue, status.spec),
+    owner,
+  });
+
 /**
  * @param {any} result a validated triage answer
  * @param {{ issue: any, previous: any, lastCommentId: number, tokens: number, now: Date, owner?: string, bot?: string }} ctx
  *   `bot`: the agents' login; an issue they opened (the nightly agent's) has no reporter to ask
- * @returns {({ type: 'comment' | 'status', body: string } | { type: 'addLabels' | 'removeLabels', labels: string[] }
+ * @returns {({ type: 'comment' | 'status', body: string } | { type: 'addLabels' | 'removeLabels', labels: string[], always?: boolean }
  *   | { type: 'close', reason: 'completed' | 'not_planned' })[]}
  */
 export function planActions(
   result,
   { issue, previous, lastCommentId, tokens, now, owner, bot },
 ) {
+  // the owner's go is for the plan they saw, not for a new one
+  const { ownerGo: _, ...before } = previous ?? {};
   const base = {
-    ...previous,
+    ...before,
     v: 1,
     lastSeenCommentId: Math.max(
       lastCommentId,
@@ -138,13 +219,6 @@ export function planActions(
     tokens: (previous?.tokens ?? 0) + tokens,
   };
   const actions = [];
-  const setState = (state) => {
-    actions.push({ type: 'addLabels', labels: [`agent:${state}`] });
-    actions.push({
-      type: 'removeLabels',
-      labels: STATE_LABELS.filter((l) => l !== `agent:${state}`),
-    });
-  };
   const status = (s, summary) =>
     actions.push({
       type: 'status',
@@ -167,16 +241,12 @@ export function planActions(
       question: result.questions.join('\n> '),
     };
 
-  // an idea from how the app is used is a product choice: it is specified, and built only on the owner's agent:go
-  if (
-    result.decision === 'ready' &&
-    issue.labels?.some((l) => l.name === 'source:product')
-  )
+  // written from outside the repository (telemetry): it is specified, and built only on the owner's agent:go
+  if (result.decision === 'ready' && waitsForOwner(issue, bot))
     result = {
       ...result,
       decision: 'needs-owner',
-      reason: 'this comes from how the app is used, so it is yours to choose',
-      question: `Shall the agents build this? ${result.spec.change}`,
+      ...ownerQuestion(issue, result.spec),
     };
 
   switch (result.decision) {
@@ -187,7 +257,7 @@ export function planActions(
           `${reporter}thanks for the report. A few questions so this can be fixed:\n\n${result.questions.map((q, i) => `${i + 1}. ${q}`).join('\n')}`,
         ),
       });
-      setState('needs-info');
+      actions.push(...setStateLabels('needs-info'));
       const s = {
         ...base,
         state: 'needs-info',
@@ -217,41 +287,28 @@ export function planActions(
         [
           `**Triage: ready for implementation** (${kind}, ${risk} risk)${risk === 'high' ? ' · merges only after the owner approves the PR' : ''}`,
           result.summary ?? '',
-          `### Problem\n${spec.problem}`,
-          `### Cause\n${spec.cause}`,
-          `### Planned change\n${spec.change}`,
-          `### Test\n${spec.test}`,
-          spec.docs ? `### Docs\n${spec.docs}` : '',
-          spec.outOfScope ? `### Not in this fix\n${spec.outOfScope}` : '',
+          specText(spec),
         ]
           .filter(Boolean)
           .join('\n\n'),
       );
       break;
     }
-    case 'needs-owner': {
-      // a new comment, not only the edited status: an edit sends no notification, so the owner never heard
-      // that triage needs them (again, after they answered)
-      actions.push({
-        type: 'comment',
-        body: defang(
-          `${owner ? `@${owner} ` : ''}triage needs your decision: ${result.reason}${result.question ? `\n\n> ${result.question}` : ''}\n\nAnswer here (it is triaged again), or add \`agent:go\` to have it built as triaged.`,
-        ),
-      });
-      setState('needs-owner');
-      const s = {
-        ...base,
-        state: 'needs-owner',
-        ...(result.spec
-          ? { kind: result.kind, risk: result.risk, spec: result.spec }
-          : {}),
-      };
-      status(
-        s,
-        `**Triage: needs the owner.** ${result.reason}${result.question ? `\n\n> ${result.question}` : ''}\n\nAdd \`agent:go\` to have it implemented as triaged, or comment to triage it again.`,
+    case 'needs-owner':
+      actions.push(
+        ...askOwnerActions({
+          next: {
+            ...base,
+            ...(result.spec
+              ? { kind: result.kind, risk: result.risk, spec: result.spec }
+              : {}),
+          },
+          reason: result.reason,
+          question: result.question,
+          owner,
+        }),
       );
       break;
-    }
     case 'duplicate':
     case 'not-a-bug': {
       const dup = result.decision === 'duplicate';

@@ -6,7 +6,7 @@ import { columnFor, ownerIntent } from './project-columns.mjs';
 const REPO = 'UnreliableWitness/Shellie';
 
 /**
- * @param {{ board: { itemId: string, column: string | null, content: any }[],
+ * @param {{ board: { itemId: string, column: string | null, movedAt?: string | null, needsOwnerAt?: string | null, content: any }[],
  *   issues: { id: string, number: number, labels: string[], state: string }[],
  *   waitsForOwner: Set<number>, skip: Set<number> }} o
  *   board: the project's cards; issues: the repo's open issues; waitsForOwner: issues whose agent PR waits for
@@ -27,7 +27,7 @@ export function planSync({ board, issues, waitsForOwner, skip }) {
     onBoard.add(c.number);
     if (skip.has(c.number)) continue;
     const issue = { state: c.state, labels: c.labels };
-    if (ownerIntent({ column: card.column, issue }) === 'go') {
+    if (ownerIntent({ ...card, issue }) === 'go') {
       plan.push({ type: 'go', number: c.number });
       continue;
     }

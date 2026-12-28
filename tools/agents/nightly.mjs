@@ -17,6 +17,7 @@ import {
   buildSimplifyPrompt,
   knownIssues,
 } from './nightly-io.mjs';
+import { knownFor } from './sources.mjs';
 import { TRIAGE_ALLOWED_TOOLS } from './triage.mjs';
 
 const execFile = promisify(execFileCb);
@@ -144,7 +145,7 @@ export async function runNightly({
               head,
               commits,
               files,
-              known,
+              known: knownFor('simplify', known),
               maxIssues: config.maxIssuesPerDay.simplify,
             }),
             `commits ${base.slice(0, 7)}..${head.slice(0, 7)}`,

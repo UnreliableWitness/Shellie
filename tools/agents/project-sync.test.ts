@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { planSync, readyRank } from './project-sync.mjs';
+import { loadBoard } from './project.mjs';
 
 const issueCard = (
   itemId: string,
@@ -77,15 +78,24 @@ describe('planSync', () => {
     ]);
   });
   it("reads a needs-owner card moved to Ready as the owner's go-ahead, and does not move it back", () => {
-    const board = [issueCard('C1', 1, ['agent:needs-owner'], 'Ready')];
-    expect(
+    const plan = (movedAt: string) =>
       planSync({
-        board,
+        board: [
+          {
+            ...issueCard('C1', 1, ['agent:needs-owner'], 'Ready'),
+            movedAt,
+            needsOwnerAt: '2026-12-28T10:00:00Z',
+          },
+        ],
         issues: [],
         waitsForOwner: new Set(),
         skip: new Set(),
-      }),
-    ).toEqual([{ type: 'go', number: 1 }]);
+      });
+    expect(plan('2026-12-28T11:00:00Z')).toEqual([{ type: 'go', number: 1 }]);
+    // the card was in Ready before the agents asked: nobody moved it, so it goes to where its labels say
+    expect(plan('2026-12-28T09:00:00Z')).toEqual([
+      { type: 'move', itemId: 'C1', number: 1, column: 'Needs you' },
+    ]);
   });
   it('leaves cards of other repos and skipped issues (the activity issue) alone', () => {
     const board = [
@@ -120,5 +130,43 @@ describe('readyRank', () => {
       [7, 0],
       [5, 1],
     ]);
+  });
+});
+
+describe('loadBoard', () => {
+  it('reads when a card was moved and when the owner was last asked', async () => {
+    const node = {
+      id: 'C1',
+      fieldValueByName: { name: 'Ready', updatedAt: '2026-12-28T11:00:00Z' },
+      content: {
+        __typename: 'Issue',
+        number: 1,
+        state: 'OPEN',
+        labels: { nodes: [{ name: 'agent:needs-owner' }] },
+        repository: { nameWithOwner: 'UnreliableWitness/Shellie' },
+        timelineItems: {
+          nodes: [
+            {
+              createdAt: '2026-12-01T10:00:00Z',
+              label: { name: 'agent:needs-owner' },
+            },
+            {
+              createdAt: '2026-12-28T10:00:00Z',
+              label: { name: 'agent:needs-owner' },
+            },
+            { createdAt: '2026-12-28T10:30:00Z', label: { name: 'kind:bug' } },
+          ],
+        },
+      },
+    };
+    const page = { hasNextPage: false, endCursor: null };
+    const ql = async () => ({
+      node: { items: { pageInfo: page, nodes: [node] } },
+    });
+    expect((await loadBoard(ql, 'P'))[0]).toMatchObject({
+      column: 'Ready',
+      movedAt: '2026-12-28T11:00:00Z',
+      needsOwnerAt: '2026-12-28T10:00:00Z',
+    });
   });
 });

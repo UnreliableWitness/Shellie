@@ -197,6 +197,45 @@ describe('needs-owner notifies the owner', () => {
   });
 });
 
+describe('an issue written from telemetry', () => {
+  const bot = 'shellie-agents[bot]';
+  const filed = (source: string) => ({
+    ...issue,
+    user: { login: bot },
+    labels: [{ name: `source:${source}` }],
+  });
+  const plan = (source: string, previous: any = null) =>
+    planActions(ready, { ...ctx, bot, previous, issue: filed(source) } as any);
+  const stateOf = (a: any[]) =>
+    parseStatus(a.find((x) => x.type === 'status')!.body);
+
+  it('is specified and then waits for the owner', () => {
+    for (const source of ['health', 'performance', 'product']) {
+      const a = plan(source);
+      expect(stateOf(a)).toMatchObject({ state: 'needs-owner', spec });
+      expect(JSON.stringify(a)).not.toContain('"agent:ready","kind');
+    }
+    expect(stateOf(plan('simplify')).state).toBe('ready');
+  });
+  it('shows the owner the whole plan they are asked about', () => {
+    const body = (plan('health') as any[]).find(
+      (x) => x.type === 'status',
+    ).body;
+    for (const h of [
+      '### Problem',
+      '### Cause',
+      '### Planned change',
+      '### Test',
+    ])
+      expect(body.split('<!--')[0]).toContain(h);
+  });
+  it('needs a new go after a new triage', () => {
+    const a = plan('health', { v: 1, state: 'released', ownerGo: 'x' });
+    expect(stateOf(a).state).toBe('needs-owner');
+    expect(stateOf(a).ownerGo).toBeUndefined();
+  });
+});
+
 describe('agent text in comments', () => {
   it('cannot carry a status block', () => {
     const forged =

@@ -243,6 +243,19 @@ describe('runNightly', () => {
     expect(opened.body).toContain('Seen again after #180 was closed');
   });
 
+  it("keeps titles written from telemetry out of the code review's prompt, and still files nothing twice", async () => {
+    const gh = fakeGitHub();
+    const d = deps(gh, {
+      simplify: [answer('stall:main-loop', 'simplify:b')],
+    });
+    await runNightly(d.opts as any);
+    expect(d.prompts[1].prompt).not.toContain('stall:main-loop');
+    expect(gh.writes).toEqual([
+      'issue Problem stall:main-loop +source:health',
+      'issue Problem simplify:b +source:simplify',
+    ]);
+  });
+
   it('without telemetry the health pass is skipped and simplify still runs', async () => {
     const gh = fakeGitHub();
     const d = deps(gh, { telemetry: null, telemetryNote: 'no login' });

@@ -223,6 +223,33 @@ describe('classifyIssue: state', () => {
   });
 });
 
+describe('classifyIssue: an issue written from telemetry', () => {
+  const health = (...more: string[]) =>
+    issue({
+      user: { login: bot },
+      labels: labels('source:health', 'agent:ready', ...more),
+    });
+  const spec = { problem: 'p' };
+  it('asks the owner when it was made ready without their go', () => {
+    const s = [status({ state: 'ready', spec })];
+    expect(classifyIssue(health(), s, ctx()).action).toBe('ask-owner');
+    expect(classifyIssue(health('agent:go'), s, ctx()).action).toBe('go');
+  });
+  it('leaves it alone once the owner said go', () => {
+    const s = [status({ state: 'ready', spec, ownerGo: daysAgo(0) })];
+    expect(classifyIssue(health(), s, ctx()).action).toBe('skip');
+  });
+  it('changes nothing for an issue from a review of the code', () => {
+    const i = issue({
+      user: { login: bot },
+      labels: labels('source:simplify', 'agent:ready'),
+    });
+    expect(
+      classifyIssue(i, [status({ state: 'ready', spec })], ctx()).action,
+    ).toBe('skip');
+  });
+});
+
 describe('classifyIssue: shadow', () => {
   it('runs an unchanged issue only once in shadow mode', () => {
     const i = issue();

@@ -1,6 +1,7 @@
 // Which agent:ready issue the implementer takes next (spec 5.2). Pure: the caller fetches and acts.
 import { ownerSkipReason } from './classify.mjs';
 import { isTrusted } from './config.mjs';
+import { waitsForOwner } from './sources.mjs';
 
 const RETRY_MS = 60 * 60000;
 const KIND_ORDER = ['bug', 'chore', 'feature'];
@@ -32,6 +33,8 @@ export function pickForImplement(candidates, ctx) {
       return false;
     if (ownerSkipReason(issue, ctx)) return false;
     if (status?.state !== 'ready' || !status.spec) return false;
+    // written from outside the repository: only after the owner's agent:go, whatever the labels say
+    if (waitsForOwner(issue, ctx.botLogin) && !status.ownerGo) return false;
     if ((status.implementAttempts ?? 0) >= ctx.config.maxImplementAttempts)
       return false;
     if (

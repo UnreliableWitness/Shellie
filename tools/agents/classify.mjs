@@ -1,5 +1,6 @@
 // What the triage poller does with one open issue (spec 3.3, 4, 5.1). Pure: the caller fetches and acts.
 import { isTrusted } from './config.mjs';
+import { waitsForOwner } from './sources.mjs';
 import { findStatusComment, parseStatus } from './state.mjs';
 
 const DAY = 86400000;
@@ -8,7 +9,7 @@ const DAY = 86400000;
  * @typedef {{ number: number, user: { login: string } | null, labels: { name: string }[], assignees?: { login: string }[],
  *   pull_request?: unknown, created_at: string, updated_at: string, title: string, body: string | null }} Issue
  * @typedef {{ id: number, user: { login: string } | null, body: string, created_at: string }} Comment
- * @typedef {{ action: 'skip' | 'await-approval' | 'approve' | 'triage' | 'go' | 'remind' | 'close-stale', reason: string,
+ * @typedef {{ action: 'skip' | 'await-approval' | 'approve' | 'triage' | 'go' | 'ask-owner' | 'remind' | 'close-stale', reason: string,
  *   newComments?: Comment[], status?: any, statusComment?: Comment | null }} Decision
  */
 
@@ -66,6 +67,15 @@ export function classifyIssue(issue, comments, ctx) {
       return { ...base, action: 'triage', reason: 'owner-replied' };
     return skip('waiting');
   }
+  // made ready before the owner was asked (every issue written from outside the repository is asked about)
+  if (
+    status.state === 'ready' &&
+    !status.ownerGo &&
+    waitsForOwner(issue, ctx.botLogin)
+  )
+    return has('agent:go')
+      ? { ...base, action: 'go', reason: 'owner-go' }
+      : { ...base, action: 'ask-owner', reason: 'waits-for-owner' };
   if (status.state === 'needs-info') {
     if (fresh.length) return { ...base, action: 'triage', reason: 'answered' };
     const days = (ctx.now.getTime() - Date.parse(status.askedAt)) / DAY;

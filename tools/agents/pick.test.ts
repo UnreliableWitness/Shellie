@@ -191,6 +191,23 @@ describe('pickForImplement', () => {
       ]),
     ).toBe(1);
   });
+  it("takes an issue written from telemetry only after the owner's go", () => {
+    const health = issue(1, {
+      user: { login: bot },
+      labels: labels('agent:ready', 'source:health'),
+    });
+    expect(pickNumber([{ issue: health, status: status() }])).toBeUndefined();
+    expect(
+      pickNumber([
+        { issue: health, status: status({ ownerGo: '2026-10-26T11:00:00Z' }) },
+      ]),
+    ).toBe(1);
+    const simplify = {
+      ...health,
+      labels: labels('agent:ready', 'source:simplify'),
+    };
+    expect(pickNumber([{ issue: simplify, status: status() }])).toBe(1);
+  });
   it('takes bugs, then chores, then features, oldest first', () => {
     const feature = {
       issue: issue(1, { labels: labels('agent:ready', 'kind:feature') }),

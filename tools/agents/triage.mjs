@@ -20,8 +20,10 @@ import {
 } from './github.mjs';
 import { downloadImages, imageUrls } from './images.mjs';
 import { missingLabels, LABELS } from './labels.mjs';
+import { waitsForOwner } from './sources.mjs';
 import { findStatusComment, parseStatus, renderStatus } from './state.mjs';
 import {
+  askOwnerAboutReady,
   buildTriagePrompt,
   planActions,
   validateTriage,
@@ -37,6 +39,8 @@ export const TRIAGE_ALLOWED_TOOLS = [
   'Bash(git show:*)',
   'Bash(git blame:*)',
 ];
+/** An issue that got this far was built: the owner said go, or merged it. */
+const BUILT_LABELS = ['agent:pr-open', 'agent:merged', 'agent:released'];
 /** A failed issue is tried again at most once an hour (spec 6.1a). */
 const RETRY_MS = 60 * 60000;
 
@@ -184,7 +188,7 @@ export async function runTriage({
           await gh.addLabels(issue.number, a.labels);
         else if (a.type === 'removeLabels') {
           for (const l of a.labels)
-            if (issue.labels.some((x) => x.name === l))
+            if (a.always || issue.labels.some((x) => x.name === l))
               await gh.removeLabel(issue.number, l);
         } else if (a.type === 'close') await gh.close(issue.number, a.reason);
       }
@@ -196,7 +200,7 @@ export async function runTriage({
         await apply(
           issue,
           decision.statusComment,
-          scriptActions(issue, decision, now),
+          scriptActions(issue, decision, now, trusted.owner),
         );
       } catch (e) {
         summary(`#${issue.number}: GitHub failed: ${e.message}`);
@@ -224,7 +228,15 @@ export async function runTriage({
             trustedLogin(i.user?.login) ||
             i.labels.some((l) => l.name === 'agent:approved'),
         )
-        .map((i) => ({ number: i.number, title: i.title, state: i.state }));
+        .map((i) => ({
+          number: i.number,
+          title: i.title,
+          state: i.state,
+          waits:
+            waitsForOwner(i, bot) &&
+            !i.labels.some((l) => BUILT_LABELS.includes(l.name)),
+        }));
+      const waits = waitsForOwner(issue, bot);
       const fromTrusted = (c) =>
         c.user?.login !== bot && isTrusted(trusted, c.user?.login);
       // screenshots from the issue and trusted comments, downloaded where the agent can open them
@@ -245,7 +257,10 @@ export async function runTriage({
         candidates: candidates
           .filter(
             (c) =>
-              c.number !== issue.number && c.number !== activityIssue.number,
+              c.number !== issue.number &&
+              c.number !== activityIssue.number &&
+              // one that waits for the owner is shown only to a triage that ends at the owner too
+              (waits || !c.waits),
           )
           .slice(0, 150),
       });
@@ -333,7 +348,7 @@ export async function runTriage({
 }
 
 /** The actions for decisions the script makes without an agent. */
-function scriptActions(issue, decision, now) {
+function scriptActions(issue, decision, now, owner) {
   const s = decision.status;
   const reporter = issue.user?.login ? `@${issue.user.login} ` : '';
   const status = (next, summary) => ({
@@ -357,6 +372,8 @@ function scriptActions(issue, decision, now) {
           labels: ['agent:go', 'agent:awaiting-approval'],
         },
       ];
+    case 'ask-owner':
+      return askOwnerAboutReady(issue, s, owner);
     case 'go': {
       // a fresh start for the implementer: earlier failed attempts no longer count
       const { implementFailedAt: _, ...rest } = s;
@@ -364,7 +381,12 @@ function scriptActions(issue, decision, now) {
         { type: 'addLabels', labels: ['agent:ready'] },
         { type: 'removeLabels', labels: ['agent:needs-owner', 'agent:go'] },
         status(
-          { ...rest, state: 'ready', implementAttempts: 0 },
+          {
+            ...rest,
+            state: 'ready',
+            implementAttempts: 0,
+            ownerGo: now.toISOString(),
+          },
           `**Ready for implementation:** the owner said go (${s.kind ?? 'unknown kind'}, ${s.risk ?? 'unknown'} risk).`,
         ),
       ];

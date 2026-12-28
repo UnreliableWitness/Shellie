@@ -30,6 +30,7 @@ import {
   SOURCES,
 } from './nightly-io.mjs';
 import { REVIEW_ALLOWED_TOOLS } from './review.mjs';
+import { knownFor } from './sources.mjs';
 import {
   areaFor,
   buildSafetyPrompt,
@@ -135,7 +136,11 @@ export async function runIssuePass({
       max,
       prompt:
         source === 'gardener'
-          ? buildGardenPrompt({ ...input, known, maxIssues: max })
+          ? buildGardenPrompt({
+              ...input,
+              known: knownFor(source, known),
+              maxIssues: max,
+            })
           : buildHealthPrompt({
               telemetry: input,
               known,
@@ -144,7 +149,7 @@ export async function runIssuePass({
             }),
       context:
         source === 'gardener'
-          ? `the tests of the last ${input.runs} CI runs and the change notes`
+          ? `the tests of the last ${input.runs} CI runs of main and the change notes`
           : 'the last 56 days, week by week',
     });
   } finally {

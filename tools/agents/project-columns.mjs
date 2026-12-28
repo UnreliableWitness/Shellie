@@ -27,8 +27,9 @@ export function columnFor(issue, { prWaitsForOwner = false } = {}) {
   if (has('agent:pr-open'))
     return prWaitsForOwner ? 'Waiting for you' : 'In review';
   if (has('claude-working')) return 'In progress';
-  if (has('agent:ready')) return 'Ready';
+  // before Ready: for a moment an issue handed to the owner has both
   if (has('agent:needs-owner')) return 'Needs you';
+  if (has('agent:ready')) return 'Ready';
   if (has('agent:needs-info')) return 'Needs info';
   return 'Inbox';
 }
@@ -36,17 +37,20 @@ export function columnFor(issue, { prWaitsForOwner = false } = {}) {
 /**
  * What the owner meant by a card's column when it differs from the labels. Only one move steers: a card
  * dragged to Ready while it needs the owner is a go-ahead (agent:go). Any other difference is undone
- * by the next sync, since the labels decide.
- * @param {{ column: string, issue: { state: string, labels: string[] } }} card
+ * by the next sync, since the labels decide. The move has to come after the owner was asked: a card that was in
+ * Ready when its issue got agent:needs-owner was not moved by anyone. Triage renews that label at every question.
+ * @param {{ column: string | null, movedAt?: string | null, needsOwnerAt?: string | null, issue: { state: string, labels: string[] } }} card
  * @returns {'go' | null}
  */
-export function ownerIntent({ column, issue }) {
+export function ownerIntent({ column, movedAt, needsOwnerAt, issue }) {
   const has = (l) => issue.labels.includes(l);
   if (
     column === 'Ready' &&
     issue.state === 'OPEN' &&
     !has('agent:go') &&
-    has('agent:needs-owner')
+    has('agent:needs-owner') &&
+    // an unknown time is NaN, and no go-ahead
+    Date.parse(movedAt ?? '') > Date.parse(needsOwnerAt ?? '')
   )
     return 'go';
   return null;

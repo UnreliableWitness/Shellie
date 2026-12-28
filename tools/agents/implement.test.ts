@@ -292,6 +292,13 @@ describe('runPick', () => {
   });
 });
 
+/** The lock goes last, so the issue never looks ready in between. */
+const handOver = (n: number) => [
+  `label #${n} +agent:needs-owner`,
+  `label #${n} -agent:ready`,
+  `label #${n} -claude-working`,
+];
+
 describe('runPick: stale locks', () => {
   it('hands a stale lock at the last attempt to the owner', async () => {
     const stale = readyIssue(
@@ -305,6 +312,9 @@ describe('runPick: stale locks', () => {
     );
     const gh = fakeGitHub([stale]);
     await runPick(pickOpts(gh) as never);
+    expect(gh.writes.filter((w) => w.startsWith('label #3'))).toEqual(
+      handOver(3),
+    );
     expect(statusOf(gh, 3).state).toBe('needs-owner');
     expect(gh.issues[0].labels.map((l) => l.name)).toContain(
       'agent:needs-owner',
@@ -490,6 +500,9 @@ describe('runPublish', () => {
     await runPublish(publishOpts(gh, task, done, git) as never);
     expect(pushed).toEqual([]);
     expect(gh.pulls).toEqual([]);
+    expect(gh.writes.filter((w) => w.startsWith('label #4')).slice(-3)).toEqual(
+      handOver(4),
+    );
     const names = gh.issues[0].labels.map((l) => l.name);
     expect(names).toContain('agent:needs-owner');
     expect(names).not.toContain('claude-working');
