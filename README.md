@@ -133,11 +133,12 @@ open.
 You told the agent "cents, not euros" on Monday. And again on Thursday. While your machine is idle, Shellie reads back
 over past sessions and proposes the rule or skill that would have saved you the trouble, **with your own words as
 the evidence**. Keep it, drop it or ask for a change, and it becomes a pull request. Dreams are off until you switch
-them on, and run on the OpenCode model and within the daily limit you set.
+them on, and run on the brain's agent and within its daily limit.
 
 Shellie also learns **ways of working**: how a kind of work went well in this project, step by step, learned from
-your team's sessions and from what happened to the pull request afterwards. They live in the brain, you look at each
-one before it is kept, and the next task and the bots start from them as ideas, not as orders.
+your team's sessions and from what happened to the pull request afterwards. They live in the brain. Most go in by
+themselves and you can take each one back; Shellie asks you first when one would change your own words or reach
+another system. The next task and the bots start from them as ideas, not as orders.
 
 <p align="center">
   <img src="docs/screenshots/dream.png" alt="A dream's result: a proposed rule that money is always in cents, two quotes it comes from, and the file it adds" width="100%" />

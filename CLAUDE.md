@@ -6,7 +6,7 @@
 
 1. **The brain is the project, and it is always central.** It holds what the project is (its repositories and their settings), what is known (pages, sources, structure), how work goes well here (ways of working) and who works on it (bots).
 2. **Work is a task.** A person or a bot starts it from a work item; the brain briefs it.
-3. **Every task teaches the brain.** Shellie dreams about finished work; what a dream concludes is a page, a way of working or a rule, and a person says yes or no in one place.
+3. **Every task teaches the brain.** Shellie dreams about finished work; what a dream concludes is a page, a way of working or a rule. Most ways of working go in by themselves and can be taken back; a person says yes or no to the rest in one place.
 4. **Every task is counted.** Person hours, agent hours and AI cost per work item and customer: awareness while working, and what a company invoices from. Shellie captures and exports these; it does not calculate the invoice.
 5. **One list says where a person is needed.**
 
