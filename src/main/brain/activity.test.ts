@@ -399,6 +399,28 @@ describe('brainActivity', () => {
       expect(got).toEqual(await fresh());
     });
 
+    it('reads the whole log again when a merge brought in older commits, so the dates stay in order', async () => {
+      await commit('Brain: add source base.md', { 'sources/base.md': 'b' });
+      await git.run(dir, ['checkout', '-q', '-b', 'other']);
+      await commit('Brain: add source remote1.md', {
+        'sources/remote1.md': 'r',
+      });
+      await git.run(dir, ['checkout', '-q', '-']);
+      await commit('Brain: add source local1.md', { 'sources/local1.md': 'l' });
+      await brainActivity(git, dir, { installId: 'me' });
+      const date = new Date(Date.UTC(2026, 10, 27, 12)).toISOString();
+      await git.run(dir, ['merge', '-q', '--no-ff', '--no-edit', 'other'], {
+        env: { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+      });
+      const got = await brainActivity(git, dir, { installId: 'me' });
+      expect(got.slice(0, 3).map((e) => e.subject)).toEqual([
+        'local1.md',
+        'remote1.md',
+        'base.md',
+      ]);
+      expect(got).toEqual(await fresh());
+    });
+
     it('leaves the list as it was for a housekeeping commit', async () => {
       await commit('Brain: add source a.md', { 'sources/a.md': 'a' });
       const before = await brainActivity(git, dir, { installId: 'me' });

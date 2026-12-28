@@ -251,6 +251,14 @@ async function readSince(
       () => false,
     );
   if (!after) return readActivity(git, dir, head, mine, limit);
+  // A merge brings in commits that may be older than the ones kept: only a full read puts them in date order.
+  const merges = await git
+    .run(dir, ['rev-list', '--merges', '--count', `${was.head}..${head}`])
+    .then(
+      (n) => n.trim() !== '0',
+      () => true,
+    );
+  if (merges) return readActivity(git, dir, head, mine, limit);
   const out = await git.run(dir, logArgs([`${was.head}..${head}`]));
   return [...parseActivity(out, mine, limit), ...was.entries].slice(0, limit);
 }
