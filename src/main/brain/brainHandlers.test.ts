@@ -2275,6 +2275,20 @@ describe('brain handlers', () => {
     ).toEqual([true, true]);
   });
 
+  it('files can be kept without queuing their captures, for when the agent cannot run yet', async () => {
+    const v = await h['brain:create'](NEW);
+    const file = path.join(userData, 'rules.md');
+    await fs.writeFile(file, '# Rules\n\nbody\n');
+    const [f] = await h['brain:addFiles'](
+      v.id,
+      [{ path: file, type: 'doc' }],
+      undefined,
+      { capture: false },
+    );
+    expect(f.ok).toBe(true);
+    expect(enqueued).toEqual([]);
+  });
+
   describe('a mail with attachments', () => {
     const eml = (parts: Record<string, string>) =>
       [

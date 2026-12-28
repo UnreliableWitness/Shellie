@@ -1228,6 +1228,8 @@ export type Channels = {
       }[],
       /** Capture with: the model for these captures only; none is the brain's. */
       model?: string,
+      /** `capture: false` adds the sources without queuing their captures (its agent cannot run yet). */
+      opts?: { capture?: boolean },
     ];
     result: AddSourceResult[];
   };

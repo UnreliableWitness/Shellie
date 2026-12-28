@@ -1,19 +1,22 @@
 import { useEffect, useState } from 'react';
 import type { Brain } from '../../shared/brain';
-import { saveSettings, tryInvoke } from '../api';
 import { PageHeader, StepStrip } from '../components/ui';
 import { useActiveBrainsLoaded } from '../hooks/useBrains';
+import { useTeamBrains } from '../hooks/useTeamBrains';
 import { nextStep, stepsFrom } from '../onboardingState';
 import { useStore } from '../store';
 import { track } from '../telemetry';
+import { BrainStart } from '../components/brain/BrainStart';
 import { JoinCard } from '../components/brain/JoinCard';
 import { JoinSharedBrain } from '../components/brain/join/JoinChoice';
 import { CreateBrainForm } from './settings/BrainsSection';
 
 /**
- * The one page that makes a brain. In the first start it is step 4, with the step strip and Back / Skip for now; from
- * Settings and elsewhere (`from: 'settings'`) it stands on its own and ends on the new brain's Project tab. A team's
- * brain is offered above the form, and a link button switches to joining one instead (`way: 'join'` opens on that).
+ * The one page that makes a brain. In the first start it is step 3: one question and one button (`BrainStart`), with the
+ * step strip and no way to skip, as a project always gets a brain. A team's brain is the way on there, and a new one a
+ * link away. From Settings and elsewhere (`from: 'settings'`) the page stands on its own with the whole form, the team's
+ * brain above it, and ends on the new brain's Project tab. A link button switches to joining one instead (`way: 'join'`
+ * opens on that).
  */
 export function BrainNewScreen({
   from = 'get-started',
@@ -29,7 +32,6 @@ export function BrainNewScreen({
   const joinFrom = first ? 'get-started' : undefined;
   const go = useStore((s) => s.go);
   const back = useStore((s) => s.back);
-  const notify = useStore((s) => s.notify);
   const connections = useStore((s) => s.connections);
   const { brains, loaded } = useActiveBrainsLoaded();
   const steps = stepsFrom({
@@ -45,6 +47,11 @@ export function BrainNewScreen({
   const [joining, setJoining] = useState(way === 'join');
   const connection =
     connections.find((c) => c.id === connectionId) ?? connections[0];
+  // In the first start a team's brain comes before a new one, until a new one is asked for or something is typed.
+  const [anew, setAnew] = useState(firstConnectionId !== undefined);
+  const teamHasOne =
+    useTeamBrains(first && connection ? [connection.id] : []).length > 0;
+  const offerFirst = first && teamHasOne && !anew;
 
   /** The next unfinished step's page, counting `made` as brains that exist; a repository goes to the first one's project. */
   const goOn = (made: readonly Brain[] = brains) =>
@@ -56,30 +63,20 @@ export function BrainNewScreen({
       ),
     );
 
-  // A brain made elsewhere (or before) already finishes this step.
-  const hasBrain = first && loaded && brains.length > 0;
+  // A brain made before the page opened already finishes this step. One that comes later is the one made here, and
+  // what was given may still have to go into it.
+  const [hadBrain, setHadBrain] = useState<boolean | null>(null);
   useEffect(() => {
-    if (hasBrain) goOn();
-    // goOn reads the store when it runs; only a brain appearing matters here.
+    if (!first || !loaded || hadBrain !== null) return;
+    setHadBrain(brains.length > 0);
+    if (brains.length > 0) goOn();
+    // goOn reads the store when it runs; only the first list matters here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasBrain]);
+  }, [first, loaded, hadBrain]);
 
   const goBack = () => {
     if (first) track('onboarding.step', { step: 'brain', outcome: 'back' });
     back();
-  };
-
-  const skip = async () => {
-    const saved = await tryInvoke(
-      () =>
-        saveSettings((f) => ({
-          onboarding: { ...f.onboarding, brain: 'none' },
-        })),
-      notify,
-    );
-    if (!saved) return;
-    track('onboarding.step', { step: 'brain', outcome: 'skipped' });
-    goOn();
   };
 
   const created = (brain: Brain) => {
@@ -92,12 +89,18 @@ export function BrainNewScreen({
   return (
     <div className="page">
       {first && <StepStrip current="brain" steps={steps} />}
-      <PageHeader title="A brain for your project" />
+      <PageHeader
+        title={
+          first && connection && !joining
+            ? `The brain of ${connection.project}`
+            : 'A brain for your project'
+        }
+      />
       <div className="page-body add-repo">
         <p className="muted">
-          {
-            "Drop documents or point it at the project's wiki; your agent writes them up as pages, and every task of the project can read them."
-          }
+          {first
+            ? 'Every task reads it, and every finished task adds to it.'
+            : "Drop documents or point it at the project's wiki; your agent writes them up as pages, and every task of the project can read them."}
         </p>
         {!joining && connections.length > 1 && connection && (
           <>
@@ -154,14 +157,28 @@ export function BrainNewScreen({
           </>
         )}
         {/* Kept mounted while joining, so what was typed is there when the person comes back. */}
-        {connection && loaded && !hasBrain && (
-          <div hidden={joining}>
-            <CreateBrainForm
-              key={connection.id}
-              connection={connection}
-              onCreated={created}
-            />
+        {connection && loaded && !(first && hadBrain) && (
+          <div hidden={joining || offerFirst}>
+            {first ? (
+              <BrainStart
+                key={connection.id}
+                connection={connection}
+                onDone={created}
+                onTouched={() => setAnew(true)}
+              />
+            ) : (
+              <CreateBrainForm
+                key={connection.id}
+                connection={connection}
+                onCreated={created}
+              />
+            )}
           </div>
+        )}
+        {!joining && offerFirst && (
+          <button type="button" className="link" onClick={() => setAnew(true)}>
+            Create a new one instead
+          </button>
         )}
         {!joining && connection && (
           <button
@@ -176,11 +193,6 @@ export function BrainNewScreen({
           <button type="button" className="btn" onClick={goBack}>
             Back
           </button>
-          {first && (
-            <button type="button" className="link" onClick={() => void skip()}>
-              Skip for now
-            </button>
-          )}
         </div>
       </div>
     </div>

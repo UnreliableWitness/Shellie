@@ -1606,6 +1606,49 @@
 .step-card.is-current {
   border-color: var(--accent);
 }
+.brain-start-form,
+.brain-start,
+.brain-start-again {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+.brain-start-form > details,
+.brain-start,
+.brain-start > textarea {
+  width: 100%;
+}
+.brain-start > textarea {
+  height: auto;
+  resize: vertical;
+}
+.brain-start p,
+.brain-start-docs {
+  margin: 0;
+}
+.brain-start-form summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.first-tasks {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.first-tasks > li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.first-tasks .grow {
+  flex: 1;
+  min-width: 0;
+}
 .step-card h3 {
   margin: 0;
 }
