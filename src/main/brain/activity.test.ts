@@ -341,4 +341,93 @@ describe('brainActivity', () => {
     expect(logs()).toBe(5);
     run.mockRestore();
   });
+
+  describe('after a new commit', () => {
+    const logCalls = (run: { mock: { calls: unknown[][] } }) =>
+      run.mock.calls
+        .map(([, args]) => args as string[])
+        .filter((args) => args.includes('log'));
+    const fresh = async () => {
+      forgetBrainActivity(dir);
+      return brainActivity(git, dir, { installId: 'me' });
+    };
+
+    it('reads only the new commits, and gives what a full read gives', async () => {
+      for (let i = 0; i < 4; i++)
+        await commit(`Brain: add source s${i}.md`, {
+          [`sources/s${i}.md`]: 'x',
+        });
+      await brainActivity(git, dir, { installId: 'me' });
+      const old = (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
+      await commit(WAY_ADDED_MESSAGE, { 'wiki/way-ask.md': 'a\n' }, anna);
+      const head = (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
+      const run = vi.spyOn(git, 'run');
+      const got = await brainActivity(git, dir, { installId: 'me' });
+      const logs = logCalls(run);
+      expect(logs).toHaveLength(1);
+      expect(logs[0]).toContain(`${old}..${head}`);
+      expect(logs[0]).not.toContain('-n');
+      run.mockRestore();
+      expect(got[0].kind).toBe('wayAdded');
+      expect(got).toEqual(await fresh());
+    });
+
+    it('cuts the list to its limit', async () => {
+      for (let i = 0; i < 3; i++)
+        await commit(`Brain: add source s${i}.md`, {
+          [`sources/s${i}.md`]: 'x',
+        });
+      await brainActivity(git, dir, { installId: 'me', limit: 2 });
+      await commit('Brain: add source t.md', { 'sources/t.md': 'x' });
+      const got = await brainActivity(git, dir, { installId: 'me', limit: 2 });
+      expect(got.map((e) => e.subject)).toEqual(['t.md', 's2.md']);
+    });
+
+    it('reads the whole log again when the history was rewritten', async () => {
+      await commit('Brain: add source a.md', { 'sources/a.md': 'a' });
+      await commit('Brain: add source b.md', { 'sources/b.md': 'b' });
+      await brainActivity(git, dir, { installId: 'me' });
+      await git.run(dir, ['reset', '-q', '--hard', 'HEAD~1']);
+      await commit('Brain: add source c.md', { 'sources/c.md': 'c' });
+      const run = vi.spyOn(git, 'run');
+      const got = await brainActivity(git, dir, { installId: 'me' });
+      const logs = logCalls(run);
+      expect(logs).toHaveLength(1);
+      expect(logs[0]).toContain('600');
+      run.mockRestore();
+      expect(got.map((e) => e.subject).slice(0, 2)).toEqual(['c.md', 'a.md']);
+      expect(got).toEqual(await fresh());
+    });
+
+    it('reads the whole log again when a merge brought in older commits, so the dates stay in order', async () => {
+      await commit('Brain: add source base.md', { 'sources/base.md': 'b' });
+      await git.run(dir, ['checkout', '-q', '-b', 'other']);
+      await commit('Brain: add source remote1.md', {
+        'sources/remote1.md': 'r',
+      });
+      await git.run(dir, ['checkout', '-q', '-']);
+      await commit('Brain: add source local1.md', { 'sources/local1.md': 'l' });
+      await brainActivity(git, dir, { installId: 'me' });
+      const date = new Date(Date.UTC(2026, 10, 27, 12)).toISOString();
+      await git.run(dir, ['merge', '-q', '--no-ff', '--no-edit', 'other'], {
+        env: { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+      });
+      const got = await brainActivity(git, dir, { installId: 'me' });
+      expect(got.slice(0, 3).map((e) => e.subject)).toEqual([
+        'local1.md',
+        'remote1.md',
+        'base.md',
+      ]);
+      expect(got).toEqual(await fresh());
+    });
+
+    it('leaves the list as it was for a housekeeping commit', async () => {
+      await commit('Brain: add source a.md', { 'sources/a.md': 'a' });
+      const before = await brainActivity(git, dir, { installId: 'me' });
+      await commit(INDEX_MESSAGE, { 'wiki/index.md': '# Index\n' });
+      expect(await brainActivity(git, dir, { installId: 'me' })).toEqual(
+        before,
+      );
+    });
+  });
 });
