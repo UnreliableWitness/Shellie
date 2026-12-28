@@ -24,6 +24,7 @@ export function useAfterJoin(from?: 'get-started'): (brain: Brain) => void {
           ? nextStep(
               stepsFrom({ ...useStore.getState(), brains: [brain], fetching }),
               'brain',
+              brain.connectionId,
             )
           : null;
         go(

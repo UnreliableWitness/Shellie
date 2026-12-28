@@ -38,6 +38,7 @@ function open(from: 'settings' | 'get-started', folder = '/src/webshop') {
     previous: null,
     notices: [],
     settings: null,
+    tasks: [],
   });
 }
 const addCall = (calls: { channel: string; args: unknown[] }[]) =>
@@ -468,7 +469,7 @@ describe('AddRepoScreen', () => {
     });
   });
 
-  it('from get started: strip with Repository current, Add goes on to Connect while it is still to do', async () => {
+  it('from get started: strip with Repositories current, Add goes on to Connect while it is still to do', async () => {
     open('get-started');
     const s = defaultSettings();
     useStore.setState({
@@ -486,7 +487,7 @@ describe('AddRepoScreen', () => {
     await screen.findByText('Linked to project Shellie');
     const strip = screen.getByLabelText('Setup steps');
     expect(strip.querySelector('[aria-current="step"]')?.textContent).toContain(
-      'Repository',
+      'Repositories',
     );
     await userEvent.click(
       screen.getByRole('button', { name: 'Add repository' }),
@@ -499,27 +500,67 @@ describe('AddRepoScreen', () => {
     );
   });
 
-  it('from get started with the other steps done, Add goes to Home', async () => {
-    open('get-started');
-    const s = defaultSettings();
+  it.each([
+    [0, { kind: 'first-task' }],
+    [1, { kind: 'home' }],
+  ])(
+    'from get started with the other steps done and %i tasks, Add goes on',
+    async (n, to) => {
+      open('get-started');
+      const s = defaultSettings();
+      useStore.setState({
+        tasks: Array(n).fill({ id: 't1' }),
+        settings: {
+          ...s,
+          onboarding: {
+            ...s.onboarding,
+            agentsCheckedAt: 'x',
+            tracker: 'none',
+          },
+        },
+      });
+      installFakeApi({
+        'repos:inspect': () => inspection,
+        'repos:add': () => ({}) as never,
+      });
+      render(<AddRepoScreen folder="/src/webshop" />);
+      await screen.findByText('Linked to project Shellie');
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Add repository' }),
+      );
+      await waitFor(() => expect(useStore.getState().screen).toEqual(to));
+    },
+  );
+
+  it('links a GitHub repository to the Azure DevOps project setup is about', async () => {
     useStore.setState({
-      settings: {
-        ...s,
-        onboarding: { ...s.onboarding, agentsCheckedAt: 'x', tracker: 'none' },
+      screen: {
+        kind: 'add-repo',
+        from: 'get-started',
+        folder: '/src/webshop',
+        connectionId: 'c1',
       },
+      connections: [{ id: 'c1', project: 'Shellie' } as Connection],
     });
-    installFakeApi({
-      'repos:inspect': () => inspection,
-      'repos:add': () => ({}) as never,
+    const { calls } = installFakeApi({
+      'repos:inspect': () => ({
+        ...inspection,
+        remote: {
+          url: 'https://github.com/acme/webshop.git',
+          provider: 'github',
+          connectionId: null,
+          project: null,
+          candidates: [],
+        },
+      }),
+      'repos:add': () => ({ id: 'r9' }) as never,
     });
     render(<AddRepoScreen folder="/src/webshop" />);
-    await screen.findByText('Linked to project Shellie');
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Add repository' }),
-    );
-    await waitFor(() =>
-      expect(useStore.getState().screen).toEqual({ kind: 'home' }),
-    );
+    const add = await screen.findByRole('button', { name: 'Add repository' });
+    await waitFor(() => expect(add).toBeEnabled());
+    await userEvent.click(add);
+    await waitFor(() => expect(addCall(calls)).toBeTruthy());
+    expect(addCall(calls)?.args[1]).toMatchObject({ connectionId: 'c1' });
   });
 
   it('with returnTo, Add goes back to the screen it came from', async () => {

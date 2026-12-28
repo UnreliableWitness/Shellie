@@ -60,6 +60,7 @@ function open(
     notices: [],
     connections,
     repos: [],
+    tasks: [],
     settings: null,
   });
 }
@@ -220,7 +221,7 @@ describe('ConnectScreen', () => {
     expect(useStore.getState().screen.kind).toBe('connect');
   });
 
-  it('saves the ticked projects with the on-start options and goes on to Add a repository', async () => {
+  it('saves the ticked projects with the on-start options and goes on to the brain', async () => {
     useStore.setState({ settings: agentsDone });
     const { calls, tracked } = installFakeApi({
       'connections:probe': () => three,
@@ -243,7 +244,7 @@ describe('ConnectScreen', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await waitFor(() =>
       expect(useStore.getState().screen).toEqual({
-        kind: 'add-repo',
+        kind: 'brain-new',
         from: 'get-started',
       }),
     );
@@ -269,7 +270,10 @@ describe('ConnectScreen', () => {
   });
 
   it('No tracker: Continue saves the choice and goes Home when the steps are done', async () => {
-    useStore.setState({ repos: [{ id: 'r1' } as never] });
+    useStore.setState({
+      repos: [{ id: 'r1' } as never],
+      tasks: [{ id: 't1' } as never],
+    });
     const { calls, tracked } = installFakeApi({
       'settings:save': (s: AppSettings) => s,
     });
@@ -366,7 +370,7 @@ describe('ConnectScreen', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
     await waitFor(() =>
       expect(useStore.getState().screen).toEqual({
-        kind: 'add-repo',
+        kind: 'brain-new',
         from: 'get-started',
       }),
     );

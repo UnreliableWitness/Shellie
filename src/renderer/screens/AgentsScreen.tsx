@@ -15,6 +15,7 @@ export function AgentsScreen() {
     connections: useStore((s) => s.connections),
     repos: useStore((s) => s.repos),
     brains,
+    tasks: useStore((s) => s.tasks),
   });
 
   const goBack = () => {

@@ -37,6 +37,7 @@ export function BrainNewScreen({
     connections,
     repos: useStore((s) => s.repos),
     brains,
+    tasks: useStore((s) => s.tasks),
   });
   const [connectionId, setConnectionId] = useState<string | null>(
     firstConnectionId ?? null,
@@ -45,9 +46,15 @@ export function BrainNewScreen({
   const connection =
     connections.find((c) => c.id === connectionId) ?? connections[0];
 
-  /** The next unfinished step's page, counting `made` as a brain that exists. */
-  const goOn = (made: readonly unknown[] = brains) =>
-    go(nextStep(stepsFrom({ ...useStore.getState(), brains: made }), 'brain'));
+  /** The next unfinished step's page, counting `made` as brains that exist; a repository goes to the first one's project. */
+  const goOn = (made: readonly Brain[] = brains) =>
+    go(
+      nextStep(
+        stepsFrom({ ...useStore.getState(), brains: made }),
+        'brain',
+        made[0]?.connectionId,
+      ),
+    );
 
   // A brain made elsewhere (or before) already finishes this step.
   const hasBrain = first && loaded && brains.length > 0;

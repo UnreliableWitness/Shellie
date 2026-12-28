@@ -1,8 +1,9 @@
 const STEPS = [
   { key: 'agents', label: 'This computer' },
   { key: 'connect', label: 'Connect' },
-  { key: 'repository', label: 'Repository' },
   { key: 'brain', label: 'Brain' },
+  { key: 'repository', label: 'Repositories' },
+  { key: 'first-task', label: 'First task' },
 ] as const;
 
 import type { OnboardingSteps } from '../../onboardingState';

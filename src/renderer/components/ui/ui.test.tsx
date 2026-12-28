@@ -326,6 +326,7 @@ describe('StepStrip', () => {
     connect: 'todo',
     repository: 'todo',
     brain: 'todo',
+    'first-task': 'todo',
     brainNeedsProject: false,
     current: null,
     ...over,
@@ -335,7 +336,16 @@ describe('StepStrip', () => {
 
   it('ticks only the steps that are done, not the ones before the current', () => {
     render(<StepStrip current="brain" steps={steps({ agents: 'done' })} />);
-    expect(dots()).toEqual(['✓', '2', '3', '4']);
+    expect(dots()).toEqual(['✓', '2', '3', '4', '5']);
+    expect(
+      screen.getAllByRole('listitem').map((li) => li.textContent?.slice(1)),
+    ).toEqual([
+      'This computer›',
+      'Connect›',
+      'Brain›',
+      'Repositories›',
+      'First task',
+    ]);
     expect(screen.getByText('Brain').closest('li')).toHaveAttribute(
       'aria-current',
       'step',
@@ -343,6 +353,6 @@ describe('StepStrip', () => {
   });
   it('keeps the current step numbered even when it is done', () => {
     render(<StepStrip current="connect" steps={steps({ connect: 'done' })} />);
-    expect(dots()).toEqual(['1', '2', '3', '4']);
+    expect(dots()).toEqual(['1', '2', '3', '4', '5']);
   });
 });

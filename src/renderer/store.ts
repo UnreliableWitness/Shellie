@@ -175,7 +175,7 @@ export type BotQuestion = 'starts' | 'reads' | 'writes';
 /** Every screen is a full page next to the nav; `task` shows the selected task. */
 export type Screen =
   | { kind: 'home' }
-  /** First run: the three setup steps. */
+  /** First run: the setup steps. */
   | { kind: 'get-started' }
   /** The Agents step of Get started as a page; Settings has the same list. */
   | { kind: 'agents' }
@@ -192,6 +192,8 @@ export type Screen =
       way?: 'join';
       connectionId?: string;
     }
+  /** The last setup step: a small work item to start with. */
+  | { kind: 'first-task' }
   /** Dreams: what dreaming did and what it waits for. */
   | { kind: 'dreams' }
   /** "Let Shellie dream": setting up and switching on. */
@@ -581,6 +583,7 @@ const TRANSIENT = new Set<Screen['kind']>([
   'agents',
   'computer',
   'brain-new',
+  'first-task',
   'dream-setup',
 ]);
 

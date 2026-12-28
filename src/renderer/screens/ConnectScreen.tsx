@@ -59,6 +59,7 @@ export function ConnectScreen() {
     connections: connections,
     repos: useStore((s) => s.repos),
     brains,
+    tasks: useStore((s) => s.tasks),
   });
   const onboarding = from === 'get-started';
   const returnTo = screen.kind === 'connect' ? screen.returnTo : undefined;
