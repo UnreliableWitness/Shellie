@@ -542,11 +542,13 @@ describe('BrainJoinScreen from Get started', () => {
       expect(useStore.getState().screen).toEqual({
         kind: 'add-repo',
         from: 'get-started',
+        connectionId: 'c1',
       }),
     );
   });
   it('opens the brain after the join when setup has nothing left', async () => {
     setupState([repo]);
+    useStore.setState({ tasks: [{ id: 't1' } as never] });
     setup(preview());
     render(<BrainJoinScreen link="l" from="get-started" />);
     await userEvent.click(await screen.findByRole('button', { name: 'Join' }));

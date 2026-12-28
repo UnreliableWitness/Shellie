@@ -95,7 +95,7 @@ const OnboardingSchema = z.object({
   dismissedAt: z.string().nullable().default(null),
   agentsCheckedAt: z.string().nullable().default(null),
   tracker: z.literal('none').nullable().default(null),
-  /** `none`: the project's brain was skipped, so the fourth step counts as done. */
+  /** `none`: the brain was skipped in a version that had that. Read by nothing since a project always gets one. */
   brain: z.enum(['none']).nullable().default(null),
   /** Set on the first start of the version with the first-run page, so its migration for existing installs runs once. */
   migrated: z.boolean().default(false),

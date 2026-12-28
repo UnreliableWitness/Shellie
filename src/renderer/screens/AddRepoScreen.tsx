@@ -190,6 +190,7 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
     connections: useStore((s) => s.connections),
     repos: useStore((s) => s.repos),
     brains,
+    tasks: useStore((s) => s.tasks),
   });
   const onboarding = from === 'get-started';
 
@@ -338,6 +339,7 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
         nextStep(
           stepsFrom({ ...useStore.getState(), repos: [added], brains }),
           'repository',
+          connectionId ?? undefined,
         ),
       );
     } else if (returnTo) go(returnTo);

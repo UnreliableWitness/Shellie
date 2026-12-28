@@ -1857,9 +1857,10 @@ export function createBrainHandlers(
         };
       }
     },
-    'brain:addFiles': async (id, files, model) => {
+    'brain:addFiles': async (id, files, model, opts) => {
       let b = live(id);
-      const capture = captureWith(model);
+      const capture =
+        opts?.capture === false ? () => undefined : captureWith(model);
       const out: AddSourceResult[] = [];
       const added = async (
         file: string,

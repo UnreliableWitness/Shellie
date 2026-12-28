@@ -16,7 +16,7 @@ import type { OnboardingStep } from '../components/ui/StepStrip';
 import { useActiveBrains } from '../hooks/useBrains';
 import { joinScreenOf, useTeamBrains } from '../hooks/useTeamBrains';
 import { useFetching } from '../hooks/useFetching';
-import { stepsFrom } from '../onboardingState';
+import { ONBOARDING_ORDER, stepsFrom } from '../onboardingState';
 import { useStore } from '../store';
 import { track } from '../telemetry';
 
@@ -58,21 +58,15 @@ function computerLine(
 
 type BrainAction = 'open' | 'connect' | 'create';
 
-/** What card 4's button does: open the brains' settings, connect a project first, or create one. */
-function brainAction(
-  brains: BrainView[],
-  skipped: boolean,
-  needsProject: boolean,
-): BrainAction {
+/** What the brain card's button does: open the brains' settings, connect a project first, or create one. */
+function brainAction(brains: BrainView[], needsProject: boolean): BrainAction {
   if (brains.length) return 'open';
-  if (needsProject) return 'connect';
-  return skipped ? 'open' : 'create';
+  return needsProject ? 'connect' : 'create';
 }
 
-/** Card 4's line: the brains made, a skip, a missing project, or the agent a new brain would run on. */
+/** The brain card's line: the brains made, a missing project, or the agent a new brain would run on. */
 function brainLine(
   brains: BrainView[],
-  skipped: boolean,
   noTracker: boolean,
   needsProject: boolean,
   detected: AgentsDetected | null,
@@ -80,9 +74,8 @@ function brainLine(
   if (brains.length)
     return `${list(brains.map((b) => `${b.name} on ${BRAIN_AGENT_LABELS[b.options.agent]}`))}.`;
   if (noTracker) return 'Needs a connected project.';
-  if (skipped) return 'Skipped.';
   const todo =
-    "A local wiki of the project's documents, kept by your agent, that every task can read. Optional.";
+    'What your team knows about the project. Every task reads it, and every finished task adds to it.';
   if (needsProject) return `${todo} Connect a project first.`;
   if (!detected) return todo;
   const { agent, found } = defaultBrainAgent(detected);
@@ -104,9 +97,18 @@ function useStepActions(brains: BrainView[]) {
         () => api().invoke('repos:pickFolder'),
         notify,
       );
-      if (folder) go({ kind: 'add-repo', from: 'get-started', folder });
+      // With several projects the page finds the repository's own from its remote.
+      const only = connections.length === 1 ? connections[0].id : undefined;
+      if (folder)
+        go({
+          kind: 'add-repo',
+          from: 'get-started',
+          folder,
+          ...(only && { connectionId: only }),
+        });
     },
     brain: () => go({ kind: 'brain-new', from: 'get-started' }),
+    'first-task': () => go({ kind: 'first-task' }),
     brainJoin: () =>
       go({ kind: 'brain-new', from: 'get-started', way: 'join' }),
     brainSettings: () =>
@@ -127,28 +129,37 @@ const TITLES: Record<OnboardingStep, string> = {
   connect: 'Connect your project',
   repository: 'Add a repository',
   brain: 'A brain for your project',
+  'first-task': 'Your first task',
 };
 const BUTTONS: Record<OnboardingStep, string> = {
   agents: 'Open',
   connect: 'Connect',
   repository: 'Add folder…',
   brain: 'Create brain…',
+  'first-task': 'Choose…',
 };
 
-/** The step cards: all four on the page, the unfinished ones (compact) in the Home band. */
+/** The step cards: all of them on the page, the unfinished ones (compact) in the Home band. */
 export function StepCards({ band }: { band?: boolean }) {
   const settings = useStore((s) => s.settings);
   const connections = useStore((s) => s.connections);
   const repos = useStore((s) => s.repos);
   const brains = useActiveBrains();
   const fetching = useFetching();
-  const steps = stepsFrom({ settings, connections, repos, brains, fetching });
+  const tasks = useStore((s) => s.tasks);
+  const steps = stepsFrom({
+    settings,
+    connections,
+    repos,
+    brains,
+    tasks,
+    fetching,
+  });
   const actions = useStepActions(brains);
   const [detected, setDetected] = useState<AgentsDetected | null>(null);
   const setup = useSetup({ run: false });
   const agentsDone = steps.agents === 'done';
-  const skipped = settings?.onboarding.brain === 'none';
-  const brainDoes = brainAction(brains, skipped, steps.brainNeedsProject);
+  const brainDoes = brainAction(brains, steps.brainNeedsProject);
   // Only a card that would offer to create a brain looks for the team's.
   const team = useTeamBrains(
     brainDoes === 'create' ? connections.map((c) => c.id) : [],
@@ -158,7 +169,7 @@ export function StepCards({ band }: { band?: boolean }) {
   )?.project;
   const go = useStore((s) => s.go);
 
-  // The cached detection: before the first step is done card 1 names the tabs it will tick; card 4 the brain's agent.
+  // The cached detection: before the first step is done card 1 names the tabs it will tick; the brain's card its agent.
   useEffect(() => {
     if (band) return;
     let live = true;
@@ -195,15 +206,18 @@ export function StepCards({ band }: { band?: boolean }) {
       'Shellie is fetching your project’s repositories into its own folder.'
     ) : (
       <>
-        Pick a folder. Shellie reads its remote and stack and proposes a{' '}
-        <code className="chip-code">.shellie.yml</code>.
+        Pick a folder. Shellie reads its remote and stack and proposes how tasks
+        in it start.
       </>
     ),
+    'first-task':
+      steps['first-task'] === 'done'
+        ? 'You have started a task.'
+        : 'Pick something small. You see the whole round in it.',
     brain: team
       ? `Your team has a brain for ${teamProject}.`
       : brainLine(
           brains,
-          skipped,
           settings?.onboarding.tracker === 'none',
           steps.brainNeedsProject,
           detected,
@@ -228,9 +242,7 @@ export function StepCards({ band }: { band?: boolean }) {
           ? 'Open'
           : 'Connect a project';
 
-  const keys = (['agents', 'connect', 'repository', 'brain'] as const).filter(
-    (k) => !band || steps[k] === 'todo',
-  );
+  const keys = ONBOARDING_ORDER.filter((k) => !band || steps[k] === 'todo');
   const card = (k: OnboardingStep) => {
     const current = steps.current === k;
     const done = steps[k] === 'done';
@@ -249,9 +261,7 @@ export function StepCards({ band }: { band?: boolean }) {
             className={current ? 'step-mark is-current' : 'step-mark'}
             aria-hidden="true"
           >
-            {(['agents', 'connect', 'repository', 'brain'] as const).indexOf(
-              k,
-            ) + 1}
+            {ONBOARDING_ORDER.indexOf(k) + 1}
           </span>
         )}
         <div className="step-card-body">
@@ -370,7 +380,7 @@ function Art() {
   );
 }
 
-/** First run: what a task is and the four setup steps. */
+/** First run: what Shellie is, and the setup steps. */
 export function GetStartedScreen() {
   const go = useStore((s) => s.go);
   const notify = useStore((s) => s.notify);
@@ -387,9 +397,8 @@ export function GetStartedScreen() {
         <div className="get-started-main">
           <h1>Welcome to Shellie</h1>
           <p className="muted">
-            A task is a git worktree with its own agent tabs, tied to a work
-            item, with the AI cost and time it took. A few short steps and your
-            sprint is on this page.
+            Shellie runs your project. Its brain keeps what your team knows,
+            each piece of work is a task, and every task teaches the brain.
           </p>
           <StepCards />
           <p className="small muted">
@@ -405,18 +414,16 @@ export function GetStartedScreen() {
           <div className="card get-started-gets">
             <h3>What you get</h3>
             <ul>
+              <li>A brain for your project, which every agent reads</li>
               <li>
-                Start on a sprint item → worktree, branch, setup, agent tabs
+                Tasks from your sprint or board, with the coding agents you
+                already have
               </li>
               <li>
-                Claude Code, OpenCode, Copilot and Codex cost per task, priced
-                in EUR
+                What each task took: your hours, the agents’ hours and the AI
+                cost
               </li>
-              <li>
-                A brain per project: your documents and wiki, kept as pages your
-                agent reads
-              </li>
-              <li>Time, changes review, Docs, draft PR at Finish</li>
+              <li>One list of what waits for you</li>
             </ul>
           </div>
         </aside>

@@ -144,8 +144,9 @@ export function useStartTask(
   const select = useStore((s) => s.select);
   const notify = useStore((s) => s.notify);
   const [starting, setStarting] = useState(false);
-  const start = async (agent?: AgentId) => {
-    if (!repoId || starting) return;
+  /** Whether it led on: a task was made, or New task asks for the repository. */
+  const start = async (agent?: AgentId): Promise<boolean> => {
+    if (!repoId || starting) return false;
     const workItem = {
       id: item.id,
       type: item.type,
@@ -153,7 +154,10 @@ export function useStartTask(
       url: item.url,
       project: item.project ?? null,
     };
-    if (chooseRepo) return go({ kind: 'new-task', workItem, repoId });
+    if (chooseRepo) {
+      go({ kind: 'new-task', workItem, repoId });
+      return true;
+    }
     setStarting(true);
     const created = await startTaskFor(repoId, workItem, notify, agent);
     setStarting(false);
@@ -161,6 +165,7 @@ export function useStartTask(
       select(created.id);
       go({ kind: 'setup', taskId: created.id });
     }
+    return !!created;
   };
   return { starting, start };
 }

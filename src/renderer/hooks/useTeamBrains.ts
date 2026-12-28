@@ -112,6 +112,14 @@ const noFolders = () => () => undefined;
  * an offer never changes into another one. While nothing is offered for these projects it is looked for again.
  */
 export function useTeamBrains(connectionIds: readonly string[]): TeamBrain[] {
+  return useTeamBrainSearch(connectionIds).offers;
+}
+
+/** `useTeamBrains`, with whether a project's first search is still to answer (`looking`). */
+export function useTeamBrainSearch(connectionIds: readonly string[]): {
+  offers: TeamBrain[];
+  looking: boolean;
+} {
   const key = connectionIds.join('\n');
   /** By project; null: searched, and none found. */
   const [found, setFound] = useState<Record<string, TeamBrain['brain'] | null>>(
@@ -182,5 +190,9 @@ export function useTeamBrains(connectionIds: readonly string[]): TeamBrain[] {
       (id) => found[id] === null && !local.some((b) => b.connectionId === id),
     );
   useEffect(() => (searching ? seek() : undefined), [searching]);
-  return offers;
+  const looking = connectionIds.some(
+    (id) =>
+      found[id] === undefined && !local.some((b) => b.connectionId === id),
+  );
+  return { offers, looking };
 }

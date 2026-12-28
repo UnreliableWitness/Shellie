@@ -520,11 +520,13 @@ describe('joining through Teams', () => {
         expect(useStore.getState().screen).toEqual({
           kind: 'add-repo',
           from: 'get-started',
+          connectionId: 'c1',
         }),
       );
       act(() =>
         useStore.setState({
           repos: [{ id: 'r' } as Repo],
+          tasks: [{ id: 't' } as never],
           screen: { kind: 'brain-join', ...card, from: 'get-started' },
         }),
       );

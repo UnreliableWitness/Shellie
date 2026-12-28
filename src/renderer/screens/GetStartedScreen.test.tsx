@@ -203,24 +203,27 @@ describe('Get started page', () => {
 describe('Get started texts', () => {
   const BRAIN = 'A brain for your project';
   const BRAIN_TODO =
-    "A local wiki of the project's documents, kept by your agent, that every task can read. Optional.";
+    'What your team knows about the project. Every task reads it, and every finished task adds to it.';
 
-  it('a fresh install shows the four cards with their texts and What you get', async () => {
+  it('a fresh install shows the five cards with their texts and What you get', async () => {
     open(settings({ agentsCheckedAt: null }));
     installFakeApi({ 'agents:detect': () => detected });
     render(<Shell />);
     expect(
       screen.getByText(
-        'A task is a git worktree with its own agent tabs, tied to a work item, with the AI cost and time it took. A few short steps and your sprint is on this page.',
+        'Shellie runs your project. Its brain keeps what your team knows, each piece of work is a task, and every task teaches the brain.',
       ),
     ).toBeTruthy();
     for (const title of [
       'This computer',
       'Connect your project',
-      'Add a repository',
       BRAIN,
+      'Add a repository',
+      'Your first task',
     ])
       expect(card(title)).toBeTruthy();
+    expect(document.body.textContent).not.toContain('worktree');
+    expect(document.body.textContent).not.toContain('Optional');
     expect(
       within(card('Connect your project')).getByText(
         'Shellie reads your sprint or board, moves the work item when a task starts and opens draft pull requests, on Azure DevOps or GitHub.',
@@ -243,10 +246,10 @@ describe('Get started texts', () => {
         .getAllByRole('listitem')
         .map((li) => li.textContent),
     ).toEqual([
-      'Start on a sprint item → worktree, branch, setup, agent tabs',
-      'Claude Code, OpenCode, Copilot and Codex cost per task, priced in EUR',
-      'A brain per project: your documents and wiki, kept as pages your agent reads',
-      'Time, changes review, Docs, draft PR at Finish',
+      'A brain for your project, which every agent reads',
+      'Tasks from your sprint or board, with the coding agents you already have',
+      'What each task took: your hours, the agents’ hours and the AI cost',
+      'One list of what waits for you',
     ]);
     expect(document.body.textContent).not.toContain('writes cost');
     await userEvent.click(
@@ -307,13 +310,42 @@ describe('Get started texts', () => {
     });
   });
 
-  it('a skipped brain says Skipped.', async () => {
+  it('a brain skipped in an earlier version is asked for again', async () => {
     open(settings({ brain: 'none' }), [conn]);
     installFakeApi({ 'agents:detect': () => detected });
     render(<Shell />);
+    const c = within(card('A brain for your project'));
+    expect(c.getByRole('button', { name: 'Create brain…' })).toHaveClass(
+      'btn-primary',
+    );
+    expect(c.queryByLabelText('Done')).toBeNull();
+  });
+
+  it('the first task card opens its page, and is done with any task', async () => {
+    open(settings(), [conn]);
+    installFakeApi({ 'agents:detect': () => detected });
+    render(<Shell />);
+    const c = within(card('Your first task'));
     expect(
-      within(card('A brain for your project')).getByText('Skipped.'),
+      c.getByText('Pick something small. You see the whole round in it.'),
     ).toBeTruthy();
+    await userEvent.click(c.getByRole('button', { name: 'Choose…' }));
+    expect(useStore.getState().screen).toEqual({ kind: 'first-task' });
+  });
+
+  it('Add folder… passes the project on when there is one', async () => {
+    open(settings(), [conn]);
+    installFakeApi({ 'repos:pickFolder': () => '/src/webshop' });
+    render(<Shell />);
+    await userEvent.click(screen.getByRole('button', { name: 'Add folder…' }));
+    await waitFor(() =>
+      expect(useStore.getState().screen).toEqual({
+        kind: 'add-repo',
+        from: 'get-started',
+        folder: '/src/webshop',
+        connectionId: 'c1',
+      }),
+    );
   });
 
   it('made brains are named with their agent and Open goes to Settings › Project › Brains', async () => {
@@ -473,18 +505,6 @@ describe('Get started texts', () => {
     await act(async () => {});
     expect(screen.queryByRole('alert')).toBeNull();
     expect(c.getByRole('button', { name: 'Create brain…' })).toBeTruthy();
-  });
-
-  it('a skipped step makes no offer', async () => {
-    open(settings({ brain: 'none' }), [conn]);
-    installFakeApi({ 'brain:discover': () => [team] });
-    render(<Shell />);
-    await act(async () => {});
-    const c = within(card('A brain for your project'));
-    expect(c.getByText('Skipped.')).toBeTruthy();
-    expect(c.getAllByRole('button').map((b) => b.textContent)).toEqual([
-      'Open',
-    ]);
   });
 
   it('no project connected: one button', async () => {

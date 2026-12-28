@@ -1,7 +1,7 @@
 import { brainRunsOn } from '../../components/models/BrainModels';
 import { LimitLine } from '../../components/cost/LimitLine';
 import { healthUsed } from '../../components/cost/limitWords';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import type { AgentsDetected } from '../../../shared/agents';
 import {
   agentReady,
@@ -87,13 +87,26 @@ const BRAIN_AGENTS: BrainAgent[] = ['claude', 'opencode'];
 const NO_AGENT_NOTE =
   "Neither Claude Code nor OpenCode was found on this machine; the brain's jobs will fail until one is installed.";
 
-/** The create form; `onCreated` runs after a brain was created (`BrainNewScreen` is the one page with this form). */
+/**
+ * The create form; `onCreated` runs after a brain was created (`BrainNewScreen` is the one page with this form). With a
+ * `question` (the first start) that stands on top, and the fields, which all have a value, are folded.
+ */
 export function CreateBrainForm({
   connection,
   onCreated,
+  question,
+  wait,
+  onCreating,
 }: {
   connection: Connection;
-  onCreated?: (brain: Brain) => void;
+  /** The form stays busy until this settles. */
+  onCreated?: (brain: Brain, agent: BrainAgent) => void | Promise<void>;
+  /** Told the agent the brain will run on, and whether a wiki was chosen. */
+  question?: (agent: BrainAgent, wiki: boolean) => ReactNode;
+  /** Why no brain can be made yet. */
+  wait?: string | null;
+  /** True when the making starts, false when it failed. */
+  onCreating?: (creating: boolean) => void;
 }) {
   const id = useId();
   const [name, setName] = useState(`${connection.project} brain`);
@@ -135,6 +148,7 @@ export function CreateBrainForm({
   };
   const submit = async () => {
     setBusy(true);
+    onCreating?.(true);
     setError(null);
     try {
       const created = await api().invoke('brain:create', {
@@ -150,23 +164,17 @@ export function CreateBrainForm({
       setPath(null);
       setWiki(null);
       setMade((n) => n + 1);
-      onCreated?.(created);
+      await onCreated?.(created, agent);
     } catch (e) {
+      onCreating?.(false);
       setError(errorMessage(e));
     } finally {
       setBusy(false);
     }
   };
 
-  return (
-    <form
-      className="conn-form"
-      aria-label="New brain"
-      onSubmit={(e) => {
-        e.preventDefault();
-        void submit();
-      }}
-    >
+  const fields = (
+    <>
       <label htmlFor={`${id}-name`}>Name</label>
       <input
         id={`${id}-name`}
@@ -237,18 +245,45 @@ export function CreateBrainForm({
         projectPending={settledProject !== project.trim()}
         optional
       />
+    </>
+  );
+  return (
+    <form
+      className={question ? 'brain-start-form' : 'conn-form'}
+      aria-label="New brain"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      {question ? (
+        <>
+          {question(agent, wiki !== null)}
+          <details>
+            <summary>More choices: name, folder, agent, wiki</summary>
+            <div className="conn-form">{fields}</div>
+          </details>
+        </>
+      ) : (
+        fields
+      )}
       {error ? (
         <div className="conn-status-bad" role="alert">
           {error}
         </div>
       ) : null}
+      {wait && (
+        <p className="small muted" aria-live="polite">
+          {wait}
+        </p>
+      )}
       <div className="actions">
         <button
           type="submit"
-          className="btn btn-primary btn-sm"
-          disabled={busy || !name.trim() || !project.trim()}
+          className={question ? 'btn btn-primary' : 'btn btn-primary btn-sm'}
+          disabled={busy || !!wait || !name.trim() || !project.trim()}
         >
-          Create brain
+          {busy && question ? 'Creating' : 'Create brain'}
         </button>
       </div>
     </form>

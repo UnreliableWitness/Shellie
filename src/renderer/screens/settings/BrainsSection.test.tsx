@@ -483,7 +483,9 @@ describe('archiving', () => {
     render(<CreateBrainForm connection={conn} onCreated={onCreated} />);
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Create brain' }));
-    await waitFor(() => expect(onCreated).toHaveBeenCalledWith(brain));
+    await waitFor(() =>
+      expect(onCreated).toHaveBeenCalledWith(brain, 'claude'),
+    );
   });
 
   it('offers "Write long reads" only once the skills can write them', async () => {

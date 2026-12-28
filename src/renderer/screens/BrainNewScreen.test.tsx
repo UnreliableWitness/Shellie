@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Connection, Repo } from '../../shared/types';
@@ -50,25 +50,33 @@ function open(
     connections,
     repos,
     settings: settings(),
+    // Somebody who already works with Shellie: only the brain is left.
+    tasks: [{ id: 't1' } as never],
   });
 }
 
 beforeEach(() => open());
 
 describe('BrainNewScreen', () => {
-  it('has the step strip, the header, the intro and the form for the one project', async () => {
+  it('has the step strip, the project in its title and one question', async () => {
     installFakeApi();
     render(<BrainNewScreen />);
     expect(screen.getByRole('list', { name: 'Setup steps' })).toBeTruthy();
     expect(
-      screen.getByRole('heading', { name: 'A brain for your project' }),
+      screen.getByRole('heading', { name: 'The brain of Shellie' }),
     ).toBeTruthy();
     expect(
       screen.getByText(
-        "Drop documents or point it at the project's wiki; your agent writes them up as pages, and every task of the project can read them.",
+        'Every task reads it, and every finished task adds to it.',
       ),
     ).toBeTruthy();
-    expect(await screen.findByLabelText('Name')).toHaveValue('Shellie brain');
+    expect(
+      await screen.findByLabelText(
+        'What should every agent know that is not in the code?',
+      ),
+    ).toHaveValue('');
+    expect(screen.getByLabelText('Name')).toHaveValue('Shellie brain');
+    expect(screen.queryByRole('button', { name: 'Skip for now' })).toBeNull();
     expect(
       screen.queryByRole('combobox', { name: 'Create it for' }),
     ).toBeNull();
@@ -87,28 +95,6 @@ describe('BrainNewScreen', () => {
     expect(screen.getByLabelText('Name')).toHaveValue('Webshop brain');
   });
 
-  it('Skip for now saves brain none and goes Home when everything else is done', async () => {
-    const saved: AppSettings[] = [];
-    const { tracked } = installFakeApi({
-      'settings:get': () => settings(),
-      'settings:save': (s) => {
-        saved.push(s);
-        return s;
-      },
-    });
-    render(<BrainNewScreen />);
-    await userEvent.click(screen.getByRole('button', { name: 'Skip for now' }));
-    await waitFor(() =>
-      expect(useStore.getState().screen).toEqual({ kind: 'home' }),
-    );
-    expect(saved[0].onboarding.brain).toBe('none');
-    expect(tracked).toContainEqual({
-      type: 'event',
-      name: 'onboarding.step',
-      props: { step: 'brain', outcome: 'skipped' },
-    });
-  });
-
   it('creating a brain goes on to the next unfinished step', async () => {
     open([conn('c1', 'Shellie')], []);
     const { tracked } = installFakeApi({ 'brain:create': () => brainView() });
@@ -119,6 +105,7 @@ describe('BrainNewScreen', () => {
       expect(useStore.getState().screen).toEqual({
         kind: 'add-repo',
         from: 'get-started',
+        connectionId: 'c1',
       }),
     );
     expect(tracked).toContainEqual({
@@ -167,7 +154,6 @@ describe('BrainNewScreen', () => {
     expect(await screen.findByText('Connect a project first.')).toBeTruthy();
     expect(screen.queryByRole('textbox', { name: 'Name' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Back' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Skip for now' })).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
     expect(useStore.getState().screen).toEqual({
       kind: 'connect',
@@ -232,7 +218,7 @@ describe('BrainNewScreen', () => {
     ).toBeTruthy();
   });
 
-  it('a team brain is offered above the create form', async () => {
+  it('a team brain makes Join the way on; a new one is a link away', async () => {
     installFakeApi({
       'brain:discover': () => [
         { repositoryId: 'r1', name: 'Acme', joinLink: 'shellie://join?a' },
@@ -240,8 +226,61 @@ describe('BrainNewScreen', () => {
     });
     render(<BrainNewScreen />);
     const card = await screen.findByRole('region', { name: 'Join a brain' });
-    expect(within(card).getByRole('button', { name: 'Join' })).toBeTruthy();
-    expect(await screen.findByLabelText('Name')).toBeTruthy();
+    expect(within(card).getByRole('button', { name: 'Join' })).toHaveClass(
+      'btn-primary',
+    );
+    expect(screen.queryByRole('button', { name: 'Create brain' })).toBeNull();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Create a new one instead' }),
+    );
+    expect(screen.getByRole('button', { name: 'Create brain' })).toBeTruthy();
+  });
+
+  it('a team brain found while somebody types does not take the page from them', async () => {
+    const answers: ((v: never) => void)[] = [];
+    installFakeApi({
+      'brain:discover': () => new Promise<never>((r) => answers.push(r)),
+    });
+    render(<BrainNewScreen />);
+    const box = await screen.findByLabelText(/^What should every agent know/);
+    await userEvent.type(box, 'Never on Friday');
+    for (const answer of answers)
+      answer([
+        { repositoryId: 'r1', name: 'Acme', joinLink: 'shellie://join?a' },
+      ] as never);
+    await screen.findByRole('region', { name: 'Join a brain' });
+    expect(screen.getByLabelText(/^What should every agent know/)).toHaveValue(
+      'Never on Friday',
+    );
+    expect(screen.getByRole('button', { name: 'Create brain' })).toBeTruthy();
+  });
+
+  it('the new brain in the list does not take the page away while its text is refused', async () => {
+    let brains: unknown[] = [];
+    const { emit } = installFakeApi({
+      'brain:list': () => brains as never,
+      'brain:create': () => brainView(),
+      'brain:addText': () => {
+        brains = [listedBrain()];
+        emit('brain:changed', { brainId: 'b1' });
+        return { ok: false, reason: 'secret', message: 'It holds a password.' };
+      },
+    });
+    render(<BrainNewScreen />);
+    await userEvent.type(
+      await screen.findByLabelText(/^What should every agent know/),
+      'pw',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Create brain' }));
+    expect(
+      await screen.findByText('Your text: It holds a password.'),
+    ).toBeTruthy();
+    await act(async () => {});
+    expect(useStore.getState().screen.kind).toBe('brain-new');
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Go on without it' }),
+    );
+    expect(useStore.getState().screen).toEqual({ kind: 'home' });
   });
 
   it('opens on the project it was given', async () => {
@@ -256,7 +295,11 @@ describe('BrainNewScreen', () => {
 
   it('Back on the join screen, reached by a link typed on the join form, returns to Get started', async () => {
     installFakeApi();
-    useStore.setState({ screen: { kind: 'get-started' }, previous: null });
+    useStore.setState({
+      screen: { kind: 'get-started' },
+      previous: null,
+      tasks: [],
+    });
     useStore
       .getState()
       .go({ kind: 'brain-new', from: 'get-started', way: 'join' });
@@ -348,5 +391,83 @@ describe('BrainNewScreen', () => {
         focus: 'project',
       }),
     );
+  });
+
+  it('what was typed stays when another project is picked', async () => {
+    open([conn('c1', 'Shellie'), conn('c2', 'Webshop')]);
+    installFakeApi();
+    render(<BrainNewScreen />);
+    const know = 'What should every agent know that is not in the code?';
+    await userEvent.type(await screen.findByLabelText(know), 'No Fridays');
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: 'Create it for' }),
+      'unreliablewitness / Webshop',
+    );
+    expect(screen.getByLabelText(know)).toHaveValue('No Fridays');
+    expect(screen.getByLabelText('Name')).toHaveValue('Webshop brain');
+  });
+
+  it('once the brain is made the project is fixed, so no second one is made', async () => {
+    open([conn('c1', 'Shellie'), conn('c2', 'Webshop')]);
+    installFakeApi({
+      'brain:create': () => brainView(),
+      'brain:addText': () => ({
+        ok: false,
+        reason: 'secret',
+        message: 'It holds a password.',
+      }),
+    });
+    render(<BrainNewScreen />);
+    await userEvent.type(
+      await screen.findByLabelText(
+        'What should every agent know that is not in the code?',
+      ),
+      'pw',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Create brain' }));
+    await screen.findByText('Your text: It holds a password.');
+    expect(
+      screen.getByRole('combobox', { name: 'Create it for' }),
+    ).toBeDisabled();
+    expect(
+      screen.queryByRole('button', { name: 'Join an existing brain…' }),
+    ).toBeNull();
+  });
+
+  it('waits to create until the search for the team’s brain answered', async () => {
+    const answers: ((v: never) => void)[] = [];
+    installFakeApi({
+      'brain:discover': () => new Promise<never>((r) => answers.push(r)),
+    });
+    render(<BrainNewScreen />);
+    expect(
+      await screen.findByText('Looking for a brain your team already has…'),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Create brain' })).toBeDisabled();
+    await act(async () => {
+      for (const answer of answers) answer([] as never);
+    });
+    expect(screen.getByRole('button', { name: 'Create brain' })).toBeEnabled();
+    expect(
+      screen.queryByText('Looking for a brain your team already has…'),
+    ).toBeNull();
+  });
+
+  it('a search that does not answer holds Create for eight seconds at most', async () => {
+    vi.useFakeTimers();
+    try {
+      installFakeApi({ 'brain:discover': () => new Promise<never>(() => {}) });
+      render(<BrainNewScreen />);
+      await act(async () => vi.advanceTimersByTimeAsync(7000));
+      expect(
+        screen.getByRole('button', { name: 'Create brain' }),
+      ).toBeDisabled();
+      await act(async () => vi.advanceTimersByTimeAsync(1500));
+      expect(
+        screen.getByRole('button', { name: 'Create brain' }),
+      ).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

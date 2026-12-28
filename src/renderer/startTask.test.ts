@@ -212,7 +212,7 @@ describe('useStartTask', () => {
     });
     const { go, select } = stubStore();
     const { result } = renderHook(() => useStartTask('r1', item, false));
-    let done: Promise<void> | undefined;
+    let done: Promise<boolean> | undefined;
     act(() => {
       done = result.current.start('opencode');
     });

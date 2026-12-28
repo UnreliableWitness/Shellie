@@ -31,12 +31,14 @@ describe('onboardingSteps', () => {
         connections: [],
         repos: [],
         brains: [],
+        tasks: [],
       }),
     ).toEqual({
       agents: 'todo',
       connect: 'todo',
       repository: 'todo',
       brain: 'todo',
+      'first-task': 'todo',
       brainNeedsProject: true,
       current: 'agents',
     });
@@ -49,12 +51,14 @@ describe('onboardingSteps', () => {
         connections: [],
         repos: [],
         brains: [],
+        tasks: [],
       }),
     ).toEqual({
       agents: 'done',
       connect: 'done',
       repository: 'todo',
       brain: 'done',
+      'first-task': 'todo',
       brainNeedsProject: true,
       current: 'repository',
     });
@@ -67,12 +71,14 @@ describe('onboardingSteps', () => {
         connections: [connection],
         repos: [repo],
         brains: [{ id: 'b1' }],
+        tasks: [{ id: 't1' }],
       }),
     ).toEqual({
       agents: 'done',
       connect: 'done',
       repository: 'done',
       brain: 'done',
+      'first-task': 'done',
       brainNeedsProject: false,
       current: null,
     });
@@ -81,17 +87,19 @@ describe('onboardingSteps', () => {
 
 describe('the brain step', () => {
   const base = { connections: [connection], repos: [repo] };
-  it('is optional: done by a brain, by choosing none, or by having no tracker', () => {
+  it('is done by a brain or by having no tracker, not by a skip from before', () => {
     const at = (o: Parameters<typeof onboarding>[0], brains: unknown[]) =>
       onboardingSteps({
         ...base,
         settings: onboarding({ agentsCheckedAt: 'x', ...o }),
         brains,
+        tasks: [],
       });
     expect(at({}, []).brain).toBe('todo');
     expect(at({}, []).current).toBe('brain');
     expect(at({}, [{ id: 'b' }]).brain).toBe('done');
-    expect(at({ brain: 'none' }, []).brain).toBe('done');
+    expect(at({ brain: 'none' }, []).brain).toBe('todo');
+    expect(at({ brain: 'none' }, []).current).toBe('brain');
     expect(at({ tracker: 'none' }, []).brain).toBe('done');
   });
 
@@ -102,6 +110,7 @@ describe('the brain step', () => {
         connections: c,
         repos: [],
         brains: [],
+        tasks: [],
       }).brainNeedsProject;
     expect(f([], null)).toBe(true);
     expect(f([connection], 'none')).toBe(true);
@@ -133,28 +142,57 @@ describe('after a step page', () => {
       connections: Array(c).fill(connection),
       repos: Array(r).fill(repo),
       brains,
+      tasks: [],
     });
 
-  it('Continue goes to the next unfinished step page, else Home', () => {
+  it('Continue goes to the next unfinished step page: connect, brain, repository, first task', () => {
+    const checked = { agentsCheckedAt: 'x' };
     expect(nextStep(steps({}), 'connect')).toEqual({
       kind: 'computer',
       from: 'get-started',
     });
-    expect(nextStep(steps({ agentsCheckedAt: 'x' }), 'agents')).toEqual({
+    expect(nextStep(steps(checked), 'agents')).toEqual({
       kind: 'connect',
       from: 'get-started',
     });
-    expect(nextStep(steps({ agentsCheckedAt: 'x' }, 1), 'agents')).toEqual({
-      kind: 'add-repo',
-      from: 'get-started',
-    });
-    expect(nextStep(steps({ agentsCheckedAt: 'x' }, 1, 1), 'agents')).toEqual({
+    expect(nextStep(steps(checked, 1), 'connect')).toEqual({
       kind: 'brain-new',
       from: 'get-started',
     });
+    expect(nextStep(steps(checked, 1, 0, [{}]), 'brain')).toEqual({
+      kind: 'add-repo',
+      from: 'get-started',
+    });
+    expect(nextStep(steps(checked, 1, 1, [{}]), 'repository')).toEqual({
+      kind: 'first-task',
+    });
+  });
+
+  it('goes Home once there is a task', () => {
+    const all = onboardingSteps({
+      settings: onboarding({ agentsCheckedAt: 'x' }),
+      connections: [connection],
+      repos: [repo],
+      brains: [{}],
+      tasks: [{}],
+    });
+    expect(nextStep(all, 'repository')).toEqual({ kind: 'home' });
+  });
+
+  it('without a project the brain step is passed over: it has nothing to make one for', () => {
+    expect(nextStep(steps({ agentsCheckedAt: 'x' }), 'connect')).toEqual({
+      kind: 'add-repo',
+      from: 'get-started',
+    });
+  });
+
+  it('the next page is told which project it is for', () => {
     expect(
-      nextStep(steps({ agentsCheckedAt: 'x' }, 1, 1, [{}]), 'agents'),
-    ).toEqual({ kind: 'home' });
+      nextStep(steps({ agentsCheckedAt: 'x' }, 1, 0, [{}]), 'brain', 'c2'),
+    ).toEqual({ kind: 'add-repo', from: 'get-started', connectionId: 'c2' });
+    expect(
+      nextStep(steps({ agentsCheckedAt: 'x' }, 1, 1, [{}]), 'repository', 'c2'),
+    ).toEqual({ kind: 'first-task', connectionId: 'c2' });
   });
 
   it('Continue never returns to the step just left, even before its save lands', () => {
@@ -165,35 +203,13 @@ describe('after a step page', () => {
   });
 });
 
-describe('after the repository step', () => {
-  it('goes to the brain page while the brain is to do, else Home', () => {
-    const o = { agentsCheckedAt: 'x' };
-    const todo = onboardingSteps({
-      settings: onboarding(o),
-      connections: [connection],
-      repos: [repo],
-      brains: [],
-    });
-    expect(nextStep(todo, 'repository')).toEqual({
-      kind: 'brain-new',
-      from: 'get-started',
-    });
-    const done = onboardingSteps({
-      settings: onboarding({ ...o, brain: 'none' }),
-      connections: [connection],
-      repos: [repo],
-      brains: [],
-    });
-    expect(nextStep(done, 'repository')).toEqual({ kind: 'home' });
-  });
-});
-
 describe('after a join', () => {
   const joined = {
     settings: onboarding({ agentsCheckedAt: 'x' }),
     connections: [connection],
     repos: [],
     brains: [{ id: 'b1' }],
+    tasks: [],
   };
 
   it('a repository being fetched counts as added; connect and brain are done by the join', () => {
@@ -201,7 +217,7 @@ describe('after a join', () => {
     expect(steps.connect).toBe('done');
     expect(steps.repository).toBe('done');
     expect(steps.brain).toBe('done');
-    expect(steps.current).toBeNull();
+    expect(steps.current).toBe('first-task');
   });
 
   it('without a fetch or a repository the repository step is still to do', () => {

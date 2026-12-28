@@ -22,6 +22,7 @@ export function ComputerScreen() {
     connections: useStore((s) => s.connections),
     repos: useStore((s) => s.repos),
     brains,
+    tasks: useStore((s) => s.tasks),
   });
   const { report, checking, again } = useSetup({ run: true });
   const [continuing, setContinuing] = useState(false);
