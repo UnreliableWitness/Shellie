@@ -453,6 +453,75 @@ describe('runTriage', () => {
     expect(d.prompts[0]).toContain('Owner one');
   });
 
+  it('shows titles written from telemetry only beside another such issue, or once they were built', async () => {
+    const filed = (n: number, title: string, ...labels: string[]) =>
+      issue(n, bot, { title, labels: labels.map((name) => ({ name })) });
+    const others = [
+      filed(2, 'Waiting title', 'source:health', 'agent:needs-owner'),
+      filed(3, 'Built title', 'source:health', 'agent:released'),
+      filed(4, 'Review title', 'source:simplify', 'agent:stop'),
+    ].map((i) => ({ ...i, labels: [...i.labels, { name: 'agent:stop' }] }));
+    const prompt = async (first: ReturnType<typeof issue>) => {
+      const d = deps(fakeGitHub([first, ...others]), 'triage');
+      await runTriage(d.opts);
+      expect(d.prompts).toHaveLength(1);
+      return d.prompts[0];
+    };
+    const forPerson = await prompt(issue(1, 'maximedebraekeleer'));
+    expect(forPerson).not.toContain('Waiting title');
+    expect(forPerson).toContain('Built title');
+    expect(forPerson).toContain('Review title');
+    expect(await prompt(filed(1, 'x', 'source:health'))).toContain(
+      'Waiting title',
+    );
+  });
+
+  it('asks the owner about a ready issue from telemetry, without the agent, and builds it on agent:go', async () => {
+    const block = renderStatus(
+      {
+        v: 1,
+        state: 'ready',
+        lastSeenCommentId: 5,
+        triageRounds: 1,
+        tokens: 10,
+        spec: { problem: 'p', cause: 'c', change: 'the change', test: 't' },
+        kind: 'bug',
+        risk: 'low',
+      },
+      'x',
+    );
+    const gh = fakeGitHub(
+      [
+        issue(1, bot, {
+          comments: 1,
+          labels: [{ name: 'source:health' }, { name: 'agent:ready' }],
+        }),
+      ],
+      { 1: [{ id: 5, user: { login: bot }, body: block, created_at: '' }] },
+    );
+    const names = () => gh.issues[0].labels.map((l) => l.name);
+    await runTriage(deps(gh, 'triage').opts);
+    expect(names()).toContain('agent:needs-owner');
+    expect(names()).not.toContain('agent:ready');
+    expect(gh.comments[1][1].body).toContain('@unreliablewitness');
+    expect(gh.comments[1][1].body).toContain('the change');
+
+    // asked once: the next poll writes nothing
+    const before = gh.writes.length;
+    await runTriage(deps(gh, 'triage').opts);
+    expect(gh.writes.slice(before).filter((w) => w.includes('#1'))).toEqual([]);
+
+    gh.issues[0].labels.push({ name: 'agent:go' });
+    const d = deps(gh, 'triage');
+    await runTriage(d.opts);
+    expect(d.prompts).toEqual([]);
+    expect(names()).toContain('agent:ready');
+    expect(parseStatus(gh.comments[1][0].body)).toMatchObject({
+      state: 'ready',
+      ownerGo: now.toISOString(),
+    });
+  });
+
   it('a PR title from someone outside the trusted list does not block an issue', async () => {
     const gh = fakeGitHub([issue(1, 'maximedebraekeleer')]);
     gh.listOpenPulls = async () => [

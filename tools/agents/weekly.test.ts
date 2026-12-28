@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseConfig } from './config.mjs';
+import { renderStatus } from './state.mjs';
 import { planActions } from './triage-io.mjs';
 import { countRetried, rootOf, runIssuePass, runSafety } from './weekly.mjs';
 import { PERFORMANCE_QUERIES, PRODUCT_QUERIES } from './weekly-telemetry.mjs';
@@ -74,6 +75,44 @@ describe('runIssuePass', () => {
     expect((await go('off')).ran).toBe(0);
     expect((await go('live', null)).ran).toBe(0);
   });
+});
+
+it("keeps titles written from telemetry out of the gardener's prompt", async () => {
+  const known = (source: string, n: number) => ({
+    number: n,
+    state: 'open',
+    title: `${source} title`,
+    body: renderStatus({ v: 1, source, signature: `${source}:x` }, 'x'),
+  });
+  const gh = {
+    ...fakeGh(),
+    listIssuesByLabel: async (label: string) => [
+      known(label.slice(7), label.length),
+    ],
+  };
+  const promptOf = async (source: string, input: any) => {
+    let prompt = '';
+    await runIssuePass({
+      source,
+      gh,
+      runAgent: async (p: string) => {
+        prompt = p;
+        return { ok: true, tokens: 1, output: { summary: 's', issues: [] } };
+      },
+      input,
+      config,
+      mode: 'live',
+      now,
+      summary: () => {},
+    });
+    return prompt;
+  };
+  const garden = await promptOf('gardener', { retried: [], runs: 1 });
+  expect(garden).toContain('simplify title');
+  expect(garden).not.toMatch(/(health|performance|product) title/);
+  expect(await promptOf('performance', { queries: [] })).toContain(
+    'health title',
+  );
 });
 
 describe('runSafety', () => {

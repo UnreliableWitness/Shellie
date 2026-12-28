@@ -2,20 +2,26 @@
 // The implement job ran an agent that executes code, so its bundle and result are untrusted input here.
 import { defang } from './state.mjs';
 
-/** Paths an agent PR may never touch: the agents' own rules, workflows, release and signing. */
-const DENIED = [
+/**
+ * Paths an agent PR may never touch: the agents' own rules, workflows, and the scripts that build, package, sign and
+ * release the app or run beside the agents' tokens. .github/CODEOWNERS names the same; protected-files.test.ts
+ * checks that, and that every script a job with a secret or a write token runs is on one of these two lists.
+ */
+export const DENIED = [
   '.github/workflows/**',
   '.github/agents/**',
   '.github/CODEOWNERS',
   '.claude/skills/sdlc-*/**',
   'tools/agents/**',
   'tools/release/**',
-  'tools/forge/macSigning.mjs',
+  'tools/ci/**',
+  'tools/forge/**',
+  'tools/windows-sign/**',
   'assets/entitlements.mac.plist',
 ];
 /** Paths an agent PR may touch, but then only the owner merges it. */
 const OWNER_ONLY = [
-  'forge.config.mts',
+  'forge.config.*',
   'src/main/autoUpdate.ts',
   'src/main/secrets/**',
   'src/main/costServer/**',
@@ -27,9 +33,13 @@ const OWNER_ONLY = [
   'scripts/**',
   '.npmrc',
   '.mcp.json',
-  'vite.*.config.mts',
-  'vitest.config.mts',
+  'vite*.config.*',
   'package-lock.json',
+  // not there today; npm and vite pick them up by their name
+  'npm-shrinkwrap.json',
+  'binding.gyp',
+  'postcss.config.*',
+  '.postcssrc*',
   // project memory every later agent reads; change notes go to docs/changes/ instead
   'CLAUDE.md',
 ];
@@ -45,6 +55,8 @@ const globToRegExp = (glob) =>
         part.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*'),
       )
       .join('.*')}$`,
+    // Windows and macOS check a path in other capitals out to the same file
+    'i',
   );
 const DENIED_RE = DENIED.map(globToRegExp);
 const OWNER_RE = OWNER_ONLY.map(globToRegExp);

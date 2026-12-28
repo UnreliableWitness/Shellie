@@ -31,7 +31,7 @@ Screenshots from the issue, when there are any, are listed in the prompt as file
 
 ## Never
 
-- Never touch these paths (the PR is refused if you do): `.github/workflows/`, `.github/agents/`, `.github/CODEOWNERS`, `.claude/skills/sdlc-*`, `tools/agents/`, `tools/release/`, `tools/forge/macSigning.mjs`, `assets/entitlements.mac.plist`.
+- Never touch these paths (the PR is refused if you do): `.github/workflows/`, `.github/agents/`, `.github/CODEOWNERS`, `.claude/skills/sdlc-*`, `tools/agents/`, `tools/release/`, `tools/ci/`, `tools/forge/`, `tools/windows-sign/`, `assets/entitlements.mac.plist`.
 - Avoid unless the spec needs it (they make the PR owner-only): `package.json` and `package-lock.json`, `forge.config.mts`, `src/main/autoUpdate.ts`, `src/main/secrets/`, `src/main/costServer/`, `src/main/ledger/`, `src/main/migrate/`, `.claude/`, `scripts/`, `.npmrc`, `.mcp.json`, the vite and vitest configs, and `CLAUDE.md`.
 - No unrelated refactors, renames or formatting of files you did not change.
 - You cannot run the app or test on Windows; say what is unverified.

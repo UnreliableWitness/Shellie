@@ -124,9 +124,10 @@ export async function loadBoard(ql, projectId) {
     const d = await ql(
       `query($p: ID!, $after: String) { node(id: $p) { ... on ProjectV2 { items(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
-        nodes { id fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name } }
+        nodes { id fieldValueByName(name: "Status") { ... on ProjectV2ItemFieldSingleSelectValue { name updatedAt } }
           content { __typename
-            ... on Issue { number state labels(first: 30) { nodes { name } } repository { nameWithOwner } }
+            ... on Issue { number state labels(first: 30) { nodes { name } } repository { nameWithOwner }
+              timelineItems(last: 50, itemTypes: [LABELED_EVENT]) { nodes { ... on LabeledEvent { createdAt label { name } } } } }
             ... on DraftIssue { title } } } } } } }`,
       { p: projectId, after },
     );
@@ -135,6 +136,12 @@ export async function loadBoard(ql, projectId) {
       cards.push({
         itemId: n.id,
         column: n.fieldValueByName?.name ?? null,
+        // when the card got its column, and when the agents last asked the owner: see ownerIntent
+        movedAt: n.fieldValueByName?.updatedAt ?? null,
+        needsOwnerAt:
+          n.content?.timelineItems?.nodes.findLast(
+            (e) => e.label?.name === 'agent:needs-owner',
+          )?.createdAt ?? null,
         content:
           n.content?.__typename === 'Issue'
             ? {

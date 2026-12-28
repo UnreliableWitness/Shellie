@@ -45,27 +45,32 @@ describe('columnFor', () => {
 });
 
 describe('ownerIntent', () => {
+  const asked = '2026-12-28T10:00:00Z';
+  const card = (over: Record<string, unknown> = {}) => ({
+    column: 'Ready',
+    movedAt: '2026-12-28T11:00:00Z',
+    needsOwnerAt: asked,
+    issue: issue(['agent:needs-owner']),
+    ...over,
+  });
   it('reads a card moved to Ready while it waits for the owner as agent:go', () => {
-    expect(
-      ownerIntent({ column: 'Ready', issue: issue(['agent:needs-owner']) }),
-    ).toBe('go');
+    expect(ownerIntent(card())).toBe('go');
     // a needs-info issue waits for the reporter's answer; agent:go does nothing there
     expect(
-      ownerIntent({ column: 'Ready', issue: issue(['agent:needs-info']) }),
+      ownerIntent(card({ issue: issue(['agent:needs-info']) })),
     ).toBeNull();
   });
+  it('is no go-ahead when the card already stood in Ready before the owner was asked, or when that is unknown', () => {
+    expect(ownerIntent(card({ movedAt: '2026-12-28T09:00:00Z' }))).toBeNull();
+    expect(ownerIntent(card({ movedAt: asked }))).toBeNull();
+    expect(ownerIntent(card({ movedAt: null }))).toBeNull();
+    expect(ownerIntent(card({ needsOwnerAt: null }))).toBeNull();
+  });
   it('ignores every other difference: the labels decide, the sync moves the card back', () => {
+    expect(ownerIntent(card({ issue: issue(['agent:ready']) }))).toBeNull();
+    expect(ownerIntent(card({ column: 'Released' }))).toBeNull();
     expect(
-      ownerIntent({ column: 'Ready', issue: issue(['agent:ready']) }),
-    ).toBeNull();
-    expect(
-      ownerIntent({ column: 'Released', issue: issue(['agent:needs-owner']) }),
-    ).toBeNull();
-    expect(
-      ownerIntent({
-        column: 'Ready',
-        issue: issue(['agent:needs-owner', 'agent:go']),
-      }),
+      ownerIntent(card({ issue: issue(['agent:needs-owner', 'agent:go']) })),
     ).toBeNull();
   });
 });

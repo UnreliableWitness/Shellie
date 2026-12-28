@@ -103,6 +103,43 @@ describe('classifyPaths', () => {
   });
 });
 
+describe('files that run in the release and agent jobs', () => {
+  it('refuses the build, packaging and signing scripts', () => {
+    const files = [
+      'tools/ci/make-mac.sh',
+      'tools/ci/retried.mjs',
+      'tools/forge/smoke.mjs',
+      'tools/forge/packageFilter.mjs',
+      'tools/windows-sign/sign.cjs',
+    ];
+    expect(classifyPaths(files).denied).toEqual(files);
+  });
+  it('leaves a config that a tool would pick up by its name to the owner, also a new one', () => {
+    const files = [
+      'forge.config.js',
+      'vite.config.ts',
+      'vitest.config.mts',
+      'postcss.config.mjs',
+      '.postcssrc.json',
+      'npm-shrinkwrap.json',
+      'binding.gyp',
+    ];
+    expect(classifyPaths(files).ownerOnly).toEqual(files);
+  });
+  it('sees a path in other capitals: Windows and macOS write it to the same file', () => {
+    expect(classifyPaths(['Tools/CI/make-mac.sh']).denied).toHaveLength(1);
+    expect(classifyPaths(['Package.json']).ownerOnly).toHaveLength(1);
+  });
+  it('leaves app code to the agents', () => {
+    const files = ['src/main/x.ts', 'src/renderer/App.tsx', 'docs/agents.md'];
+    expect(classifyPaths(files)).toEqual({
+      denied: [],
+      ownerOnly: [],
+      ownerOnlyTests: [],
+    });
+  });
+});
+
 describe('countChangedLines', () => {
   it('adds additions and deletions, skipping the lock file, CLAUDE.md and binaries', () => {
     const numstat = [
