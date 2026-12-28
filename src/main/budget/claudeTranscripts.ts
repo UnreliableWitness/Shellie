@@ -157,14 +157,17 @@ export async function listProjectTranscripts(root: string): Promise<Listed[]> {
   return out;
 }
 
-/** How long a running listing can be joined: the budget and the ledger start their passes in the same moment. */
+/**
+ * How long after it starts a listing is shared, running or finished: the budget and the ledger start their passes in
+ * the same moment.
+ */
 const JOIN_MS = 100;
 const listings = new Map<string, { at: number; files: Promise<Listed[]> }>();
 
 /**
  * Every transcript under `root` with its size and time. The budget and the ledger each follow all of them, and
- * asking for thousands of files is most of a pass that finds nothing new, so two passes that start together share one
- * listing. What is written after it is read by the next pass.
+ * asking for thousands of files is most of a pass that finds nothing new, so passes that start within `JOIN_MS` of
+ * a listing share it. What is written after it is read by the next pass.
  */
 function listTranscripts(root: string): Promise<Listed[]> {
   const known = listings.get(root);
@@ -182,12 +185,10 @@ function listTranscripts(root: string): Promise<Listed[]> {
   })();
   const entry = { at: performance.now(), files };
   listings.set(root, entry);
-  // Never kept once made: the next pass has to see what was written since.
-  void files
-    .finally(() => {
-      if (listings.get(root) === entry) listings.delete(root);
-    })
-    .catch(() => undefined);
+  // A failed listing is not shared.
+  void files.catch(() => {
+    if (listings.get(root) === entry) listings.delete(root);
+  });
   return files;
 }
 

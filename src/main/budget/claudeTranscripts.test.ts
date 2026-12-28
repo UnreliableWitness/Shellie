@@ -7,7 +7,7 @@ import {
 } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ClaudeTranscriptReader,
   parseTranscriptLine,
@@ -99,6 +99,19 @@ describe('parseTranscriptLine', () => {
 });
 
 describe('ClaudeTranscriptReader', () => {
+  // A listing is shared for 100 ms after it starts: `later()` moves the clock past that before a next pass.
+  let skew = 0;
+  const later = () => {
+    skew += 1000;
+  };
+  beforeEach(() => {
+    const real = performance.now.bind(performance);
+    skew = 0;
+    const now = vi
+      .spyOn(performance, 'now')
+      .mockImplementation(() => real() + skew);
+    return () => now.mockRestore();
+  });
   const setup = () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'cc-'));
     mkdirSync(path.join(root, 'proj', 's1', 'subagents'), { recursive: true });
@@ -117,6 +130,7 @@ describe('ClaudeTranscriptReader', () => {
     const first = await reader.read({});
     expect(first.records.map((r) => r.id).sort()).toEqual(['cc:a', 'cc:b']);
     appendFileSync(f, `${line({ id: 'c' })}\n`);
+    later();
     const second = await reader.read(first.cursors);
     expect(second.records.map((r) => r.id)).toEqual(['cc:c']);
   });
@@ -173,6 +187,7 @@ describe('ClaudeTranscriptReader', () => {
     const first = await reader.read({});
     expect(first.records).toEqual([]);
     appendFileSync(f, `${full.slice(30)}\n`);
+    later();
     expect((await reader.read(first.cursors)).records.map((r) => r.id)).toEqual(
       ['cc:a'],
     );
@@ -185,6 +200,7 @@ describe('ClaudeTranscriptReader', () => {
     const reader = new ClaudeTranscriptReader(root);
     const first = await reader.read({});
     writeFileSync(f, `${line({ id: 'z' })}\n`);
+    later();
     expect((await reader.read(first.cursors)).records.map((r) => r.id)).toEqual(
       ['cc:z'],
     );
@@ -215,6 +231,7 @@ describe('ClaudeTranscriptReader', () => {
     const first = await reader.read({});
     expect(first.records.map((r) => r.id)).toEqual(ids.map((i) => `cc:${i}`));
     appendFileSync(f, `${partial.slice(40)}\n`);
+    later();
     expect((await reader.read(first.cursors)).records.map((r) => r.id)).toEqual(
       ['cc:tail'],
     );
@@ -230,6 +247,7 @@ describe('ClaudeTranscriptReader', () => {
     const first = await reader.read({});
     appendFileSync(gone, `${line({ id: 'g2' })}\n`);
     appendFileSync(ok, `${line({ id: 'o2' })}\n`);
+    later();
     const real = fsp.open.bind(fsp);
     const spy = vi
       .spyOn(fsp, 'open')
@@ -271,9 +289,28 @@ describe('ClaudeTranscriptReader', () => {
       ]);
       expect(stat).toHaveBeenCalledTimes(1);
       appendFileSync(file, `${line({ id: 'b' })}\n`);
+      later();
       const next = await ledger.read(both[1].cursors);
       expect(next.records.map((x) => x.id)).toEqual(['cc:b']);
       expect(stat).toHaveBeenCalledTimes(2);
+    } finally {
+      stat.mockRestore();
+    }
+  });
+
+  it('a reader that starts just after a listing finished shares it', async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'ct-'));
+    mkdirSync(path.join(root, 'proj'));
+    writeFileSync(path.join(root, 'proj', 'a.jsonl'), `${line({ id: 'a' })}\n`);
+    const stat = vi.spyOn(fsp, 'stat');
+    try {
+      const first = await new ClaudeTranscriptReader(root).read({});
+      const second = await new ClaudeTranscriptReader(root).read({});
+      expect([first, second].map((r) => r.records.map((x) => x.id))).toEqual([
+        ['cc:a'],
+        ['cc:a'],
+      ]);
+      expect(stat).toHaveBeenCalledTimes(1);
     } finally {
       stat.mockRestore();
     }
