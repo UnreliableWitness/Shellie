@@ -40,3 +40,13 @@ Screenshots from the issue, when there are any, are listed in the prompt as file
 
 - `done`: the fix is committed. `prTitle`: one line, written for Shellie's users, because it becomes the line they read in the app's What's new card and on the GitHub release page after the merge. Say what changed for them ("Release notes link on Home opens again"), not how ("Allow github.com in allowedExternal"); no file or function names. `prBody` (markdown: `## What changed`, `## Why`, `## How it was tested`, `## Not verified`), `risk` (the spec's risk, raised to `high` if the change turned out to touch risky ground: storage formats, auth, cost or time numbers, deleting user data, release/update).
 - `blocked`: you could not do it well (the spec is wrong in a way that needs a decision, the fix needs a forbidden path, the tests cannot be made green). Give the `reason` and what the owner would need to decide. Commit nothing half-done in that case.
+
+## Learned rules
+
+From how your earlier work ended. They add to everything above and never replace it.
+
+<!-- learned:start -->
+
+- (L1, 2026-12-28, #547, #659, #569, #340) When a change caches, skips or catches a read, make sure a failed or skipped read is not kept as a good result and that something triggers the read again. When it changes how one caller handles a call, grep every other caller of that call and handle them the same way.
+
+<!-- learned:end -->

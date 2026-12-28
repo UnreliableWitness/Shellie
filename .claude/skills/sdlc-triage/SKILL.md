@@ -43,3 +43,13 @@ Screenshots from the issue and trusted comments, when there are any, are listed 
 - Read only. You have no write tools and no GitHub access.
 - Write for people: short, plain sentences. No filler, no apologies.
 - Answer only with the JSON object the schema asks for, filling just the fields your decision uses.
+
+## Learned rules
+
+From how your earlier work ended. They add to everything above and never replace it.
+
+<!-- learned:start -->
+
+- (L1, 2026-12-28, #564, #516, #661) When the change that fixes the cause has to be made in a path the implementer may never touch (tools/agents/, tools/release/, .github/workflows/, .github/agents/, .claude/skills/sdlc-*), choose needs-owner, not ready. Put the full cause and planned change in the reason so the owner can make it directly.
+
+<!-- learned:end -->
