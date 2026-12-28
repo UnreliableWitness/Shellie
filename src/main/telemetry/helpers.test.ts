@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Handlers } from '../../shared/ipc';
+import { sentAt } from '../ipc/sentAt';
 import { TokenUnavailableError } from '../services/ConnectionStore';
 import { NoopTelemetry, type Telemetry } from './AppInsightsClient';
 import {
@@ -203,6 +204,31 @@ describe('trackHandlerFailures', () => {
       ['ipc.ms', { op: 'repos:list', outcome: 'ok' }, 2],
       ['ipc.ms', { op: 'repos:add', outcome: 'failed' }, 1],
     ]);
+  });
+
+  it('records the wait from the renderer send to the handler start apart from ipc.ms', async () => {
+    const stats = new PerfStats();
+    const wrapped = trackHandlerFailures(
+      { 'repos:list': async () => [] } as unknown as Handlers,
+      NoopTelemetry,
+      stats,
+    );
+    await sentAt(Date.now() - 50, () => wrapped['repos:list']());
+    // A future send time (clock step) counts as no wait; a call without one gives no sample.
+    await sentAt(Date.now() + 1000, () => wrapped['repos:list']());
+    await wrapped['repos:list']();
+    const sent: unknown[][] = [];
+    stats.report({ ...NoopTelemetry, metric: (...a) => sent.push(a) });
+    const queue = sent.find((m) => m[0] === 'ipc.queue.ms');
+    expect(queue?.[2]).toEqual({ op: 'repos:list', outcome: 'ok' });
+    const q = queue?.[3] as { count: number; min: number; max: number };
+    expect(q.count).toBe(2);
+    expect(q.min).toBe(0);
+    expect(q.max).toBeGreaterThanOrEqual(50);
+    expect(q.max).toBeLessThan(1000);
+    expect(sent.find((m) => m[0] === 'ipc.ms')?.[3]).toMatchObject({
+      count: 3,
+    });
   });
 });
 

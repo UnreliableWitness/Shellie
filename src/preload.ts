@@ -4,6 +4,7 @@ import {
   EVENT_PREFIX,
   type ShellieApi,
 } from './shared/ipc';
+import { wrapSent } from './shared/ipcSentAt';
 import { TELEMETRY_CHANNEL } from './shared/telemetry';
 import { DROP_LOG_ARG, DROP_LOG_CHANNEL } from './shared/dropLog';
 import { titleBarKind } from './shared/titleBar';
@@ -16,7 +17,8 @@ const api: ShellieApi = {
   invoke: async (channel, ...args) => {
     await bootReady;
     try {
-      return await ipcRenderer.invoke(channel, ...args);
+      // The send time lets main tell waiting for a busy main from time in the handler (`ipc.queue.ms`).
+      return await ipcRenderer.invoke(channel, wrapSent(args, Date.now()));
     } catch (e) {
       // Electron wraps handler errors as "Error invoking remote method 'x': Error: <message>"; hand the renderer the plain message.
       const message = errorMessage(e);
