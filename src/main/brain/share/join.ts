@@ -1205,7 +1205,15 @@ async function clone(
   const env = await signInEnv(remoteUrl, token, own);
   try {
     // The same line endings on every machine: git for Windows would check a brain out with CRLF otherwise.
-    const args = ['clone', '--quiet', '-c', 'core.autocrlf=false'];
+    // A link someone committed could lead anywhere on this disk: git writes it as a small text file.
+    const args = [
+      'clone',
+      '--quiet',
+      '-c',
+      'core.autocrlf=false',
+      '-c',
+      'core.symlinks=false',
+    ];
     await git.run(cwd, [...args, '--', remoteUrl, dir], {
       env,
       timeoutMs: CLONE_TIMEOUT_MS,

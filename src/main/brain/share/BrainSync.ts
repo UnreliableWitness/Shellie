@@ -33,6 +33,7 @@ import {
   headOf,
   isRecord,
   jobOutputChanged,
+  linksAsText,
   mapReadCommits,
   parseJsonOrNull,
   SERVER,
@@ -398,6 +399,7 @@ export class BrainSync {
       return null;
     }
     const r = await withBrainGit(dir, async () => {
+      await linksAsText(git, dir);
       const merged = await mergeServer(git, dir, SERVER, this.now());
       // The history from before the share is no longer needed once a pull went through.
       if (await git.commitExists(dir, PRE_SHARE_REF))

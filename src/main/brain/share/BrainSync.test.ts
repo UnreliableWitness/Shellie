@@ -223,6 +223,28 @@ afterEach(async () => {
 });
 
 describe('BrainSync', () => {
+  it('brings a link a colleague committed in as a plain file, also in a brain joined before', async () => {
+    const text = path.join(root, 'target.txt');
+    await fs.writeFile(text, '/etc/hosts');
+    const id = (await git.run(b, ['hash-object', '-w', text])).trim();
+    await git.run(b, [
+      'update-index',
+      '--add',
+      '--cacheinfo',
+      `120000,${id},sources/spec.pdf`,
+    ]);
+    await git.run(b, ['commit', '-q', '-m', 'Brain: add']);
+    await git.run(b, ['push', '-q', 'origin', 'HEAD:main']);
+    await git
+      .run(a, ['config', '--unset', 'core.symlinks'])
+      .catch(() => undefined);
+    await sync().pull('a');
+    const file = path.join(a, 'sources/spec.pdf');
+    expect((await fs.lstat(file)).isFile()).toBe(true);
+    expect(await fs.readFile(file, 'utf8')).toBe('/etc/hosts');
+    expect((await git.run(a, ['status', '--porcelain'])).trim()).toBe('');
+  });
+
   /** The git commands started while `fn` ran, by name. */
   const gitsOf = async (fn: () => Promise<void>): Promise<string[]> => {
     const run = vi.spyOn(git, 'run');

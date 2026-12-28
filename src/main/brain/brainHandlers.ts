@@ -62,7 +62,12 @@ import { dayKey } from '../../shared/time';
 import { azureOnly, type TrackerProvider } from '../../shared/trackers';
 import type { Connection, Repo, Task } from '../../shared/types';
 import { taskConnectionId } from '../../shared/workspaces';
-import { listDocs, readAsset, readDoc } from '../docs/worktreeFiles';
+import {
+  listDocs,
+  readAsset,
+  readDoc,
+  resolveInWorktree,
+} from '../docs/worktreeFiles';
 import { pathExists } from '../fsRetry';
 import type { GitClient } from '../services/GitClient';
 import type { WikiPart } from '../trackers/Tracker';
@@ -3172,10 +3177,16 @@ export function createBrainHandlers(
       const p = relUnder(rel, 'sources');
       if (p === null)
         throw new Error('Only a file under sources/ can be opened');
-      // Documents and pictures only: shell.openPath would run a script or a program.
-      if (!OPENABLE.has(path.posix.extname(p).toLowerCase()))
+      // Documents and pictures only: shell.openPath would run a script or a program. A link is judged by the file it
+      // leads to, not by its own name.
+      const real = await resolveInWorktree(b.path, p);
+      const realRel = path.relative(await fs.realpath(b.path), real);
+      if (
+        relUnder(realRel, 'sources') === null ||
+        ![p, real].every((x) => OPENABLE.has(path.extname(x).toLowerCase()))
+      )
         throw new Error('Only a document or a picture can be opened');
-      const error = await d.openPath(absPath(b.path, p));
+      const error = await d.openPath(real);
       if (error) throw new Error(`Could not open the file: ${error}`);
     },
     'brain:pictures': async (id, source) => {
