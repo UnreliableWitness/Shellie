@@ -305,4 +305,14 @@ describe('FirstTaskScreen', () => {
     expect(names).not.toContain('onboarding.firstTask');
     expect(names).not.toContain('onboarding.step');
   });
+
+  it('without a current sprint it says that, not that nothing is to do', async () => {
+    open({ 'home:refresh': () => home(part('c1', [], { sprints: [] })) });
+    expect(
+      await screen.findByText(
+        'This project has no current sprint to pick from.',
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText(NOTHING)).toBeNull();
+  });
 });

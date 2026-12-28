@@ -206,8 +206,8 @@ export function StepCards({ band }: { band?: boolean }) {
       'Shellie is fetching your project’s repositories into its own folder.'
     ) : (
       <>
-        Pick a folder. Shellie reads its remote and stack and proposes a{' '}
-        <code className="chip-code">.shellie.yml</code>.
+        Pick a folder. Shellie reads its remote and stack and proposes how tasks
+        in it start.
       </>
     ),
     'first-task':

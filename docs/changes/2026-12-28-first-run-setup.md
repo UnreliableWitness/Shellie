@@ -37,7 +37,6 @@ Design: `docs/superpowers/specs/2026-12-28-first-run-story-design.md`, approved 
 - The brain's upkeep (tidy) can add a run later when a check finds something; the line before the press does not name it.
 - "Add documents…" cannot be reached by keyboard, as on the Add page.
 - Somebody who skips Connect sees it once more before the first task.
-- A GitHub project without a current sprint also reads "in this sprint".
 
 - A mail cannot be added in the brain step: it has attachments to choose from. The brain's Add page takes it.
 - With several projects connected at once setup makes a brain for one. An offer on Home for the others is release 2.

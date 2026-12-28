@@ -1640,6 +1640,8 @@
 }
 .brain-start-again > .row,
 .first-task-no-repo {
+  display: flex;
+  align-items: center;
   gap: 12px;
 }
 .first-tasks {

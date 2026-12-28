@@ -150,7 +150,9 @@ function Suggestions({
         />
       ) : (
         <p className="muted">
-          Nothing small of yours is still to do in this sprint.
+          {part.sprints.length > 0
+            ? 'Nothing small of yours is still to do in this sprint.'
+            : 'This project has no current sprint to pick from.'}
         </p>
       )}
     </>
