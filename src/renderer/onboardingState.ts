@@ -78,7 +78,7 @@ export function firstScreen({
 
 /**
  * Continue on step `left`'s page: the next unfinished step's page (never `left` again), else Home. `connectionId`: the
- * project `left` was about, which a repository is then added to.
+ * project `left` was about, for the pages after it.
  */
 export function nextStep(
   steps: OnboardingSteps,
@@ -106,7 +106,7 @@ export function nextStep(
     case 'brain':
       return { kind: 'brain-new', from: 'get-started' };
     case 'first-task':
-      return { kind: 'first-task' };
+      return { kind: 'first-task', ...(connectionId && { connectionId }) };
     default:
       return { kind: 'home' };
   }

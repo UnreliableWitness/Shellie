@@ -339,6 +339,7 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
         nextStep(
           stepsFrom({ ...useStore.getState(), repos: [added], brains }),
           'repository',
+          connectionId ?? undefined,
         ),
       );
     } else if (returnTo) go(returnTo);

@@ -193,7 +193,7 @@ export type Screen =
       connectionId?: string;
     }
   /** The last setup step: a small work item to start with. */
-  | { kind: 'first-task' }
+  | { kind: 'first-task'; connectionId?: string }
   /** Dreams: what dreaming did and what it waits for. */
   | { kind: 'dreams' }
   /** "Let Shellie dream": setting up and switching on. */

@@ -47,6 +47,8 @@ function Page({ pages, failed }: { pages: Pages | null; failed: boolean }) {
           connectionId={screen.connectionId}
         />
       );
+    case 'first-task':
+      return <pages.FirstTaskScreen connectionId={screen.connectionId} />;
     case 'agents':
       return <pages.AgentsScreen />;
     case 'computer':

@@ -501,7 +501,7 @@ describe('AddRepoScreen', () => {
   });
 
   it.each([
-    [0, { kind: 'first-task' }],
+    [0, { kind: 'first-task', connectionId: 'c1' }],
     [1, { kind: 'home' }],
   ])(
     'from get started with the other steps done and %i tasks, Add goes on',

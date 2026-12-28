@@ -186,10 +186,13 @@ describe('after a step page', () => {
     });
   });
 
-  it('the repository page is told which project it is for', () => {
+  it('the next page is told which project it is for', () => {
     expect(
       nextStep(steps({ agentsCheckedAt: 'x' }, 1, 0, [{}]), 'brain', 'c2'),
     ).toEqual({ kind: 'add-repo', from: 'get-started', connectionId: 'c2' });
+    expect(
+      nextStep(steps({ agentsCheckedAt: 'x' }, 1, 1, [{}]), 'repository', 'c2'),
+    ).toEqual({ kind: 'first-task', connectionId: 'c2' });
   });
 
   it('Continue never returns to the step just left, even before its save lands', () => {
