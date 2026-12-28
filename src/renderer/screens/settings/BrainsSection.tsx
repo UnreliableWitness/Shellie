@@ -95,11 +95,18 @@ export function CreateBrainForm({
   connection,
   onCreated,
   question,
+  wait,
+  onCreating,
 }: {
   connection: Connection;
-  onCreated?: (brain: Brain, agent: BrainAgent) => void;
-  /** Told the agent the brain will run on. */
-  question?: (agent: BrainAgent) => ReactNode;
+  /** The form stays busy until this settles. */
+  onCreated?: (brain: Brain, agent: BrainAgent) => void | Promise<void>;
+  /** Told the agent the brain will run on, and whether a wiki was chosen. */
+  question?: (agent: BrainAgent, wiki: boolean) => ReactNode;
+  /** Why no brain can be made yet. */
+  wait?: string | null;
+  /** True when the making starts, false when it failed. */
+  onCreating?: (creating: boolean) => void;
 }) {
   const id = useId();
   const [name, setName] = useState(`${connection.project} brain`);
@@ -141,6 +148,7 @@ export function CreateBrainForm({
   };
   const submit = async () => {
     setBusy(true);
+    onCreating?.(true);
     setError(null);
     try {
       const created = await api().invoke('brain:create', {
@@ -156,8 +164,9 @@ export function CreateBrainForm({
       setPath(null);
       setWiki(null);
       setMade((n) => n + 1);
-      onCreated?.(created, agent);
+      await onCreated?.(created, agent);
     } catch (e) {
+      onCreating?.(false);
       setError(errorMessage(e));
     } finally {
       setBusy(false);
@@ -249,7 +258,7 @@ export function CreateBrainForm({
     >
       {question ? (
         <>
-          {question(agent)}
+          {question(agent, wiki !== null)}
           <details>
             <summary>More choices: name, folder, agent, wiki</summary>
             <div className="conn-form">{fields}</div>
@@ -263,13 +272,18 @@ export function CreateBrainForm({
           {error}
         </div>
       ) : null}
+      {wait && (
+        <p className="small muted" aria-live="polite">
+          {wait}
+        </p>
+      )}
       <div className="actions">
         <button
           type="submit"
           className={question ? 'btn btn-primary' : 'btn btn-primary btn-sm'}
-          disabled={busy || !name.trim() || !project.trim()}
+          disabled={busy || !!wait || !name.trim() || !project.trim()}
         >
-          Create brain
+          {busy && question ? 'Creating' : 'Create brain'}
         </button>
       </div>
     </form>

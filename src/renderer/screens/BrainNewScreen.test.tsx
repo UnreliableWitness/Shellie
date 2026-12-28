@@ -272,7 +272,9 @@ describe('BrainNewScreen', () => {
       'pw',
     );
     await userEvent.click(screen.getByRole('button', { name: 'Create brain' }));
-    expect(await screen.findByText('It holds a password.')).toBeTruthy();
+    expect(
+      await screen.findByText('Your text: It holds a password.'),
+    ).toBeTruthy();
     await act(async () => {});
     expect(useStore.getState().screen.kind).toBe('brain-new');
     await userEvent.click(
@@ -389,5 +391,83 @@ describe('BrainNewScreen', () => {
         focus: 'project',
       }),
     );
+  });
+
+  it('what was typed stays when another project is picked', async () => {
+    open([conn('c1', 'Shellie'), conn('c2', 'Webshop')]);
+    installFakeApi();
+    render(<BrainNewScreen />);
+    const know = 'What should every agent know that is not in the code?';
+    await userEvent.type(await screen.findByLabelText(know), 'No Fridays');
+    await userEvent.selectOptions(
+      screen.getByRole('combobox', { name: 'Create it for' }),
+      'unreliablewitness / Webshop',
+    );
+    expect(screen.getByLabelText(know)).toHaveValue('No Fridays');
+    expect(screen.getByLabelText('Name')).toHaveValue('Webshop brain');
+  });
+
+  it('once the brain is made the project is fixed, so no second one is made', async () => {
+    open([conn('c1', 'Shellie'), conn('c2', 'Webshop')]);
+    installFakeApi({
+      'brain:create': () => brainView(),
+      'brain:addText': () => ({
+        ok: false,
+        reason: 'secret',
+        message: 'It holds a password.',
+      }),
+    });
+    render(<BrainNewScreen />);
+    await userEvent.type(
+      await screen.findByLabelText(
+        'What should every agent know that is not in the code?',
+      ),
+      'pw',
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Create brain' }));
+    await screen.findByText('Your text: It holds a password.');
+    expect(
+      screen.getByRole('combobox', { name: 'Create it for' }),
+    ).toBeDisabled();
+    expect(
+      screen.queryByRole('button', { name: 'Join an existing brain…' }),
+    ).toBeNull();
+  });
+
+  it('waits to create until the search for the team’s brain answered', async () => {
+    const answers: ((v: never) => void)[] = [];
+    installFakeApi({
+      'brain:discover': () => new Promise<never>((r) => answers.push(r)),
+    });
+    render(<BrainNewScreen />);
+    expect(
+      await screen.findByText('Looking for a brain your team already has…'),
+    ).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Create brain' })).toBeDisabled();
+    await act(async () => {
+      for (const answer of answers) answer([] as never);
+    });
+    expect(screen.getByRole('button', { name: 'Create brain' })).toBeEnabled();
+    expect(
+      screen.queryByText('Looking for a brain your team already has…'),
+    ).toBeNull();
+  });
+
+  it('a search that does not answer holds Create for eight seconds at most', async () => {
+    vi.useFakeTimers();
+    try {
+      installFakeApi({ 'brain:discover': () => new Promise<never>(() => {}) });
+      render(<BrainNewScreen />);
+      await act(async () => vi.advanceTimersByTimeAsync(7000));
+      expect(
+        screen.getByRole('button', { name: 'Create brain' }),
+      ).toBeDisabled();
+      await act(async () => vi.advanceTimersByTimeAsync(1500));
+      expect(
+        screen.getByRole('button', { name: 'Create brain' }),
+      ).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

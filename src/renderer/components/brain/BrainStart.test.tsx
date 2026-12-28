@@ -70,11 +70,15 @@ describe('BrainStart', () => {
     await userEvent.type(box(), 'We never deploy on Friday.');
     expect(
       await screen.findByText(
-        'Your agent writes this up and then checks the brain: 2 runs on your own Claude Code subscription.',
+        'Your agent writes this up, checks the brain and puts its pages in order: 3 runs on your own Claude Code subscription.',
       ),
     ).toBeTruthy();
     await attach('rules.md');
-    expect(await screen.findByText(/: 4 runs on your own/)).toBeTruthy();
+    expect(
+      await screen.findByText(
+        /: 5 runs on your own.*A document with pictures can take one more\./,
+      ),
+    ).toBeTruthy();
   });
 
   it('adds the text as a note and the documents, then goes on', async () => {
@@ -134,7 +138,9 @@ describe('BrainStart', () => {
     });
     await userEvent.type(box(), 'pw');
     await create();
-    expect(await screen.findByText('It holds a password.')).toBeTruthy();
+    expect(
+      await screen.findByText('Your text: It holds a password.'),
+    ).toBeTruthy();
     expect(box()).toHaveValue('pw');
     expect(onDone).not.toHaveBeenCalled();
     refuse = false;
@@ -165,5 +171,50 @@ describe('BrainStart', () => {
       screen.getByText('offer.eml: add a mail on the brain’s own page.'),
     ).toBeTruthy();
     expect(screen.queryByText(/runs/)).toBeNull();
+  });
+
+  it('nothing can be typed or added while the brain is being made', async () => {
+    let make: (v: never) => void = () => undefined;
+    const { onDone, sent } = open({
+      'brain:create': () => new Promise<never>((r) => (make = r)),
+    });
+    await userEvent.type(box(), 'first');
+    await create();
+    await userEvent.type(box(), ' second');
+    expect(box()).toHaveValue('first');
+    expect(screen.getByLabelText('Add documents…')).toBeDisabled();
+    make(brainView() as never);
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(sent('brain:addText')[0][1]).toBe('first');
+  });
+
+  it('does not show the way out of a refusal while it is still adding', async () => {
+    let add: (v: never) => void = () => undefined;
+    const { onDone, sent } = open({
+      'brain:addText': () => new Promise<never>((r) => (add = r)),
+    });
+    await userEvent.type(box(), 'x');
+    await create();
+    await waitFor(() => expect(sent('brain:addText')).toHaveLength(1));
+    expect(screen.queryByRole('button', { name: 'Add it' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Creating' })).toBeDisabled();
+    add(added as never);
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+  });
+
+  it('says which document was refused, and keeps only that one', async () => {
+    open({
+      'brain:addFiles': () => [
+        added,
+        { ok: false, reason: 'secret', message: 'It holds a password.' },
+      ],
+    });
+    await attach('rules.md');
+    await attach('keys.md');
+    await create();
+    expect(
+      await screen.findByText('keys.md: It holds a password.'),
+    ).toBeTruthy();
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
   });
 });

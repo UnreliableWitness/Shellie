@@ -6,11 +6,15 @@ import { useStore } from '../store';
 
 /**
  * Whether a repository of a joined project waits or is being fetched, while there is no repository here yet: Get
- * started counts it as added. Asks nothing once a repository is here.
+ * started counts it as added. Asks nothing once a repository is here. With `only` it is about that project alone.
  */
-export function useFetching(): boolean {
-  const noRepos = useStore((s) => s.repos.length === 0);
-  const ids = useStore((s) => s.connections.map((c) => c.id).join('\n'));
+export function useFetching(only?: string): boolean {
+  const noRepos = useStore(
+    (s) => !s.repos.some((r) => !only || r.connectionId === only),
+  );
+  const ids = useStore(
+    (s) => only ?? s.connections.map((c) => c.id).join('\n'),
+  );
   const [fetching, setFetching] = useState(false);
   useEffect(() => {
     if (!noRepos || !ids) {

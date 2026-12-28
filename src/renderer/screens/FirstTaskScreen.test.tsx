@@ -203,7 +203,12 @@ describe('FirstTaskScreen', () => {
   });
 
   it.each([
-    ['Something else…', { kind: 'new-task' }, 'other', 'continued'],
+    [
+      'Something else…',
+      { kind: 'new-task', connectionId: 'c1' },
+      'other',
+      'continued',
+    ],
     ['Not now', { kind: 'home' }, 'later', 'skipped'],
   ] as const)('%s leaves the page', async (name, to, outcome, step) => {
     const { tracked } = open();
@@ -266,5 +271,38 @@ describe('FirstTaskScreen', () => {
     expect(calls.some((c) => c.channel === 'home:refresh')).toBe(false);
     await userEvent.click(screen.getByRole('button', { name: 'New task…' }));
     expect(useStore.getState().screen).toEqual({ kind: 'new-task' });
+  });
+
+  it('a repository of another project does not hide that this one’s are being fetched', async () => {
+    useStore.setState({ repos: [{ ...repo, connectionId: 'other' }] });
+    open({
+      'home:refresh': () => home(part('c1', [item('412', 'Date shows wrong')])),
+      'project:fetchStates': () => ({ x: { state: 'waiting' } }),
+    });
+    expect(await screen.findByText(/still fetching/)).toBeTruthy();
+    expect(screen.queryByText(/Add one first/)).toBeNull();
+  });
+
+  it('a Start that failed is not counted as a first task', async () => {
+    const { calls, tracked } = open({
+      'home:refresh': () => home(part('c1', [item('412', 'Date shows wrong')])),
+      'repos:config': () => {
+        throw new Error('broken');
+      },
+    });
+    await userEvent.click(
+      await screen.findByRole('button', { name: /^Start a task for/ }),
+    );
+    await waitFor(() =>
+      expect(calls.some((c) => c.channel === 'repos:config')).toBe(true),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: /^Start a task for/ }),
+      ).toBeEnabled(),
+    );
+    const names = tracked.map((t) => ('name' in t ? t.name : t.type));
+    expect(names).not.toContain('onboarding.firstTask');
+    expect(names).not.toContain('onboarding.step');
   });
 });

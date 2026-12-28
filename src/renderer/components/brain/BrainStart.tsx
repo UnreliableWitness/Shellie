@@ -16,8 +16,11 @@ import { guessType } from './useBrainDrop';
 const QUESTION = 'What should every agent know that is not in the code?';
 const TITLE = 'What every agent should know';
 
-/** The runs of the agent that adding so many texts and documents takes: each is written up, then the brain is checked. */
-export const runsFor = (sources: number): number => sources * 2;
+/**
+ * The runs of the agent that adding so many texts and documents to a new brain takes: each is written up and the brain
+ * is checked after it, then its first pages are put in order once.
+ */
+export const runsFor = (sources: number): number => sources * 2 + 1;
 
 /** What pays for a run, in the person's words. */
 const ACCOUNT: Record<BrainAgent, string> = {
@@ -50,13 +53,19 @@ const isIn = (r: AddSourceResult | undefined) =>
 export function BrainStart({
   connection,
   onDone,
+  onMaking,
   onTouched,
+  wait,
 }: {
   connection: Connection;
   /** The brain is made, and what was given is in it or was left out. */
   onDone: (brain: Brain) => void;
+  /** True from the press of Create on, false when no brain was made: until then the project can still change. */
+  onMaking?: (making: boolean) => void;
   /** Something was typed or chosen: the page keeps this form in view. */
   onTouched?: () => void;
+  /** Why no brain can be made yet. */
+  wait?: string | null;
 }) {
   const id = useId();
   const { report } = useSetup({ run: true });
@@ -66,6 +75,7 @@ export function BrainStart({
   const [made, setMade] = useState<{ brain: Brain; agent: BrainAgent } | null>(
     null,
   );
+  /** The brain is being made or added to: what was given is on its way and cannot change. */
   const [busy, setBusy] = useState(false);
   const stopped = (agent: BrainAgent) =>
     cannotRun(report?.checks.find((c) => c.id === agent)?.state, agent);
@@ -89,7 +99,6 @@ export function BrainStart({
 
   /** Puts what was given into the brain; goes on when nothing was refused. */
   const give = async (brain: Brain, agent: BrainAgent) => {
-    setMade({ brain, agent });
     setBusy(true);
     const opts = { capture: stopped(agent) === null };
     const failed: string[] = [];
@@ -106,7 +115,7 @@ export function BrainStart({
           opts,
         );
         if (isIn(r)) setText('');
-        else if (!r.ok) failed.push(r.message);
+        else if (!r.ok) failed.push(`Your text: ${r.message}`);
       }
       if (docs.length) {
         const results = await api().invoke(
@@ -117,7 +126,9 @@ export function BrainStart({
           opts,
         );
         setDocs(docs.filter((_, i) => !isIn(results[i])));
-        for (const r of results) if (!isIn(r) && !r.ok) failed.push(r.message);
+        results.forEach((r, i) => {
+          if (!isIn(r) && !r.ok) failed.push(`${docs[i].name}: ${r.message}`);
+        });
       }
     } catch (e) {
       failed.push(errorMessage(e));
@@ -125,10 +136,11 @@ export function BrainStart({
     setBusy(false);
     setProblems(failed);
     if (failed.length === 0) onDone(brain);
+    else setMade({ brain, agent });
   };
 
   const sources = (text.trim() ? 1 : 0) + docs.length;
-  const question = (agent: BrainAgent) => {
+  const question = (agent: BrainAgent, wiki: boolean) => {
     const why = stopped(agent);
     return (
       <div className="brain-start">
@@ -139,6 +151,7 @@ export function BrainStart({
           rows={4}
           placeholder="For example: we never change the price table by hand."
           value={text}
+          readOnly={busy}
           onChange={(e) => {
             onTouched?.();
             setText(e.target.value);
@@ -153,6 +166,7 @@ export function BrainStart({
                   type="button"
                   className="link small"
                   aria-label={`Leave ${d.name} out`}
+                  disabled={busy}
                   onClick={() => setDocs(docs.filter((x) => x !== d))}
                 >
                   Leave out
@@ -167,6 +181,7 @@ export function BrainStart({
             type="file"
             multiple
             hidden
+            disabled={busy}
             aria-label="Add documents…"
             onChange={(e) => {
               attach(Array.from(e.target.files ?? []));
@@ -185,7 +200,12 @@ export function BrainStart({
           <p className="small muted">
             {why
               ? `${why}, so Shellie keeps this for now. You can have it written up later on the brain’s own page.`
-              : `Your agent writes this up and then checks the brain: ${runsFor(sources)} runs on your own ${ACCOUNT[agent]}.`}
+              : `Your agent writes this up, checks the brain and puts its pages in order: ${runsFor(sources)} runs on your own ${ACCOUNT[agent]}.${docs.length > 0 ? ' A document with pictures can take one more.' : ''}`}
+          </p>
+        )}
+        {wiki && !why && (
+          <p className="small muted">
+            A wiki with pictures takes one run to describe them.
           </p>
         )}
       </div>
@@ -196,7 +216,7 @@ export function BrainStart({
   if (made)
     return (
       <div className="brain-start-again">
-        {question(made.agent)}
+        {question(made.agent, false)}
         <div className="row">
           <button
             type="button"
@@ -219,9 +239,15 @@ export function BrainStart({
     );
   return (
     <CreateBrainForm
+      key={connection.id}
       connection={connection}
       question={question}
-      onCreated={(brain, agent) => void give(brain, agent)}
+      wait={wait}
+      onCreating={(on) => {
+        setBusy(on);
+        onMaking?.(on);
+      }}
+      onCreated={give}
     />
   );
 }

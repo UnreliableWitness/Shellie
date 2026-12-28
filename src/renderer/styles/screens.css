@@ -1621,7 +1621,14 @@
 }
 .brain-start > textarea {
   height: auto;
+  padding-block: 8px;
   resize: vertical;
+}
+.brain-start > .brain-attach {
+  align-self: flex-start;
+}
+#brain-new-project {
+  flex: none;
 }
 .brain-start p,
 .brain-start-docs {
@@ -1630,6 +1637,10 @@
 .brain-start-form summary {
   cursor: pointer;
   color: var(--muted);
+}
+.brain-start-again > .row,
+.first-task-no-repo {
+  gap: 12px;
 }
 .first-tasks {
   display: flex;

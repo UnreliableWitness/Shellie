@@ -66,13 +66,14 @@ What should every agent know that is not in the code?
 [ For example: we never change the price table by hand.          ]
 Add documents…
 
-Your agent writes this up as a page and then checks the brain: 2 runs on your own
+Your agent writes this up, checks the brain and puts its pages in order: 3 runs on your own
 Claude Code subscription.
 
 [ Create brain ]                      More choices: name, folder, agent, wiki
 ```
 
-- The number counts what was given: each text or document is one run to write it up and one to check the brain after it.
+- The number counts what was given: each text or document is one run to write it up and one to check the brain after it,
+  and the brain's first pages are put in order once (corrected 2026-12-28 from 2 to 3 runs, found in the review).
   With nothing given the line is not shown and nothing runs. Making a brain only makes a folder.
 - The name, folder, agent and wiki have the values they have today, folded under "More choices".
 - **There is no skip on this step.** A person who chose no tracker has no project, so no brain, as today.

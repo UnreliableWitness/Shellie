@@ -9,7 +9,7 @@ Design: `docs/superpowers/specs/2026-12-28-first-run-story-design.md`, approved 
 - **The brain step is one question and one button.** "What should every agent know that is not in the code?" can stay empty.
   Name, folder, agent and wiki are folded under "More choices".
 - **It says how many runs of your agent it takes, before the press:** two per text or document, one to write it up and one to
-  check the brain. An empty question runs nothing. When the agent is not found or not signed in, what was given is kept as
+  check the brain, and one for the first order of the pages. Pictures in a document can take one more, which it says too. An empty question runs nothing. When the agent is not found or not signed in, what was given is kept as
   a source and nothing runs.
 - **The brain step cannot be skipped.** Somebody who skipped it in an earlier version sees it again in Get started.
   "Skip for now" for the whole setup is still there.
@@ -29,7 +29,15 @@ Design: `docs/superpowers/specs/2026-12-28-first-run-story-design.md`, approved 
 - `src/renderer/screens/FirstTaskScreen.tsx` asks the tracker again when it opens, and says nothing about "nothing to do" before it answered.
 - `brain:addFiles` takes `{ capture: false }`, as `brain:addText` did.
 
+- Create waits up to 8 seconds for the search for a team's brain, so nobody makes a second one by being quick. From the press
+  on the project is fixed and joining is gone.
+
 ## Known gaps
+
+- The brain's upkeep (tidy) can add a run later when a check finds something; the line before the press does not name it.
+- "Add documents…" cannot be reached by keyboard, as on the Add page.
+- Somebody who skips Connect sees it once more before the first task.
+- A GitHub project without a current sprint also reads "in this sprint".
 
 - A mail cannot be added in the brain step: it has attachments to choose from. The brain's Add page takes it.
 - With several projects connected at once setup makes a brain for one. An offer on Home for the others is release 2.

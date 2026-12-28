@@ -63,8 +63,7 @@ function Row({
         aria-label={`Start a task for ${item.type} ${item.id} ${item.title}`}
         disabled={!repoId || starting}
         onClick={() => {
-          left('suggested');
-          void start();
+          void start().then((led) => led && left('suggested'));
         }}
       >
         {starting ? 'Starting' : 'Start'}
@@ -74,13 +73,18 @@ function Row({
 }
 
 /** The person's small items of the project, read when the page opens: Home may hold an answer from before the project. */
-function Suggestions({ connection }: { connection: Connection }) {
+function Suggestions({
+  connection,
+  fetching,
+}: {
+  connection: Connection;
+  fetching: boolean;
+}) {
   const { snapshot, refreshing, refresh, failed } = useHome();
   const go = useStore((s) => s.go);
   const hasRepo = useStore(
     (s) => reposForConnection(s.repos, connection.id).length > 0,
   );
-  const fetching = useFetching();
   const loadTypes = useWorkItemTypes((s) => s.load);
   useEffect(() => loadTypes(connection.id), [connection.id, loadTypes]);
   useEffect(() => refresh(), [refresh]);
@@ -110,7 +114,7 @@ function Suggestions({ connection }: { connection: Connection }) {
             once the first one is here.
           </p>
         ) : (
-          <p className="row">
+          <p className="row first-task-no-repo">
             <span>A task needs a repository. Add one first.</span>
             <button
               type="button"
@@ -163,7 +167,9 @@ export function FirstTaskScreen({ connectionId }: { connectionId?: string }) {
     (s) =>
       s.connections.find((c) => c.id === connectionId) ?? activeConnection(s),
   );
+  const fetching = useFetching(connection?.id);
   const steps = stepsFrom({
+    fetching,
     settings: useStore((s) => s.settings),
     connections: useStore((s) => s.connections),
     repos: useStore((s) => s.repos),
@@ -181,7 +187,11 @@ export function FirstTaskScreen({ connectionId }: { connectionId?: string }) {
             : 'Give it a name, and your agents work on a branch of its own.'}
         </p>
         {connection && (
-          <Suggestions key={connection.id} connection={connection} />
+          <Suggestions
+            key={connection.id}
+            connection={connection}
+            fetching={fetching}
+          />
         )}
         <div className="add-repo-actions">
           <button
@@ -189,7 +199,10 @@ export function FirstTaskScreen({ connectionId }: { connectionId?: string }) {
             className={connection ? 'btn' : 'btn btn-primary'}
             onClick={() => {
               left('other');
-              go({ kind: 'new-task' });
+              go({
+                kind: 'new-task',
+                ...(connection && { connectionId: connection.id }),
+              });
             }}
           >
             {connection ? 'Something else…' : 'New task…'}
