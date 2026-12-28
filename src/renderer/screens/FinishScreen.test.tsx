@@ -335,10 +335,27 @@ describe('FinishScreen', () => {
     expect(await screen.findByLabelText(LEARN)).toBeChecked();
     expect(
       screen.getByText(
-        /proposes ways of working for the brain\. You decide\. Update/,
+        /proposes ways of working for the brain\. Most ways of working go in by themselves, and you can take them back\. You decide about the rest\. Update/,
       ),
     ).toBeInTheDocument();
     expect(await finishArgs(calls)).toMatchObject({ learnWays: true });
+  });
+
+  it('says a person decides about all when ways do not go in by themselves', async () => {
+    const brain = listedBrain({ templatesVersion: 28 });
+    installFakeApi({
+      'tasks:finishChecks': () => clean,
+      'tasks:finish': () => undefined,
+      'brain:forTask': () => ({
+        ...brain,
+        options: { ...brain.options, waysByItself: false },
+      }),
+    });
+    render(<FinishScreen taskId="a" />);
+    expect(
+      await screen.findByText(/or a way of working\. You decide\.$/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/go in by themselves/)).toBeNull();
   });
 
   it('says it also proposes things to know when the skills do, and has no other tick for it', async () => {
