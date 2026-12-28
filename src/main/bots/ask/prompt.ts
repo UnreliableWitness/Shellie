@@ -19,6 +19,7 @@ const STARTS = {
     'when a pull request is completed (merged), once per pull request',
   'triaged-work-item':
     'when a small, low-risk bug or task was triaged, once per work item',
+  schedule: 'when it is due, on one part of the code at a time',
 } as const;
 const READS = {
   brain: 'the team’s brain',
@@ -40,6 +41,8 @@ const WRITES = {
   wiki: 'one change to one page of the project’s wiki (a passage replaced, a passage added at the end, or one new page)',
   'pull-request':
     'the change itself, built and reviewed in a task on the colleague’s computer, for them to open as a pull request',
+  finding:
+    'findings, each a weak spot in the code, kept on the computer that runs it for one person to decide on',
 } as const;
 
 const CAME = {

@@ -13,6 +13,8 @@ export type LimitRow = {
   name: string;
   /** `none` only for a project's bots (they take all work) and for one bot (it has no limit of its own). */
   limit: { kind: 'none' } | DayLimit;
+  /** Of a limit that is always there: what it is when a person sets none, and whether they set one. */
+  usual?: { limit: DayLimit; isSet: boolean };
   /** What counts against it today, as the limit itself counts. */
   used: Used;
   /** The average price of a token of the same work over four weeks; null without use, or without a price. */

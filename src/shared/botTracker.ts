@@ -7,6 +7,7 @@
  * repository's name where it numbers them per repository (GitHub issues and pull requests).
  */
 
+import { isAuditKey } from './botAudit';
 import type { ItemKey } from './tracker';
 
 /** A bot's target: its number and the repository the number counts in (null on Azure DevOps). */
@@ -49,9 +50,16 @@ export function fromJobKey(key: string): BotTarget {
     : { repo: key.slice(0, at), itemId: Number(key.slice(at + 1)) };
 }
 
-/** The numbers among `keys` that carry no repository: what a tracker that numbers across the place leaves out. */
+/**
+ * The numbers among `keys` that carry no repository: what a tracker that numbers across the place leaves out. The key
+ * of an audit's run is no item's, so it is left out.
+ */
 export const placeIds = (keys: string[]): number[] =>
-  keys.map(fromJobKey).flatMap((t) => (t.repo === null ? [t.itemId] : []));
+  keys
+    .map(fromJobKey)
+    .flatMap((t) =>
+      t.repo === null && !isAuditKey(t.itemId) ? [t.itemId] : [],
+    );
 
 /**
  * The key the items part names a bot's item by: in its repository where it has one (a GitHub issue's place is its

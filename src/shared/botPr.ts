@@ -1,3 +1,4 @@
+import { auditKey, isAuditKey, PLAN_PART } from './botAudit';
 import { buildOfKey, isBuildKey } from './botFix';
 import { bare, linesOf, paragraphs, said } from './botCustom';
 import type { BotPrMark } from './botTracker';
@@ -97,7 +98,8 @@ export const prOfKey = (n: number): number => n - PR_KEY;
 
 /**
  * What a run was about, in a sentence: `#12`, `pull request 9`, or a build as people see it in Azure DevOps: its
- * pipeline and number (`CI 20261206.3`), read from its title (`CI 20261206.3 on main`); `build 31` without one.
+ * pipeline and number (`CI 20261206.3`), read from its title (`CI 20261206.3 on main`); `build 31` without one. A part
+ * of an audit goes by its name.
  */
 export const itemName = (
   n: number,
@@ -105,6 +107,8 @@ export const itemName = (
   /** The repository the number counts in (GitHub): `web#3`, `pull request web#3`. */
   repo?: string | null,
 ): string => {
+  if (n === auditKey(PLAN_PART)) return 'the plan';
+  if (isAuditKey(n)) return title ?? 'a part of the code';
   if (isBuildKey(n)) {
     // A branch has no spaces: the last " on " ends the pipeline's name and number.
     const at = title ? title.lastIndexOf(' on ') : -1;

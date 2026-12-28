@@ -53,9 +53,10 @@ describe('the bot menu', () => {
     }
   });
 
-  it('does not offer the Implementer’s start', () => {
+  it('does not offer the Implementer’s start, nor the Security auditor’s', () => {
     expect(MENU_STARTS).toContain('new-work-item');
     expect(MENU_STARTS).not.toContain('triaged-work-item');
+    expect(MENU_STARTS).not.toContain('schedule');
   });
 
   it('gives a reason for every part a start cannot have, and none for one it can', () => {

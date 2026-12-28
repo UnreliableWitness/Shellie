@@ -29,6 +29,7 @@ import { marksIn } from './marks';
 import { botFigures, botJudged, isTry } from '../../shared/botFigures';
 import {
   allowedHere,
+  auditLimitOf,
   blocksOf,
   BOT_ID,
   botGrant,
@@ -48,6 +49,7 @@ import {
   okIsFor,
   READY_BOTS,
   readyBot,
+  runsOn,
   BotsSettingsSchema,
   waitingForTick,
   withoutBot,
@@ -58,6 +60,7 @@ import {
   ownLimitOf,
   withLimit,
 } from '../../shared/bots';
+import { isAuditKey } from '../../shared/botAudit';
 import {
   BOT_ASK_MAX,
   BOT_JOB_MAX,
@@ -127,6 +130,12 @@ import type {
 } from '../trackers/Tracker';
 import type { BotRun, BotStore } from './BotStore';
 import {
+  AUDIT_CHANNELS,
+  auditCount,
+  createAuditHandlers,
+  type AuditHandlers,
+} from './audit/auditHandlers';
+import {
   BUILD_CHANNELS,
   createBuildHandlers,
   type BuildHandlerNeeds,
@@ -172,12 +181,18 @@ import {
 import type { BotOnItem } from '../../shared/botStart';
 
 type BotChannel = Extract<keyof Handlers, `bot:${string}`>;
-/** Those of this file; the builds have theirs in `implement/buildHandlers.ts`, a person's starts in `startHandlers.ts`. */
+/**
+ * Those of this file; the builds have theirs in `implement/buildHandlers.ts`, a person's starts in `startHandlers.ts`,
+ * the Security auditor in `audit/auditHandlers.ts`.
+ */
 type OwnHandlers = Omit<
   Pick<Handlers, BotChannel>,
-  keyof BuildHandlers | keyof StartHandlers
+  keyof BuildHandlers | keyof StartHandlers | keyof AuditHandlers
 >;
-export type BotHandlers = OwnHandlers & BuildHandlers & StartHandlers;
+export type BotHandlers = OwnHandlers &
+  BuildHandlers &
+  StartHandlers &
+  AuditHandlers;
 
 const WEEK_MS = 7 * 24 * 60 * 60_000;
 const TEAM_DAYS_MS = 14 * 24 * 60 * 60_000;
@@ -330,23 +345,43 @@ const detailOf = (
 });
 
 /** A bot's card state on this computer; the project report counts its bots by it too. */
-export const stateOf = (s: BotsSettings, b: BotPage): BotCardState =>
-  !s.enabled
-    ? 'not-on'
-    : s.off.includes(b.id)
-      ? 'off-here'
-      : waitingForTick(s, [b]).length > 0
-        ? 'needs-tick'
-        : 'on';
+export const stateOf = (
+  s: BotsSettings,
+  b: BotPage,
+  installId: string,
+): BotCardState =>
+  !runsOn(b, installId)
+    ? 'elsewhere'
+    : !s.enabled
+      ? 'not-on'
+      : s.off.includes(b.id)
+        ? 'off-here'
+        : waitingForTick(s, [b]).length > 0
+          ? 'needs-tick'
+          : 'on';
+
+/** Whether the limit that counts for the bot is in euros and this model has no price; without a bot, the project's. */
+const lacksPrice = (
+  s: BotsSettings,
+  bot: Pick<BotPage, 'id' | 'kind'> | null,
+  model: string,
+): boolean =>
+  (bot?.kind === 'auditor' ? auditLimitOf(s, bot.id) : s.limit).kind ===
+    'eur' && !botModelPriced(model);
 
 /** Whether every bot that is on here has a model with a price, so its euros can be counted. */
 const pricedIn = (s: BotsSettings, botId: string): boolean => {
   const model = botModelOf(s, botId);
   return model !== null && botModelPriced(model);
 };
-const allPriced = (s: BotsSettings, bots: BotPage[]): boolean =>
+const allPriced = (
+  s: BotsSettings,
+  bots: BotPage[],
+  installId: string,
+): boolean =>
   bots
-    .filter((b) => stateOf(s, b) === 'on')
+    // The project's limit does not hold the Security auditor.
+    .filter((b) => b.kind !== 'auditor' && stateOf(s, b, installId) === 'on')
     .every((b) => {
       const model = botModelOf(s, b.id);
       return model !== null && botModelPriced(model);
@@ -496,11 +531,13 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     project: string,
     botId: unknown,
     making: boolean,
-  ): Promise<void> => {
+  ): Promise<BotPage | null> => {
     const { brain, bots } = await pagesOf(project);
     if (!brain) throw new Error(BOT_REFUSALS.brain);
-    if (!(making && botId === NEW_BOT) && !bots.some((b) => b.id === botId))
+    const bot = bots.find((b) => b.id === botId) ?? null;
+    if (!bot && !(making && botId === NEW_BOT))
       throw new Error(BOT_REFUSALS.gone);
+    return bot;
   };
   /** The bot being made as its draft has it, under the id it would get; null when nothing is drafted. */
   const madeBot = async (
@@ -662,12 +699,14 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
   const lookOf = (
     project: string,
     botId: string,
-  ): Pick<BotCard, 'lookFailed' | 'notFor'> => {
+  ): Pick<BotCard, 'lookFailed' | 'didNothing' | 'notFor'> => {
     const status = d.bots()?.status(project);
     const failed = status?.lookFailed?.find((f) => f.id === botId)?.reason;
+    const didNothing = status?.didNothing?.find((f) => f.id === botId)?.reason;
     const notFor = status?.notFor?.find((f) => f.id === botId)?.reason;
     return {
       ...(failed ? { lookFailed: failed } : {}),
+      ...(didNothing ? { didNothing } : {}),
       ...(notFor ? { notFor } : {}),
     };
   };
@@ -703,11 +742,19 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           }
         : null,
       creature: blocksOf(bot).creature,
-      state: stateOf(s, bot),
+      state: stateOf(s, bot, d.installId),
+      ...(bot.runner
+        ? {
+            runner: {
+              name: bot.runner.name,
+              me: runsOn(bot, d.installId),
+            },
+          }
+        : {}),
       allowed: allowedHere(s, bot, botsPlace(c)),
       agent: { own: s.agents[bot.id] ?? null, model: botModelOf(s, bot.id) },
       hold: held?.hold ? { why: held.hold, reason: held.reason } : null,
-      secondHold: d.bots()?.secondHold(project, bot.id) ?? null,
+      secondHold: d.bots()?.secondHold(project, bot) ?? null,
       limit: {
         own: ownLimitOf(s, bot.id),
         used: d.store.usedBy(project, bot.id, dayWindow(d.now()).day),
@@ -832,6 +879,10 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
             }),
         )
       : [];
+    const auditor = bots.find(
+      (b) => b.kind === 'auditor' && runsOn(b, d.installId),
+    );
+    const audits = d.bots()?.audits;
     const running = runningOf(project);
     const asked = tries.get(project);
     // Before the drafts: an ask that ends in between is still going here, never over with its draft from before.
@@ -904,11 +955,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           ? // The setting of before, until the next build moves it into the brain.
             [TIDY_WORDS.when]
           : (await beforeReview(brain.dir).catch(() => [])).map((w) => w.when),
-      euroLimitOffered: allPriced(s, bots),
+      euroLimitOffered: allPriced(s, bots, d.installId),
       wait:
         d.bots()?.status(project).wait ?? (s.enabled ? 'nothing-new' : 'off'),
       lastLook: d.store.lastLook(project),
-      off: d.store.setup(project).off,
+      // It does not switch off the Security auditor, so of one that is alone there is nothing to say.
+      off:
+        bots.length > 0 && bots.every((b) => b.kind === 'auditor')
+          ? null
+          : d.store.setup(project).off,
       teamPause: paused
         ? {
             by: paused.by,
@@ -987,6 +1042,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         .map((q) => ({ ...q, itemUrl: urlOf(c, q.itemId, q.repo) })),
       builds: builds.viewsOf(project),
       building: builds.buildingOf(project, bots),
+      ...(auditor && audits
+        ? { audit: await auditCount(audits, project, auditor.id) }
+        : {}),
       keeperUnreadable: keeper === null,
     };
   };
@@ -1191,6 +1249,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         : bots.find((b) => b.id === botId);
     // A run of a bot that has no page (a try of a bot that was being made) is nobody's to act on as Triage.
     if (!bot) throw new Error(BOT_REFUSALS.gone);
+    if (bot.kind === 'auditor') throw new Error(BOT_REFUSALS.noItem);
     return kindTags(bot);
   };
 
@@ -1319,8 +1378,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         ?.lookNow(project)
         .catch(() => undefined);
     };
-    // A build is tried once across computers; here it is only this computer that forgets it left it.
-    if (isBuildKey(itemId)) {
+    // A build is tried once across computers; here it is only this computer that forgets it left it. So it is with
+    // a part of an audit, which marks nothing anywhere.
+    if (isBuildKey(itemId) || isAuditKey(itemId)) {
       return again();
     }
     // A pull request has no tag to take off: the bot's failed marks come off its newest version.
@@ -1487,15 +1547,19 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         throw new Error(BOT_REFUSALS.exists);
       // Nothing kept for an earlier bot with this id is the new one's, its OK least of all: gone before the page is there.
       await update(project, (s) => withoutBot(s, ready.id));
-      // A bot new to the crew starts in shadow: it posts nothing until someone says Go live.
-      await saveBot(writer(c), brain.dir, {
+      const by = writer(c);
+      // A bot new to the crew starts in shadow: it posts nothing until someone says Go live. The Security auditor
+      // posts nothing ever, and runs on the computer of who added it.
+      await saveBot(by, brain.dir, {
         id: ready.id,
         name: ready.name,
         kind: ready.kind,
         since: new Date(d.now()).toISOString(),
         job: ready.job,
         ...(ready.blocks ? { blocks: ready.blocks } : {}),
-        shadow: true,
+        ...(ready.kind === 'auditor'
+          ? { runner: by.person }
+          : { shadow: true }),
       });
       d.afterBrainCommit(brain.id);
       d.changed();
@@ -1624,8 +1688,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           message: `${String(model)} is not a model a bot can run with`,
         };
       const n = (choiceN += 1);
-      if (botId !== undefined) await botHere(project, botId, true);
-      if (settingsOf(project).limit.kind === 'eur' && !botModelPriced(model))
+      const bot =
+        botId === undefined ? null : await botHere(project, botId, true);
+      if (lacksPrice(settingsOf(project), bot, model))
         return { ok: false, message: NO_PRICE };
       const failure = await d.testModel(model, project);
       if (failure) return { ok: false, message: failure.message };
@@ -1663,7 +1728,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
             ok: false,
             message: `${String(model)} is not a model a bot can run with`,
           };
-        if (settingsOf(project).limit.kind === 'eur' && !botModelPriced(model))
+        if (lacksPrice(settingsOf(project), bot, model))
           return { ok: false, message: NO_PRICE };
         const failure = await d.testModel(model, project);
         if (failure) return { ok: false, message: failure.message };
@@ -1716,8 +1781,13 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       connectionOf(project);
       const limit = given === null ? null : readDayLimit(given);
       await botHere(project, botId, false);
-      if (limit?.kind === 'eur' && !pricedIn(settingsOf(project), botId))
-        throw new Error(BOT_REFUSALS.euro);
+      if (limit?.kind === 'eur') {
+        const s = settingsOf(project);
+        if (!pricedIn(s, botId)) throw new Error(BOT_REFUSALS.euro);
+        const second = s.seconds?.[botId];
+        if (second && !botModelPriced(second))
+          throw new Error(BOT_REFUSALS.euroSecond);
+      }
       await update(project, (s) => withLimit(s, 'limits', botId, limit));
     },
 
@@ -1734,7 +1804,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         settingsOf(project).limit.kind !== 'eur'
       ) {
         const { bots } = await pagesOf(project);
-        if (!allPriced(settingsOf(project), bots))
+        if (!allPriced(settingsOf(project), bots, d.installId))
           throw new Error(BOT_REFUSALS.euros);
       }
       return update(project, (s) => ({
@@ -1886,9 +1956,10 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
 
     'bot:shadow': async (project, botId, shadow) => {
       // Nothing it may do changes (`botGrant` leaves shadow out), so nobody ticks again.
-      await change(project, botId, ({ shadow: _was, ...live }) =>
-        shadow === true ? { ...live, shadow: true } : live,
-      );
+      await change(project, botId, ({ shadow: _was, ...live }) => {
+        if (live.kind === 'auditor') throw new Error(BOT_REFUSALS.noPractice);
+        return shadow === true ? { ...live, shadow: true } : live;
+      });
       recheck();
       if (shadow !== true) return;
       // Its live run here would still post. A practice run posts nothing, and a try is the person's own.
@@ -2082,7 +2153,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
                   ask,
                   quote,
                   earlier: draft.asks,
-                  runs: runsFor(project, botId),
+                  // The Security auditor's are named after the parts of its plan: a job written from them would tell
+                  // the team.
+                  runs: bot.kind === 'auditor' ? [] : runsFor(project, botId),
                   trackerName: trackerName(c),
                   model,
                   signal: abort.signal,
@@ -2334,6 +2407,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         throw new Error(
           made === null ? BOT_REFUSALS.noDraft : BOT_REFUSALS.gone,
         );
+      if (bot.kind === 'auditor') throw new Error(BOT_REFUSALS.noItem);
       if (tries.has(project))
         throw new Error('A try is already going or waiting');
       const draft = made
@@ -2592,9 +2666,32 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     onItems: d.onItems,
   });
 
+  const audit = createAuditHandlers({
+    bots: scheduler,
+    installId: d.installId,
+    botsOf: async (project) => {
+      connectionOf(project);
+      return (await pagesOf(project)).bots;
+    },
+    writer: (project) => writer(connectionOf(project)),
+    brainOf: d.brainOf,
+    afterBrainCommit: d.afterBrainCommit,
+    changePage: change,
+    forgetAnswer: (project, botId) =>
+      update(project, (s) => {
+        const { [botId]: _ok, ...accepted } = s.accepted;
+        const { [botId]: _since, ...acceptedSince } = s.acceptedSince;
+        const off = s.off.filter((id) => id !== botId);
+        return { ...s, accepted, acceptedSince, off };
+      }),
+    changed: d.changed,
+    now: d.now,
+  });
+
   return {
     handlers: {
       ...handlers,
+      ...audit,
       ...builds.handlers,
       ...starts.handlers,
       'bot:work': async () => named(await builds.handlers['bot:work']()),
@@ -2670,6 +2767,11 @@ export function noBotHandlers(): BotHandlers {
     throw new Error('Bots are not available');
   };
   return Object.fromEntries(
-    [...BOT_CHANNELS, ...BUILD_CHANNELS, ...START_CHANNELS].map((c) => [c, no]),
+    [
+      ...BOT_CHANNELS,
+      ...BUILD_CHANNELS,
+      ...START_CHANNELS,
+      ...AUDIT_CHANNELS,
+    ].map((c) => [c, no]),
   ) as unknown as BotHandlers;
 }

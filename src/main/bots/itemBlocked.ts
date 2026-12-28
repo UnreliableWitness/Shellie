@@ -80,6 +80,7 @@ export async function itemBlocked(
   // A claim this computer left itself, asleep or closed during a run, is taken over: nothing runs on the item here.
   const own = ownClaims(d.store, o);
   const holder = o.bots.find((b) => {
+    if (b.kind === 'auditor') return false;
     const ops = tagOps(kindTags(b));
     return has(ops.tags.claim) && !own.some((t) => ops.claimIs(item.tags, t));
   });

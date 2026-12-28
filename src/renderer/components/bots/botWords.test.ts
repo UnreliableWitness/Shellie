@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  auditorCard,
   botCard,
   botRow,
   botsOff,
@@ -20,6 +21,7 @@ import {
   outcomeWords,
   placeLine,
   shellieOf,
+  startAgainWords,
   theTeam,
   weekTotal,
   doesWords,
@@ -33,6 +35,7 @@ import {
   holdWords,
   inWords,
   nowOf,
+  pauseLines,
 } from './botWords';
 import {
   botGrant,
@@ -42,6 +45,7 @@ import {
 } from '../../../shared/bots';
 import { buildingView } from '../../test-helpers/buildFixtures';
 import type { BotCard } from '../../../shared/botView';
+import { auditKey, PLAN_PART } from '../../../shared/botAudit';
 import { itemName } from '../../../shared/botPr';
 import { prKey } from '../../../shared/botPr';
 
@@ -424,6 +428,19 @@ describe('the bots in a line of Home’s places', () => {
     expect(placeLine(botsView({ off: 'Another model answered' }))).toBe(
       'Bots are off here',
     );
+    // The Security auditor goes on then, and is all that does.
+    const beside = { off: 'x', bots: [botCard(), auditorCard()] };
+    expect(placeLine(botsView(beside))).toBe(
+      'Only the Security auditor is on here',
+    );
+    expect(
+      placeLine(
+        botsView({
+          ...beside,
+          bots: [botCard(), auditorCard({ allowed: false })],
+        }),
+      ),
+    ).toBe('Bots are off here');
     const practising = botCard({ bot: { ...botCard().bot, shadow: true } });
     expect(placeLine(botsView({ bots: [practising] }))).toBe('Practising');
     // What the person can help speaks first, then what works.
@@ -868,5 +885,153 @@ describe('what a build asks of the person', () => {
     ]);
     expect(navMark(v)).toBeNull();
     expect(waitingForYou({ ...v, building: null })).toEqual([]);
+  });
+});
+
+describe('the Security auditor', () => {
+  const elsewhere = auditorCard({
+    state: 'elsewhere',
+    runner: { name: 'Anna Peeters', me: false },
+  });
+  const working = (itemId: number, itemTitle: string) => ({
+    ...running,
+    botId: 'security-auditor',
+    itemId,
+    itemTitle,
+  });
+
+  it('does not start again here when another computer runs it, whatever was allowed before', () => {
+    expect(startAgainWords(botsView({ bots: [elsewhere] }), 'too')).toBeNull();
+    expect(
+      startAgainWords(botsView({ bots: [botCard(), elsewhere] }), 'too'),
+    ).toBe('Triage starts again too.');
+    expect(hereLines(botsView({ bots: [elsewhere] }))[0].sub).toBe(
+      'None of them runs here now: each needs your OK, is off here, or is not set to run here.',
+    );
+  });
+
+  it('is on here, never live', () => {
+    const v = botsView({ bots: [auditorCard()] });
+    expect(chipOf(v, v.bots[0])).toEqual({
+      text: 'On here',
+      tag: 'tag-green',
+    });
+    expect(placeLine(v)).toBe('On here');
+    expect(placeLine(botsView({ bots: [auditorCard(), botCard()] }))).toBe(
+      'Live',
+    );
+  });
+
+  it('is at work on a part by its name, or on the plan', () => {
+    expect(itemName(auditKey(3), 'Billing')).toBe('Billing');
+    expect(itemName(auditKey(3))).toBe('a part of the code');
+    expect(itemName(auditKey(PLAN_PART), 'The plan')).toBe('the plan');
+    const v = botsView({
+      bots: [auditorCard()],
+      running: working(auditKey(3), 'Billing'),
+    });
+    expect(nowLine(v, null).text).toBe(
+      'Security auditor is looking at Billing',
+    );
+  });
+
+  it('says nothing of new work, nor of limits that are not its own', () => {
+    const now = (over: Parameters<typeof botsView>[0]) => {
+      const v = botsView({ bots: [auditorCard()], ...over });
+      return nowOf(v, v.bots[0], new Date())?.text ?? null;
+    };
+    expect(now({ lastLook: Date.parse(at(9, 0)) })).toBeNull();
+    expect(now({ wait: 'limit' })).toBeNull();
+    expect(now({ wait: 'computer-limit' })).toBeNull();
+    expect(now({ running })).toBeNull();
+    expect(now({ wait: 'battery' })).toBe(
+      'Waiting: this computer is on battery.',
+    );
+  });
+
+  describe('beside bots that Shellie switched off here', () => {
+    const off = (over: Parameters<typeof botsView>[0] = {}) =>
+      botsView({
+        off: 'The token is refused',
+        wait: 'switched-off',
+        bots: [botCard(), auditorCard()],
+        ...over,
+      });
+    const nowIn = (v: ReturnType<typeof off>, i: number) =>
+      nowOf(v, v.bots[i], new Date());
+    const settings = botsView().settings;
+
+    it('goes on, and its page says so; the others say what they said', () => {
+      const v = off();
+      expect(v.bots.map((b) => chipOf(v, b).text)).toEqual([
+        'Bots are off here',
+        'On here',
+      ]);
+      expect(nowIn(v, 1)).toEqual({
+        tone: 'calm',
+        text: 'Shellie switched the other bots off here. This one goes on.',
+      });
+      expect(nowIn(v, 0)).toEqual(nowIn(off({ bots: [botCard()] }), 0));
+      expect(nowIn(v, 0)?.tone).toBe('bad');
+    });
+
+    it('the Bots page says it too, and turns on only the others', () => {
+      const [line] = hereLines(off());
+      expect(line.text).toMatch(/^Shellie switched bots off here/);
+      expect(line.sub).toBe(
+        'Nothing was lost. Triage starts again when you turn bots on here. Security auditor goes on.',
+      );
+      expect(line.action?.kind).toBe('turn-on');
+    });
+
+    it('a pause of a person holds it, which its page then says', () => {
+      const v = off({ settings: { ...settings, paused: true } });
+      expect(pauseLines(v, v.bots[1]).map((l) => l.text)).toEqual([
+        'Paused on this computer.',
+      ]);
+      expect(pauseLines(v, v.bots[0])).toEqual([]);
+      expect(nowIn(v, 1)).toBeNull();
+      expect(hereLines(v)[0].sub).not.toContain('goes on');
+    });
+
+    it('a person who turned bots off turned it off too', () => {
+      const v = off({ settings: { ...settings, enabled: false } });
+      expect(chipOf(v, v.bots[1]).text).toBe('Bots are off here');
+      expect(nowIn(v, 1)).toBeNull();
+      expect(startAgainWords(v, 'too')).toBe(
+        'Triage and Security auditor start again too.',
+      );
+    });
+
+    it('its missing agent still needs the person', () => {
+      const hold = { why: 'no-model' as const, reason: null };
+      expect(
+        waitingForYou(
+          off({ bots: [botCard({ hold }), auditorCard({ hold })] }),
+        ).map((l) => l.text),
+      ).toEqual(['Security auditor cannot start on this computer now.']);
+    });
+  });
+
+  it('does not wait for what the other bots failed on', () => {
+    for (const wait of ['backing-off', 'error'] as const) {
+      const v = botsView({ wait, bots: [botCard(), auditorCard()] });
+      expect(nowOf(v, v.bots[1], new Date())).toBeNull();
+      expect(nowOf(v, v.bots[0], new Date())?.text).toMatch(/waits an hour/);
+    }
+  });
+
+  it('why a press started nothing is said calmly, as it is', () => {
+    const text = 'What is left was stopped less than an hour ago.';
+    const v = botsView({ bots: [auditorCard({ didNothing: text })] });
+    expect(nowOf(v, v.bots[0], new Date())).toEqual({ tone: 'calm', text });
+  });
+
+  it('a budget holds it also when a person asks, so it does not say that they can', () => {
+    for (const why of ['budget', 'budget-today'] as const) {
+      const hold = { why, reason: null };
+      expect(holdWords(hold, auditorCard())).not.toMatch(/start it yourself/);
+      expect(holdWords(hold, botCard())).toMatch(/start it yourself/);
+    }
   });
 });

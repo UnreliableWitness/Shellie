@@ -272,8 +272,13 @@ export async function relatedFor(
   brainDir: string,
   texts: string[],
   prefix: string,
-  /** `bot`: the text is for a bot (`waysText`). `dirs`: the work's checkouts, for the examples of ways and the rules made from them. */
-  o: { bot?: boolean; builds?: boolean; dirs?: readonly string[] } = {},
+  /** `bot`: the text is for a bot (`waysText`). `dirs`: the work's checkouts, for the examples of ways and the rules made from them. `without`: pages that are not listed, nor named as connected. */
+  o: {
+    bot?: boolean;
+    builds?: boolean;
+    dirs?: readonly string[];
+    without?: readonly string[];
+  } = {},
 ): Promise<Related> {
   try {
     const [pages, allWays, loaded] = await Promise.all([
@@ -298,11 +303,12 @@ export async function relatedFor(
     }
     // Ways are given apart: they take no place among the pages closest to the work, nor stand there as connected to
     // one, for a way that was removed is never told.
-    const known = pages.filter((p) => !isWayPage(p));
+    const isOut = (page: string) => o.without?.includes(page) === true;
+    const known = pages.filter((p) => !isWayPage(p) && !isOut(p.path));
     const own = new Set(known.map((p) => p.path));
     const ofWay = (address: string) => {
       const page = address.split('#')[0];
-      return isWayPath(page) && !own.has(page);
+      return isOut(page) || (isWayPath(page) && !own.has(page));
     };
     edges = edges.filter((e) => !ofWay(e.from) && !ofWay(e.to));
     const starts = relevantPages(rankDocs(known), rankWords(texts));

@@ -424,6 +424,19 @@ describe('what the bots did on every computer this week', () => {
     );
   });
 
+  it('asks for no tags for the Security auditor, which marks nothing', async () => {
+    const { t, asked } = fake();
+    const auditor: BotPage = {
+      id: 'security-auditor',
+      name: 'Security auditor',
+      kind: 'auditor',
+      since: '2026-12-01T09:00:00.000Z',
+      job: 'Look.',
+    };
+    await read([auditor], t);
+    expect(asked).toEqual(['open', 'closed']);
+  });
+
   it('on GitHub: #3 of two repositories are two, items link to their repository, only build marks are read', async () => {
     const picked: string[][] = [];
     const urls: (string | null)[] = [];

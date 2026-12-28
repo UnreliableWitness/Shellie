@@ -32,6 +32,49 @@ describe('what a bot run printed, kept on this computer', () => {
     expect(r.outFiles).toEqual(['notes.txt', 'report.json']);
   });
 
+  it('masks the head, every line, how it ended and the report when told to', async () => {
+    const logs = createRunLogs(dir);
+    const mask = (text: string) => text.replaceAll('hunter2', '***');
+    logs.start('c1', 'r1', 'prompt: hunter2', { mask });
+    logs.add('c1', 'r1', 'read hunter2');
+    fs.writeFileSync(path.join(out, 'report.json'), '{"a":"hunter2"}');
+    await logs.end('c1', 'r1', { out, error: 'no hunter2' });
+    const r = await logs.read('c1', 'r1');
+    expect(r.log).toContain('prompt: ***');
+    expect(r.log).toContain('read ***');
+    expect(r.log).toContain('ended: no ***');
+    expect(r.output).toBe('{"a":"***"}');
+    expect(r.log).not.toContain('hunter2');
+  });
+
+  it('keeps the first report before the second read’s, also when one of them is not there', async () => {
+    const logs = createRunLogs(dir);
+    const report = path.join(out, 'report.json');
+    const run = async (id: string, first?: string, second?: string) => {
+      for (const [i, text] of [first, second].entries()) {
+        fs.rmSync(report, { force: true });
+        if (text) fs.writeFileSync(report, text);
+        logs.start('c1', id, `head ${i}`, { goesOn: i > 0 });
+        await logs.end('c1', id, { out, ...(i > 0 ? { second: true } : {}) });
+      }
+      return (await logs.read('c1', id)).output;
+    };
+    const line = '\n--- the second read\n';
+    expect(await run('r1', '{"a":1}', '{"b":2}')).toBe(`{"a":1}${line}{"b":2}`);
+    expect(await run('r2', '{"a":1}')).toBe(`{"a":1}${line}`);
+    expect(await run('r3', undefined, '{"b":2}')).toBe(`${line}{"b":2}`);
+  });
+
+  it('a log that goes on without being a second read keeps the last report only', async () => {
+    const logs = createRunLogs(dir);
+    for (const n of [1, 2]) {
+      fs.writeFileSync(path.join(out, 'report.json'), `{"n":${n}}`);
+      logs.start('c1', 'r1', `head ${n}`, { goesOn: true });
+      await logs.end('c1', 'r1', { out });
+    }
+    expect((await logs.read('c1', 'r1')).output).toBe('{"n":2}');
+  });
+
   it('a run that wrote nothing: no output, and the log says the folder is empty', async () => {
     const logs = createRunLogs(dir);
     logs.start('c1', 'r1', 'head');

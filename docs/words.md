@@ -12,11 +12,13 @@ The story these words serve is at the top of `CLAUDE.md`.
 | the line | A project's work from item to merged, in five stages: to size, sized, being built, in review, merged. | pipeline (that is a build in Azure DevOps), board |
 | brain | The project's memory and definition: pages, sources, structure, ways of working, the project's repositories. | wiki (that is the tracker's or Confluence's own), knowledge base |
 | page | One Markdown page in a brain. | article, note, doc |
-| repository | One git repository of a project. In the brain's map a repository is drawn as a part; "part" is used only there. | repo (on screen) |
+| repository | One git repository of a project. In the brain's map a repository is drawn as a part. | repo (on screen) |
+| part | A piece of the code that the Security auditor looks at in one go: some folders of one repository. The brain's map also calls a repository a part; the word has no third use. | area, module, section |
 | task | One piece of work with its own checkout, branch and terminals, started by a person or a bot. | job (that is a brain's own run), session |
 | work item | The tracker's item a task is for. On GitHub the screen says issue. | ticket, PBI |
 | agent | A coding tool that does the work: Claude Code, GitHub Copilot CLI, OpenCode, Codex. | AI, assistant, model (a model is what an agent runs on) |
 | bot | An agent with one small job that Shellie starts by itself. | automation, keeper (a keeper is a bot's name) |
+| finding | A weak spot the Security auditor reports; it waits for a person. | alert, vulnerability, issue |
 | hand back | Give a build that you took over for a while back to its bot, which goes on in the same conversation. What you keep is not handed back: that task is yours. | return, give back, release |
 | steered | A person took a build over for a while, said or changed something, and handed it back. The bot goes on with that. | corrected, redirected |
 | dreaming | Shellie looking back at finished work. A dream is one such look. | look back, reflect, lessons (as a feature's name) |

@@ -218,6 +218,40 @@ describe('placeBrain', () => {
     ]);
   });
 
+  it('takes every line of the index out that names a page left out, however it is written', async () => {
+    const gone = [
+      '- [Orders](wiki/decision-orders.md)',
+      '- [Orders](./wiki/decision-orders)',
+      '- [[decision-orders]]: is on purpose',
+      '- Decision-Orders.md, of March',
+      'See decision-orders.',
+    ];
+    const kept = [
+      '# Index',
+      '- [Later](wiki/decision-orders-2.md)',
+      '- [[old-decision-orders]]',
+      '- wiki/other/decision-orders.md',
+      '- decision-orders.txt',
+      '- The decision on orders',
+      '- [All](wiki/all.md): what a billing is',
+    ];
+    await fs.writeFile(
+      path.join(brainDir, 'index.md'),
+      [...kept, ...gone, '- wiki/billing.md', ''].join('\n'),
+    );
+    await placeBrain({
+      brainDir,
+      dest,
+      texts: [],
+      prefix: 'brain/',
+      // The name of the second is a word of its own, so only its path tells it.
+      without: ['wiki/decision-orders.md', 'wiki/billing.md'],
+    });
+    expect(await fs.readFile(path.join(dest, 'index.md'), 'utf8')).toBe(
+      [...kept, ''].join('\n'),
+    );
+  });
+
   it('writes nothing more when there are no modules and no matching page', async () => {
     await fs.writeFile(
       path.join(brainDir, 'wiki', 'other.md'),

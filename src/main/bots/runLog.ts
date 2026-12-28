@@ -10,6 +10,9 @@ const MAX_BYTES = 4_000_000;
 const READ_BYTES = 400_000;
 const OUTPUT_BYTES = 200_000;
 
+/** What stands between the first report of a run and that of its second read. */
+const SECOND_READ = '--- the second read';
+
 const SAFE = /^[\w-]+$/;
 const NONE: BotRunLog = {
   log: null,
@@ -19,12 +22,15 @@ const NONE: BotRunLog = {
 };
 
 export type RunLogs = {
-  /** A run begins: `head` is what it was started with. `goesOn`: what the log holds already is kept. */
+  /**
+   * A run begins: `head` is what it was started with. `goesOn`: what the log holds already is kept. `mask` takes
+   * secret values out of all that is kept: the head, every line, how it ended and the report.
+   */
   start(
     project: string,
     runId: string,
     head: string,
-    o?: { goesOn?: boolean },
+    o?: { goesOn?: boolean; mask?: (text: string) => string },
   ): void;
   /** One line the agent printed. */
   add(project: string, runId: string, line: string): void;
@@ -37,6 +43,8 @@ export type RunLogs = {
       error?: string;
       /** Takes secret values out of the report before it is kept. */
       mask?: (text: string) => string;
+      /** This was the run's second read: its report goes after the one that is kept. */
+      second?: boolean;
     },
   ): Promise<void>;
   read(project: string, runId: string): Promise<BotRunLog>;
@@ -55,7 +63,13 @@ export function createRunLogs(
   /** Per run: what is still to be written, how much was, and the write under way. */
   const open = new Map<
     string,
-    { file: string; pending: string; bytes: number; writing: Promise<void> }
+    {
+      file: string;
+      pending: string;
+      bytes: number;
+      writing: Promise<void>;
+      mask: (text: string) => string;
+    }
   >();
   const flush = (e: {
     file: string;
@@ -70,15 +84,36 @@ export function createRunLogs(
       .catch(() => undefined);
     return e.writing;
   };
-  const write = (project: string, runId: string, text: string) => {
+  /** `after` ends what is written, and is not masked: a line must be masked as it was printed. */
+  const write = (
+    project: string,
+    runId: string,
+    printed: string,
+    after: string,
+  ) => {
     const e = open.get(`${project}/${runId}`);
     if (!e || e.bytes >= MAX_BYTES) return;
+    const text = `${e.mask(printed)}${after}`;
     e.bytes += text.length;
     const first = e.pending === '';
     e.pending +=
       e.bytes >= MAX_BYTES ? `${text}--- the log stops here: too long\n` : text;
     // Lines come in bursts: one write for each.
     if (first) setTimeout(() => void flush(e), 200).unref();
+  };
+  const keptFile = (project: string, runId: string) =>
+    path.join(dirOf(project), `${runId}.report.txt`);
+  /** What the out folder held, an empty line, and the report. */
+  const readKept = async (project: string, runId: string) => {
+    const kept = await fs
+      .readFile(keptFile(project, runId), 'utf8')
+      .catch(() => null);
+    const cut = kept?.indexOf('\n\n') ?? -1;
+    if (kept === null || cut < 0) return null;
+    return {
+      outFiles: cut > 0 ? kept.slice(0, cut).split('\n') : [],
+      output: kept.slice(cut + 2),
+    };
   };
   const prune = async (project: string) => {
     const names = (await fs.readdir(dirOf(project)).catch(() => []))
@@ -98,38 +133,41 @@ export function createRunLogs(
         .mkdir(dirOf(project), { recursive: true })
         .then(() => fs.writeFile(file, '', { flag: o.goesOn ? 'a' : 'w' }))
         .catch(() => undefined);
-      open.set(`${project}/${runId}`, { file, pending: '', bytes: 0, writing });
-      write(project, runId, `${head}\n--- the agent's output\n`);
+      open.set(`${project}/${runId}`, {
+        file,
+        pending: '',
+        bytes: 0,
+        writing,
+        mask: o.mask ?? ((text) => text),
+      });
+      write(project, runId, head, "\n--- the agent's output\n");
     },
     add(project, runId, line) {
-      write(project, runId, `${line}\n`);
+      write(project, runId, line, '\n');
     },
     async end(project, runId, o) {
       const key = `${project}/${runId}`;
       const e = open.get(key);
       if (!e) return;
       const files = (await fs.readdir(o.out).catch(() => [])).sort();
-      e.pending += `--- ended: ${o.error ?? 'the agent finished'}\n--- the out folder holds: ${files.join(', ') || 'nothing'}\n`;
+      const mask = o.mask ?? e.mask;
+      const written = await fs
+        .readFile(path.join(o.out, 'report.json'), 'utf8')
+        .then((text) => mask(text).slice(0, OUTPUT_BYTES))
+        .catch(() => '');
+      // After the report was read: a mask that remembers knows its secrets now, for the first report too.
+      e.pending += `--- ended: ${e.mask(o.error ?? 'the agent finished')}\n--- the out folder holds: ${files.join(', ') || 'nothing'}\n`;
       open.delete(key);
       await flush(e);
-      try {
-        const written = await fs.readFile(
-          path.join(o.out, 'report.json'),
-          'utf8',
-        );
-        const report = o.mask ? o.mask(written) : written;
-        await fs.writeFile(
-          path.join(dirOf(project), `${runId}.report.txt`),
-          `${files.join('\n')}\n\n${report.slice(0, OUTPUT_BYTES)}`,
-        );
-      } catch {
-        await fs
-          .writeFile(
-            path.join(dirOf(project), `${runId}.report.txt`),
-            `${files.join('\n')}\n\n`,
-          )
-          .catch(() => undefined);
-      }
+      const first = o.second
+        ? `${mask((await readKept(project, runId))?.output ?? '')}\n${SECOND_READ}\n`
+        : '';
+      await fs
+        .writeFile(
+          keptFile(project, runId),
+          `${files.join('\n')}\n\n${first}${written}`,
+        )
+        .catch(() => undefined);
       await prune(project).catch(() => undefined);
     },
     async read(project, runId) {
@@ -146,17 +184,12 @@ export function createRunLogs(
       } catch {
         return NONE;
       }
-      const kept = await fs
-        .readFile(path.join(dirOf(project), `${runId}.report.txt`), 'utf8')
-        .catch(() => null);
-      const cut = kept?.indexOf('\n\n') ?? -1;
-      const output = kept !== null && cut >= 0 ? kept.slice(cut + 2) : '';
+      const kept = await readKept(project, runId);
       return {
         log: log.length > max ? log.slice(-max) : log,
         truncated: log.length > max,
-        output: output === '' ? null : output,
-        outFiles:
-          kept !== null && cut > 0 ? kept.slice(0, cut).split('\n') : [],
+        output: kept?.output || null,
+        outFiles: kept?.outFiles ?? [],
       };
     },
   };

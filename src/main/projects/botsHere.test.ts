@@ -28,7 +28,12 @@ const botsHere = (
   all: BotsAll,
   id: string,
   pages: () => Promise<{ bots: BotPage[] }>,
-) => hereWith(all, id, pages, { off: null, holdOf: () => null });
+) =>
+  hereWith(all, id, pages, {
+    installId: 'here',
+    off: null,
+    holdOf: () => null,
+  });
 
 describe('botsHere', () => {
   it('a bot that needs an agent waits for the person; one whose hold goes over by itself is on', async () => {
@@ -41,6 +46,7 @@ describe('botsHere', () => {
     const pages = async () => ({ bots: [TRIAGE, KEEPER] });
     const held = (why: BotHold) =>
       hereWith(all, 'c1', pages, {
+        installId: 'here',
         off: null,
         holdOf: (b) => (b.id === 'triage' ? { why, reason: null } : null),
       });
@@ -48,6 +54,41 @@ describe('botsHere', () => {
       expect(await held(why)).toEqual({ triage: 'waits', keeper: 'on' });
     for (const why of ['bot-limit', 'agent-waits', 'models-unread'] as const)
       expect(await held(why)).toEqual({ triage: 'on', keeper: 'on' });
+  });
+
+  it('the Security auditor of another computer asks this person nothing', async () => {
+    const auditor = (installId: string) => ({
+      ...page('security-auditor', 'auditor'),
+      runner: { installId, name: 'Robin' },
+    });
+    const all = allWith({ enabled: true, model: 'm', testedModel: 'm' });
+    const on = (installId: string) =>
+      botsHere(all, 'c1', async () => ({ bots: [auditor(installId)] }));
+    expect(await on('here')).toEqual({ 'security-auditor': 'waits' });
+    expect(await on('there')).toEqual({ 'security-auditor': 'not-on' });
+  });
+
+  it('Shellie switched the bots off here: the Security auditor goes on', async () => {
+    const auditor = {
+      ...page('security-auditor', 'auditor'),
+      runner: { installId: 'here', name: 'Robin' },
+    };
+    expect(
+      await hereWith(
+        allWith({
+          enabled: true,
+          model: 'm',
+          testedModel: 'm',
+          accepted: {
+            triage: botGrant(TRIAGE),
+            'security-auditor': botGrant(auditor),
+          },
+        }),
+        'c1',
+        async () => ({ bots: [TRIAGE, auditor] }),
+        { installId: 'here', off: 'Git is not found', holdOf: () => null },
+      ),
+    ).toEqual({ triage: 'waits', 'security-auditor': 'on' });
   });
 
   it('Shellie switched the bots off here: the ones that would run wait for the person, also while paused', async () => {
@@ -65,7 +106,11 @@ describe('botsHere', () => {
           }),
           'c1',
           pages,
-          { off: 'Git is not found', holdOf: () => null },
+          {
+            installId: 'here',
+            off: 'Git is not found',
+            holdOf: () => null,
+          },
         ),
       ).toEqual({ triage: 'waits', keeper: 'not-on' });
   });

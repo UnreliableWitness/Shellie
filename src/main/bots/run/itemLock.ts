@@ -249,10 +249,11 @@ export async function releaseOwnClaims(
     now: () => number;
     built?: (project: string, run: BotRun) => Partial<BotRun> | null;
   },
-  o: { project: string; place: string },
+  o: { project: string; place: string; only?: 'auditor' },
 ): Promise<void> {
   for (const { project, run } of d.store.unfinished()) {
     if (project !== o.project) continue;
+    if (o.only && run.kind !== o.only) continue;
     const built = d.built?.(project, run);
     if (built) {
       await d.store.finish(project, run.id, {
@@ -264,7 +265,8 @@ export async function releaseOwnClaims(
       continue;
     }
     // A run from before claims carried their revision is left to be taken over.
-    if (run.claimRev !== undefined)
+    // An audit's lock is on this computer only: there is no item to free.
+    if (run.claimRev !== undefined && run.kind !== 'auditor')
       await release(
         d,
         { place: o.place, itemId: run.itemId, repo: run.repo ?? null },

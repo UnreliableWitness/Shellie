@@ -32,8 +32,10 @@ export function ReadyToAdd({
       <h2 className="home-band-title">Ready to add</h2>
       {ready.length > 0 && (
         <p className="muted small">
-          Adding a bot is for the whole team. It starts by practising: it does
-          the real work and shows the result only on the computer that ran it.
+          Adding a bot is for the whole team.{' '}
+          {/* The Security auditor never practises: it posts nothing at all. */}
+          {ready.some((r) => r.kind !== 'auditor') &&
+            'It starts by practising: it does the real work and shows the result only on the computer that ran it. '}
           It runs on a computer only after its owner allowed it there.
         </p>
       )}
@@ -69,6 +71,11 @@ export function ReadyToAdd({
               <span className="muted small">
                 {doesWords(r, trackerWords(view))}
               </span>
+              {r.kind === 'auditor' && (
+                <span className="muted small">
+                  It runs on your computer, and only you see what it finds.
+                </span>
+              )}
               <button
                 type="button"
                 className="link"

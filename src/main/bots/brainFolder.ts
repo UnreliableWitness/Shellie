@@ -40,6 +40,32 @@ const mayBeWay = (page: string, text: string): boolean =>
   (splitFrontmatter(text).data === null &&
     (/^\s*---/.test(text) || text.includes(WAY_TYPE)));
 
+/**
+ * What names a page (`wiki/x.md`) in a text: its path, and its name alone where that is no part of another page's. A
+ * name of one word may be just that word, so it counts by its path only.
+ */
+function namesPage(page: string): (line: string) => boolean {
+  const name = page.replace(/^wiki\//, '').replace(/\.md$/i, '');
+  const bare = new RegExp(
+    String.raw`(?<![\p{L}\p{N}_./-])(?:\.?\/)?(?:wiki\/)?${name.replace(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}(?:\.md)?(?![\p{L}\p{N}_-]|[./][\p{L}\p{N}])`,
+    'iu',
+  );
+  return (line) =>
+    line.includes(page) || (name.includes('-') && bare.test(line));
+}
+
+/** Takes the lines that name one of `pages` out of a list; one that cannot be changed goes: it would name them. */
+async function unlisted(file: string, pages: string[]): Promise<void> {
+  try {
+    const lines = (await fsp.readFile(file, 'utf8')).split('\n');
+    const named = pages.map(namesPage);
+    const kept = lines.filter((l) => !named.some((isIn) => isIn(l)));
+    await fsp.writeFile(file, kept.join('\n'));
+  } catch {
+    await fsp.rm(file, { force: true });
+  }
+}
+
 /** What of the brain a run folder holds beyond `index.md` and `wiki/`. */
 export type BrainFiles = {
   ontology: boolean;
@@ -61,6 +87,7 @@ export const NO_BRAIN_FILES: BrainFiles = {
  * removed way never reaches a bot, nor does what a step that reaches another system needs, but for the Implementer
  * (`builds`): it does those steps too.
  * `prefix` is how the agent names `dest` from where it stands (`brain/`).
+ * `without`: pages (`wiki/x.md`) this run is not to know of: not laid there, and not in `index.md` or `related.md`.
  * A copy that fails is skipped; the list never fails or blocks a run.
  */
 export async function placeBrain(o: {
@@ -69,21 +96,26 @@ export async function placeBrain(o: {
   texts: string[];
   prefix: string;
   builds?: boolean;
+  without?: string[];
 }): Promise<BrainFiles & { given: GivenWay[] }> {
   await fsp.mkdir(o.dest, { recursive: true });
   await fsp
     .copyFile(path.join(o.brainDir, 'index.md'), path.join(o.dest, 'index.md'))
     .catch(() => undefined);
+  const without = o.without ?? [];
+  if (without.length) await unlisted(path.join(o.dest, 'index.md'), without);
   const bot = !o.builds;
   const { text, given } = await relatedFor(o.brainDir, o.texts, o.prefix, {
     bot,
     builds: o.builds,
+    without,
   });
   await copyMarkdown(
     path.join(o.brainDir, 'wiki'),
     path.join(o.dest, 'wiki'),
     async (name) => {
       const page = `wiki/${name}`;
+      if (without.includes(page)) return true;
       // In any case, as `isWayTarget` reads it: some disks do not tell `Way-` from `way-`.
       if (!isWayPath(page.toLowerCase())) return false;
       const text = await fsp

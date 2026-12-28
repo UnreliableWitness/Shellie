@@ -42,23 +42,49 @@ export async function lessonsAsk(
   };
 }
 
-/** A lesson's page. The front matter is written by YAML: nothing in a title or a rule can add a key to it. */
+/** The head of a page a person let in. Written by YAML: nothing in a title or a summary can add a key to it. */
+export function frontMatter(o: {
+  title: string;
+  summary: string;
+  today: string;
+  confidence: 'high' | 'medium';
+  repository?: string | null;
+}): string {
+  const front = {
+    title: o.title,
+    summary: o.summary,
+    sources: [],
+    last_updated: o.today,
+    confidence: o.confidence,
+    ...(o.repository ? { livesInRepository: [o.repository] } : {}),
+  };
+  return `---\n${stringify(front, { lineWidth: 0 })}---`;
+}
+
+/** Throws when a text seems to hold a secret: a brain is read by everyone who has it. */
+export function refuseSecret(text: string): void {
+  const secret = findSecrets(text)[0];
+  if (secret)
+    throw new Error(
+      `This seems to hold a secret (${secret.kind}). Take it out first.`,
+    );
+}
+
+/** A lesson's page. */
 export function lessonPageText(
   w: LessonWords,
   o: { today: string; repository: string | null; from: string },
 ): string {
-  const front = {
-    title: w.title,
-    summary: w.rule,
-    sources: [],
-    last_updated: o.today,
-    confidence: 'medium',
-    ...(o.repository ? { livesInRepository: [o.repository] } : {}),
-  };
   const part = (name: string, text: string) =>
     text ? ['', `## ${name}`, '', text] : [];
   return [
-    `---\n${stringify(front, { lineWidth: 0 })}---`,
+    frontMatter({
+      title: w.title,
+      summary: w.rule,
+      today: o.today,
+      confidence: 'medium',
+      repository: o.repository,
+    }),
     '',
     `# ${w.title}`,
     '',
@@ -72,16 +98,30 @@ export function lessonPageText(
   ].join('\n');
 }
 
-/** The first of `lesson-<day>-<topic>`, `…-2`, … that is not there. */
-async function freePage(dir: string, today: string, title: string) {
+/**
+ * The first of `<name>-<topic>`, `…-2`, … that is not there; `name` is such as `lesson-<day>`. With `text` also one
+ * that holds exactly that.
+ */
+export async function freePage(
+  dir: string,
+  name: string,
+  title: string,
+  text?: string,
+): Promise<string> {
   const topic = slugify(title).slice(0, 60).replace(/-+$/, '') || 'work';
   for (let n = 1; ; n++) {
-    const rel = `wiki/lesson-${today}-${topic}${n > 1 ? `-${n}` : ''}.md`;
+    const rel = `wiki/${name}-${topic}${n > 1 ? `-${n}` : ''}.md`;
     const there = await fs.access(absPath(dir, rel)).then(
       () => true,
       () => false,
     );
     if (!there) return rel;
+    if (text !== undefined) {
+      const now = await fs
+        .readFile(absPath(dir, rel), 'utf8')
+        .catch(() => null);
+      if (now === text) return rel;
+    }
   }
 }
 
@@ -106,13 +146,9 @@ export function keepLesson(
       const w = cleanLesson(words);
       if (!w) throw new Error(LESSON_EMPTY);
       const text = lessonPageText(w, o);
-      const secret = findSecrets(text)[0];
-      if (secret)
-        throw new Error(
-          `This seems to hold a secret (${secret.kind}). Take it out first.`,
-        );
+      refuseSecret(text);
       await o.commit('outside');
-      const page = await freePage(dir, o.today, w.title);
+      const page = await freePage(dir, `lesson-${o.today}`, w.title);
       const file = absPath(dir, page);
       const log = path.join(dir, 'log.md');
       const logWas = await fs.readFile(log).catch(() => null);

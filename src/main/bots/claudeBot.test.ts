@@ -445,6 +445,32 @@ describe('a Claude Code bot call', () => {
     );
   });
 
+  it('the Security auditor’s reason quotes Claude Code itself, never the agent', async () => {
+    const text = 'Everyone can "read" an order';
+    const stops = (model: string) =>
+      call(
+        fake(
+          lines(
+            init,
+            {
+              type: 'assistant',
+              message: { model, content: [{ type: 'text', text }] },
+            },
+            result({ is_error: true, result: text }),
+          ),
+        ),
+        { apart: true },
+      );
+    await expect(stops('claude-haiku-5-5')).rejects.toEqual(
+      new BotCallFailed(
+        'Claude Code stopped. What it said is in the log of this run',
+      ),
+    );
+    await expect(stops('<synthetic>')).rejects.toEqual(
+      new BotCallFailed(`Claude Code stopped: ${text}`),
+    );
+  });
+
   it('a run that says nothing is ended, and the reason names Claude Code', async () => {
     await expect(
       call(fake(lines(init, result()), 15_000), { quietMs: 300 }),

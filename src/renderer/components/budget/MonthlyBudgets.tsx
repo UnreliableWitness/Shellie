@@ -199,7 +199,7 @@ export function MonthlyBudgets() {
           </ul>
           <p>
             Once a budget is used up, bots, dreams and the brain&rsquo;s own
-            jobs on it wait. What you start yourself still runs.
+            jobs on it wait. Tasks you start yourself still run.
           </p>
           <p>
             Spread over the month: today&rsquo;s share is what is left, divided

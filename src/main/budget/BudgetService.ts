@@ -143,7 +143,7 @@ export class BudgetService {
       if (!(await this.d.store.markShareUsed(vendor, today))) continue;
       this.d.notify({
         title: `${BUDGETS[vendor].name} budget: today’s share is used`,
-        body: `${eur(b.todayEur)} of ${eur(b.shareEur)} spent today. Bots, dreams and the brain’s own jobs on it wait until tomorrow. What you start yourself still runs.`,
+        body: `${eur(b.todayEur)} of ${eur(b.shareEur)} spent today. Bots, dreams and the brain’s own jobs on it wait until tomorrow. Tasks you start yourself still run.`,
       });
       this.d.telemetry?.(vendor, 'today');
     }

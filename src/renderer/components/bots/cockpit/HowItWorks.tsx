@@ -60,7 +60,15 @@ function stepsOf(
               reads:
                 'To check an item it cannot use the web or run commands. To build one it has a full terminal.',
             }
-          : null;
+          : bot.kind === 'auditor'
+            ? {
+                more: START_MENU[b.starts].when,
+                writes: {
+                  what: 'Findings, for one person',
+                  more: 'They stay on this page, on the computer that runs it. The brain gets a page only when you say that a finding is fine and save that there.',
+                },
+              }
+            : null;
   const writes = b.writes as MenuWrite[];
   const says = own ?? {
     more: START_MENU[b.starts].when,
@@ -245,16 +253,26 @@ export function HowItWorks({
             : go({ kind: 'bot-edit', botId: bot.id, at })
       : undefined;
   const steps = stepsOf(bot, trackerWords(view));
-  const agent: ReactNode = asksOk ? (
-    <>
-      <strong>
-        {card.agent.model ? botModelLabel(card.agent.model) : 'None yet'}
-      </strong>
-      <span className="muted small">You choose it above.</span>
-    </>
-  ) : (
-    <AgentPicker project={project} view={view} botId={bot.id} from="cockpit" />
-  );
+  const agent: ReactNode =
+    card.state === 'elsewhere' ? (
+      <span className="muted small">
+        It is chosen on the computer that runs this bot.
+      </span>
+    ) : asksOk ? (
+      <>
+        <strong>
+          {card.agent.model ? botModelLabel(card.agent.model) : 'None yet'}
+        </strong>
+        <span className="muted small">You choose it above.</span>
+      </>
+    ) : (
+      <AgentPicker
+        project={project}
+        view={view}
+        botId={bot.id}
+        from="cockpit"
+      />
+    );
   return (
     <section aria-label="How it works" className="bots-section">
       <h2 className="home-band-title">How it works</h2>
@@ -296,8 +314,9 @@ export function HowItWorks({
         />
       </ol>
       <p className="muted small">
-        The agent is your choice, for this computer only. The rest is the same
-        for the whole team
+        {card.state === 'elsewhere'
+          ? 'This is the same for the whole team'
+          : 'The agent is your choice, for this computer only. The rest is the same for the whole team'}
         {bot.kind === 'custom'
           ? '. Change makes a draft only you see; saving it changes the bot for everyone.'
           : `. When ${bot.name} starts, what it reads and what it writes is fixed by Shellie.`}

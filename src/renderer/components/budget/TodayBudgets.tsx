@@ -140,7 +140,7 @@ export function TodayBudgets({
               All use on this computer counts, your own tasks and use outside
               Shellie too, at the prices the Cost page uses. Once it is used,
               unattended work waits until tomorrow, unless you switched that off
-              for the budget. Nothing you start yourself is stopped by it.
+              for the budget. Tasks you start yourself still run.
             </p>
           </HelpTip>
           <button

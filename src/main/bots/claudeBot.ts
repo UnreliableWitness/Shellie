@@ -192,34 +192,44 @@ export function claudeRunOf(stdout: string): {
   byModel: Record<string, BudgetTokens>;
   /** Null when the run ended well; without a result line it did not. */
   failed: string | null;
+  /** `failed` quotes the agent: its words are not a message Claude Code wrote itself, as at a limit. */
+  quotesAgent: boolean;
 } {
   let sessionId: string | null = null;
   let result: Record<string, BudgetTokens> = {};
   const meter = messageMeter();
   let failed: string | null = `${NAME} stopped`;
+  let quotesAgent = false;
+  /** What Claude Code wrote itself, as JSON. */
+  let own = '';
   for (const raw of stdout.split('\n')) {
     const e = claudeLineOf(raw);
     if (!e) continue;
     if (typeof e.session_id === 'string' && e.session_id)
       sessionId = e.session_id;
     meter.add(e);
+    if (e.message?.model === SYNTHETIC)
+      own += JSON.stringify(e.message.content);
     if (e.type !== 'result') continue;
     result = {};
     for (const [model, u] of Object.entries(e.modelUsage ?? {}))
       if (model !== SYNTHETIC) result[model] = tokensFrom(u);
-    failed =
-      e.is_error === true || e.subtype !== 'success'
-        ? `${NAME} stopped${typeof e.result === 'string' && e.result ? `: ${e.result.slice(0, 200)}` : ''}`
-        : // Without the models of the run nobody can say which one answered or what it cost: not a run to post.
-          Object.keys(result).length === 0
-          ? `${NAME} did not say which model answered`
-          : null;
+    const says = typeof e.result === 'string' ? e.result : '';
+    const isError = e.is_error === true || e.subtype !== 'success';
+    quotesAgent = isError && says !== '' && !own.includes(JSON.stringify(says));
+    failed = isError
+      ? `${NAME} stopped${says && `: ${says.slice(0, 200)}`}`
+      : // Without the models of the run nobody can say which one answered or what it cost: not a run to post.
+        Object.keys(result).length === 0
+        ? `${NAME} did not say which model answered`
+        : null;
   }
   return {
     sessionId,
     requests: meter.requests(),
     byModel: result,
     failed,
+    quotesAgent,
   };
 }
 
@@ -267,6 +277,8 @@ export async function claudeBotCall(
     onLine?: (line: string) => void;
     /** `work` is a worktree the run may change. */
     edit?: boolean;
+    /** It is the Security auditor's: what the agent said of the code goes in no reason, only in the run's log. */
+    apart?: boolean;
   },
 ): Promise<{
   sessionId: string | null;
@@ -318,7 +330,12 @@ export async function claudeBotCall(
   }
   const r = claudeRunOf(stdout);
   d.onUsed?.(usedOf(r.requests, r.byModel));
-  if (r.failed) throw new BotCallFailed(r.failed);
+  if (r.failed)
+    throw new BotCallFailed(
+      o.apart && r.quotesAgent
+        ? `${NAME} stopped. What it said is in the log of this run`
+        : r.failed,
+    );
   return {
     sessionId: r.sessionId,
     // A model's full name carries its family: `claude-sonnet-5-5` is the chosen `sonnet`.

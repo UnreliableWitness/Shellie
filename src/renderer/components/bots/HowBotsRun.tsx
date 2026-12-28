@@ -19,7 +19,9 @@ import { LimitLine } from '../cost/LimitLine';
 import { HelpTip } from '../ui';
 import { AgentPicker } from './AgentPicker';
 import {
+  AUDITOR_APART,
   computerNearer,
+  hasAuditor,
   teamPauseLine,
   theTeam,
   trackerWords,
@@ -289,6 +291,7 @@ export function HowBotsRun({
                   The cost is left out when a model that was used has no known
                   price.
                 </p>
+                {hasAuditor(view) && <p>{AUDITOR_APART}</p>}
               </HelpTip>
               {nearer && (
                 <span className="muted bot-how-line">

@@ -854,7 +854,7 @@ describe.each(TRACKERS)('from a check to a build, on %s', (name) => {
     });
     const whyNot = (
       c: Computer,
-      over: { bot?: BotPage; claim?: string } = {},
+      over: { bot?: BotPage; bots?: BotPage[]; claim?: string } = {},
     ) =>
       itemBlocked(c.deps, {
         ...world.target,
@@ -864,6 +864,18 @@ describe.each(TRACKERS)('from a check to a build, on %s', (name) => {
         bots: [bot, TRIAGE],
         ...over,
       });
+
+    it('does not take the Security auditor for the one at work: it claims no item', async () => {
+      const a = await computer();
+      const auditor: BotPage = {
+        ...bot,
+        id: 'security-auditor',
+        name: 'Security auditor',
+        kind: 'auditor',
+      };
+      world.retag([...NOT_ITS_OWN, 'triaging', 'triaging-00c1a1']);
+      expect(await whyNot(a, { bots: [bot, auditor] })).toBeNull();
+    });
 
     it('is checked and built, whatever its tags, its type and who has it', async () => {
       const a = await computer();

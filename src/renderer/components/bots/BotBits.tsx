@@ -1,3 +1,4 @@
+import { isAuditKey } from '../../../shared/botAudit';
 import { isBuildKey } from '../../../shared/botFix';
 import { isPrKey, prOfKey, type PrFinding } from '../../../shared/botPr';
 import type { BotRisk, BotSize } from '../../../shared/botTags';
@@ -78,6 +79,8 @@ export function BotStateLine({
  */
 /** An item's number; on GitHub with the repository it counts in (`web#3`, `PR web#3`). */
 export const ItemId = ({ id, repo }: { id: number; repo?: string | null }) => {
+  // A part of an audit has a name and no number a person knows.
+  if (isAuditKey(id)) return null;
   const at = repo ? `${repo}#` : '';
   return (
     <span className="bot-item-id">

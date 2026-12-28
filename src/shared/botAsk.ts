@@ -22,7 +22,7 @@ const BlocksSchema = z.object({
   starts: z.enum(BOT_STARTS),
   reads: z.array(z.enum(BOT_READS)),
   writes: z.array(
-    z.enum([...BOT_WRITES, 'proposal', 'question', 'pull-request']),
+    z.enum([...BOT_WRITES, 'proposal', 'question', 'pull-request', 'finding']),
   ),
   tags: z.array(z.string()),
   creature: z.enum(BOT_CREATURES),

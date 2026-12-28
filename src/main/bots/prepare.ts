@@ -52,11 +52,11 @@ export type RunFolder = {
   hasItem: (id: number) => boolean;
 };
 
-type Git = Pick<GitClient, 'run' | 'fetch'>;
+export type Git = Pick<GitClient, 'run' | 'fetch'>;
 
 /** No git call of a run folder may hang the bots of this computer: a checkout can wait on the network (LFS, a partial clone). */
 const GIT_TIMEOUT_MS = 5 * 60_000;
-const limited = { timeoutMs: GIT_TIMEOUT_MS };
+export const limited = { timeoutMs: GIT_TIMEOUT_MS };
 
 /** Files bigger than this are not counted line by line; any line range is taken as it is. */
 const COUNT_MAX_BYTES = 5 * 1024 * 1024;
@@ -77,7 +77,7 @@ export const sha = (
   );
 
 /** The commit of the repo's base branch: as fetched now, else as last fetched, else the local branch. */
-async function baseOf(
+export async function baseOf(
   git: Git,
   repoPath: string,
   target: string,
@@ -144,7 +144,7 @@ export function workItemTexts(item: ItemDetails): string[] {
 }
 
 /** `rel` inside `base` as a real path, or null when it is not a plain relative path that stays inside. */
-function inside(base: string, rel: string): string | null {
+export function inside(base: string, rel: string): string | null {
   if (!rel || path.isAbsolute(rel) || rel.includes('\0')) return null;
   const file = path.resolve(base, rel);
   try {
@@ -155,6 +155,16 @@ function inside(base: string, rel: string): string | null {
     return null;
   }
 }
+
+/**
+ * Whether `rel` is exactly how `real`, a real path under `base`, is spelled there, with `/` between: on macOS and
+ * Windows another case opens the same file, and git knows it by one name only.
+ */
+export const spelled = (base: string, real: string, rel: string): boolean =>
+  path
+    .relative(fs.realpathSync.native(base), real)
+    .split(path.sep)
+    .join('/') === rel;
 
 const cell = (s: string) => s.replace(/\s+/g, ' ').replaceAll('|', '/').trim();
 
@@ -223,6 +233,130 @@ export function repoFolder(repo: string, taken: string[]): string {
   return name;
 }
 
+/**
+ * Empties `out` and everything in `work` but the repos, which are kept between runs; `hooks` is an empty folder git
+ * takes its hooks from.
+ */
+export async function freshFolders(root: string) {
+  const work = path.join(root, 'work');
+  const out = path.join(root, 'out');
+  const reposDir = path.join(work, 'repos');
+  const hooks = path.join(root, 'no-hooks');
+  await fsp.rm(out, { recursive: true, force: true });
+  await fsp.mkdir(out, { recursive: true });
+  await fsp.mkdir(hooks, { recursive: true });
+  await fsp.mkdir(reposDir, { recursive: true });
+  // Everything in `work` but the repos is written fresh.
+  for (const name of await fsp.readdir(work))
+    if (name !== 'repos')
+      await fsp.rm(path.join(work, name), { recursive: true, force: true });
+  return { work, out, reposDir, hooks };
+}
+
+/**
+ * Puts every repo of the project under `reposDir`, and takes out what is there of any other. A repo that cannot be
+ * read is left out with a note.
+ */
+export async function placeRepos(
+  d: { git: Git; baseBranch: (repo: { path: string }) => Promise<string> },
+  o: {
+    reposDir: string;
+    hooks: string;
+    /** `folder`: the name it gets under `reposDir`; else the first free one among those placed. */
+    repos: { name: string; path: string; folder?: string }[];
+    /** Every repo at this commit, which is there already, instead of at its base branch. */
+    at?: string;
+    /** Sleep, quit or Stop: no further repo is placed. */
+    signal?: AbortSignal;
+  },
+): Promise<{
+  placed: string[];
+  /** The user's own checkout of each placed repo, by folder name. */
+  paths: Map<string, string>;
+  commits: Record<string, string>;
+  notes: string[];
+}> {
+  const { reposDir } = o;
+  // A link committed in a repo could point anywhere on this disk, and the agent would follow it: with
+  // core.symlinks off git writes it as a small file holding the link's text.
+  const config = [...unattendedConfig(o.hooks), 'core.symlinks=false'];
+  const placed: string[] = [];
+  const paths = new Map<string, string>();
+  const commits: Record<string, string> = {};
+  const notes: string[] = [];
+  for (const repo of o.repos) {
+    const name = repo.folder ?? repoFolder(repo.name, placed);
+    if (o.signal?.aborted) throw new Error('stopped');
+    try {
+      const at = o.at
+        ? { sha: o.at, fetched: true }
+        : await baseOf(d.git, repo.path, await d.baseBranch(repo));
+      if (!at) throw new Error('no commit');
+      await placeRepo(
+        d.git,
+        config,
+        repo.path,
+        path.join(reposDir, name),
+        at.sha,
+      );
+      if (!at.fetched)
+        notes.push(`${repo.name} could not be fetched; read as it was`);
+      placed.push(name);
+      paths.set(name, repo.path);
+      commits[name] = at.sha;
+    } catch (e) {
+      notes.push(
+        e instanceof PageSettingsUnread
+          ? e.message
+          : `${repo.name} could not be read`,
+      );
+      await fsp.rm(path.join(reposDir, name), { recursive: true, force: true });
+    }
+  }
+  // A repo that left the project leaves the folder, and its repo forgets the worktree.
+  for (const name of await fsp.readdir(reposDir))
+    if (!placed.includes(name)) {
+      const dir = path.join(reposDir, name);
+      const owner = await d.git
+        .run(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
+        .then(
+          (s) => path.dirname(s.trim()),
+          () => null,
+        );
+      await fsp.rm(dir, { recursive: true, force: true });
+      if (owner)
+        await d.git.run(owner, ['worktree', 'prune']).catch(() => undefined);
+    }
+  return { placed, paths, commits, notes };
+}
+
+/** The file of a brain page under `brain`; null when it is no page. */
+export function brainPage(brain: string, p: string): string | null {
+  const real = p.toLowerCase().endsWith('.md') ? inside(brain, p) : null;
+  if (!real || !fs.statSync(real).isFile()) return null;
+  // The prepared lists are not pages of the brain.
+  const rel = path.relative(fs.realpathSync.native(brain), real);
+  return ['related.md', 'ways.md'].includes(rel.toLowerCase()) ? null : real;
+}
+
+/** The line count of a file of a placed repo; null when it is not a file inside that repo. */
+export function linesIn(
+  reposDir: string,
+  placed: string[],
+  repo: string,
+  file: string,
+): number | null {
+  if (!placed.includes(repo)) return null;
+  const real = inside(path.join(reposDir, repo), file);
+  if (!real) return null;
+  const stat = fs.statSync(real);
+  if (!stat.isFile()) return null;
+  if (stat.size > COUNT_MAX_BYTES) return Number.MAX_SAFE_INTEGER;
+  const text = fs.readFileSync(real, 'utf8');
+  const lines = text.split('\n').length;
+  return text.endsWith('\n') ? lines - 1 : lines;
+}
+
 export async function prepareRun(
   d: { git: Git; baseBranch: (repo: { path: string }) => Promise<string> },
   o: {
@@ -247,20 +381,7 @@ export async function prepareRun(
     signal?: AbortSignal;
   },
 ): Promise<RunFolder> {
-  const work = path.join(o.root, 'work');
-  const out = path.join(o.root, 'out');
-  const reposDir = path.join(work, 'repos');
-  const hooks = path.join(o.root, 'no-hooks');
-  const notes: string[] = [];
-
-  await fsp.rm(out, { recursive: true, force: true });
-  await fsp.mkdir(out, { recursive: true });
-  await fsp.mkdir(hooks, { recursive: true });
-  await fsp.mkdir(reposDir, { recursive: true });
-  // Everything in `work` but the repos is written fresh.
-  for (const name of await fsp.readdir(work))
-    if (name !== 'repos')
-      await fsp.rm(path.join(work, name), { recursive: true, force: true });
+  const { work, out, reposDir, hooks } = await freshFolders(o.root);
 
   const itemText = `# Work item ${o.itemId}\n\n${workItemSection(o.item, o.item.url)}\n`;
   await fsp.writeFile(path.join(work, 'item.md'), itemText);
@@ -286,53 +407,13 @@ export async function prepareRun(
         builds: o.builds,
       });
 
-  // A link committed in a repo could point anywhere on this disk, and the agent would follow it: with
-  // core.symlinks off git writes it as a small file holding the link's text.
-  const config = [...unattendedConfig(hooks), 'core.symlinks=false'];
-  const placed: string[] = [];
-  const paths = new Map<string, string>();
-  for (const repo of o.repos) {
-    const name = repoFolder(repo.name, placed);
-    if (o.signal?.aborted) throw new Error('stopped');
-    try {
-      const at = o.at
-        ? { sha: o.at, fetched: true }
-        : await baseOf(d.git, repo.path, await d.baseBranch(repo));
-      if (!at) throw new Error('no commit');
-      await placeRepo(
-        d.git,
-        config,
-        repo.path,
-        path.join(reposDir, name),
-        at.sha,
-      );
-      if (!at.fetched)
-        notes.push(`${repo.name} could not be fetched; read as it was`);
-      placed.push(name);
-      paths.set(name, repo.path);
-    } catch (e) {
-      notes.push(
-        e instanceof PageSettingsUnread
-          ? e.message
-          : `${repo.name} could not be read`,
-      );
-      await fsp.rm(path.join(reposDir, name), { recursive: true, force: true });
-    }
-  }
-  // A repo that left the project leaves the folder, and its repo forgets the worktree.
-  for (const name of await fsp.readdir(reposDir))
-    if (!placed.includes(name)) {
-      const dir = path.join(reposDir, name);
-      const owner = await d.git
-        .run(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
-        .then(
-          (s) => path.dirname(s.trim()),
-          () => null,
-        );
-      await fsp.rm(dir, { recursive: true, force: true });
-      if (owner)
-        await d.git.run(owner, ['worktree', 'prune']).catch(() => undefined);
-    }
+  const { placed, paths, notes } = await placeRepos(d, {
+    reposDir,
+    hooks,
+    repos: o.repos,
+    at: o.at,
+    signal: o.signal,
+  });
 
   const prs: number[] = [];
   const prFiles: string[] = [];
@@ -375,13 +456,7 @@ ${diff}
   }
 
   const itemIds = new Set(o.recent.map((i) => i.id));
-  const page = (p: string) => {
-    const real = p.toLowerCase().endsWith('.md') ? inside(brain, p) : null;
-    if (!real || !fs.statSync(real).isFile()) return null;
-    // The prepared lists are not pages of the brain.
-    const rel = path.relative(fs.realpathSync.native(brain), real);
-    return ['related.md', 'ways.md'].includes(rel.toLowerCase()) ? null : real;
-  };
+  const page = (p: string) => brainPage(brain, p);
   return {
     work,
     out,
@@ -392,14 +467,8 @@ ${diff}
     hasPage: (p) => page(p) !== null,
     pageText: (p) => {
       const real = page(p);
-      // Under exactly that name: on macOS and Windows another case opens the same file, and a change stored for
-      // `wiki/Auth.md` could never be committed to `wiki/auth.md`.
-      const exact =
-        real !== null &&
-        path
-          .relative(fs.realpathSync.native(brain), real)
-          .split(path.sep)
-          .join('/') === p;
+      // Under exactly that name: a change stored for `wiki/Auth.md` could never be committed to `wiki/auth.md`.
+      const exact = real !== null && spelled(brain, real, p);
       return exact ? fs.readFileSync(real, 'utf8') : null;
     },
     prs,
@@ -409,17 +478,7 @@ ${diff}
       const name = path.posix.basename(p, '.md');
       return real ? titleOf(real, name) : name;
     },
-    fileLines: (repo, file) => {
-      if (!placed.includes(repo)) return null;
-      const real = inside(path.join(reposDir, repo), file);
-      if (!real) return null;
-      const stat = fs.statSync(real);
-      if (!stat.isFile()) return null;
-      if (stat.size > COUNT_MAX_BYTES) return Number.MAX_SAFE_INTEGER;
-      const text = fs.readFileSync(real, 'utf8');
-      const lines = text.split('\n').length;
-      return text.endsWith('\n') ? lines - 1 : lines;
-    },
+    fileLines: (repo, file) => linesIn(reposDir, placed, repo, file),
     hasItem: (id) => itemIds.has(id),
   };
 }

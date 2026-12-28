@@ -7,6 +7,7 @@ import type { BotCard, BotsView } from '../../shared/botView';
 import { navMark } from '../components/bots/botWords';
 import { useStore } from '../store';
 import {
+  auditorCard,
   botCard,
   botsOff,
   botsView,
@@ -243,6 +244,23 @@ describe('the Bots page', () => {
     expect(screen.getByRole('tooltip')).toHaveTextContent(
       'A run that is going ends first.',
     );
+  });
+
+  it('pauses the Security auditor too, which goes on where the others are switched off', async () => {
+    const v = botsView({
+      off: 'The token is refused',
+      bots: [botCard(), auditorCard()],
+    });
+    const api = show(v, { 'bot:pause': () => defaultBots() });
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Pause all' }),
+    );
+    expect(callsOf(api.calls, 'bot:pause')).toEqual([[true]]);
+    api.update({ ...v, settings: { ...v.settings, paused: true } });
+    expect(await screen.findByText('Paused on this computer.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Pause all' })).toBeNull();
+    await click('Carry on');
+    expect(callsOf(api.calls, 'bot:pause')).toEqual([[true], [false]]);
   });
 
   it('pauses all, and carries on', async () => {
@@ -1129,5 +1147,35 @@ describe('fixes for a failed build', () => {
     expect(stale.queryByRole('button', { name: /Push|Open/ })).toBeNull();
     await userEvent.click(stale.getByRole('button', { name: 'Discard' }));
     expect(callsOf(calls, 'bot:fix').at(-1)).toEqual(['f2', 'discard']);
+  });
+});
+
+describe('the Security auditor of another computer', () => {
+  it('says whose computer runs it, and not which agent', async () => {
+    show(
+      botsView({
+        bots: [
+          auditorCard({
+            state: 'elsewhere',
+            runner: { name: 'Anna Peeters', me: false },
+            figures: {
+              ...auditorCard().figures,
+              runs: 7,
+              failed: 2,
+              eur: 1.5,
+              unpriced: 3,
+            },
+          }),
+        ],
+      }),
+    );
+    const row = within(
+      await screen.findByRole('row', { name: /Security auditor/ }),
+    );
+    expect(row.getByText('Runs on Anna’s computer.')).toBeVisible();
+    expect(row.getByText('Not here')).toBeVisible();
+    expect(row.queryByText(/GLM|OpenCode/i)).toBeNull();
+    // What it did here before is not what it does now: its own page shows none of it either.
+    expect(row.queryByText(/7|failed|€|unknown/)).toBeNull();
   });
 });

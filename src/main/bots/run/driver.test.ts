@@ -217,6 +217,193 @@ describe('a run, in the one order', () => {
   });
 });
 
+describe('a second read', () => {
+  /** What each call was given, and what the fake agent does in it: writes, says, fails. */
+  let calls: Parameters<RunDeps['call']>[0][];
+  type Does = {
+    writes?: unknown;
+    says?: unknown;
+    others?: string[];
+    session?: string | null;
+    after?: () => void;
+  };
+  const twice = (...does: Does[]): RunDeps => {
+    calls = [];
+    return {
+      ...deps(),
+      call: async (o) => {
+        const a = does[calls.length];
+        calls.push(o);
+        steps.push('call');
+        if (a.writes !== undefined)
+          fs.writeFileSync(
+            path.join(o.out, 'report.json'),
+            JSON.stringify(a.writes),
+          );
+        if (a.says !== undefined)
+          o.onLine?.(
+            JSON.stringify({
+              type: 'text',
+              part: { text: JSON.stringify(a.says) },
+            }),
+          );
+        a.after?.();
+        return {
+          sessionId:
+            a.session === undefined ? `ses-${calls.length}` : a.session,
+          others: a.others ?? [],
+        };
+      },
+    };
+  };
+  const secondRead = (
+    over: Partial<Parameters<typeof toy>[0]> = {},
+    prompt: (m: Made) => string | null = (m) => `Is "${m.says}" right?`,
+  ) =>
+    toy({
+      isReport: (r) => 'says' in r,
+      second: {
+        prompt,
+        decide: (report, made) => {
+          const says = (report as { says?: unknown } | null)?.says;
+          if (typeof says !== 'string')
+            throw new ItemFailure('The second read handed back no report');
+          return { says: `${made.says}, ${says}`, notes: made.notes };
+        },
+      },
+      ...over,
+    });
+
+  it('goes on from the first, and the run keeps both sessions', async () => {
+    const d = twice({ writes: { says: 'One' } }, { writes: { says: 'two' } });
+    const r = await runBot(d, secondRead({ timeoutMs: 1234 }), job());
+    expect(r.outcome).toBe('posted');
+    expect(calls.map((c) => [c.prompt, c.goesOn, c.timeoutMs])).toEqual([
+      ['Say it.', undefined, 1234],
+      ['Is "One" right?', true, 1234],
+    ]);
+    expect(steps).toContain('post One, two');
+    expect(store.run('c1', r.runId!)).toMatchObject({
+      sessionId: 'ses-1',
+      sessions: ['ses-1', 'ses-2'],
+      comment: 'One, two',
+      notes: [],
+    });
+    expect(store.bySession('ses-2')?.run.id).toBe(r.runId);
+  });
+
+  it('is not made when the path has nothing to ask, and the run is recorded as any', async () => {
+    const d = twice({ writes: { says: 'One' } });
+    const r = await runBot(
+      d,
+      secondRead({}, () => null),
+      job(),
+    );
+    expect(calls).toHaveLength(1);
+    expect(store.run('c1', r.runId!)).toMatchObject({
+      outcome: 'posted',
+      comment: 'One',
+      sessionId: 'ses-1',
+    });
+    expect(store.run('c1', r.runId!)).not.toHaveProperty('sessions');
+  });
+
+  it('without one a call has ten minutes and its log begins anew', async () => {
+    await runBot(twice({ writes: { says: 'One' } }), toy(), job());
+    expect(calls[0].timeoutMs).toBe(10 * 60_000);
+    expect(calls[0]).not.toHaveProperty('goesOn');
+  });
+
+  it.each<[string, Does]>([
+    ['wrote', { writes: { says: 'One' } }],
+    ['said', { says: { says: 'One' } }],
+  ])(
+    'that hands back nothing fails the target, whatever the first %s',
+    async (_how, first) => {
+      const r = await runBot(twice(first, {}), secondRead(), job());
+      expect(r).toMatchObject({
+        outcome: 'failed',
+        kind: 'item',
+        reason: 'The second read handed back no report',
+      });
+      expect(calls).toHaveLength(2);
+      expect(steps).not.toContain('post One');
+      expect(store.itemFailures('c1', 7)?.count).toBe(1);
+      expect(store.run('c1', r.runId!)?.sessions).toEqual(['ses-1', 'ses-2']);
+    },
+  );
+
+  it('may be only said too, and the run notes that once', async () => {
+    const d = twice({ says: { says: 'One' } }, { says: { says: 'two' } });
+    const r = await runBot(d, secondRead(), job());
+    expect(store.run('c1', r.runId!)).toMatchObject({
+      comment: 'One, two',
+      notes: ['The bot said its report instead of writing the file'],
+    });
+  });
+
+  it('by another model is the agent’s failure', async () => {
+    const d = twice(
+      { writes: { says: 'One' } },
+      { writes: { says: 'two' }, others: ['opencode/other'] },
+    );
+    expect(await runBot(d, secondRead(), job())).toMatchObject({
+      outcome: 'failed',
+      kind: 'agent',
+      reason: WRONG_MODEL,
+    });
+    expect(store.itemFailures('c1', 7)).toBeNull();
+  });
+
+  it('is not begun when the run was stopped after the first, a try neither', async () => {
+    const first = {
+      writes: { says: 'One' },
+      after: () => stop.abort(),
+    };
+    expect(await runBot(twice(first), secondRead(), job())).toMatchObject({
+      outcome: 'stopped',
+    });
+    expect(calls).toHaveLength(1);
+    expect(steps.at(-1)).toBe('release');
+    stop = new AbortController();
+    expect(await tryBot(twice(first), secondRead(), job())).toMatchObject({
+      outcome: 'stopped',
+    });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('a session the agent did not name is left out', async () => {
+    const d = twice(
+      { writes: { says: 'One' }, session: null },
+      { writes: { says: 'two' } },
+    );
+    const r = await runBot(d, secondRead(), job());
+    expect(store.run('c1', r.runId!)).toMatchObject({
+      sessionId: null,
+      sessions: ['ses-2'],
+    });
+  });
+
+  it('with no room left counts as a run a limit stopped: twice, and the target is too big', async () => {
+    const full = () =>
+      twice(
+        { writes: { says: 'One' } },
+        {
+          after: () => {
+            throw new BotLimitReached('Used up', 'nothing');
+          },
+        },
+      );
+    expect(await runBot(full(), secondRead(), job())).toMatchObject({
+      kind: 'limit',
+      reason: 'Used up',
+    });
+    expect(
+      await runBot({ ...full(), newId: () => 'later' }, secondRead(), job()),
+    ).toMatchObject({ kind: 'item', reason: `Used up. ${TOO_BIG}` });
+  });
+});
+
 describe('one rule when it goes wrong', () => {
   it('stopped during the agent: the claim is given back, nothing posted', async () => {
     agent = () => {

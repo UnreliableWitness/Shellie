@@ -128,13 +128,31 @@ const MENU: Record<
       wiki: 'no',
     },
   },
+  // The Security auditor's alone; no form offers it either. It writes findings, which are not on the menu.
+  schedule: {
+    reads: {
+      repos: 'always',
+      brain: 'may',
+      'work-items': 'no',
+      'pull-requests': 'no',
+      'build-log': 'no',
+      wiki: 'no',
+    },
+    writes: {
+      comment: 'no',
+      tags: 'no',
+      'pr-comment': 'no',
+      fix: 'no',
+      wiki: 'no',
+    },
+  },
 };
 
 export const menuFor = (starts: BotStart) => MENU[starts];
 
 /** The starts, reads and writes in the order a form lists them. */
 export const MENU_STARTS: readonly BotStart[] = BOT_STARTS.filter(
-  (s) => s !== 'triaged-work-item',
+  (s) => s !== 'triaged-work-item' && s !== 'schedule',
 );
 export const MENU_READS: readonly BotRead[] = BOT_READS;
 export const MENU_WRITES: readonly MenuWrite[] = BOT_WRITES;
@@ -164,6 +182,10 @@ export const START_MENU: Record<BotStart, { name: string; when: string }> = {
   'triaged-work-item': {
     name: 'A triaged work item',
     when: 'On each small, low-risk bug or task once it was triaged.',
+  },
+  schedule: {
+    name: 'A schedule',
+    when: 'Every day, week or month, on one part of the code at a time.',
   },
 };
 

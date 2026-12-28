@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises';
+import { join } from 'node:path';
 import type { Instead } from '../../../shared/secondModel';
 import type { BotPage } from '../../../shared/bots';
 import { jobKey } from '../../../shared/botTracker';
@@ -20,6 +22,7 @@ import type { Lock } from './lock';
  *   call     the agent; another model than the chosen one is an agent failure
  *   report   the file the agent wrote, or the report it said instead
  *   decide   what the report comes to; a report that is none is the target's own failure
+ *   again    a second call on what the first came to, when the bot has one (`second`): its own report and decision
  *   post     where the result goes; a try stops before it and keeps what it would post, outcome `tried`
  *   done     the lock's done mark, the run ends `posted`, and the target's failures here are forgotten
  *
@@ -132,6 +135,8 @@ type AgentCall = (o: {
   onLine?: (line: string) => void;
   /** `work` is a worktree the run may change (a fix). */
   edit?: boolean;
+  /** The run's second call: its log goes on after the first one's. */
+  goesOn?: true;
 }) => Promise<{ sessionId: string | null; others: string[] }>;
 
 /** What every run needs, whatever it is about. */
@@ -185,6 +190,8 @@ export type BotPath<T, F extends Folder, M extends Made> = {
   isReport?: (r: Record<string, unknown>) => boolean;
   /** The agent may edit the folder (a fix). */
   edit?: boolean;
+  /** How long each call may take; `RUN_TIMEOUT_MS` when left out. */
+  timeoutMs?: number;
   /** What the report comes to. Throws `ItemFailure` for a report that is none. Nothing reaches Azure DevOps. */
   decide: (
     report: unknown,
@@ -193,6 +200,13 @@ export type BotPath<T, F extends Folder, M extends Made> = {
     job: BotJob,
     runId: string,
   ) => Promise<M>;
+  /** A second call in the same folder, by an agent that knows nothing of the first. */
+  second?: {
+    /** What it is asked; null when what the first came to needs no second read. */
+    prompt: (made: M, folder: F, target: T, job: BotJob) => string | null;
+    /** What the run comes to, from the second report. Throws `ItemFailure` for a report that is none. */
+    decide: (report: unknown, made: M) => M;
+  };
   /** What the run record keeps of a result, posted or tried. */
   record: (made: M) => Partial<BotRun>;
   /**
@@ -404,32 +418,74 @@ async function work<T, F extends Folder, M extends Made>(
       noAgent: true,
     };
   const { folder } = prepared;
-  /** The last report the agent said instead of wrote; only used when it wrote no file. */
-  let said: unknown = null;
-  const called = await d.call({
-    runId,
-    model: job.model,
-    work: folder.work,
-    out: folder.out,
-    ...(path.edit ? { edit: true } : {}),
-    prompt: path.prompt(folder, target, job),
-    timeoutMs: RUN_TIMEOUT_MS,
-    signal: job.signal,
-    onLine: (line: string) => {
-      said = reportSaid(line, path.isReport) ?? said;
-      d.onLine?.(runId, line);
-    },
-  });
-  await d.store.finish(job.project, runId, { sessionId: called.sessionId });
-  if (called.others.length > 0) throw new AgentFailure(WRONG_MODEL);
-  const written = await readReport(folder.out);
-  const made = await path.decide(written ?? said, folder, target, job, runId);
+  /** One call and the report it came to; `keep` is what the run record gets of its session. */
+  const ask = async (
+    prompt: string,
+    keep: (sessionId: string | null) => Partial<BotRun>,
+    goesOn?: true,
+  ) => {
+    /** The last report the agent said instead of wrote; only used when it wrote no file. */
+    let said: unknown = null;
+    const called = await d.call({
+      runId,
+      model: job.model,
+      work: folder.work,
+      out: folder.out,
+      ...(path.edit ? { edit: true } : {}),
+      ...(goesOn ? { goesOn } : {}),
+      prompt,
+      timeoutMs: path.timeoutMs ?? RUN_TIMEOUT_MS,
+      signal: job.signal,
+      onLine: (line: string) => {
+        said = reportSaid(line, path.isReport) ?? said;
+        d.onLine?.(runId, line);
+      },
+    });
+    await d.store.finish(job.project, runId, keep(called.sessionId));
+    if (called.others.length > 0) throw new AgentFailure(WRONG_MODEL);
+    const written = await readReport(folder.out);
+    return {
+      sessionId: called.sessionId,
+      report: written ?? said,
+      onlySaid: written === null,
+    };
+  };
+
+  const first = await ask(path.prompt(folder, target, job), (sessionId) => ({
+    sessionId,
+  }));
+  let made = await path.decide(first.report, folder, target, job, runId);
+  let { onlySaid } = first;
+  const again = path.second?.prompt(made, folder, target, job) ?? null;
+  if (path.second && again !== null) {
+    if (job.signal.aborted) throw new BotCallFailed('stopped');
+    // Else a second read that wrote nothing would hand back the first report.
+    await fs.rm(join(folder.out, 'report.json'), {
+      recursive: true,
+      force: true,
+      maxRetries: 5,
+    });
+    const second = await ask(
+      again,
+      (sessionId) => ({
+        sessions: [first.sessionId, sessionId].filter((s) => s !== null),
+      }),
+      true,
+    ).catch((e: unknown) => {
+      // The first call used up the limit: this run did start, so it says something about its target (`tooBig`).
+      throw e instanceof BotLimitReached && e.had === 'nothing'
+        ? new BotLimitReached(e.reason, 'rest')
+        : e;
+    });
+    made = path.second.decide(second.report, made);
+    onlySaid ||= second.onlySaid;
+  }
   return {
     made,
-    sessionId: called.sessionId,
+    sessionId: first.sessionId,
     notes: [
       ...(folder.notes ?? []),
-      ...(written === null ? [SAID] : []),
+      ...(onlySaid ? [SAID] : []),
       ...made.notes,
     ],
   };

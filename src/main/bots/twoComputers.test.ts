@@ -212,6 +212,7 @@ describe('two computers, one Azure DevOps', () => {
       const c = await computer(name, seeded(seed));
       let tick!: () => Promise<void>;
       startBotScheduler({
+        installId: name,
         settings: () => ({ projects: { c1: settings } }),
         store: c.store,
         project: () => ({

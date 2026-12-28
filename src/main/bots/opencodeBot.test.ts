@@ -5,7 +5,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { runWithInput } from '../services/prSummary';
 import { fakeOpencode } from '../test-helpers/fakeOpencode';
 import { botLimit } from './limit';
-import { BotCallFailed, botArgs, botCall, botTitlePrefix } from './opencodeBot';
+import {
+  auditTitlePrefix,
+  BotCallFailed,
+  BotWentQuiet,
+  botArgs,
+  botCall,
+  botTitlePrefix,
+} from './opencodeBot';
 import { triagePrompt } from './prompt';
 
 const MODEL = 'opencode/glm-5.3';
@@ -70,6 +77,25 @@ describe('a bot call', () => {
     ]);
     expect(() => botArgs('not a model', 'c1')).toThrow();
     expect(() => botArgs(MODEL, 'c1; rm')).toThrow();
+  });
+  it('names an audit so that no project’s bots are counted with it, or it with them', () => {
+    const title = (project: string, apart: boolean) =>
+      botArgs(MODEL, project, apart)[4];
+    expect(title('c1', true)).toBe('Shellie bot audit c1: audit');
+    // Also in a project with the name that sets an audit apart.
+    for (const project of ['c1', 'audit', 'audit-c1'])
+      for (const other of ['c1', 'audit', 'audit-c1']) {
+        const its = project === other;
+        expect(title(project, true).startsWith(botTitlePrefix(other))).toBe(
+          false,
+        );
+        expect(title(project, false).startsWith(auditTitlePrefix(other))).toBe(
+          false,
+        );
+        expect(title(project, true).startsWith(auditTitlePrefix(other))).toBe(
+          its,
+        );
+      }
   });
   it('runs read-only in the run folder and gets the report', async () => {
     fake = fakeOpencode([{ sessionId: 'ses_1', report: { size: 's' } }]);
@@ -147,7 +173,7 @@ describe('the prompt', () => {
         signal: new AbortController().signal,
       },
     ).catch((e: unknown) => e);
-    expect(failed).toBeInstanceOf(BotCallFailed);
+    expect(failed).toBeInstanceOf(BotWentQuiet);
     expect((failed as BotCallFailed).reason).toBe(
       'OpenCode went quiet: the model may be unreachable or out of usage',
     );

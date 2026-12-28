@@ -70,7 +70,7 @@ function UsedUp({ budget: b }: { budget: UsedUpBudget }) {
       <p className={b.goesOn ? undefined : 'text-warn'}>{usedUpWords(b)}</p>
       <p className="muted small">
         {eur(b.spentEur)} of {eur(b.budgetEur)} spent, {eur(b.unattendedEur)} of
-        it by unattended work. What you start yourself always runs.
+        it by unattended work. Tasks you start yourself still run.
       </p>
       {b.company ? (
         <p className="muted small">

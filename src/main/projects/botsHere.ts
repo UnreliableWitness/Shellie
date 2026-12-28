@@ -12,13 +12,15 @@ import { botHere, type BotHere } from './projectReport';
 /**
  * How each of a brain's bots stands on this computer, by id, for the project report's bots line: its card's state
  * (`stateOf`), whether it needs the person before it runs (no agent, one that holds it, or Shellie switched the bots
- * off), and whether they are paused here. Bots with no page are absent.
+ * off, which leaves the Security auditor on), and whether they are paused here. Bots with no page are absent.
  */
 export async function botsHere(
   all: BotsAll,
   connectionId: string,
   pages: () => Promise<{ bots: BotPage[] }>,
   now: {
+    /** This computer: the Security auditor runs on one only. */
+    installId: string;
     /** Why Shellie switched all the project's bots off here; null when it did not. */
     off: string | null;
     /** What holds a bot while the others may run, as the scheduler has it; null for nothing. */
@@ -30,8 +32,8 @@ export async function botsHere(
   return Object.fromEntries(
     bots.map((b) => {
       const here = botHere(
-        stateOf(s, b),
-        now.off !== null ||
+        stateOf(s, b, now.installId),
+        (now.off !== null && b.kind !== 'auditor') ||
           botModelOf(s, b.id) === null ||
           needsPerson(now.holdOf(b)),
       );

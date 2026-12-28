@@ -2,6 +2,8 @@ import { newRun } from './run/driver';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { AUDIT_LIMIT_DEFAULT } from '../../shared/bots';
+import { auditKey } from '../../shared/botAudit';
 import { buildKey } from '../../shared/botFix';
 import { prKey } from '../../shared/botPr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -19,6 +21,7 @@ import {
 import { placeIds, type BotItem } from '../../shared/botTracker';
 import { BotStore, type BotRun } from './BotStore';
 import { TrackerError, TrackerRateLimited } from '../trackers/TrackerError';
+import { AuditUnreadable } from './audit/AuditStore';
 import { BOT_USED_UP } from './ceiling';
 
 import {
@@ -344,6 +347,7 @@ let onFor: string;
 const item = (id: number) => ({ id, repo: null }) as BotItem;
 const start = (over: Partial<BotSchedulerDeps> = {}) =>
   startBotScheduler({
+    installId: 'here',
     settings: () => ({ projects: settings }),
     store,
     project: () => ({ place: 'Shellie', brainDir: '/brain', onFor }),
@@ -3842,12 +3846,12 @@ describe('what a person starts on an item', () => {
       await tick();
       expect(store.modelSetup('c1', SECOND).failures).toBe(1);
       expect(store.modelSetup('c1', FIRST).failures).toBe(0);
-      expect(s.secondHold('c1', 'triage')).toBeNull();
+      expect(s.secondHold('c1', bot)).toBeNull();
       // The second failure in a row holds it, as it does any model.
       await store.modelFailed('c1', SECOND, 'Signed out');
       expect(s.holdOfBot('c1', { id: 'triage' }).hold).toBe('budget-today');
       // The hold names the first; that the second cannot take over is said on its own.
-      expect(s.secondHold('c1', 'triage')).not.toBeNull();
+      expect(s.secondHold('c1', bot)).not.toBeNull();
     });
     it('does not do what a person starts', async () => {
       const s = start({ budgetStops: (m) => (m === FIRST ? 'month' : null) });
@@ -3893,5 +3897,1076 @@ describe('what a person starts on an item', () => {
     };
     expect(await s.buildBlock(o)).toMatchObject({ wait: 'agents-busy' });
     expect(await s.buildBlock({ ...o, person: true })).toBeNull();
+  });
+});
+
+describe('the Security auditor', () => {
+  const auditor: BotPage = {
+    ...bot,
+    id: 'security-auditor',
+    name: 'Security auditor',
+    kind: 'auditor',
+    runner: { installId: 'here', name: 'Robin' },
+  };
+  const elsewhere = { ...auditor, runner: { installId: 'there', name: 'Kim' } };
+  const ok = (b: BotPage) => ({ ok: true as const, bot: b });
+  const mine = (over: Partial<BotsSettings> = {}) =>
+    on({
+      accepted: {
+        triage: botGrant('triage'),
+        'security-auditor': botGrant('auditor'),
+      },
+      ...over,
+    });
+  type Audit = NonNullable<BotSchedulerDeps['audit']>;
+  type Looked = Parameters<Audit['look']>[0];
+  let auditLooks: Looked[];
+  let audits: TriageJob[];
+  /** The part that is next in each project; none when nothing is due. */
+  let due: Record<string, number | null>;
+  let auditLook: ((o: Looked) => Promise<void>) | null;
+  /** Why nothing would start by hand. */
+  let auditWhy: (o: Pick<Looked, 'skip'>) => string | null;
+  let changes: number;
+  /** How the next audits end, as `results` says it of Triage's runs. */
+  let ends: typeof results;
+
+  const startAudit = (over: Partial<BotSchedulerDeps> = {}) =>
+    start({
+      changed: () => (changes += 1),
+      audit: {
+        look: async (o) => {
+          auditLooks.push(o);
+          await auditLook?.(o);
+          const n = due[o.project];
+          return n == null || o.skip(auditKey(n))
+            ? null
+            : { itemId: auditKey(n), takeOver: false };
+        },
+        whyNot: async (o) => auditWhy(o),
+        run: async (job) => {
+          audits.push(job);
+          runOrder.push(`${job.project} audit`);
+          const r = ends.shift() ?? { outcome: 'posted', runId: 'a' };
+          if (r instanceof Error) throw r;
+          return typeof r === 'function' ? r() : r;
+        },
+      },
+      ...over,
+    });
+  /** A run that goes until it is stopped, or freed. */
+  const going = () => {
+    let free = () => undefined as void;
+    ends.push(
+      () =>
+        new Promise((r) => {
+          free = () => r({ outcome: 'posted', runId: 'a' });
+          audits
+            .at(-1)!
+            .signal.addEventListener('abort', () =>
+              r({ outcome: 'stopped', runId: 'a' }),
+            );
+        }),
+    );
+    return () => free();
+  };
+  const rest = async (s: ReturnType<typeof start>) => {
+    for (let i = 0; i < 20; i += 1) await new Promise((r) => setTimeout(r, 0));
+    while (s.busy()) await new Promise((r) => setTimeout(r, 1));
+  };
+  const failed = (kind: 'agent' | 'setup' | 'item' | 'repository') => ({
+    outcome: 'failed' as const,
+    kind,
+    reason: 'why',
+    runId: 'a',
+  });
+  const nextLook = async () => {
+    now += LOOK_MS;
+    await tick();
+  };
+
+  beforeEach(() => {
+    pages = [ok(bot), ok(auditor)];
+    settings = { c1: mine() };
+    auditLooks = [];
+    audits = [];
+    due = { c1: 4 };
+    auditLook = null;
+    auditWhy = () => null;
+    changes = 0;
+    ends = [];
+  });
+
+  describe('by itself', () => {
+    it('goes after what Triage found, in a pass of its own', async () => {
+      candidates = [1, 2];
+      startAudit();
+      await tick();
+      await tick();
+      expect(runOrder).toEqual(['triage 1', 'triage 2']);
+      expect(auditLooks).toEqual([]);
+      await tick();
+      expect(runOrder).toEqual(['triage 1', 'triage 2', 'c1 audit']);
+      expect(audits[0]).toMatchObject({
+        project: 'c1',
+        place: 'Shellie',
+        bot: auditor,
+        itemId: auditKey(4),
+        repo: null,
+        model: MODEL,
+      });
+      expect(auditLooks[0]).toMatchObject({ project: 'c1', byHand: false });
+      // Never run as Triage.
+      expect(jobs.map((j) => j.bot.id)).toEqual(['triage', 'triage']);
+    });
+
+    it('needs nothing of the tracker: only its own runs of an earlier session are ended first', async () => {
+      pages = [ok(auditor)];
+      const asked: (string | undefined)[] = [];
+      startAudit({
+        releaseOwnClaims: async (o) => {
+          asked.push(o.only);
+          if (o.only !== 'auditor') throw new Error('The token is refused');
+        },
+      });
+      await tick();
+      expect(audits).toHaveLength(1);
+      await nextLook();
+      expect(audits).toHaveLength(2);
+      expect(asked).toEqual(['auditor']);
+    });
+
+    it('goes after what another project’s bots found', async () => {
+      settings = { c1: mine(), c2: mine() };
+      due = { c1: 4 };
+      candidates = [1];
+      startAudit();
+      await tick();
+      await tick();
+      expect(runOrder).toEqual(['triage 1', 'triage 1']);
+      await tick();
+      expect(runOrder[2]).toBe('c1 audit');
+    });
+
+    it('an item in line whose bot may still run holds it up; one whose bot is held does not', async () => {
+      const second: BotPage = { ...bot, id: 'second', name: 'Second' };
+      pages = [ok(bot), ok(second), ok(auditor)];
+      const accepted = { ...mine().accepted, second: botGrant(second) };
+      settings.c1 = mine({ accepted });
+      candidates = [1];
+      // Triage is taken away while its item is on its way: the other's stays in line, and this pass runs nothing.
+      let reads = 0;
+      startAudit({
+        readPages: async () => {
+          reads += 1;
+          return {
+            bots:
+              reads === 2 ? [second, auditor] : pages.map((p) => p.ok && p.bot),
+            broken: [],
+          } as never;
+        },
+      });
+      await tick();
+      expect(runOrder).toEqual([]);
+      expect(auditLooks).toEqual([]);
+      settings.c1 = mine({ accepted, limits: { second: 1 } });
+      vi.spyOn(store, 'usedBy').mockImplementation((_p, id) => ({
+        tokens: id === 'second' ? 1 : 0,
+        eur: 0,
+      }));
+      await tick();
+      expect(runOrder).toEqual(['c1 audit']);
+      vi.restoreAllMocks();
+    });
+
+    it('looks at most every five minutes', async () => {
+      due = {};
+      startAudit();
+      await tick();
+      now += TICK_MS;
+      await tick();
+      expect(auditLooks).toHaveLength(1);
+      now += LOOK_MS - TICK_MS;
+      await tick();
+      expect(auditLooks).toHaveLength(2);
+    });
+
+    it('is not looked for on a computer its page does not name', async () => {
+      pages = [ok(bot), ok(elsewhere)];
+      const s = startAudit();
+      await tick();
+      const { runner: _none, ...unnamed } = auditor;
+      pages = [ok(bot), ok(unnamed)];
+      await nextLook();
+      expect(auditLooks).toEqual([]);
+      expect(s.status('c1').wait).toBe('nothing-new');
+    });
+
+    it('projects take turns: the one audited longest ago goes first', async () => {
+      settings = { c1: mine(), c2: mine(), c3: mine() };
+      due = { c1: 1, c2: 2, c3: 3 };
+      startAudit();
+      await tick();
+      await nextLook();
+      await nextLook();
+      await nextLook();
+      expect(audits.map((a) => a.project)).toEqual(['c1', 'c2', 'c3', 'c1']);
+    });
+
+    it('its runs do not change whose turn it is among the other bots', async () => {
+      settings = { c1: mine(), c2: mine() };
+      const run = (id: string, over: Partial<BotRun>) =>
+        newRun(
+          { newId: () => id, now: () => now },
+          {
+            bot,
+            model: MODEL,
+            itemId: 1,
+            repo: null,
+          },
+          { title: 'x', record: over },
+        );
+      const at = (h: number) => ({
+        startedAt: new Date(now - h * 3_600_000).toISOString(),
+      });
+      await store.start('c2', run('t2', at(2)));
+      await store.start('c1', run('t1', at(3)));
+      await store.start(
+        'c1',
+        run('a1', {
+          ...at(1),
+          botId: auditor.id,
+          kind: 'auditor',
+          itemId: auditKey(4),
+        }),
+      );
+      candidates = [1];
+      startAudit();
+      await tick();
+      expect(jobs[0].project).toBe('c1');
+    });
+
+    it.each<[string, () => void]>([
+      ['paused here', () => (settings.c1 = mine({ paused: true }))],
+      ['paused by a colleague', () => (flags.teamPaused = true)],
+      ['off here', () => (settings.c1 = mine({ off: [auditor.id] }))],
+      ['without an OK', () => (settings.c1 = on())],
+      ['an agent works', () => (flags.working = true)],
+      ['on the battery', () => (flags.battery = true)],
+      ['a dream runs', () => (flags.dream = true)],
+    ])('waits as any bot: %s', async (_why, change) => {
+      change();
+      startAudit();
+      await tick();
+      expect(auditLooks).toEqual([]);
+    });
+
+    it('waits for the budget its model is paid from', async () => {
+      startAudit({ budgetStops: () => 'month' });
+      await tick();
+      expect(auditLooks).toEqual([]);
+    });
+
+    it('the limits of the project and the computer do not hold it, its own does', async () => {
+      flags.room = false;
+      flags.computerRoom = false;
+      const s = startAudit({ modelPriced: () => false });
+      settings.c1 = mine({ limit: { kind: 'eur', perDay: 1 } });
+      await tick();
+      expect(audits).toHaveLength(1);
+      vi.spyOn(store, 'usedBy').mockReturnValue({
+        tokens: AUDIT_LIMIT_DEFAULT,
+        eur: null,
+      });
+      await nextLook();
+      expect(auditLooks).toHaveLength(1);
+      expect(s.holdOfBot('c1', auditor).hold).toBe('bot-limit');
+      expect(s.holdOfBot('c1', elsewhere).hold).toBeNull();
+      vi.restoreAllMocks();
+    });
+
+    it('is asked again after the look: a pause or another computer meanwhile starts nothing', async () => {
+      startAudit();
+      auditLook = async () => void (settings.c1 = mine({ paused: true }));
+      await tick();
+      settings.c1 = mine();
+      auditLook = async () => void (pages = [ok(bot), ok(elsewhere)]);
+      await nextLook();
+      expect(auditLooks).toHaveLength(2);
+      expect(audits).toEqual([]);
+    });
+
+    it('what a person starts while it looks goes first', async () => {
+      const s = startAudit();
+      auditLook = async () => {
+        auditLook = null;
+        await s.start('c1', 'triage', {
+          itemId: 7,
+          repo: null,
+          title: 'x',
+          id: 'w',
+        });
+      };
+      await tick();
+      await rest(s);
+      expect(runOrder).toEqual(['triage 7']);
+      await tick();
+      expect(runOrder).toEqual(['triage 7', 'c1 audit']);
+    });
+
+    it('closes the run an earlier session left before it looks', async () => {
+      startAudit();
+      auditLook = async () => void runOrder.push(`released ${released}`);
+      await tick();
+      expect(runOrder).toEqual(['released c1', 'c1 audit']);
+    });
+  });
+
+  describe('a run that goes', () => {
+    it('stops when its page names another computer', async () => {
+      going();
+      const s = startAudit();
+      const pass = tick();
+      await vi.waitFor(() => expect(audits).toHaveLength(1));
+      void tick();
+      for (let i = 0; i < 20; i += 1)
+        await new Promise((r) => setTimeout(r, 0));
+      expect(audits[0].signal.aborted).toBe(false);
+      pages = [ok(bot), ok(elsewhere)];
+      void tick();
+      await pass;
+      expect(audits[0].signal.aborted).toBe(true);
+      expect(s.running()).toBeNull();
+    });
+
+    it('shows, and the project then says again what it said', async () => {
+      const free = going();
+      const s = startAudit();
+      const pass = tick();
+      await vi.waitFor(() => expect(audits).toHaveLength(1));
+      expect(s.status('c1').wait).toBe('running');
+      expect(s.running()).toMatchObject({
+        project: 'c1',
+        botId: auditor.id,
+        itemId: auditKey(4),
+      });
+      free();
+      await pass;
+      expect(s.status('c1').wait).toBe('nothing-new');
+    });
+
+    it('that sleep cuts off is no failure, and goes again', async () => {
+      going();
+      const s = startAudit();
+      const pass = tick();
+      await vi.waitFor(() => expect(audits).toHaveLength(1));
+      s.suspend();
+      await pass;
+      expect(s.status('c1')).toMatchObject({
+        wait: 'nothing-new',
+        lookFailed: [],
+      });
+      await nextLook();
+      expect(auditLooks[1].skip(auditKey(4))).toBe(false);
+      expect(audits).toHaveLength(2);
+    });
+
+    it('that a person stops leaves its part for an hour', async () => {
+      going();
+      const s = startAudit();
+      void tick();
+      await vi.waitFor(() => expect(audits).toHaveLength(1));
+      await s.stopRun();
+      await nextLook();
+      expect(auditLooks[1].skip(auditKey(4))).toBe(true);
+      expect(auditLooks[1].skip(auditKey(5))).toBe(false);
+      expect(audits).toHaveLength(1);
+      now += ITEM_SKIP_MS;
+      await tick();
+      expect(audits).toHaveLength(2);
+    });
+  });
+
+  describe('what goes wrong', () => {
+    it('a part that failed is left for an hour and counts for nobody', async () => {
+      startAudit();
+      ends = [
+        async () => {
+          await store.itemFailed('c1', auditKey(4));
+          return failed('item');
+        },
+      ];
+      await tick();
+      await nextLook();
+      expect(auditLooks[1].skip(auditKey(4))).toBe(true);
+      expect(audits).toHaveLength(1);
+      expect(store.setup('c1').failures).toBe(0);
+      expect(store.modelSetup('c1', MODEL).failures).toBe(0);
+    });
+
+    it('the agent’s failures are its model’s, the rest nobody else’s', async () => {
+      startAudit();
+      ends = [failed('agent')];
+      await tick();
+      expect(store.modelSetup('c1', MODEL).failures).toBe(1);
+      expect(store.setup('c1').failures).toBe(0);
+      due.c1 = 5;
+      ends = [failed('setup')];
+      await nextLook();
+      expect(store.setup('c1').failures).toBe(0);
+      expect(store.modelSetup('c1', MODEL).failures).toBe(1);
+      due.c1 = 6;
+      ends = [{ ...failed('agent'), reason: WRONG_MODEL }];
+      await nextLook();
+      expect(store.modelSetup('c1', MODEL).off).toBe(WRONG_MODEL);
+    });
+
+    it('without a repository to read it rests, and the others do not', async () => {
+      const s = startAudit();
+      ends = [failed('repository')];
+      await tick();
+      await nextLook();
+      expect(auditLooks).toHaveLength(1);
+      expect(s.holdOfBot('c1', auditor).hold).toBe('repository-unread');
+      expect(s.holdOfBot('c1', bot).hold).toBeNull();
+      expect(store.setup('c1').failures).toBe(0);
+    });
+
+    it('a run that ends well takes back its model’s failures, and none of the project’s', async () => {
+      pages = [ok(auditor)];
+      startAudit();
+      await store.setupFailed('c1', 'theirs');
+      await store.modelFailed('c1', 'opencode/other', 'theirs');
+      await store.modelFailed('c1', MODEL, 'theirs');
+      await tick();
+      expect(audits).toHaveLength(1);
+      expect(store.setup('c1').failures).toBe(1);
+      expect(store.modelSetup('c1', 'opencode/other').failures).toBe(1);
+      expect(store.modelSetup('c1', MODEL).failures).toBe(0);
+    });
+
+    /** The token is refused: every turn of Triage throws, from the first on. */
+    const refused = () =>
+      startAudit({
+        releaseOwnClaims: async (o) => {
+          if (o.only !== 'auditor') throw new Error('The token is refused');
+        },
+      });
+    const aDayOfLooks = async () => {
+      for (let i = 0; i < 24 * 12; i += 1) await nextLook();
+    };
+    it('what holds or switches off the project’s bots does not hold it', async () => {
+      const s = refused();
+      const waits = new Set<string>();
+      for (let i = 0; i < 24 * 12; i += 1) {
+        await nextLook();
+        waits.add(s.status('c1').wait);
+      }
+      // Triage tried, waited and was switched off, as without an auditor.
+      expect([...waits]).toEqual(['error', 'backing-off', 'switched-off']);
+      expect(jobs).toEqual([]);
+      expect(audits).toHaveLength(24 * 12);
+      const { off, failures } = store.setup('c1');
+      expect(off).toBe('The token is refused');
+      // Five of Triage's: the auditor's runs cleared none of them.
+      expect(failures).toBe(5);
+      expect(await s.auditNow('c1')).toEqual({ ok: true });
+      await rest(s);
+      expect(audits).toHaveLength(24 * 12 + 1);
+      expect(auditLooks.at(-1)!.byHand).toBe(true);
+      expect(store.setup('c1')).toMatchObject({ off, failures });
+      expect(await gateWhy(s)).toBe(
+        'Bots switched themselves off here: The token is refused',
+      );
+    });
+    /** Why Triage does not start for a person. */
+    const gateWhy = async (s: ReturnType<typeof start>) =>
+      (await s.startable('c1', { itemId: 7, repo: null })).find(
+        (b) => b.botId === 'triage',
+      )?.why;
+
+    it('Try again starts at once beside a Triage that was switched off', async () => {
+      await store.switchOff('c1', 'The token is refused');
+      const s = refused();
+      due = {};
+      await tick();
+      const ran = audits.length;
+      const target = { itemId: auditKey(4), repo: null };
+      due.c1 = 4;
+      s.forget('c1', auditor.id, target);
+      await s.lookNow('c1');
+      await rest(s);
+      expect(audits.slice(ran).map((j) => j.itemId)).toEqual([auditKey(4)]);
+      expect(auditLooks.at(-1)!.byHand).toBe(true);
+      expect(s.waits('c1', auditor.id, target)).toBe(false);
+      expect(jobs).toEqual([]);
+      expect(store.setup('c1').off).toBe('The token is refused');
+    });
+
+    it('its own failures do not count in the project’s, which stand as they were', async () => {
+      const s = refused();
+      auditLook = () => Promise.reject(new Error('The disk is full'));
+      await aDayOfLooks();
+      expect(auditLooks.length).toBeLessThan(7);
+      expect(noted(s)).toEqual(['The disk is full']);
+      expect(store.setup('c1').failures).toBe(5);
+    });
+
+    it.each<[string, () => void]>([
+      ['switched bots off', () => (settings.c1 = mine({ enabled: false }))],
+      ['switched it off', () => (settings.c1 = mine({ off: [auditor.id] }))],
+      ['paused them', () => (settings.c1 = mine({ paused: true }))],
+    ])('while a person %s it does nothing there either', async (_what, by) => {
+      await store.switchOff('c1', 'The token is refused');
+      by();
+      const s = refused();
+      await nextLook();
+      expect(await s.auditNow('c1')).toMatchObject({ ok: false });
+      await rest(s);
+      expect(auditLooks).toEqual([]);
+    });
+
+    /** Triage finds an item at every look, for a day; the audit gets the pass after it. */
+    const aDay = async () => {
+      candidates = [1];
+      const from = now;
+      const at: number[] = [];
+      while (now < from + 24 * 3_600_000) {
+        const before = auditLooks.length;
+        await tick();
+        await tick();
+        if (auditLooks.length > before) at.push((now - from) / 60_000);
+        now += LOOK_MS;
+      }
+      expect(jobs).toHaveLength((24 * 60) / 5);
+      expect(store.setup('c1')).toEqual({
+        failures: 0,
+        lastAt: null,
+        off: null,
+      });
+      return at;
+    };
+    const noted = (s: ReturnType<typeof start>) =>
+      s.status('c1').lookFailed.map((n) => n.reason);
+
+    it('a look that keeps failing makes it rest an hour, then a day; Triage goes on', async () => {
+      const s = startAudit();
+      auditLook = () => Promise.reject(new Error('The disk is full'));
+      expect(await aDay()).toEqual([0, 5, 65, 125, 185]);
+      expect(noted(s)).toEqual(['The disk is full']);
+      // The day is over.
+      now += 185 * 60_000;
+      await tick();
+      await tick();
+      expect(auditLooks).toHaveLength(6);
+    });
+
+    it('so does a run that keeps failing on the setup', async () => {
+      const s = startAudit();
+      // Another part each time: the one that failed is left alone.
+      auditLook = async () => void (due.c1! += 1);
+      ends = Array.from({ length: 9 }, () => failed('setup'));
+      expect(await aDay()).toEqual([0, 5, 65, 125, 185]);
+      expect(audits).toHaveLength(5);
+      expect(noted(s)).toEqual(['why']);
+    });
+
+    it('a look that works takes back what looks failed on, a run that ends well all', async () => {
+      const s = startAudit();
+      const works = auditLook;
+      const fails = () => Promise.reject(new Error('no'));
+      auditLook = fails;
+      await tick();
+      expect(noted(s)).toEqual(['no']);
+      auditLook = works;
+      ends = [failed('setup')];
+      await nextLook();
+      expect(noted(s)).toEqual(['why']);
+      // One failed run is left; with the look's it would rest now.
+      auditLook = fails;
+      await nextLook();
+      expect(auditLooks).toHaveLength(3);
+      // The run's and this look's: two.
+      await nextLook();
+      expect(auditLooks).toHaveLength(3);
+      auditLook = works;
+      due.c1 = 5;
+      now += 3_600_000;
+      await tick();
+      await tick();
+      expect(audits).toHaveLength(2);
+      expect(noted(s)).toEqual([]);
+      auditLook = fails;
+      await nextLook();
+      await nextLook();
+      expect(auditLooks).toHaveLength(6);
+    });
+
+    it('a person who asks for it does not wait for the rest', async () => {
+      const s = startAudit();
+      const works = auditLook;
+      auditLook = () => Promise.reject(new Error('no'));
+      await tick();
+      await nextLook();
+      await nextLook();
+      expect(auditLooks).toHaveLength(2);
+      auditLook = works;
+      expect(await s.auditNow('c1')).toEqual({ ok: true });
+      await rest(s);
+      expect(audits).toHaveLength(1);
+      expect(noted(s)).toEqual([]);
+    });
+
+    it('one project’s that throws does not cost the others their turn', async () => {
+      settings = { c1: mine(), c2: mine() };
+      due = { c1: 1, c2: 2 };
+      const s = startAudit();
+      const skipped = store.skippedItems.bind(store);
+      let asks = 0;
+      vi.spyOn(store, 'skippedItems').mockImplementation((p, ms) => {
+        // Triage's look asks first.
+        if (p === 'c1' && (asks += 1) > 1) throw new Error('odd');
+        return skipped(p, ms);
+      });
+      await tick();
+      expect(audits.map((a) => a.project)).toEqual(['c2']);
+      expect(noted(s)).toEqual(['odd']);
+      expect(store.setup('c1').failures).toBe(0);
+      vi.restoreAllMocks();
+    });
+
+    it('a run that a limit ends is nobody’s failure, and its part is next again', async () => {
+      const s = startAudit();
+      ends = [
+        {
+          outcome: 'failed',
+          kind: 'limit',
+          reason: BOT_USED_UP,
+          runId: 'a',
+        },
+      ];
+      await tick();
+      expect(noted(s)).toEqual([]);
+      expect(store.setup('c1').failures).toBe(0);
+      expect(store.modelSetup('c1', MODEL).failures).toBe(0);
+      await nextLook();
+      expect(audits.map((a) => a.itemId)).toEqual([auditKey(4), auditKey(4)]);
+    });
+
+    const unreadable = () =>
+      new AuditUnreadable(path.join(dir, 'c1', 'audit.json'));
+    const note = () => [
+      {
+        id: auditor.id,
+        reason: `Its file with findings cannot be read, so it stopped. The file is audit.json in ${path.join(dir, 'c1')}.`,
+      },
+    ];
+    it('a file that cannot be read is a note on the bot and no failure', async () => {
+      const s = startAudit();
+      auditLook = () => Promise.reject(unreadable());
+      await tick();
+      expect(s.status('c1').lookFailed).toEqual(note());
+      // Triage's own look does not wipe it.
+      await nextLook();
+      expect(looks).toHaveLength(2);
+      expect(s.status('c1').lookFailed).toEqual(note());
+      expect(store.setup('c1').failures).toBe(0);
+      expect(audits).toEqual([]);
+      auditLook = null;
+      now += 3_600_000;
+      await tick();
+      expect(s.status('c1').lookFailed).toEqual([]);
+    });
+    it('so it is when the run finds it', async () => {
+      const s = startAudit();
+      ends = [unreadable()];
+      await tick();
+      expect(audits).toHaveLength(1);
+      expect(s.status('c1').lookFailed).toEqual(note());
+      expect(store.setup('c1').failures).toBe(0);
+    });
+    it('the note goes when another computer runs it, or it is removed', async () => {
+      const s = startAudit();
+      auditLook = () => Promise.reject(unreadable());
+      await tick();
+      pages = [ok(bot), ok(elsewhere)];
+      now += TICK_MS;
+      await tick();
+      expect(s.status('c1').lookFailed).toEqual([]);
+      pages = [ok(bot), ok(auditor)];
+      await nextLook();
+      expect(s.status('c1').lookFailed).toEqual(note());
+      await s.dropBot('c1', auditor.id);
+      expect(s.status('c1').lookFailed).toEqual([]);
+    });
+  });
+
+  describe('alone in a project', () => {
+    it.each<[string, () => void]>([
+      ['needs-tick', () => (settings.c1 = on())],
+      ['battery', () => (flags.battery = true)],
+      ['paused', () => (settings.c1 = mine({ paused: true }))],
+      ['nothing-new', () => (due = {})],
+    ])('the project says what it waits for: %s', async (wait, change) => {
+      pages = [ok(auditor)];
+      change();
+      const s = startAudit();
+      await tick();
+      expect(s.status('c1').wait).toBe(wait);
+      changes = 0;
+      now += TICK_MS;
+      await tick();
+      // The screens are not told every minute.
+      expect(changes).toBe(0);
+    });
+
+    it('the status is of now, also while another project keeps the turn', async () => {
+      const page = (brainDir: string) =>
+        brainDir === 'one' ? [auditor] : [bot];
+      settings = { c1: mine({ paused: true }), c2: on() };
+      candidates = [];
+      const s = startAudit({
+        project: (id) => ({
+          place: 'Shellie',
+          brainDir: id === 'c1' ? 'one' : 'two',
+          onFor,
+        }),
+        readPages: async (d) => ({ bots: page(d), broken: [] }),
+      });
+      await tick();
+      expect(s.status('c1').wait).toBe('paused');
+      settings.c1 = mine();
+      candidates = [1];
+      await nextLook();
+      expect(runOrder).toEqual(['triage 1']);
+      expect(s.status('c1').wait).toBe('nothing-new');
+    });
+
+    it('on another computer it asks nothing of this person', async () => {
+      pages = [ok(elsewhere)];
+      settings.c1 = on({ model: null, testedModel: null });
+      const s = startAudit();
+      await tick();
+      expect(s.status('c1')).toEqual({
+        wait: 'no-bot',
+        broken: [],
+        lookFailed: [],
+        didNothing: [],
+        notFor: [],
+        held: [],
+      });
+      expect(s.holdOfBot('c1', elsewhere)).toEqual({
+        hold: null,
+        reason: null,
+      });
+      expect(s.holdOfBot('c1', auditor).hold).toBe('no-model');
+    });
+
+    it('beside another bot it says nothing for the project', async () => {
+      settings.c1 = on();
+      const s = startAudit();
+      await tick();
+      expect(s.status('c1').wait).toBe('nothing-new');
+    });
+  });
+
+  describe('on one item', () => {
+    const NO = 'This bot goes through the code and works on no item.';
+    it('is not tried, nor as a draft', async () => {
+      const tries: TriageJob[] = [];
+      const s = startAudit({
+        tryItem: async (job) => {
+          tries.push(job);
+          return { outcome: 'tried', runId: 't' };
+        },
+      });
+      await expect(s.tryItem('c1', 'security-auditor', 7)).rejects.toThrow(NO);
+      await expect(
+        s.tryItem('c1', 'made', 7, undefined, { ...auditor, id: 'made' }),
+      ).rejects.toThrow(NO);
+      expect(tries).toEqual([]);
+    });
+
+    it('is not started, nor offered', async () => {
+      const s = startAudit();
+      const item = { itemId: 7, repo: null, title: 'x', id: 'w1' };
+      expect(await s.start('c1', 'security-auditor', item)).toEqual({
+        ok: false,
+        reason: NO,
+      });
+      expect((await s.startable('c1')).map((b) => b.botId)).not.toContain(
+        'security-auditor',
+      );
+      expect(store.wishes('c1')).toEqual([]);
+    });
+  });
+
+  describe('when a person asks for it now', () => {
+    it('runs at once, on the battery and beside an agent at work', async () => {
+      flags.battery = true;
+      flags.working = true;
+      candidates = [1];
+      const s = startAudit();
+      expect(await s.auditNow('c1')).toEqual({ ok: true });
+      await rest(s);
+      expect(runOrder).toEqual(['c1 audit']);
+      expect(auditLooks[0].byHand).toBe(true);
+    });
+
+    it('does not wait for the five minutes', async () => {
+      due = {};
+      const s = startAudit();
+      await tick();
+      await s.auditNow('c1');
+      await rest(s);
+      expect(auditLooks.map((l) => l.byHand)).toEqual([false, true]);
+      // Nothing to look at: it ends quietly.
+      expect(audits).toEqual([]);
+      await tick();
+      expect(auditLooks).toHaveLength(2);
+    });
+
+    it.each<[string, () => void]>([
+      [
+        'Bots are paused on this computer.',
+        () => (settings.c1 = mine({ paused: true })),
+      ],
+      [
+        'A colleague paused the bots for the whole team.',
+        () => (flags.teamPaused = true),
+      ],
+      [
+        'It needs your OK first. Give it on the bot’s page.',
+        () => (settings.c1 = on()),
+      ],
+      ['It runs on Kim’s computer.', () => (pages = [ok(bot), ok(elsewhere)])],
+      [
+        'It runs on no computer yet.',
+        () => (pages = [ok({ ...auditor, runner: undefined })]),
+      ],
+      ['The project has no Security auditor.', () => (pages = [ok(bot)])],
+    ])('is refused: %s', async (reason, change) => {
+      change();
+      const s = startAudit();
+      expect(await s.auditNow('c1')).toEqual({ ok: false, reason });
+      await rest(s);
+      expect(auditLooks).toEqual([]);
+    });
+
+    it('is refused when there is nothing it would do, by what rests now', async () => {
+      const s = startAudit();
+      auditWhy = (o) => (o.skip(auditKey(4)) ? 'It rests.' : null);
+      ends = [failed('setup')];
+      await tick();
+      expect(audits).toHaveLength(1);
+      expect(await s.auditNow('c1')).toEqual({
+        ok: false,
+        reason: 'It rests.',
+      });
+      await rest(s);
+      expect(auditLooks).toHaveLength(1);
+      now += ITEM_SKIP_MS;
+      expect(await s.auditNow('c1')).toEqual({ ok: true });
+      await rest(s);
+      expect(audits).toHaveLength(2);
+    });
+
+    it('is refused with why its file cannot be read', async () => {
+      const s = startAudit();
+      auditWhy = () => {
+        throw new Error('It cannot be read.');
+      };
+      expect(await s.auditNow('c1')).toEqual({
+        ok: false,
+        reason: 'It cannot be read.',
+      });
+    });
+
+    it('says why with the bot when only the look showed that nothing is left', async () => {
+      const s = startAudit();
+      await tick();
+      due = {};
+      auditLook = async () => {
+        auditWhy = () => 'It rests.';
+      };
+      expect(await s.auditNow('c1')).toEqual({ ok: true });
+      await rest(s);
+      // It is no failure, and the page does not say it as one.
+      expect(s.status('c1')).toMatchObject({
+        lookFailed: [],
+        didNothing: [{ id: auditor.id, reason: 'It rests.' }],
+      });
+      auditLook = null;
+      await nextLook();
+      expect(s.status('c1').didNothing).toEqual([]);
+    });
+
+    it('is refused at its own limit and at the budget, not at the limits of the others', async () => {
+      flags.room = false;
+      flags.computerRoom = false;
+      let budget: 'month' | null = null;
+      const s = startAudit({ budgetStops: () => budget });
+      expect(await s.auditNow('c1')).toEqual({ ok: true });
+      await rest(s);
+      budget = 'month';
+      expect(await s.auditNow('c1')).toEqual({
+        ok: false,
+        reason: 'The monthly budget is used up.',
+      });
+      budget = null;
+      vi.spyOn(store, 'usedBy').mockReturnValue({
+        tokens: AUDIT_LIMIT_DEFAULT,
+        eur: 0,
+      });
+      expect(await s.auditNow('c1')).toEqual({
+        ok: false,
+        reason: `${BOT_USED_UP}.`,
+      });
+      vi.restoreAllMocks();
+    });
+
+    /** Triage at work on item 1, until it is freed. */
+    const triaging = async () => {
+      let free = () => undefined as void;
+      results = [
+        () =>
+          new Promise((r) => {
+            free = () => r({ outcome: 'posted', runId: 't' });
+          }),
+      ];
+      candidates = [1, 2];
+      void tick();
+      await vi.waitFor(() => expect(jobs).toHaveLength(1));
+      return () => free();
+    };
+    const press = (s: ReturnType<typeof start>, itemId: number) =>
+      s.start('c1', 'triage', {
+        itemId,
+        repo: null,
+        title: 'x',
+        id: `w${itemId}`,
+      });
+
+    it('waits for the run that goes and for earlier starts of a person, and a second press changes nothing', async () => {
+      const s = startAudit();
+      const free = await triaging();
+      await press(s, 7);
+      now += 1;
+      expect(await s.auditNow('c1')).toEqual({ ok: true });
+      now += 1;
+      await press(s, 8);
+      expect(await s.auditNow('c1')).toEqual({ ok: true });
+      expect(audits).toEqual([]);
+      free();
+      await rest(s);
+      expect(runOrder).toEqual([
+        'triage 1',
+        'triage 7',
+        'c1 audit',
+        'triage 8',
+      ]);
+      await tick();
+      expect(runOrder.at(-1)).toBe('triage 2');
+      expect(audits).toHaveLength(1);
+    });
+
+    it('asked while an audit goes, it goes once more after it', async () => {
+      const free = going();
+      const s = startAudit();
+      await s.auditNow('c1');
+      await vi.waitFor(() => expect(audits).toHaveLength(1));
+      expect(await s.auditNow('c1')).toEqual({ ok: true });
+      free();
+      await rest(s);
+      expect(audits).toHaveLength(2);
+    });
+
+    it('is dropped when it may no longer run at its turn', async () => {
+      const s = startAudit();
+      const free = await triaging();
+      expect(await s.auditNow('c1')).toEqual({ ok: true });
+      settings.c1 = mine({ paused: true });
+      free();
+      await rest(s);
+      settings.c1 = mine();
+      candidates = [];
+      flags.battery = true;
+      await tick();
+      expect(auditLooks).toEqual([]);
+    });
+  });
+
+  it('Try again looks at once', async () => {
+    pages = [ok(auditor)];
+    due = {};
+    const s = startAudit();
+    await tick();
+    const target = { itemId: auditKey(4), repo: null };
+    s.forget('c1', auditor.id, target);
+    expect(s.waits('c1', auditor.id, target)).toBe(true);
+    await s.lookNow('c1');
+    // The next day it is due is no reason to do nothing: a person asked.
+    expect(auditLooks.map((l) => l.byHand)).toEqual([false, true]);
+    expect(s.waits('c1', auditor.id, target)).toBe(false);
+  });
+
+  it('Try again says why it started nothing, as Run now does', async () => {
+    due = {};
+    auditWhy = () => 'It rests.';
+    const s = startAudit();
+    await tick();
+    expect(s.status('c1').didNothing).toEqual([]);
+    s.forget('c1', auditor.id, { itemId: auditKey(4), repo: null });
+    await s.lookNow('c1');
+    await rest(s);
+    expect(s.status('c1').didNothing).toEqual([
+      { id: auditor.id, reason: 'It rests.' },
+    ]);
+  });
+
+  it.each<[string, (s: ReturnType<typeof start>) => Promise<unknown>]>([
+    ['a pause', async () => (settings.c1 = mine({ paused: true }))],
+    [
+      'a person’s start',
+      (s) =>
+        s.start('c1', 'triage', { itemId: 7, repo: null, title: 'x', id: 'w' }),
+    ],
+  ])('Try again is kept over %s while it looks', async (_what, meanwhile) => {
+    due = {};
+    const s = startAudit();
+    await tick();
+    const target = { itemId: auditKey(4), repo: null };
+    s.forget('c1', auditor.id, target);
+    due = { c1: 4 };
+    auditLook = async () => {
+      auditLook = null;
+      await meanwhile(s);
+    };
+    await tick();
+    await rest(s);
+    expect(audits).toEqual([]);
+    expect(s.waits('c1', auditor.id, target)).toBe(true);
+    settings.c1 = mine();
+    await tick();
+    expect(audits).toHaveLength(1);
+    expect(s.waits('c1', auditor.id, target)).toBe(false);
+  });
+
+  it('Try again after a look that failed keeps to the rests', async () => {
+    const s = startAudit();
+    auditLook = () => Promise.reject(new Error('no'));
+    await tick();
+    s.forget('c1', auditor.id, { itemId: auditKey(4), repo: null });
+    await tick();
+    await tick();
+    await nextLook();
+    expect(auditLooks).toHaveLength(2);
+  });
+
+  it('starts nothing once Shellie closes while it looks', async () => {
+    const s = startAudit();
+    auditLook = async () => s.stop();
+    await tick();
+    expect(audits).toEqual([]);
   });
 });

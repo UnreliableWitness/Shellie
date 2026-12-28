@@ -14,6 +14,7 @@ import {
   chipOf,
   doesWords,
   runsHere,
+  runsWhere,
   trackerWords,
   whyIdle,
   type TrackerWords,
@@ -32,6 +33,7 @@ export function startsWhen(
     'merged-pull-request': 'A pull request is merged',
     'failed-build': 'A build fails',
     'triaged-work-item': `${item} was triaged`,
+    schedule: 'It is due',
   };
   return says[blocksOf(bot).starts];
 }
@@ -58,6 +60,8 @@ export const WEEK_COUNTS = (
 
 /** The line under a bot's name: what it does now, else why it cannot, else what it is for. */
 function Under({ view, card }: { view: BotsView; card: BotCard }): ReactNode {
+  if (card.state === 'elsewhere')
+    return <span className="bot-table-why muted">{runsWhere(card)}</span>;
   const why = whyIdle(view, card);
   if (why)
     return (
@@ -114,7 +118,8 @@ export function BotTable({
         <tbody>
           {view.bots.map((b) => {
             const now = view.running?.botId === b.bot.id ? view.running : null;
-            const f = b.figures;
+            // What it did here before another computer ran it is not what it does now.
+            const f = b.state === 'elsewhere' ? null : b.figures;
             const chip = chipOf(view, b);
             return (
               <tr key={b.bot.id}>
@@ -166,22 +171,24 @@ export function BotTable({
                 </td>
                 <td>{startsWhen(b.bot, words)}</td>
                 <td className="muted">
-                  {b.agent.model ? botModelLabel(b.agent.model) : 'None yet'}
+                  {/* Which one it has there is not known here. */}
+                  {b.state !== 'elsewhere' &&
+                    (b.agent.model ? botModelLabel(b.agent.model) : 'None yet')}
                 </td>
                 <td>
                   <span className={`tag ${chip.tag}`}>{chip.text}</span>
                 </td>
                 <td className="num">
-                  {f.runs}
-                  {f.failed > 0 && (
+                  {f?.runs}
+                  {f && f.failed > 0 && (
                     <span className="small text-warn bot-table-under">
                       {f.failed} failed
                     </span>
                   )}
                 </td>
                 <td className="num">
-                  {f.eur !== null && eur(f.eur)}
-                  {f.unpriced > 0 && (
+                  {f && f.eur !== null && eur(f.eur)}
+                  {f && f.unpriced > 0 && (
                     <>
                       <span
                         className="small muted bot-table-under"

@@ -1,4 +1,10 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import {
+  cleanup,
+  render,
+  screen,
+  within,
+  waitFor,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { LimitRow } from '../../../shared/limitsView';
@@ -34,6 +40,13 @@ const builds: LimitRow = {
   ...brain,
   what: { of: 'builds', project: 'c1', bot: 'implementer' },
   name: 'Implementer, builds',
+};
+const audits: LimitRow = {
+  ...brain,
+  what: { of: 'bot', project: 'c1', bot: 'security-auditor' },
+  name: 'Security auditor',
+  limit: { kind: 'tokens', perDay: 2_000_000 },
+  usual: { limit: { kind: 'tokens', perDay: 5_000_000 }, isSet: true },
 };
 const computer: LimitRow = {
   ...brain,
@@ -167,5 +180,41 @@ describe('Limits', () => {
     await type(await field('Brain Shop, euros'), 'lots');
     expect(screen.getByRole('alert')).toHaveTextContent(/amount above zero/);
     expect(saved).toEqual([]);
+  });
+
+  it('the Security auditor’s goes back to Shellie’s amount when it is emptied, and says so', async () => {
+    const saved = show([audits]);
+    expect(
+      await screen.findByText(
+        'beside the bots’ limit, not in it. Empty it to go back to 5 000 000 tokens.',
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('radio', { name: 'tokens' }));
+    const f = await field('Security auditor, tokens');
+    await userEvent.clear(f);
+    await userEvent.tab();
+    expect(saved).toEqual([['bot:limitOf', 'c1', 'security-auditor', null]]);
+    // Never empty: there is always a limit.
+    await waitFor(() => expect(f).toHaveValue('2 000 000'));
+  });
+  it('and emptied while it has that amount it saves nothing', async () => {
+    const saved = show([
+      {
+        ...audits,
+        limit: { kind: 'tokens', perDay: 5_000_000 },
+        usual: { limit: { kind: 'tokens', perDay: 5_000_000 }, isSet: false },
+      },
+    ]);
+    expect(
+      await screen.findByText(
+        'beside the bots’ limit, not in it. This is what Shellie gives it until you set one.',
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('radio', { name: 'tokens' }));
+    const f = await field('Security auditor, tokens');
+    await userEvent.clear(f);
+    await userEvent.tab();
+    expect(saved).toEqual([]);
+    expect(f).toHaveValue('5 000 000');
   });
 });

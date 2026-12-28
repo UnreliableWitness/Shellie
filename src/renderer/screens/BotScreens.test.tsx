@@ -13,6 +13,7 @@ import { prKey } from '../../shared/botPr';
 import { NEWER_DONE, NEWER_GOING } from '../../shared/botRetry';
 import { useStore } from '../store';
 import {
+  auditorCard,
   botCard,
   botRow,
   botRun,
@@ -176,6 +177,13 @@ describe('the Bots band on the project page', () => {
       screen.getByText('Remind the owner of a work item that waits too long.'),
     ).toBeVisible();
     expect(screen.queryByText(/^Rate every new work item/)).toBeNull();
+  });
+
+  it('the Security auditor has no try: it works on no item', async () => {
+    open(botsView({ bots: [auditorCard()] }));
+    band();
+    expect(await screen.findByText('On here')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Try it' })).toBeNull();
   });
 
   it('a bot that runs here: chip, week, Open, Try it, and who is working', async () => {

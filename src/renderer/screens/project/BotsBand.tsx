@@ -92,7 +92,7 @@ export function BotsBand({ connection }: { connection: Connection }) {
                   >
                     Open
                   </button>
-                  {b.bot.kind !== 'keeper' && (
+                  {b.bot.kind !== 'keeper' && b.bot.kind !== 'auditor' && (
                     <button
                       type="button"
                       className="link"

@@ -1,12 +1,23 @@
 import type { ReactNode } from 'react';
+import { AUDIT_LIMIT_DEFAULT } from '../../../../shared/bots';
+import { dayLimit, type Used } from '../../../../shared/dayLimit';
 import { botState } from '../../../../shared/botState';
 import type { BotCard, BotsView } from '../../../../shared/botView';
 import { compact, eur, plural } from '../../../format';
 import { useStore } from '../../../store';
 import { LimitLine } from '../../cost/LimitLine';
-import { usedAlone } from '../../cost/limitWords';
+import { amount, usedAlone, usedOfLimit } from '../../cost/limitWords';
 import { HelpTip } from '../../ui';
-import { computerNearer, limitWords, usageWords } from '../botWords';
+import {
+  AUDITOR_APART,
+  computerNearer,
+  hasAuditor,
+  limitWords,
+  usageWords,
+} from '../botWords';
+
+/** What the Security auditor may use a day until a person sets its limit. */
+const AUDIT_LIMIT = dayLimit(AUDIT_LIMIT_DEFAULT, null);
 
 function Figure({
   title,
@@ -74,21 +85,83 @@ export const shareWords = (share: number): string =>
     ? 'under 1%'
     : `${share < 1 ? Math.min(99, Math.round(share * 100)) : Math.floor(share * 100)}%`;
 
-/** How much of today's limit for all bots is used, in the limit's own unit. */
-function today(v: BotsView): { big: string; share: number | null } {
-  const l = v.usage.limit;
+/** How much of a limit is used today, in the limit's own unit. */
+function today(
+  l: BotsView['usage']['limit'],
+  u: Used,
+): { big: string; share: number | null } {
   if (l.kind === 'none') return { big: 'No limit', share: null };
-  const used = l.kind === 'tokens' ? v.usage.tokens : v.usage.eur;
+  const used = l.kind === 'tokens' ? u.tokens : u.eur;
   if (used === null) return { big: 'Not known', share: null };
   const share = used / l.perDay;
   return { big: shareWords(share), share };
+}
+
+const Share = ({ share }: { share: number }) => (
+  <span className="bot-share" aria-hidden="true">
+    <i style={{ width: `${Math.min(100, share * 100)}%` }} />
+  </span>
+);
+
+/** The Security auditor's limit of the day: its own, and the only one that counts what it uses. */
+function AuditLimit({ card }: { card: BotCard }) {
+  const go = useStore((s) => s.go);
+  const { own, used } = card.limit;
+  const limit = own ?? AUDIT_LIMIT;
+  const { big, share } = today(limit, used);
+  return (
+    <Figure
+      title="Today’s limit for this bot"
+      big={big}
+      tip={
+        <>
+          <p>
+            What its runs used on this computer since midnight, of a limit that
+            is for this bot alone. Failed runs count too. A run that is going
+            counts once it has ended, and is stopped when it reaches the limit.
+            When the limit is reached the bot waits until midnight.
+          </p>
+          <p>
+            It takes nothing from the limit of the project&rsquo;s bots, nor
+            from this computer&rsquo;s limit for all projects, and those do not
+            stop it.
+          </p>
+          <p>
+            What does stop it too: the monthly budget its agent is paid from,
+            today&rsquo;s share of that budget, and the limit of your plan with
+            the agent.
+          </p>
+        </>
+      }
+    >
+      {share !== null && <Share share={share} />}
+      <span className="muted small">
+        {usedOfLimit(limit, used)}
+        {limit.kind === 'tokens' &&
+          used.eur !== null &&
+          ` · ${eur(used.eur)}`}{' '}
+        <button
+          type="button"
+          className="link"
+          onClick={() => go({ kind: 'cost', tab: 'limits' })}
+        >
+          Change the limit
+        </button>
+      </span>
+      <span className="muted small">
+        {own
+          ? `You set this. Empty it there to go back to ${amount(AUDIT_LIMIT.kind, AUDIT_LIMIT.perDay)}.`
+          : 'This is what Shellie gives it until you set a limit.'}
+      </span>
+    </Figure>
+  );
 }
 
 /** The bot in figures: its cost and its runs of the last seven days, and today's limits. */
 export function Figures({ view, card }: { view: BotsView; card: BotCard }) {
   const go = useStore((s) => s.go);
   const f = card.figures;
-  const limit = today(view);
+  const limit = today(view.usage.limit, view.usage);
   const nearer = computerNearer(view);
   const builds = view.building?.limits[card.bot.id];
   const ofLimit =
@@ -159,61 +232,64 @@ export function Figures({ view, card }: { view: BotsView; card: BotCard }) {
                 : NONE}
         </span>
       </Figure>
-      <Figure
-        title="Today’s limit, all bots"
-        big={limit.big}
-        tip={
-          <>
-            <p>
-              How much of the daily limit all bots of this project used on this
-              computer since midnight: their runs, tries, failed runs, and what
-              you asked for when changing a bot.
-            </p>
-            <p>When it is reached no bot takes new work here until midnight.</p>
-          </>
-        }
-      >
-        {limit.share !== null && (
-          <span className="bot-share" aria-hidden="true">
-            <i style={{ width: `${Math.min(100, limit.share * 100)}%` }} />
-          </span>
-        )}
-        <span className="muted small">
-          {ofLimit}{' '}
-          <button
-            type="button"
-            className="link"
-            onClick={() => go({ kind: 'cost', tab: 'limits' })}
-          >
-            Change the limit
-          </button>
-        </span>
-        {nearer && (
-          <span className="muted small">
-            {nearer.text}{' '}
-            <HelpTip label="All projects">
+      {card.bot.kind === 'auditor' ? (
+        <AuditLimit card={card} />
+      ) : (
+        <Figure
+          title="Today’s limit, all bots"
+          big={limit.big}
+          tip={
+            <>
               <p>
-                What the bots of all your projects used on this computer since
-                midnight. It is shown when this limit is nearer than the
-                project&rsquo;s own.
+                How much of the daily limit all bots of this project used on
+                this computer since midnight: their runs, tries, failed runs,
+                and what you asked for when changing a bot.
               </p>
-            </HelpTip>
+              <p>
+                When it is reached no bot takes new work here until midnight.
+              </p>
+              {hasAuditor(view) && <p>{AUDITOR_APART}</p>}
+            </>
+          }
+        >
+          {limit.share !== null && <Share share={limit.share} />}
+          <span className="muted small">
+            {ofLimit}{' '}
+            <button
+              type="button"
+              className="link"
+              onClick={() => go({ kind: 'cost', tab: 'limits' })}
+            >
+              Change the limit
+            </button>
           </span>
-        )}
-        <LimitLine
-          label="Limit for this bot"
-          limit={card.limit.own}
-          used={card.limit.used}
-          none={`none of its own, ${usedAlone(card.limit.used)} used today`}
-        />
-        {builds && (
+          {nearer && (
+            <span className="muted small">
+              {nearer.text}{' '}
+              <HelpTip label="All projects">
+                <p>
+                  What the bots of all your projects used on this computer since
+                  midnight. It is shown when this limit is nearer than the
+                  project&rsquo;s own.
+                </p>
+              </HelpTip>
+            </span>
+          )}
           <LimitLine
-            label="Limit for its builds"
-            limit={builds.limit}
-            used={builds.used}
+            label="Limit for this bot"
+            limit={card.limit.own}
+            used={card.limit.used}
+            none={`none of its own, ${usedAlone(card.limit.used)} used today`}
           />
-        )}
-      </Figure>
+          {builds && (
+            <LimitLine
+              label="Limit for its builds"
+              limit={builds.limit}
+              used={builds.used}
+            />
+          )}
+        </Figure>
+      )}
       {card.keeper && (
         <Figure
           title="What the team answered"

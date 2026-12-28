@@ -715,6 +715,8 @@ const BRAIN_ACTIVITY_KINDS = [
   'wayAdded',
   /** A person let in something a task taught. */
   'lessonKept',
+  /** A person said that a finding of the Security auditor is fine, and why. */
+  'decisionKept',
 ] as const;
 export type BrainActivityKind = (typeof BRAIN_ACTIVITY_KINDS)[number];
 export const ACTIVITY_PAGES = 6;
@@ -795,6 +797,8 @@ export function activityText(e: BrainActivityEntry): string {
       return 'added a way of working';
     case 'lessonKept':
       return 'kept something a task taught';
+    case 'decisionKept':
+      return 'kept a decision';
     case 'azure':
       // No lines at all: what the read changed could not be told.
       return e.lines && e.lines.length === 0

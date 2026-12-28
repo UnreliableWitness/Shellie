@@ -56,6 +56,7 @@ export function limitRows(d: {
     what: l.what,
     name: l.short,
     limit: l.limit,
+    ...(l.usual ? { usual: l.usual } : {}),
     used: usedOf(l.what),
     eurPerToken: price(l.counts),
     euros: l.models.every(priced),

@@ -19,6 +19,7 @@ import {
   keeperAnswerSubject,
   BOT_RUNNERS_MESSAGE,
   CREATED_MESSAGE,
+  DECISION_KEPT_MESSAGE,
   isOntologyApply,
   JOIN_MESSAGE,
   LEAVE_MESSAGE,
@@ -111,6 +112,7 @@ function kindOf(subject: string, pages: boolean, sources: boolean): Kinded {
     [WAY_CHANGED_MESSAGE]: 'wayChanged',
     [WAY_ADDED_MESSAGE]: 'wayAdded',
     [LESSON_KEPT_MESSAGE]: 'lessonKept',
+    [DECISION_KEPT_MESSAGE]: 'decisionKept',
     'Brain: settle conflict': 'settled',
     'Brain: answer to a conflict': 'answered',
   };

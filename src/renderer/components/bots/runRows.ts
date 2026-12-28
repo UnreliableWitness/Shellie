@@ -1,3 +1,4 @@
+import { auditKey, isAuditKey, PLAN_PART } from '../../../shared/botAudit';
 import { wouldAsk } from '../../../shared/botImplement';
 import { fixSaid, isBuildKey } from '../../../shared/botFix';
 import { prSaid } from '../../../shared/botPr';
@@ -62,6 +63,8 @@ function saidOf(r: BotRunRow): string | null {
   // The item changed while the Implementer read it: no other computer was involved.
   if (r.botId === 'implementer' && r.outcome === 'lost-claim' && r.reason)
     return r.reason;
+  if (isAuditKey(r.itemId) && r.outcome === 'posted')
+    return r.itemId === auditKey(PLAN_PART) ? 'Made the plan' : 'Looked at it';
   const result = r.implement
     ? implementSaid(r)
     : r.keeper

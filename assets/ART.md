@@ -123,10 +123,10 @@ the Shell oil scallop. On Windows the clam fills the square with no tile; the -s
   sea creatures that would work well with the little workers", and on seeing the eight: "cool can we use all of them
   for different type of bots?"
 - Pick: all eight. Who gets which is Claude's proposal; only Triage exists (`BOT_KINDS` in `src/shared/bots.ts`):
-  octopus Triage (a tag in each arm); pufferfish review (it worries); anglerfish a night watch (its lure is a lamp);
-  jellyfish release notes; sea snail keeping the brain tidy; cleaner shrimp clean-up chores; crab fixing a failed
-  build; seahorse a weekly report. The crab and the seahorse are thin and get lost below 24 px: redraw them bolder
-  before a kind uses them.
+  octopus Triage (a tag in each arm); pufferfish review (it worries); anglerfish a night watch (its lure is a lamp;
+  the Security auditor since 2026-12-28); jellyfish release notes; sea snail keeping the brain tidy;
+  cleaner shrimp clean-up chores; crab fixing a failed build; seahorse a weekly report. The crab and the seahorse are
+  thin and get lost below 24 px: redraw them bolder before a kind uses them.
 - Post-processing (`python3 tools/art/cut-bot.py <candidate.png> assets/bots/<name>.png`, needs Pillow): the flat
   pale blue background is taken out from the edges inward, so the creature sits on either theme; cropped to the
   creature with a 6 % margin, 256 px square PNG, 35-57 KB each. White eyes at the edge of a creature (crab, snail)
