@@ -56,6 +56,7 @@ describe('limitRows', () => {
   it('lists every limit in force with its own use and price', async () => {
     const limits = await dailyLimits(
       {
+        installId: 'here',
         brains: [brain],
         projects: [p, { ...p, id: 'c2', project: 'other' }],
         bots: BotsAllSchema.parse({
@@ -112,6 +113,7 @@ describe('limitRows', () => {
     const builder = page('implementer', 'implementer');
     const pagesOf = vi.fn(async () => [page('triage', 'triage'), builder]);
     const facts = {
+      installId: 'here',
       brains: [brain],
       projects: [p],
       bots: BotsAllSchema.parse({

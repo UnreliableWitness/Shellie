@@ -2387,3 +2387,158 @@ button.item-bot-says:hover .item-bot-text {
   align-items: center;
   gap: 6px;
 }
+
+/* The Security auditor: what it found, its rhythm and the parts it goes through. */
+.audit-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.audit-head p,
+.audit-finding p,
+.audit-says,
+.audit-says dd,
+p:is(.audit-count, .audit-none) {
+  margin: 0;
+}
+.audit-head .home-band-title {
+  margin: 0 0 2px;
+}
+.audit-now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  flex-direction: row-reverse;
+  gap: 4px 10px;
+}
+.audit-now p {
+  margin: 0;
+}
+.audit-rhythm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.audit-count {
+  font-size: 16px;
+  font-weight: 600;
+}
+.audit-finding {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  overflow-wrap: anywhere;
+}
+.audit-finding-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.audit-finding-head h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+.audit-where {
+  margin-left: auto;
+}
+.audit-where .mono {
+  font-size: inherit;
+}
+.audit-says {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 10px 32px;
+  line-height: 1.5;
+}
+.audit-says dt {
+  font-size: 12px;
+  color: var(--muted);
+}
+.bots .audit-finding > .actions {
+  justify-content: flex-start;
+}
+/* "Take over" is asked in the card of the state, which has the lines and the room already. */
+.bot-state-ask > .confirm-bar {
+  padding: 0;
+  border: 0;
+}
+/* Its answer, in the card of the finding it is for. */
+.audit-finding > .confirm-bar {
+  padding: 12px 0 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
+.audit-finding > .confirm-bar > .confirm-bar-text {
+  font-weight: 600;
+}
+/* Why it was refused, on a line of its own above the buttons. */
+.audit-finding > .confirm-bar > [role='alert'] {
+  flex: 1 1 100%;
+}
+.audit-fine-where {
+  flex: 1 1 100%;
+  gap: 6px;
+}
+.audit-fine-page {
+  flex: 1 1 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.audit-answered {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.audit-answers {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.audit-answers > li {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 16px;
+}
+.audit-answers > li + li {
+  border-top: 1px solid var(--line);
+}
+.audit-answers .btn {
+  flex: none;
+}
+.audit-answer {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.audit-parts tbody th {
+  padding-block: 8px;
+  font-size: inherit;
+  color: inherit;
+  white-space: normal;
+  border-top: 1px solid var(--line);
+}
+.audit-parts td {
+  padding-block: 8px;
+}
+.audit-parts .audit-part-do {
+  text-align: right;
+  white-space: nowrap;
+}
+.audit-parts .is-left-out > :is(th, td) {
+  color: var(--muted);
+}
+.audit-uncovered > ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}

@@ -39,6 +39,9 @@ import {
   checkBlocks,
   BOT_STARTS,
   BotsSettingsSchema,
+  AUDIT_LIMIT_DEFAULT,
+  auditLimitOf,
+  runsOn,
 } from './bots';
 import { AppSettingsSchema } from './usage';
 
@@ -971,5 +974,100 @@ describe('the Implementer', () => {
       newer: false,
       why: 'Only the Implementer starts on a triaged work item',
     });
+  });
+});
+
+describe('the Security auditor', () => {
+  const page: BotPage = {
+    id: 'security-auditor',
+    name: 'Security auditor',
+    kind: 'auditor',
+    since: '2026-12-28T09:00:00.000Z',
+    job: BOT_KINDS.auditor.defaultJob,
+  };
+  const markdown = (extra: string) =>
+    `---\nname: Security auditor\nkind: auditor\nsince: 2026-12-28T09:00:00Z\n${extra}---\n\nLook.\n`;
+  const parsed = (text: string) => {
+    const read = parseBotPage(page.id, text);
+    if (!read.ok) throw new Error(read.reason);
+    return read.bot;
+  };
+
+  it('names the computer that runs it, and writes it back', () => {
+    const bot = parsed(markdown('runs-on: 1f2e-9a Dries H.\n'));
+    expect(bot.runner).toEqual({ installId: '1f2e-9a', name: 'Dries H.' });
+    expect(parsed(renderBotPage(bot))).toEqual(bot);
+    expect(runsOn(bot, '1f2e-9a')).toBe(true);
+    expect(runsOn(bot, 'other')).toBe(false);
+  });
+
+  it('runs nowhere while its page names no computer', () => {
+    const bot = parsed(markdown(''));
+    expect(bot).not.toHaveProperty('runner');
+    expect(runsOn(bot, '1f2e-9a')).toBe(false);
+    expect(runsOn(bot, '')).toBe(false);
+  });
+
+  it('leaves every other kind to run wherever it is allowed', () => {
+    expect(runsOn({ ...page, kind: 'triage' }, 'any')).toBe(true);
+  });
+
+  it('a computer’s name cannot add a key', () => {
+    const odd = {
+      ...page,
+      runner: { installId: '1f2e-9a', name: 'Dries\nkind: triage' },
+    };
+    const bot = parsed(renderBotPage(odd));
+    expect(bot.kind).toBe('auditor');
+    expect(bot.runner).toEqual({
+      installId: '1f2e-9a',
+      name: 'Dries kind: triage',
+    });
+  });
+
+  it('keeps its start and what it writes to itself', () => {
+    const custom = {
+      reads: 'work-items',
+      writes: 'comment',
+      creature: 'crab',
+    };
+    expect(
+      checkBlocks('mine', { ...custom, starts: 'schedule' }),
+    ).toMatchObject({
+      ok: false,
+      why: 'Only the Security auditor starts on a schedule',
+    });
+    expect(
+      checkBlocks('mine', {
+        ...custom,
+        starts: 'new-work-item',
+        writes: 'finding',
+      }),
+    ).toMatchObject({ ok: false });
+  });
+
+  it('is a ready-made bot with a grant of its own', () => {
+    expect(readyBot('security-auditor')).toMatchObject({
+      name: 'Security auditor',
+      kind: 'auditor',
+      job: BOT_KINDS.auditor.defaultJob,
+    });
+    expect(BOT_KINDS.auditor).toMatchObject({
+      trigger: 'schedule',
+      reads: ['brain', 'repos'],
+      writes: ['finding'],
+      creature: 'angler',
+    });
+    expect(botGrant('auditor')).toBe('auditor:finding');
+  });
+
+  it('has a daily limit of its own until one is set', () => {
+    expect(auditLimitOf(defaultBots(), page.id)).toEqual({
+      kind: 'tokens',
+      perDay: AUDIT_LIMIT_DEFAULT,
+    });
+    expect(
+      auditLimitOf({ ...defaultBots(), limits: { [page.id]: 500 } }, page.id),
+    ).toEqual({ kind: 'tokens', perDay: 500 });
   });
 });

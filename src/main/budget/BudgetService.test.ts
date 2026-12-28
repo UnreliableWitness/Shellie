@@ -359,7 +359,7 @@ describe('the notice that today’s share is used', () => {
     await a.svc.pass();
     expect(titles(a.notify)).toEqual([USED]);
     expect(a.notify.mock.calls[0]![0].body).toContain(
-      'wait until tomorrow. What you start yourself still runs.',
+      'wait until tomorrow. Tasks you start yourself still run.',
     );
     expect(a.telemetry).toHaveBeenCalledWith('claude', 'today');
     const b = await setup([rec('cc:a')], 50, { now: at(10), store: a.store });

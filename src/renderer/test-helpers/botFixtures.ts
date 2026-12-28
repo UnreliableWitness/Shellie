@@ -6,9 +6,11 @@ import {
   readyBot,
 } from '../../shared/bots';
 import { botFigures, botJudged } from '../../shared/botFigures';
+import type { AuditPart, Finding } from '../../shared/botAudit';
 import type { FixResult } from '../../shared/botFix';
 import { renderQuestions } from '../../shared/botImplement';
 import type {
+  AuditView,
   BotCard,
   BotFixCard,
   BotRunDetail,
@@ -194,6 +196,82 @@ export const implementerCard = (over: Partial<BotCard> = {}): BotCard => ({
   ...onDefault,
   ...noRuns(over),
   changed: { by: 'Robin Peeters', at: '2026-12-22T09:00:00.000Z' },
+  ...over,
+});
+
+/** The Security auditor, on this computer unless `runner` says otherwise. */
+export const auditorCard = (over: Partial<BotCard> = {}): BotCard => ({
+  bot: {
+    id: 'security-auditor',
+    name: 'Security auditor',
+    kind: 'auditor',
+    since: '2026-12-20T09:00:00.000Z',
+    job: BOT_KINDS.auditor.defaultJob,
+  },
+  draft: null,
+  creature: 'angler',
+  state: 'on',
+  runner: { name: 'Dries Hoebeke', me: true },
+  ...onDefault,
+  ...noRuns(over),
+  changed: { by: 'Dries Hoebeke', at: '2026-12-20T09:00:00.000Z' },
+  ...over,
+});
+
+export const auditFinding = (over: Partial<Finding> = {}): Finding => ({
+  id: 'f1',
+  title: 'Anyone signed in can download every order',
+  severity: 'high',
+  repo: 'shop-api',
+  file: 'src/orders/export.ts',
+  line: 41,
+  wrong:
+    'The export looks up an order by its number and does not check whose it is. A customer who changes the number in the address gets the order of somebody else, with their name and address.',
+  fix: 'Ask for the order by its number and by the customer who is signed in, and answer “not found” when that gives nothing.',
+  state: 'open',
+  foundAt: '2026-12-21T09:00:00.000Z',
+  seenAt: '2026-12-21T09:00:00.000Z',
+  ...over,
+});
+
+/** A part of the plan that was looked at in the round `auditOf` is in. */
+export const auditPart = (
+  n: number,
+  over: Partial<AuditPart & { open: number }> = {},
+): AuditPart & { open: number } => ({
+  n,
+  name: `Part ${n}`,
+  repo: 'shop-api',
+  weight: 'normal',
+  why: '',
+  folders: [`src/part${n}`],
+  look: {
+    at: '2026-12-21T09:00:00.000Z',
+    round: 2,
+    trees: {},
+    pages: {},
+    more: false,
+  },
+  open: 0,
+  ...over,
+});
+
+type AuditHere = Extract<AuditView, { unreadable: false }>;
+/** What `bot:audit` gives: the second round, with one part looked at and one that was not. */
+export const auditOf = (over: Partial<AuditHere> = {}): AuditHere => ({
+  here: true,
+  unreadable: false,
+  every: 'week',
+  nextAt: Date.now() - 1,
+  round: 2,
+  planned: true,
+  looked: 1,
+  parts: [
+    auditPart(1, { name: 'Orders and export', weight: 'high', open: 1 }),
+    auditPart(2, { name: 'Status page', weight: 'low', look: undefined }),
+  ],
+  uncovered: [],
+  findings: [auditFinding()],
   ...over,
 });
 

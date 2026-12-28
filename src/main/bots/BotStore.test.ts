@@ -151,6 +151,9 @@ describe('BotStore', () => {
       run: { id: 'r1' },
     });
     expect(s.bySession('ses_x')).toBeNull();
+    expect(s.run('p1', 'r1')).not.toHaveProperty('sessions');
+    await s.finish('p1', 'r1', { sessions: ['ses_1', 'ses_2'] });
+    expect((await open()).bySession('ses_2')?.run.id).toBe('r1');
   });
   it.each(['asked', 'person'] as const)(
     'keeps that an Implementer’s check came to %s, across a restart',

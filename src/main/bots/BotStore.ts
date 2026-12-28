@@ -20,7 +20,9 @@ const RunSchema = z.object({
   /** The bot's name when it ran: what it made outlives a bot that is removed. Absent on older runs. */
   botName: z.string().optional(),
   /** The bot's kind; a run from before kinds were kept is a Triage's. */
-  kind: z.enum(['triage', 'keeper', 'implementer', 'custom']).optional(),
+  kind: z
+    .enum(['triage', 'keeper', 'implementer', 'auditor', 'custom'])
+    .optional(),
   itemId: z.number().int(),
   /** The repository `itemId` counts in (`BotTarget.repo`); absent on Azure DevOps, and on runs from before it was kept. */
   repo: z.string().nullable().optional(),
@@ -43,6 +45,8 @@ const RunSchema = z.object({
   reason: z.string().nullable(),
   /** The agent's session: how a ledger record is known as this run's, and how an OpenCode run's cost is found. */
   sessionId: z.string().nullable(),
+  /** Every session of a run that made more than one call, `sessionId` too; absent on a run of one call. */
+  sessions: z.array(z.string()).optional(),
   model: z.string(),
   /** It ran on the bot's second model: the first one, and what of that one's budget was used. */
   instead: z
@@ -114,6 +118,17 @@ const RunSchema = z.object({
         .optional(),
     })
     .optional() satisfies z.ZodType<ImplementResult | undefined>,
+  /**
+   * What a run of the Security auditor came to: the part it looked at (null: it made the plan), and how many findings
+   * were new and gone. What they say is in the audit only.
+   */
+  audit: z
+    .object({
+      part: z.string().nullable(),
+      found: z.number().int(),
+      gone: z.number().int(),
+    })
+    .optional(),
   /** What a run of a bot made of blocks came to: nothing to say, or the tags of its own it set (or would set). */
   custom: z
     .object({ nothing: z.boolean(), tags: z.array(z.string()) })
@@ -221,7 +236,11 @@ const SetupSchema = z.object({
   off: z.string().nullable(),
 });
 export type ModelSetup = z.infer<typeof SetupSchema>;
-const noFailures = (): ModelSetup => ({ failures: 0, lastAt: null, off: null });
+export const noFailures = (): ModelSetup => ({
+  failures: 0,
+  lastAt: null,
+  off: null,
+});
 
 const WishSchema = z.object({
   id: z.string(),
@@ -666,7 +685,9 @@ export class BotStore {
 
   bySession(sessionId: string): { project: string; run: BotRun } | null {
     for (const [project, p] of Object.entries(this.store.value.projects)) {
-      const run = p.runs.find((r) => r.sessionId === sessionId);
+      const run = p.runs.find(
+        (r) => r.sessionId === sessionId || r.sessions?.includes(sessionId),
+      );
       if (run) return { project, run };
     }
     return null;

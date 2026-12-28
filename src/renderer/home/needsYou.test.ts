@@ -309,6 +309,14 @@ describe('needsYou', () => {
           project: 'c1',
           runId: null,
         },
+        {
+          key: 'audit',
+          text: 'Security auditor · 3 findings to decide on',
+          holds: null,
+          project: 'c1',
+          runId: null,
+          botId: 'security-auditor',
+        },
       ],
       computer: { text: 'Git is missing', ids: 'git' },
       branches: [
@@ -336,13 +344,14 @@ describe('needsYou', () => {
       ['computer', false, { kind: 'computer', ids: 'git' }],
       ['task:t1', false, { kind: 'task', taskId: 't1' }],
       ['bot:fix:2', false, { kind: 'bots' }],
+      ['bot:audit', false, { kind: 'bot', botId: 'security-auditor' }],
       ['branch:api', false, { kind: 'dreams' }],
       ['answer:t1', false, { kind: 'answer', key: 't1' }],
     ]);
     expect(rows[0].text).toBe(
       '7 Export: an agent asks to run test with Production secrets',
     );
-    expect(rows[9].text).toBe(
+    expect(rows[10].text).toBe(
       '2 kept proposals for api on a branch without a task',
     );
   });

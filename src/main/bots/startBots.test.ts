@@ -27,7 +27,10 @@ import {
 import { AzureDevOpsTracker } from '../trackers/AzureDevOpsTracker';
 import { BotStore } from './BotStore';
 import { BOT_USED_UP } from './ceiling';
+import { auditKey } from '../../shared/botAudit';
 import { buildKey } from '../../shared/botFix';
+import type { CostRecord } from '../../shared/ledger';
+import { serverRecord } from '../ledger/serverRecord';
 import {
   BUILDS_ON,
   botRunsFor,
@@ -224,6 +227,40 @@ describe('starting bots', () => {
     });
     await store.finish('c1', 'r2', { outcome: 'posted', sessionId: 'ses_2' });
     expect(runs.runOf('c1', 'ses_2')?.itemId).toBeNull();
+    // Nor is an audit, and what it looked at stays on this computer: the cost server is told of the project only.
+    await store.start('c1', {
+      ...run,
+      id: 'r3',
+      botId: 'auditor',
+      itemId: auditKey(4),
+      itemTitle: 'Sign-in lets anyone in',
+    });
+    await store.finish('c1', 'r3', {
+      outcome: 'posted',
+      sessionId: 'ses_3',
+      sessions: ['ses_3', 'ses_4'],
+    });
+    for (const session of ['ses_3', 'ses_4']) {
+      const of = runs.runOf('c1', session)!;
+      expect(of).toEqual({
+        bot: 'auditor',
+        itemId: null,
+        itemTitle: 'Security audit',
+      });
+      const sent = serverRecord({
+        id: 'cc:1',
+        attribution: {
+          level: 'bot',
+          organization: 'https://dev.azure.com/acme',
+          project: 'Shop',
+          bot: of.bot,
+          workItemId: of.itemId,
+          workItemTitle: of.itemTitle,
+        },
+      } as CostRecord);
+      expect(sent?.attribution.level).toBe('repo');
+      expect(JSON.stringify(sent)).not.toMatch(/Sign-in|audit/i);
+    }
   });
 });
 
@@ -671,6 +708,200 @@ describe('the Implementer, on the app’s services', () => {
     await tick();
     expect(ado.tags(7)).toEqual(READY);
     expect(store.run('c1', 'lost')?.outcome).toBe('stopped');
+  });
+});
+
+describe('the Security auditor, on the app’s services', () => {
+  const MODEL = 'claude-code:haiku';
+  let brain: string;
+  let web: string;
+  let events: string[];
+  /** What the agent does, given the folder it works for. */
+  let agent: (root: string) => void;
+  const plan = {
+    parts: [
+      {
+        name: 'Zebrafish sign-in',
+        repo: 'web',
+        folders: ['src'],
+        weight: 'high',
+        why: 'Lets people in.',
+      },
+    ],
+  };
+  const audited = () => path.join(botsDirOf(dir), 'c1', 'audit.json');
+  const begin = (over: Parameters<typeof start>[0] = {}) =>
+    start({
+      git: new GitClient(),
+      brainOf: () => ({ dir: brain }),
+      trackers: { tracker: () => ({ items: {}, marks: {} }) as never },
+      repos: () => [
+        { id: 'web', name: 'web', path: web, connectionId: 'c1' } as never,
+        // Another project's: no part of this audit.
+        { id: 'x', name: 'x', path: '/nowhere', connectionId: 'c2' } as never,
+      ],
+      event: (name: string) => void events.push(name),
+      platform: {
+        claudeCommand: () => ({ file: 'claude', args: [] }),
+      } as never,
+      run: (async () => {
+        agent(path.join(botsDirOf(dir), 'c1'));
+        return JSON.stringify({
+          type: 'result',
+          subtype: 'success',
+          session_id: 's-1',
+          modelUsage: { 'claude-haiku-5-5': { outputTokens: 1200 } },
+        });
+      }) as never,
+      ...over,
+    });
+  beforeEach(() => {
+    brain = makeRepo('brain');
+    web = makeRepo('web');
+    fs.mkdirSync(path.join(web, 'src'));
+    commitFile(web, 'src/login.ts', 'export const login = 1;\n');
+    addOrigin(web);
+    fs.mkdirSync(path.join(brain, 'bots'));
+    commitFile(
+      brain,
+      'bots/security-auditor.md',
+      renderBotPage({
+        id: 'security-auditor',
+        name: 'Security auditor',
+        kind: 'auditor',
+        since: '2026-12-01T00:00:00.000Z',
+        job: 'Look well.',
+        runner: { installId: 'i1', name: 'Robin' },
+      }),
+    );
+    events = [];
+    agent = (root) =>
+      fs.writeFileSync(
+        path.join(root, 'out', 'report.json'),
+        JSON.stringify(plan),
+      );
+    bots = {
+      projects: {
+        c1: {
+          ...defaultBots(),
+          enabled: true,
+          when: 'open',
+          model: MODEL,
+          testedModel: MODEL,
+          accepted: { 'security-auditor': botGrant('auditor') },
+        },
+      },
+    };
+  });
+  afterEach(cleanupTempRepos);
+
+  it('makes its plan by itself, with a limit and a count of its own', async () => {
+    const s = await begin();
+    await tick();
+    expect(store.runs('c1')[0]).toMatchObject({
+      kind: 'auditor',
+      outcome: 'posted',
+      tokens: 1200,
+      audit: { part: null },
+    });
+    expect((await s.audits.read('c1')).parts).toMatchObject([
+      { name: 'Zebrafish sign-in', repo: 'web', folders: ['src'] },
+    ]);
+    const { reported } = JSON.parse(
+      fs.readFileSync(path.join(dir, 'bots.json'), 'utf8'),
+    ).projects.c1;
+    expect(reported).toBeNull();
+    // No event tells the server that it ran, nor what it looked at.
+    expect(events).toEqual([]);
+  });
+
+  it('runs on this computer only when its page names it', async () => {
+    const s = await begin({ installId: 'i2' });
+    await tick();
+    expect(await s.auditNow('c1')).toEqual({
+      ok: false,
+      reason: 'It runs on Robin’s computer.',
+    });
+    expect(store.runs('c1')).toEqual([]);
+    expect(fs.existsSync(audited())).toBe(false);
+  });
+
+  it('without the project’s connection it does not run, says so, and holds up nobody', async () => {
+    const s = await begin({
+      trackers: {
+        tracker: () => {
+          throw new Error('not connected');
+        },
+      },
+    });
+    await tick();
+    expect(s.status('c1').lookFailed).toEqual([
+      {
+        id: 'security-auditor',
+        reason: 'The project’s connection is not there',
+      },
+    ]);
+    expect(store.setup('c1').failures).toBe(0);
+    expect(store.runs('c1')).toEqual([]);
+  });
+
+  it('nothing it did is posted on an item', async () => {
+    const s = await begin({ installId: 'i2' });
+    await store.start('c1', {
+      id: 'r1',
+      botId: 'security-auditor',
+      kind: 'auditor',
+      itemId: 7,
+      itemTitle: 'x',
+      startedAt: '2026-12-28T09:00:00.000Z',
+      endedAt: '2026-12-28T09:01:00.000Z',
+      outcome: 'tried',
+      reason: null,
+      sessionId: null,
+      model: MODEL,
+      tokens: null,
+      eur: null,
+      report: {
+        size: 'm',
+        risk: 'low',
+        summary: 'x',
+        brain: [],
+        code: [],
+        closeTo: [],
+        missing: [],
+        dropped: 0,
+      },
+      comment: 'x',
+      notes: [],
+      read: [],
+      posted: false,
+      feedback: null,
+    });
+    expect(await s.postTry('c1', 'r1')).toEqual({
+      ok: false,
+      reason: 'This bot goes through the code and works on no item.',
+    });
+  });
+
+  it('a file that breaks while it runs is a note, not a failure of the project', async () => {
+    agent = (root) => {
+      fs.writeFileSync(
+        path.join(root, 'out', 'report.json'),
+        JSON.stringify(plan),
+      );
+      fs.writeFileSync(audited(), 'broken');
+    };
+    const s = await begin();
+    await tick();
+    expect(store.runs('c1')[0].outcome).toBe('failed');
+    expect(s.status('c1').lookFailed).toEqual([
+      {
+        id: 'security-auditor',
+        reason: `Its file with findings cannot be read, so it stopped. The file is audit.json in ${path.dirname(audited())}.`,
+      },
+    ]);
+    expect(store.setup('c1').failures).toBe(0);
+    expect(fs.readFileSync(audited(), 'utf8')).toBe('broken');
   });
 });
 

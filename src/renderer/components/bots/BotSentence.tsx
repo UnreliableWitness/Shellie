@@ -18,16 +18,18 @@ const STARTS: Record<BotStart, string> = {
   'merged-pull-request': 'a pull request is merged',
   'failed-build': 'a build fails',
   'triaged-work-item': 'a work item was triaged',
+  schedule: 'its next turn comes',
 };
 
-/** What it started on, which every bot of that start reads: "it". */
-const SUBJECT: Record<BotStart, BotRead> = {
+/** What it started on, which every bot of that start reads: "it". A schedule starts on nothing. */
+const SUBJECT: Record<BotStart, BotRead | null> = {
   'new-work-item': 'work-items',
   'closed-work-item': 'work-items',
   'pull-request': 'pull-requests',
   'merged-pull-request': 'pull-requests',
   'failed-build': 'build-log',
   'triaged-work-item': 'work-items',
+  schedule: null,
 };
 
 function readWords(read: BotRead, starts: BotStart): string {
@@ -67,6 +69,8 @@ function writeWords(write: BotWrite, tags: string[]): string {
       return 'asks the team a question';
     case 'pull-request':
       return 'builds it for a person to open as a pull request';
+    case 'finding':
+      return 'shows what it finds to one person';
   }
 }
 
@@ -88,9 +92,10 @@ export function botSentence(
 ): string {
   const b = text.blocks;
   if (!b) return '';
+  const subject = SUBJECT[b.starts];
   const reads = [
-    ...(b.reads.includes(SUBJECT[b.starts]) ? [SUBJECT[b.starts]] : []),
-    ...BOT_READS.filter((r) => r !== SUBJECT[b.starts] && b.reads.includes(r)),
+    ...(subject && b.reads.includes(subject) ? [subject] : []),
+    ...BOT_READS.filter((r) => r !== subject && b.reads.includes(r)),
   ].map((r) => readWords(r, b.starts));
   const writes = b.writes.map((w) => writeWords(w, b.tags));
   const said = `When ${STARTS[b.starts]}, ${agentWords(model)} reads ${

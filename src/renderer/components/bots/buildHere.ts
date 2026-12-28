@@ -5,7 +5,7 @@ import {
   mayBuild,
   whyNoBuild,
 } from '../../../shared/bots';
-import { botState, STATE_WORDS } from '../../../shared/botState';
+import { botState, stateWords } from '../../../shared/botState';
 import type { BotCard, BotsView } from '../../../shared/botView';
 import type { BuildView } from '../../../shared/buildView';
 import { hhmm } from '../../format';
@@ -58,7 +58,7 @@ export function stateSays(v: BotsView, card: BotCard): string {
     return 'It checks real items, and builds one of the clear ones a day at most. Nothing leaves this computer, and each result is on its own page.';
   if (builds && state === 'live')
     return 'It asks on the items that are not clear and builds the clear ones. You open each pull request.';
-  return STATE_WORDS[state].says;
+  return stateWords(state, card.bot.kind).says;
 }
 
 export type BuildLine = {

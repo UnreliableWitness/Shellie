@@ -163,6 +163,15 @@ const PAUSED: Partial<Record<BotWait, string>> = {
   'computer-limit': 'The limit of all bots is used',
   limit: 'The project’s limit is used',
 };
+/** The same for one bot. What the others fail on, and their limits, do not hold the Security auditor. */
+const pausedFor = (view: BotsView, card: BotCard): string | undefined =>
+  card.bot.kind !== 'auditor'
+    ? PAUSED[view.wait]
+    : view.teamPause
+      ? PAUSED['team-paused']
+      : view.settings.paused
+        ? PAUSED.paused
+        : undefined;
 const NOT_ON: Partial<Record<BotCard['state'], string>> = {
   'off-here': 'Switched off here',
   'needs-tick': 'Waits for your OK',
@@ -207,7 +216,7 @@ function BotLane({
       second={s.seconds?.[id] ?? null}
       held={
         NOT_ON[card.state] ??
-        PAUSED[view.wait] ??
+        pausedFor(view, card) ??
         (!hold || BY_BUDGET.has(hold.why) || hold.why === 'no-model'
           ? null
           : (hold.reason ?? 'It waits, see its page'))

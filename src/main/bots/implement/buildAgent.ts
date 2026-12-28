@@ -20,6 +20,7 @@ import {
   type runWithInput,
 } from '../../services/prSummary';
 import type { AgentLaunch } from '../../tasks/agentLaunch';
+import { maskLine } from '../maskLine';
 import { BotCallFailed, BotLimitReached } from '../opencodeBot';
 import type { RunLogs } from '../runLog';
 import {
@@ -82,25 +83,6 @@ function withoutActiveTime(env: Record<string, string>) {
 /** Whether Shellie ended it at its time limit. A time-out the program itself speaks of is a failure of the network. */
 const isTimeUp = (e: unknown): boolean =>
   timedOut(e) && !(e instanceof ExitError);
-
-/** Masks a line as the values were before they were written as JSON: a quote or a line break in one is escaped there. */
-function maskLine(line: string, mask: (text: string) => string): string {
-  const deep = (v: unknown): unknown =>
-    typeof v === 'string'
-      ? mask(v)
-      : Array.isArray(v)
-        ? v.map(deep)
-        : v !== null && typeof v === 'object'
-          ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)]))
-          : v;
-  let read: unknown;
-  try {
-    read = JSON.parse(line);
-  } catch {
-    return mask(line);
-  }
-  return mask(JSON.stringify(deep(read)));
-}
 
 /** The log of one round's builder or reviewer. A call that goes on in the round adds to it. */
 export const buildLogId = (

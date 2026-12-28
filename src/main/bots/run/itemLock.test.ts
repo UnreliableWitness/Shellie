@@ -175,6 +175,61 @@ describe('a claim left by a quit', () => {
     expect(writes).toEqual([['triaged']]);
   });
 
+  it('is not looked for after an audit, which holds no item', async () => {
+    const ended: unknown[] = [];
+    const none = async () => {
+      throw new Error('Nothing is asked of the tracker');
+    };
+    await releaseOwnClaims(
+      {
+        tracker: { items: { forBot: none }, marks: { updateItemTags: none } },
+        store: {
+          unfinished: () => [
+            {
+              project: 'c1',
+              run: {
+                id: 'r1',
+                botId: 'security-auditor',
+                kind: 'auditor',
+                itemId: -3,
+                claimRev: 0,
+              },
+            },
+          ],
+          finish: async (...a: unknown[]) => ended.push(a),
+        } as unknown as BotStore,
+        now: () => 0,
+      },
+      { project: 'c1', place: 'Shellie' },
+    );
+    expect(ended).toMatchObject([['c1', 'r1', { outcome: 'stopped' }]]);
+  });
+
+  it('stays when only the audits of an earlier session are ended', async () => {
+    const ended: unknown[] = [];
+    const none = async () => {
+      throw new Error('Nothing is asked of the tracker');
+    };
+    await releaseOwnClaims(
+      {
+        tracker: { items: { forBot: none }, marks: { updateItemTags: none } },
+        store: {
+          unfinished: () => [
+            {
+              project: 'c1',
+              run: { id: 'r1', kind: 'triage', itemId: 3, claimRev: 7 },
+            },
+            { project: 'c1', run: { id: 'r2', kind: 'auditor', itemId: -3 } },
+          ],
+          finish: async (...a: unknown[]) => ended.push(a),
+        } as unknown as BotStore,
+        now: () => 0,
+      },
+      { project: 'c1', place: 'Shellie', only: 'auditor' },
+    );
+    expect(ended).toMatchObject([['c1', 'r2', { outcome: 'stopped' }]]);
+  });
+
   it('stays, and its run is done, when a build came of it', async () => {
     const ended: unknown[] = [];
     const none = async () => {

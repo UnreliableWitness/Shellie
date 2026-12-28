@@ -12,11 +12,16 @@ export const BOT_JOB_TITLE = 'Shellie bot';
 export const BOT_SIGNATURE = 'Triage, by Shellie';
 
 /**
- * `triage`, `keeper` and `implementer` are the bots Shellie brought itself: what they start on, read and write is
- * fixed here.
+ * `triage`, `keeper`, `implementer` and `auditor` are the bots Shellie brought itself: what they start on, read and
+ * write is fixed here.
  * `custom` is a bot whose page names its own blocks from the menu below.
  */
-export type BotKind = 'triage' | 'keeper' | 'implementer' | 'custom';
+export type BotKind =
+  | 'triage'
+  | 'keeper'
+  | 'implementer'
+  | 'auditor'
+  | 'custom';
 export type FixedKind = Exclude<BotKind, 'custom'>;
 
 /** The menu a bot is made from. A value that is not on it makes a page "made by a newer Shellie". */
@@ -28,6 +33,8 @@ export const BOT_STARTS = [
   'failed-build',
   /** The Implementer's alone: no custom bot may name it. */
   'triaged-work-item',
+  /** The Security auditor's alone: it starts when it is due, not on anything in the tracker. */
+  'schedule',
 ] as const;
 export type BotStart = (typeof BOT_STARTS)[number];
 export const BOT_READS = [
@@ -41,7 +48,8 @@ export const BOT_READS = [
 export type BotRead = (typeof BOT_READS)[number];
 /**
  * What a custom bot may write. (`proposal` and `question` are the Brain keeper's alone, for now, and `pull-request` the
- * Implementer's: what it builds, which a person opens as a pull request.)
+ * Implementer's: what it builds, which a person opens as a pull request. `finding` is the Security auditor's: a weak
+ * spot, kept on the computer that found it.)
  */
 export const BOT_WRITES = [
   'comment',
@@ -54,7 +62,8 @@ export type BotWrite =
   | (typeof BOT_WRITES)[number]
   | 'proposal'
   | 'question'
-  | 'pull-request';
+  | 'pull-request'
+  | 'finding';
 
 const TRIAGE_JOB = `Rate every new work item so the team can pick it up without reading everything first.
 
@@ -91,6 +100,18 @@ Ask only when two readings would give different software and nothing at hand set
 Name what "done" means as things a person or a test can check.
 
 Keep to what the item asks. Do not guess: leave out what you cannot point at.`;
+
+/** The Security auditor's name in the brain and in the cost ledger. */
+export const AUDITOR_ID = 'security-auditor';
+const AUDITOR_JOB = `Look at this project as a careful security engineer would.
+
+Look for what is generally known to go wrong: who can sign in and who may do what, what comes in from outside and is trusted, secrets, personal data, encryption, what is logged, and unsafe settings.
+
+Look also for where the code does not do what the brain says: a promise to the customer, a rule, a decision. Name the page.
+
+Report only what you can point at in the code and can say how it would go wrong. What the brain says is on purpose is not a finding. Leave out general advice, taste, and old packages: other tools watch those.
+
+Finding nothing is a fine answer.`;
 
 /**
  * The bots' faces: a little worker from the sea per kind of bot, drawn once (`assets/ART.md`). A kind names one; the ones
@@ -149,6 +170,15 @@ export const BOT_KINDS: Record<
     writes: ['comment', 'tags', 'pull-request'],
     defaultJob: IMPLEMENTER_JOB,
     creature: 'jelly',
+  },
+  auditor: {
+    name: 'Security auditor',
+    trigger: 'schedule',
+    reads: ['brain', 'repos'],
+    writes: ['finding'],
+    defaultJob: AUDITOR_JOB,
+    // A light of its own, for what hides in the dark.
+    creature: 'angler',
   },
 };
 
@@ -251,10 +281,26 @@ export type BotPage = {
    * post. On the page so the whole team agrees; left out, the bot is live.
    */
   shadow?: boolean;
+  /**
+   * The one computer that runs it, which only the Security auditor has: what it finds stays there, so two computers
+   * would each keep half. On the page so the team sees who it is.
+   */
+  runner?: { installId: string; name: string };
 };
 export type BotPageRead =
   | { ok: true; bot: BotPage }
   | { ok: false; id: string; reason: 'unreadable' | 'newer-shellie' };
+
+/** Whether this computer may run the bot, as far as its page says: the Security auditor runs on one only. */
+export const runsOn = (
+  b: Pick<BotPage, 'kind' | 'runner'>,
+  installId: string,
+): boolean => b.kind !== 'auditor' || b.runner?.installId === installId;
+/** Why a person can do nothing with it here, of a bot this computer does not run (`runsOn`). */
+export const notHere = (b: Pick<BotPage, 'runner'>): string =>
+  b.runner
+    ? `It runs on ${b.runner.name}’s computer.`
+    : 'It runs on no computer yet.';
 
 /** A bot's blocks, whichever kind it is: its page's, or what Shellie fixed for Triage and the Brain keeper. */
 export function blocksOf(bot: Pick<BotPage, 'kind' | 'blocks'>): BotBlocks {
@@ -328,6 +374,7 @@ const START_WORDS: Record<BotStart, string> = {
   'merged-pull-request': 'a merged pull request',
   'failed-build': 'a failed build',
   'triaged-work-item': 'a triaged work item',
+  schedule: 'a schedule',
 };
 const READ_WORDS: Record<BotRead, string> = {
   brain: 'the brain',
@@ -347,6 +394,7 @@ const WRITE_WORDS: Record<BotWrite, string> = {
   question: 'a question for a person',
   'pull-request':
     'a change to the code, which a person opens as a pull request',
+  finding: 'findings that stay on the computer that made them',
 };
 
 /**
@@ -440,6 +488,8 @@ export function checkBlocks(
     );
   if (starts === 'triaged-work-item')
     return bad('Only the Implementer starts on a triaged work item');
+  if (starts === 'schedule')
+    return bad('Only the Security auditor starts on a schedule');
   const reads = listOf(raw.reads);
   const writes = listOf(raw.writes);
   const tags = listOf(raw.tags ?? '');
@@ -578,7 +628,17 @@ export function parseBotPage(id: string, markdown: string): BotPageRead {
   }
   if (!Object.hasOwn(BOT_KINDS, kind))
     return { ok: false, id, reason: 'newer-shellie' };
-  return { ok: true, bot: { ...page, kind: kind as FixedKind } };
+  // An install id has no spaces; the computer's name is the rest of the line.
+  const runner =
+    kind === 'auditor' ? /^(\S+)\s*(.*)$/.exec(head['runs-on'] ?? '') : null;
+  return {
+    ok: true,
+    bot: {
+      ...page,
+      kind: kind as FixedKind,
+      ...(runner ? { runner: { installId: runner[1], name: runner[2] } } : {}),
+    },
+  };
 }
 
 export function renderBotPage(b: BotPage): string {
@@ -598,7 +658,10 @@ export function renderBotPage(b: BotPage): string {
   const kind = b.shadow
     ? [`kind: ${SHADOW_KIND}`, `${SHADOW_OF}: ${b.kind}`]
     : [`kind: ${b.kind}`];
-  return `---\n${[`name: ${oneLine(b.name)}`, ...kind, `since: ${b.since}`, ...blocks].join('\n')}\n---\n\n${b.job.trim()}\n`;
+  const runner = b.runner
+    ? [`runs-on: ${oneLine(`${b.runner.installId} ${b.runner.name}`)}`]
+    : [];
+  return `---\n${[`name: ${oneLine(b.name)}`, ...kind, `since: ${b.since}`, ...blocks, ...runner].join('\n')}\n---\n\n${b.job.trim()}\n`;
 }
 
 const SCOPE_GUARD_JOB = `See whether a new work item fits what the project is.
@@ -639,8 +702,9 @@ Look at what the pull request changed. If it changes how the product behaves for
 Leave the wiki alone for refactors, tests, renames, dependency updates, and anything a reader of the wiki would not notice. When in doubt, change nothing.`;
 
 /**
- * The bots a project can add with one click, in the order the crew offers them. Triage, the Implementer and the Brain
- * keeper are kinds of their own; the others are custom bots with blocks and a job a team can change afterwards.
+ * The bots a project can add with one click, in the order the crew offers them. Triage, the Implementer, the Brain
+ * keeper and the Security auditor are kinds of their own; the others are custom bots with blocks and a job a team can
+ * change afterwards.
  */
 export const READY_BOTS: readonly {
   id: string;
@@ -671,6 +735,13 @@ export const READY_BOTS: readonly {
     kind: 'keeper',
     job: KEEPER_JOB,
     does: 'Reads each closed work item and its pull requests, and proposes what the brain should learn from it.',
+  },
+  {
+    id: AUDITOR_ID,
+    name: BOT_KINDS.auditor.name,
+    kind: 'auditor',
+    job: AUDITOR_JOB,
+    does: 'Goes through the project’s code, one part at a time, looks for weak spots, and shows them to one person.',
   },
   {
     id: 'scope-guard',
@@ -836,6 +907,15 @@ export const ownLimitOf = (
   const eur = s.limitsEur?.[botId];
   return tokens === undefined && !eur ? null : dayLimit(tokens ?? 1, eur);
 };
+/**
+ * What the Security auditor may use a day on this computer until a person sets its limit: about twice what the dearest
+ * look at a large codebase took (2 million, 2026-12-28).
+ */
+export const AUDIT_LIMIT_DEFAULT = 5_000_000;
+export const auditLimitOf = (
+  s: Pick<BotsSettings, 'limits' | 'limitsEur'>,
+  botId: string,
+): DayLimit => ownLimitOf(s, botId) ?? dayLimit(AUDIT_LIMIT_DEFAULT, undefined);
 /** The settings with the bot's own limit, or that of its builds, as given; null takes it away. */
 export function withLimit(
   s: BotsSettings,

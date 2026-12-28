@@ -121,6 +121,8 @@ export const WAY_ADDED_MESSAGE = 'Brain: way added';
 
 /** A person let in something a task taught (`wiki/lesson-*.md`). Not person-free: a clash must not lose it. */
 export const LESSON_KEPT_MESSAGE = 'Brain: lesson kept';
+/** A person said that a finding of the Security auditor is fine (`wiki/decision-*.md`). Not person-free either. */
+export const DECISION_KEPT_MESSAGE = 'Brain: decision kept';
 
 /** The commits of the brain's ontology jobs and of Shellie's ontology record start with this. */
 export const ONTOLOGY_PREFIX = 'Brain: ontology ';

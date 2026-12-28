@@ -7,6 +7,7 @@ import { GitClient } from '../services/GitClient';
 import { brainActivity, forgetBrainActivity } from './activity';
 import {
   AZURE_MESSAGE,
+  DECISION_KEPT_MESSAGE,
   INDEX_MESSAGE,
   JOIN_MESSAGE,
   LINK_ANSWERED_MESSAGE,
@@ -109,6 +110,12 @@ describe('brainActivity', () => {
       'You learned ways of working',
       `You added a way of working [+${page}]`,
     ]);
+  });
+
+  it('tells of a decision a person put in the brain', async () => {
+    const page = 'wiki/decision-2026-12-28-orders.md';
+    await commit(DECISION_KEPT_MESSAGE, { [page]: 'a\n' });
+    expect((await lines())[0]).toBe(`You kept a decision [+${page}]`);
   });
 
   it('shows Undo, Remove and an answer on a page as a change to it', async () => {

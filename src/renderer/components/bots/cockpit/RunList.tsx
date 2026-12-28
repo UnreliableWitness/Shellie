@@ -183,6 +183,7 @@ export function RunList({
   const go = useStore((s) => s.go);
   const botId = card.bot.id;
   const triage = card.bot.kind === 'triage';
+  const isAuditor = card.bot.kind === 'auditor';
   const { tracker } = trackerWords(view);
   const [filter, setFilter] = useState<Filter>('here');
   const { own, error, retry, more } = useOwnRuns(
@@ -244,7 +245,8 @@ export function RunList({
       <div className="bot-runs-head">
         <h2 className="home-band-title">Runs</h2>
         <div className="bot-filters" role="group" aria-label="Which runs">
-          {FILTERS.map((f) => (
+          {/* The tracker knows nothing of the Security auditor. */}
+          {FILTERS.filter((f) => !isAuditor || f.key !== 'team').map((f) => (
             <button
               key={f.key}
               type="button"
@@ -285,7 +287,7 @@ export function RunList({
             <thead>
               <tr>
                 <th scope="col">When</th>
-                <th scope="col">Started by</th>
+                <th scope="col">{isAuditor ? 'Part' : 'Started by'}</th>
                 <th scope="col">What came of it</th>
                 <th scope="col">
                   {/* Of a colleague's run nothing is known but the computer. */}

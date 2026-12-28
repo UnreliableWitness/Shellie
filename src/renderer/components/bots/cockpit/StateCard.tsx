@@ -1,22 +1,31 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { api } from '../../../api';
 import { SHADOW_PER_DAY } from '../../../../shared/bots';
 import {
   botState,
-  STATE_WORDS,
+  stateWords,
   type BotState,
 } from '../../../../shared/botState';
 import type { BotCard, BotsView } from '../../../../shared/botView';
 import { plural } from '../../../format';
 import { useStore } from '../../../store';
-import { HelpTip } from '../../ui';
+import { ConfirmBar, HelpTip } from '../../ui';
 import { Refused } from '../BotBits';
-import { forTheTeam, nowOf, switchedOnTop, type BotLine } from '../botWords';
+import {
+  forTheTeam,
+  nowOf,
+  runsWhere,
+  switchedOnTop,
+  type BotLine,
+} from '../botWords';
 import { buildLines, stateSays } from '../buildHere';
 import { useBotActions } from '../useBotActions';
+import { useFocusBack } from '../useFocusBack';
 import { LiveOrPractising } from './LiveOrPractising';
 
 const TONES: Record<BotState, BotLine['tone']> = {
   cannot: 'warn',
+  elsewhere: 'calm',
   'needs-ok': 'warn',
   'off-here': 'calm',
   'all-off': 'calm',
@@ -67,6 +76,51 @@ function Practice({ card }: { card: BotCard }) {
   );
 }
 
+/** Makes this the computer that runs the Security auditor. It asks once more: what was found does not come along. */
+function TakeOver({
+  project,
+  card,
+  actions,
+}: {
+  project: string;
+  card: BotCard;
+  /** Of the card this is in, which shows a refusal. */
+  actions: Pick<ReturnType<typeof useBotActions>, 'run' | 'busy'>;
+}) {
+  const { run, busy } = actions;
+  const [isAsking, setAsking] = useState(false);
+  const { button, takenBack } = useFocusBack(isAsking);
+  if (!isAsking)
+    return (
+      <button
+        ref={button}
+        type="button"
+        className="btn"
+        onClick={() => setAsking(true)}
+      >
+        Take over
+      </button>
+    );
+  return (
+    <div className="bot-state-ask">
+      <ConfirmBar
+        calm
+        message={`Let this computer run ${card.bot.name}?`}
+        details={`You start with an empty list.${card.runner ? ' What was found there stays on that computer.' : ''}`}
+        confirmLabel="Take over"
+        busy={busy}
+        onConfirm={() =>
+          void run(() => api().invoke('bot:takeOver', project, card.bot.id))
+        }
+        onCancel={() => {
+          takenBack();
+          setAsking(false);
+        }}
+      />
+    </div>
+  );
+}
+
 /** The bot's state in words, what it does right now, and the one next thing to do about it. */
 export function StateCard({
   project,
@@ -87,7 +141,8 @@ export function StateCard({
   const actions = useBotActions(project);
   const { act, busy, error } = actions;
   const state = botState(view, card);
-  const words = STATE_WORDS[state];
+  const words = stateWords(state, card.bot.kind);
+  const isAuditor = card.bot.kind === 'auditor';
   // Said as of the last change on this computer: nothing on the page moves by a clock.
   const now = useMemo(() => nowOf(view, card, new Date()), [view, card]);
   const working = now?.action?.kind === 'stop';
@@ -98,9 +153,10 @@ export function StateCard({
         <span className="bot-dot" aria-hidden="true" />
         <div className="bot-line-words">
           <span>
-            <strong>{words.name}.</strong> {stateSays(view, card)}
+            <strong>{words.name}.</strong>{' '}
+            {state === 'elsewhere' ? runsWhere(card) : stateSays(view, card)}
           </span>
-          {state !== 'practising' && state !== 'live' && (
+          {!isAuditor && state !== 'practising' && state !== 'live' && (
             <span>{forTheTeam(card)}</span>
           )}
           {now && (
@@ -179,7 +235,9 @@ export function StateCard({
         >
           See how to turn bots on
         </button>
-      ) : switchedOnTop(view, card) ? (
+      ) : state === 'elsewhere' ? (
+        <TakeOver card={card} actions={actions} project={project} />
+      ) : !isAuditor && switchedOnTop(view, card) ? (
         <LiveOrPractising
           key={state}
           project={project}

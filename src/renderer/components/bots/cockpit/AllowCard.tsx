@@ -51,7 +51,7 @@ export function AllowCard({
   /** The limit that is typed cannot be saved. */
   const [badLimit, setBadLimit] = useState(false);
   const limit = view.building?.limits[bot.id];
-  const off = offHere(view);
+  const off = offHere(view, card);
   const again = startAgainWords(view, 'too');
   const ready = card.agent.model !== null && !needsPerson(card.hold);
   const isForClaude = view.settings.accepted[bot.id] === botGrant(bot);
@@ -79,7 +79,9 @@ export function AllowCard({
             : 'For the team it is live: it asks on items and starts the ones it builds. No code leaves this computer until you press the button.'
           : bot.shadow
             ? 'It practises first: it posts nothing until someone lets it go live for the team.'
-            : forTheTeam(card)}
+            : bot.kind === 'auditor'
+              ? 'Only you see what it finds.'
+              : forTheTeam(card)}
       </p>
       {atWork && !onLater && (
         <p>
@@ -138,11 +140,19 @@ export function AllowCard({
         {!onLater && (
           <section aria-label="In your name">
             <h3>In your name</h3>
-            <p>
-              What it writes from this computer is written as{' '}
-              <strong>{view.signedInAs ?? 'you'}</strong> in{' '}
-              {trackerWords(view).tracker}, and uses your own licence.
-            </p>
+            {bot.kind === 'auditor' ? (
+              <p>
+                It writes nothing in {trackerWords(view).tracker}. It uses your
+                own licence, and a page it keeps in the brain for you is in your
+                name.
+              </p>
+            ) : (
+              <p>
+                What it writes from this computer is written as{' '}
+                <strong>{view.signedInAs ?? 'you'}</strong> in{' '}
+                {trackerWords(view).tracker}, and uses your own licence.
+              </p>
+            )}
           </section>
         )}
       </div>

@@ -218,7 +218,10 @@ export const withBuildEnd = (
     : WORKING_OPS.withFailed(free);
 };
 
-/** The tags of a bot, or of a stored run's bot; a run without a kind is Triage's. */
+/**
+ * The tags of a bot, or of a stored run's bot; a run without a kind is Triage's. The Security auditor marks nothing in
+ * the tracker: callers leave it out, or it would be taken for Triage.
+ */
 export const kindTags = (b: { kind?: string; id: string }): KindTags =>
   b.kind === 'custom'
     ? customTags(b.id)

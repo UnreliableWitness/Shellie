@@ -77,6 +77,7 @@ import type {
   DreamWait,
 } from './dreams';
 import type { BotText } from './botAsk';
+import type { Every, Weight } from './botAudit';
 import type { BotsSettings } from './bots';
 import type { BuildLive, BuildLiveChange } from './buildLive';
 import type {
@@ -86,6 +87,7 @@ import type {
   BuildView,
 } from './buildView';
 import type {
+  AuditView,
   BotPick,
   BotRunLog,
   BotRunRow,
@@ -2001,6 +2003,51 @@ export type Channels = {
   'bot:botOff': {
     args: [connectionId: string, botId: string, off: boolean];
     result: BotsSettings;
+  };
+  /** The Security auditor's plan and findings, on the computer that runs it; elsewhere only who does. */
+  'bot:audit': {
+    args: [connectionId: string, botId: string];
+    result: AuditView;
+  };
+  /** Changes how often it looks, how much a part matters, or whether a part is left out. */
+  'bot:auditSet': {
+    args: [
+      connectionId: string,
+      botId: string,
+      set:
+        | { every: Every }
+        | { part: number; weight: Weight }
+        | { part: number; leftOut: boolean },
+    ];
+    result: void;
+  };
+  /** Lets it look now, not at its time. */
+  'bot:auditNow': {
+    args: [connectionId: string, botId: string];
+    result: { ok: true } | { ok: false; reason: string };
+  };
+  /**
+   * A person says that an open finding is fine. `inBrain`: the page to keep in the brain first (`decisionDraft`), which
+   * everyone who has the brain can read; null keeps the reason on this computer.
+   */
+  'bot:auditFine': {
+    args: [
+      connectionId: string,
+      botId: string,
+      findingId: string,
+      o: { reason: string; inBrain: { title: string; text: string } | null },
+    ];
+    result: void;
+  };
+  /** Opens a fine finding again; its page in the brain stays. */
+  'bot:auditReopen': {
+    args: [connectionId: string, botId: string, findingId: string];
+    result: void;
+  };
+  /** Makes this the computer that runs the Security auditor, for the whole team. It then needs this person's OK. */
+  'bot:takeOver': {
+    args: [connectionId: string, botId: string];
+    result: void;
   };
   /** Work items to try a bot on: the recently changed ones, or those matching a number or words. */
   'bot:items': {

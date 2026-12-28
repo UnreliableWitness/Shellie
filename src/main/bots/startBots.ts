@@ -9,6 +9,7 @@ import { createPast, type Past } from './implement/past/past';
 import { dayKey } from '../../shared/time';
 import { beforeReview, moveTidySetting } from '../brain/ways/beforeReview';
 import path from 'node:path';
+import { isAuditKey } from '../../shared/botAudit';
 import { isBuildKey } from '../../shared/botFix';
 import { isPrKey } from '../../shared/botPr';
 import { botItemKey } from '../../shared/botTracker';
@@ -21,13 +22,13 @@ import {
   botsPlace,
   claudeModelOf,
   computerLimitOf,
-  ownLimitOf,
   mayBuild,
   withoutBot,
   type BotsAll,
   type BotsSettings,
 } from '../../shared/bots';
 import { isEnded } from '../../shared/botBuild';
+import { BOT_REFUSALS } from '../../shared/botView';
 import { trackerName } from '../../shared/trackers';
 import { errorMessage } from '../../shared/errors';
 import type { AgentProbe } from '../../shared/agents';
@@ -46,7 +47,7 @@ import type { BotStore } from './BotStore';
 import { dayWindow } from '../dreams/limit';
 import { agentCall } from './agentCall';
 import type { AskCall } from './ask/askBot';
-import { roomLeft, dayRoom, withCeiling, type Room } from './ceiling';
+import { dayRoom } from './ceiling';
 import { botLimit, botModelPriced } from './limit';
 import {
   customItem,
@@ -54,7 +55,10 @@ import {
   tryCustom,
   type CustomDeps,
 } from './custom/custom';
-import { BotCallFailed } from './opencodeBot';
+import { auditItem, lookAudit, whyNoLook, type AuditDeps } from './audit/audit';
+import { createAuditStore } from './audit/AuditStore';
+import { prepareAudit } from './audit/prepare';
+import { projectCalls } from './projectCalls';
 import {
   keeperItem,
   lookClosed,
@@ -160,17 +164,20 @@ export function botRunsFor(store: BotStore, userData: string): BotRuns {
       return run
         ? {
             bot: run.botId,
-            // A run on a pull request or a failed build is about no work item: its cost carries the title only.
+            // A run on a pull request, a failed build or a part of the code is about no work item: its cost carries
+            // the title only, and an audit's not even that.
             itemId:
               run.pr ||
               run.fix ||
               run.wiki ||
               isPrKey(run.itemId) ||
-              isBuildKey(run.itemId)
+              isBuildKey(run.itemId) ||
+              isAuditKey(run.itemId)
                 ? null
                 : run.itemId,
-            itemTitle:
-              (run.pr ?? run.wiki?.pr)
+            itemTitle: isAuditKey(run.itemId)
+              ? 'Security audit'
+              : (run.pr ?? run.wiki?.pr)
                 ? `Pull request ${(run.pr ?? run.wiki?.pr)?.id}: ${run.itemTitle}`
                 : run.itemTitle,
           }
@@ -248,6 +255,8 @@ export async function startBots(d: StartBotsDeps): Promise<
     lane: Lane | null;
     /** Why nothing is built though it is on: the file with the builds could not be read. Null when it could. */
     buildsUnread: string | null;
+    /** The audits of this computer: one store for the app, or a change could be lost under another. */
+    audits: ReturnType<typeof createAuditStore>;
     /** The computer is awake again after `suspend`. */
     wake: () => void;
     /** Whether a run or a build has something going that a quit must end. */
@@ -301,21 +310,15 @@ export async function startBots(d: StartBotsDeps): Promise<
       await d.configBase(repo.path),
       await d.git.remotes(repo.path).catch(() => []),
     );
-  /** What is left today of the own limit of the bot this run is of; null when it has none. */
-  const botRoom = (project: string, runId: string): Room | null => {
-    const botId = d.store.run(project, runId)?.botId;
-    const own = botId ? ownLimitOf(settingsOf(project), botId) : null;
-    if (!botId || !own) return null;
-    const used = d.store.usedBy(project, botId, dayWindow(Date.now()).day);
-    return dayRoom(own, used);
-  };
   let n = 0;
-  const triageDeps = (project: string): TriageDeps => {
+  /** `apart`: for the Security auditor's runs (`projectCalls`). */
+  const triageDeps = (
+    project: string,
+    o: { apart?: boolean } = {},
+  ): TriageDeps => {
     const conn = connection(project);
     const t = tracker(project);
     if (!conn || !t) throw new Error('The project’s connection is not there');
-    // One run's own report of what it used. These deps are made anew for every job, so it is never another run's.
-    let reportedUse: { tokens: number; eur: number | null } | null = null;
     return {
       tracker: t,
       store: d.store,
@@ -335,92 +338,17 @@ export async function startBots(d: StartBotsDeps): Promise<
           },
         );
       },
-      call: async (o) => {
-        logs.start(
-          project,
-          o.runId,
-          [
-            `started: ${new Date().toISOString()}`,
-            `model: ${o.model}`,
-            `work folder: ${o.work}`,
-            `out folder: ${o.out}`,
-            '--- the prompt',
-            o.prompt,
-          ].join('\n'),
-        );
-        try {
-          const since = Date.now();
-          // What the agent says it used as it goes (Claude Code); else OpenCode's database, by the minutes.
-          let using: { tokens: number; eur: number | null } | null = null;
-          const r = await withCeiling({
-            // The limit as it is set, also for a try on a computer whose bots are not switched on.
-            room: roomLeft(settingsOf(project).limit, limit.usage(project)),
-            // And this computer's limit for all projects, which every run and try is held to as well.
-            computer: dayRoom(
-              computerLimitOf(d.settings.get().bots),
-              limit.computerUsage(),
-            ),
-            // And the bot's own limit, on top of both.
-            bot: botRoom(project, o.runId),
-            signal: o.signal,
-            used: () => using ?? limit.between(project, since, Date.now()),
-            run: (signal) =>
-              agentCall(
-                {
-                  platform: d.platform,
-                  run: d.run,
-                  sessionModels: (id) => d.reader.sessionModels(id),
-                  claudeBase: d.claudeBase,
-                  // Whether the run ends well or not: what it used counts for the run and against the day.
-                  onUsed: (used) => {
-                    reportedUse = used;
-                    void d.store
-                      .addReported(project, dayWindow(Date.now()).day, used)
-                      .catch(() => undefined);
-                  },
-                  onUsing: (used) => {
-                    using = used;
-                  },
-                },
-                {
-                  project,
-                  ...o,
-                  signal,
-                  onLine: (line) => {
-                    logs.add(project, o.runId, line);
-                    o.onLine?.(line);
-                  },
-                },
-              ),
-          });
-          await logs.end(project, o.runId, { out: o.out });
-          return r;
-        } catch (e) {
-          await logs.end(project, o.runId, {
-            out: o.out,
-            error:
-              e instanceof BotCallFailed
-                ? [e.reason, e.detail].filter(Boolean).join('\n')
-                : String(e),
-          });
-          throw e;
-        }
-      },
-      // What the run reported itself (Claude Code does, when it ends); else OpenCode's database, by the minutes.
-      usage: (since, until) =>
-        reportedUse ?? limit.between(project, since, until),
+      ...projectCalls(
+        { ...d, settings: () => d.settings.get().bots, limit, logs },
+        project,
+        o,
+      ),
       workItemUrl: (id, repo) =>
         t.items.link(botItemKey(conn.project, repo, id)),
       wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
       random: Math.random,
       now: Date.now,
       newId: () => `${Date.now().toString(36)}-${(n += 1).toString(36)}`,
-      ...(d.onLine
-        ? {
-            onLine: (runId: string, line: string) =>
-              d.onLine?.(project, runId, line),
-          }
-        : {}),
     };
   };
 
@@ -590,6 +518,37 @@ export async function startBots(d: StartBotsDeps): Promise<
     };
   };
 
+  const audits = createAuditStore(botsDirOf(d.userData));
+  /** The Security auditor's: Triage's agent call and clock with a limit of its own, and nothing of the tracker. */
+  const auditDeps = (project: string): AuditDeps => {
+    const base = triageDeps(project, { apart: true });
+    const brain = d.brainOf(project);
+    if (!brain) throw new Error('The project has no brain');
+    const repos = () =>
+      d
+        .repos()
+        .filter((r) => r.connectionId === project)
+        .map((r) => ({ name: r.name, path: r.path }));
+    return {
+      ...base,
+      audit: audits,
+      git: d.git,
+      brainDir: brain.dir,
+      repos,
+      baseBranch,
+      prepare: (o) =>
+        prepareAudit(
+          { git: d.git, baseBranch },
+          {
+            root: path.join(botsDirOf(d.userData), project),
+            brainDir: brain.dir,
+            repos: repos(),
+            ...o,
+          },
+        ),
+    };
+  };
+
   const every =
     d.every ??
     ((ms: number, fn: () => Promise<void>) => {
@@ -754,6 +713,7 @@ export async function startBots(d: StartBotsDeps): Promise<
   }
 
   const scheduler = startBotScheduler({
+    installId: d.installId,
     settings: () => d.settings.get().bots,
     noteSince: async (project, since) => {
       await d.settings.updateBotsOf(project, (s) => ({
@@ -838,6 +798,17 @@ export async function startBots(d: StartBotsDeps): Promise<
     implement: implement.run,
     tryImplement: implement.tryRun,
     implementLook: implement.look,
+    audit: {
+      look: (o) => lookAudit(auditDeps(o.project), o),
+      whyNot: async (o) => whyNoLook(auditDeps(o.project), o),
+      run: async (job) => {
+        const result = await auditItem(auditDeps(job.project), job);
+        // A run gives any error back as the setup's; when it was its file, this read says so as a look would.
+        if (result.outcome === 'failed' && result.kind === 'setup')
+          await audits.read(job.project);
+        return result;
+      },
+    },
     itemBlocked: implement.itemBlocked,
     settleStart: implement.settleStart,
     freeStart: implement.freeStart,
@@ -856,7 +827,7 @@ export async function startBots(d: StartBotsDeps): Promise<
       : {}),
     releaseOwnClaims: async (o) => {
       // The builds first: a claim that became a build's hold is not given back.
-      await lane?.putRight(o.project);
+      if (o.only !== 'auditor') await lane?.putRight(o.project);
       await releaseOwnClaims(
         { ...triageDeps(o.project), built: implement.built },
         o,
@@ -910,6 +881,7 @@ export async function startBots(d: StartBotsDeps): Promise<
     ...scheduler,
     lane,
     buildsUnread,
+    audits,
     stop: () => {
       scheduler.stop();
       void lane?.quit();
@@ -973,6 +945,12 @@ export async function startBots(d: StartBotsDeps): Promise<
       const about = { project, place: conn.project, runId };
       const run = d.store.run(project, runId);
       if (run?.kind === 'implementer') return implement.post(about);
+      // It would be posted as Triage's.
+      if (run?.kind === 'auditor')
+        return Promise.resolve({
+          ok: false as const,
+          reason: BOT_REFUSALS.noItem,
+        });
       if (run?.kind !== 'custom') return postTry(triageDeps(project), about);
       const onPr = run.pr !== undefined;
       // A custom bot's try is posted as the bot is now: under its name, with the tags it may still set.

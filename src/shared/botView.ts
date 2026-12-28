@@ -9,6 +9,7 @@ import type { PrResult } from './botPr';
 import type { WikiChange, WikiRowResult } from './botWiki';
 import type { CustomResult } from './botCustom';
 import type { BotDraft } from './botAsk';
+import type { Audit, AuditPart, Every, Finding } from './botAudit';
 import type { BotFigures, BotJudged } from './botFigures';
 import type { KeeperProposal, KeeperQuestion, KeeperReply } from './botKeeper';
 import type { BotCreature, BotLimit, BotPage, BotsSettings } from './bots';
@@ -60,8 +61,16 @@ export type BotHold =
   | 'plan-limit'
   | 'repository-unread';
 
-/** `not-on`: this computer does not run the project's bots. `needs-tick`: new, or it may write more than was agreed. */
-export type BotCardState = 'on' | 'off-here' | 'needs-tick' | 'not-on';
+/**
+ * `not-on`: this computer does not run the project's bots. `needs-tick`: new, or it may write more than was agreed.
+ * `elsewhere`: the Security auditor where its page does not name this computer; it asks nothing of this person.
+ */
+export type BotCardState =
+  | 'on'
+  | 'off-here'
+  | 'needs-tick'
+  | 'not-on'
+  | 'elsewhere';
 
 export type BotCard = {
   bot: BotPage;
@@ -69,6 +78,8 @@ export type BotCard = {
   asId?: string;
   creature: BotCreature;
   state: BotCardState;
+  /** Whose computer runs the Security auditor; absent for another bot, and when its page names none. */
+  runner?: { name: string; me: boolean };
   /** The person's OK stands for the bot as it is now, whether or not bots are on here. */
   allowed: boolean;
   /** The model picked for this bot on this computer, null when it follows the default; and the one it runs with. */
@@ -81,6 +92,8 @@ export type BotCard = {
   limit: { own: DayLimit | null; used: Used };
   /** Why its last look for work on this computer failed (a token without Build read); the other bots still run. */
   lookFailed?: string;
+  /** Why the last press on the Security auditor started nothing, a sentence; it is no failure. */
+  didNothing?: string;
   /** A sentence per repository its last look left alone ("Not for web: this repository has no wiki."); it runs on the others. */
   notFor?: string;
   /** Who last changed the bot's page in the brain, and when. */
@@ -308,9 +321,39 @@ export type BotsView = {
    */
   builds: BuildView[];
   building: BuildingView | null;
+  /**
+   * How many findings of the Security auditor are open; only on the computer that runs it. What they say is in
+   * `AuditView` alone. `unreadable`: its file cannot be read, so the count is none.
+   */
+  audit?: { botId: string; open: number; unreadable?: true };
   /** The keeper's file in the brain was written by a newer Shellie: this one shows and runs no keeper work. */
   keeperUnreadable: boolean;
 };
+
+/**
+ * The Security auditor's plan and findings (`bot:audit`), for its own page: only the computer that runs it has them.
+ * `runner`: who does, null when nobody. `unreadable`: its file cannot be read, and is left as it is.
+ */
+export type AuditView =
+  | { here: false; runner: string | null }
+  | { here: true; unreadable: true }
+  | {
+      here: true;
+      unreadable: false;
+      every: Every;
+      /** Epoch ms: when the next look is due, now or earlier for at once. Not whether the bot may run then. */
+      nextAt: number;
+      round: number;
+      planned: boolean;
+      /** How many parts were looked at in this round; those left out do not count. */
+      looked: number;
+      /** `open`: the open findings in the part. */
+      parts: (AuditPart & { open: number })[];
+      uncovered: Audit['uncovered'];
+      findings: FindingView[];
+    };
+/** `decisionStands`: the page that once called an open finding fine, while it is still in the brain. */
+export type FindingView = Finding & { decisionStands?: string };
 
 /** What Azure DevOps shows of every computer's bot work (`bot:team`). */
 export type BotTeam = {
@@ -451,6 +494,8 @@ export const BOT_REFUSALS = {
   tick: 'Say first that you have read what the bot may do',
   model: 'Test the model first',
   euro: 'Shellie has no price for this bot’s model. Keep the limit in tokens.',
+  euroSecond:
+    'Shellie has no price for this bot’s second model. Keep the limit in tokens.',
   euros:
     'Not every bot that is on here has a model with a price. Keep the limit in tokens.',
   brain: 'This project has no brain yet',
@@ -459,6 +504,9 @@ export const BOT_REFUSALS = {
   kind: 'That is not a bot this Shellie knows',
   emptyJob: 'The job cannot be empty',
   gone: 'That bot is not in the brain',
+  notAuditor: 'Only the Security auditor can do that',
+  noItem: 'This bot goes through the code and works on no item.',
+  noPractice: 'This bot does not practise: only you see what it finds.',
   notStarted: 'Bots have not started yet; try again in a moment',
   asking: 'An ask is already being worked on',
   noDraft: 'There is no draft',

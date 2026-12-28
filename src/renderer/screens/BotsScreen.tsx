@@ -5,6 +5,7 @@ import { BotStateLine } from '../components/bots/BotBits';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
 import { BotTable, WEEK_COUNTS } from '../components/bots/BotTable';
 import {
+  canPause,
   hereLines,
   offHere,
   waitingForYou,
@@ -153,7 +154,7 @@ function ProjectBots() {
                 </span>
               )}
             </div>
-            {some && !offHere(view) && !s.paused && !view.teamPause && (
+            {some && canPause(view) && !s.paused && !view.teamPause && (
               <span className="bots-here-pause">
                 <button
                   type="button"

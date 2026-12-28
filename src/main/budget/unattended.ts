@@ -1,18 +1,23 @@
 import type { Vendor } from '../../shared/budget';
-import type { DayLimit } from '../../shared/dayLimit';
+import { dayLimit, type DayLimit } from '../../shared/dayLimit';
 import type { BudgetView } from '../../shared/budgetView';
 import {
+  AUDIT_LIMIT_DEFAULT,
+  auditLimitOf,
+  AUDITOR_ID,
   botModelOf,
   botsOf,
   buildLimitOf,
   computerLimitOf,
   mayBuild,
   ownLimitOf,
+  runsOn,
+  waitingForTick,
   type BotPage,
   type BotsAll,
 } from '../../shared/bots';
-import type { CostRecord } from '../../shared/ledger';
-import type { LimitOf } from '../../shared/limitsView';
+import type { Attribution, CostRecord } from '../../shared/ledger';
+import type { LimitOf, LimitRow } from '../../shared/limitsView';
 import {
   unattendedView,
   vendorOfModel,
@@ -42,11 +47,14 @@ export type ListedLimit = DailyLimit & {
   short: string;
   /** Every model its work runs on. */
   models: (string | null)[];
+  usual?: LimitRow['usual'];
 };
 
 /** The daily limits that hold unattended work on this computer; with `all` also each bot's own and the one over all bots, for the Limits page. */
 export async function dailyLimits(
   d: {
+    /** This computer: the Security auditor has a limit only where it runs. */
+    installId: string;
     brains: {
       id: string;
       name: string;
@@ -77,21 +85,35 @@ export async function dailyLimits(
       (a.level === 'brain' && a.brainId === b.id) ||
       (a.level === 'dream' && b.projects.some((p) => isOf(p, a))),
   }));
+  /** By project: the bots in its brain, each with whether it is an auditor. */
+  const audits = new Map<string, Map<string, boolean>>();
+  const isAudit = (a: Extract<Attribution, { level: 'bot' }>): boolean => {
+    const project = d.projects.find((p) => isOf(p, a));
+    // One that is no longer in the brain has only its id to go by, for what it used here.
+    return (
+      (project && audits.get(project.id)?.get(a.bot)) ?? a.bot === AUDITOR_ID
+    );
+  };
+  /** What a bot used that the limits over more bots count. The scheduler and `projectCalls` keep an audit out of them. */
+  const isShared = (
+    a: Attribution,
+  ): a is Extract<Attribution, { level: 'bot' }> =>
+    a.level === 'bot' && !isAudit(a);
   const allModels: (string | null)[] = [];
   let any = false;
   for (const p of d.projects) {
     const s = botsOf(d.bots, p.id);
     if (!s.enabled) continue;
     any = true;
-    const pages = (await d.pagesOf(p.id).catch(() => [])).filter(
-      (b) => !s.off.includes(b.id),
-    );
+    const all = await d.pagesOf(p.id).catch(() => []);
+    audits.set(p.id, new Map(all.map((b) => [b.id, b.kind === 'auditor'])));
+    const pages = all.filter((b) => !s.off.includes(b.id));
     /** What its work runs on: its model, and the second one while a budget holds that. */
     const modelsOf = (b: BotPage) => [
       botModelOf(s, b.id),
       ...(s.seconds?.[b.id] ? [s.seconds[b.id]!] : []),
     ];
-    const models = pages.flatMap(modelsOf);
+    const models = pages.filter((b) => b.kind !== 'auditor').flatMap(modelsOf);
     allModels.push(...models);
     limits.push({
       what: { of: 'bots', project: p.id },
@@ -101,21 +123,40 @@ export async function dailyLimits(
       models,
       vendor: oneVendor(models),
       bots: true,
-      counts: ({ attribution: a }) => a.level === 'bot' && isOf(p, a),
+      counts: ({ attribution: a }) => isShared(a) && isOf(p, a),
     });
     for (const b of pages) {
       const model = botModelOf(s, b.id);
+      const ofBot = {
+        what: { of: 'bot', project: p.id, bot: b.id } as const,
+        name: `${b.name} in ${p.name}`,
+        short: b.name,
+        models: modelsOf(b),
+        vendor: oneVendor(modelsOf(b)),
+        counts: ({ attribution: a }: CostRecord) =>
+          a.level === 'bot' && isOf(p, a) && a.bot === b.id,
+      };
+      if (b.kind === 'auditor') {
+        // Until its OK it spends nothing; the Limits page has it already, to be set before that.
+        if (
+          runsOn(b, d.installId) &&
+          (o.all || waitingForTick(s, [b]).length === 0)
+        )
+          limits.push({
+            ...ofBot,
+            limit: auditLimitOf(s, b.id),
+            usual: {
+              limit: dayLimit(AUDIT_LIMIT_DEFAULT, null),
+              isSet: ownLimitOf(s, b.id) !== null,
+            },
+          });
+        continue;
+      }
       // The brake holds a bot by its project's limit and the computer's, not by its own.
       if (o.all)
         limits.push({
-          what: { of: 'bot', project: p.id, bot: b.id },
-          name: `${b.name} in ${p.name}`,
-          short: b.name,
+          ...ofBot,
           limit: ownLimitOf(s, b.id) ?? { kind: 'none' },
-          models: modelsOf(b),
-          vendor: oneVendor(modelsOf(b)),
-          counts: ({ attribution: a }) =>
-            a.level === 'bot' && isOf(p, a) && a.bot === b.id,
         });
       // A build counts against its own limit only (`buildLimitOf`).
       if (mayBuild(s, b))
@@ -141,7 +182,7 @@ export async function dailyLimits(
       limit: computerLimitOf(d.bots),
       models: allModels,
       vendor: oneVendor(allModels),
-      counts: ({ attribution: a }) => a.level === 'bot',
+      counts: ({ attribution: a }) => isShared(a),
     });
   return limits;
 }

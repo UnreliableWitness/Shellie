@@ -3,6 +3,7 @@ import type { BrainJob } from '../../shared/brain';
 import {
   AZURE_CONFIG_MESSAGE,
   AZURE_MESSAGE,
+  DECISION_KEPT_MESSAGE,
   isPersonFree,
   ONTOLOGY_RECORD_MESSAGE,
   jobSubject,
@@ -50,6 +51,13 @@ describe('job subjects', () => {
   it('gives no target options without a target or for a source job', () => {
     expect(jobTargetOpts('write', null)).toEqual({});
     expect(jobTargetOpts('capture', 'x')).toEqual({});
+  });
+});
+
+describe('a decision a person kept', () => {
+  it('is their text, which a clash must not lose, and no job', () => {
+    expect(isPersonFree(DECISION_KEPT_MESSAGE)).toBe(false);
+    expect(parseJobSubject(DECISION_KEPT_MESSAGE)).toBeNull();
   });
 });
 

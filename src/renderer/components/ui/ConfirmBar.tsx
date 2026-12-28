@@ -22,6 +22,7 @@ export function ConfirmBar({
   busy = false,
   confirmDisabled = false,
   calm = false,
+  keepFocus = false,
   field,
   children,
   onConfirm,
@@ -38,6 +39,8 @@ export function ConfirmBar({
   confirmDisabled?: boolean;
   /** The action takes nothing away: it is the main button, on a plain ground. */
   calm?: boolean;
+  /** It was open before and is only shown again: the focus stays where it is. */
+  keepFocus?: boolean;
   /** The field in `children`. */
   field?: RefObject<HTMLElement | null>;
   /** What is filled in or read before the answer, between the question and the buttons. */
@@ -49,7 +52,7 @@ export function ConfirmBar({
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
-    (field?.current ?? cancel.current)?.focus();
+    if (!keepFocus) (field?.current ?? cancel.current)?.focus();
     return () => {
       // What had it in the bar went with it; else the person, or the next question, has it elsewhere.
       if (before?.isConnected && document.activeElement === document.body)

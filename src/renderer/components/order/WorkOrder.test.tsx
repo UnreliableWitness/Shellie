@@ -10,7 +10,7 @@ import type { RoomToday } from '../../../shared/roomToday';
 import type { Connection } from '../../../shared/types';
 import { type AppSettings, defaultSettings } from '../../../shared/usage';
 import { useStore } from '../../store';
-import { botCard, botsView } from '../../test-helpers/botFixtures';
+import { auditorCard, botCard, botsView } from '../../test-helpers/botFixtures';
 import { type FakeHandlers, installFakeApi } from '../../test-helpers/fakeApi';
 import { bothHaveRoom } from '../../test-helpers/roomFixture';
 import { onlyAgent } from '../../../shared/terminals';
@@ -317,6 +317,48 @@ it('lights no bot that will not run: switched off here, or a second that cannot 
   expect(lit(off)).toBeNull();
   expect(off).toHaveTextContent('Switched off here');
 });
+
+it.each([
+  ['switched-off', { off: 'The token is refused' }, false],
+  ['limit', {}, false],
+  ['computer-limit', {}, false],
+  ['paused', { paused: true }, true],
+  ['team-paused', { teamPause: true }, true],
+  // Its own pause is hidden behind what the others wait for.
+  ['switched-off', { off: 'x', paused: true }, true],
+] as const)(
+  'when bots wait for %s %o, the Security auditor is held: %s',
+  async (wait, o, held) => {
+    const v = botsView();
+    show({
+      api: {
+        'bot:get': () => ({
+          ...v,
+          wait,
+          off: 'off' in o ? o.off : null,
+          teamPause:
+            'teamPause' in o
+              ? { by: 'Anna', at: '', reason: null, me: false }
+              : null,
+          bots: [botCard(), auditorCard()],
+          settings: {
+            ...v.settings,
+            enabled: true,
+            paused: 'paused' in o,
+            model: 'claude-code:haiku',
+            testedModel: 'claude-code:haiku',
+          },
+        }),
+      },
+    });
+    expect(lit(await lane('Triage'))).toBeNull();
+    const own = await lane('Security auditor');
+    if (held) {
+      expect(lit(own)).toBeNull();
+      expect(own).toHaveTextContent('Paused');
+    } else expect(lit(own)).toContain('Haiku');
+  },
+);
 
 it('says that a plan is at its limit, and moves tasks and a bot on while the budget has room', async () => {
   const limits = [

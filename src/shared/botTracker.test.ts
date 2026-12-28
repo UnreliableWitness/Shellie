@@ -44,6 +44,9 @@ describe('placeIds', () => {
     expect(placeIds(['7', 'web#3', String(prKey(9))])).toEqual([7, prKey(9)]);
     expect(placeIds([])).toEqual([]);
   });
+  it('leaves out the key of an audit’s run, which is no item', () => {
+    expect(placeIds(['12', '-3'])).toEqual([12]);
+  });
 });
 
 describe('botItemKey', () => {

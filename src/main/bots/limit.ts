@@ -21,19 +21,15 @@ type Reader = Pick<OpenCodeReader, 'dreamTokens'>;
 export const botModelPriced = (model: string): boolean =>
   claudeModelOf(model) !== null || hasPrice(model);
 
-/** What the project's bot sessions used between two moments, priced the way the ledger prices a record. */
+/** What the sessions with the title used between two moments, priced the way the ledger prices a record. */
 function botUsage(
   reader: Reader,
   priceEur: PriceEur,
-  project: string,
+  titlePrefix: string,
   since: number,
   until: number,
 ): { tokens: number; eur: number | null } {
-  const { tokens, requests } = reader.dreamTokens(
-    since,
-    until,
-    botTitlePrefix(project),
-  );
+  const { tokens, requests } = reader.dreamTokens(since, until, titlePrefix);
   return { tokens, eur: eurOf(requests, priceEur) };
 }
 
@@ -56,8 +52,13 @@ export function botLimit(deps: {
   now: () => number;
 }) {
   const price = deps.priceEur ?? defaultPrice;
-  const between = (project: string, since: number, until: number) =>
-    botUsage(deps.reader, price, project, since, until);
+  const between = (
+    project: string,
+    since: number,
+    until: number,
+    /** `auditTitlePrefix` for the Security auditor's: nothing else here counts them. */
+    prefixOf: (project: string) => string = botTitlePrefix,
+  ) => botUsage(deps.reader, price, prefixOf(project), since, until);
   const usage = (project: string): DreamUsage => {
     const w = dayWindow(deps.now());
     const o = between(project, w.since, w.until);

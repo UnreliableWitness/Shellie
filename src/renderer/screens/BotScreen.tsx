@@ -24,6 +24,8 @@ import { JobTab, type JobEdit } from '../components/bots/cockpit/JobTab';
 import { MayTab } from '../components/bots/cockpit/MayTab';
 import { RunList } from '../components/bots/cockpit/RunList';
 import { StateCard } from '../components/bots/cockpit/StateCard';
+import { AuditOverview } from '../components/bots/audit/AuditOverview';
+import { useAnswers } from '../components/bots/audit/useAnswers';
 import { useBotActions } from '../components/bots/useBotActions';
 import { useBotsState } from '../components/bots/useBots';
 import { WaitingList, waitingItems } from '../components/bots/WaitingList';
@@ -206,6 +208,8 @@ function Cockpit({
   const bot = card.bot;
   const state = botState(view, card);
   const asksOk = state === 'needs-ok';
+  const isAuditor = bot.kind === 'auditor';
+  const answers = useAnswers(project, bot.id);
   /** The person looked at what is new and said not now: the page asks again the next time it is opened. */
   const [later, setLater] = useState(false);
   const canAllow = asksToBuild(view, card);
@@ -262,14 +266,16 @@ function Cockpit({
                   <HelpTip label="Turn off here">
                     <p>
                       It does nothing on this computer until you turn it on
-                      again. A run that is going stops too. Your
-                      colleagues&rsquo; computers carry on.
+                      again. A run that is going stops too.{' '}
+                      {isAuditor
+                        ? 'What it found stays, and no other computer runs it.'
+                        : 'Your colleagues’ computers carry on.'}
                     </p>
                   </HelpTip>
                 </>
               )
             )}
-            {bot.kind !== 'keeper' && (
+            {bot.kind !== 'keeper' && !isAuditor && (
               <button
                 type="button"
                 // The OK is the one main thing while the bot waits for it.
@@ -289,7 +295,7 @@ function Cockpit({
       )}
       <div className="page-body bots-body">
         <p className="bot-does">{doesWords(bot, trackerWords(view))}</p>
-        {pauseLines(view).map((l) => (
+        {pauseLines(view, card).map((l) => (
           <section key={l.text} aria-label="Paused" className="card bots-here">
             <div className="bots-here-lines">
               <BotStateLine
@@ -351,6 +357,15 @@ function Cockpit({
                 onOpen={() => setTab('job')}
               />
               <NeedsYou project={project} view={view} card={card} />
+              {isAuditor &&
+                (state !== 'elsewhere' || answers.answers.length > 0) && (
+                  <AuditOverview
+                    project={project}
+                    view={view}
+                    card={card}
+                    answers={answers}
+                  />
+                )}
               <HowItWorks
                 project={project}
                 view={view}
@@ -378,8 +393,13 @@ function Cockpit({
                   <PastTests project={project} view={view} botId={bot.id} />
                 </>
               )}
-              <Figures view={view} card={card} />
-              <RunList project={project} view={view} card={card} />
+              {/* What an auditor did here before another computer took it over is not what it does now. */}
+              {state !== 'elsewhere' && (
+                <>
+                  <Figures view={view} card={card} />
+                  <RunList project={project} view={view} card={card} />
+                </>
+              )}
             </>
           ) : tab === 'job' ? (
             <JobTab
@@ -464,6 +484,7 @@ function NeedsYou({
       builds: view.builds.filter((b) => b.bot === card.bot.id),
       // Its card is on this page.
       records: {},
+      audit: undefined,
       keeperUnreadable: keeper && view.keeperUnreadable,
     },
     [],

@@ -86,6 +86,25 @@ function mayOf(view: BotsView, card: BotCard): May {
   const blocks = blocksOf(bot);
   const words = trackerWords(view);
   const github = view.provider === 'github';
+  if (bot.kind === 'auditor')
+    return {
+      reads: blocks.reads.map((r) => READS[r](view)),
+      writes: [
+        'Findings, which stay on the computer that runs it',
+        'A page in the brain with your answer, only when you say that a finding is fine and choose to save it there',
+      ],
+      never: [
+        `Write anything in ${words.tracker}`,
+        'Change code, or the brain by itself',
+        'Run commands or use the web',
+        'Show your colleagues what it found',
+      ],
+      runs: [
+        'Every day, week or month, as you choose on its page, on one part of the code at a time',
+        'Only when no other bot has work',
+        'On one computer for the whole team: the one its page in the brain names. A colleague can take it over, and starts with an empty list',
+      ],
+    };
   if (blocks.starts === 'failed-build')
     return {
       reads: blocks.reads.map((r) => BUILD_READS[r](view)),
@@ -396,7 +415,9 @@ export function MayTab({
   return (
     <>
       <BotMay view={view} card={card} cards />
-      <TeamState project={project} view={view} card={card} />
+      {card.bot.kind !== 'auditor' && (
+        <TeamState project={project} view={view} card={card} />
+      )}
       <Remove project={project} card={card} />
     </>
   );

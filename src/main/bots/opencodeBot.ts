@@ -20,7 +20,18 @@ import type { runWithInput } from '../services/prSummary';
 export const botTitlePrefix = (project: string): string =>
   `${BOT_JOB_TITLE} ${project}:`;
 
-export function botArgs(model: string, project: string): string[] {
+/**
+ * The title of a Security auditor's session: its use is counted apart from the project's other bots. A project id
+ * holds no space, so neither prefix ever fits a title of the other.
+ */
+export const auditTitlePrefix = (project: string): string =>
+  `${BOT_JOB_TITLE} audit ${project}:`;
+
+export function botArgs(
+  model: string,
+  project: string,
+  apart = false,
+): string[] {
   if (!isOpencodeModel(model)) throw new Error('Not a provider/model');
   // The project goes into the title the usage is found by.
   if (!/^[\w-]+$/.test(project)) throw new Error('Not a project id');
@@ -29,7 +40,9 @@ export function botArgs(model: string, project: string): string[] {
     '--format',
     'json',
     '--title',
-    `${botTitlePrefix(project)} triage`,
+    apart
+      ? `${auditTitlePrefix(project)} audit`
+      : `${botTitlePrefix(project)} triage`,
     '-m',
     model,
   ];
@@ -42,8 +55,6 @@ export function botArgs(model: string, project: string): string[] {
  * whole `timeoutMs` and the item took the blame.
  */
 const QUIET_MS = 4 * 60_000;
-const wentQuietOf = (agent: string): string =>
-  `${agent} went quiet: the model may be unreachable or out of usage`;
 
 /** A bot run that did not end well: `stopped` when it was told to stop, else a plain reason. */
 export class BotCallFailed extends Error {
@@ -53,6 +64,13 @@ export class BotCallFailed extends Error {
     readonly detail?: string,
   ) {
     super(reason);
+  }
+}
+
+/** The agent said nothing for too long, so it was ended. */
+export class BotWentQuiet extends BotCallFailed {
+  constructor(agent: string) {
+    super(`${agent} went quiet: the model may be unreachable or out of usage`);
   }
 }
 
@@ -123,7 +141,7 @@ export async function botProcess(
   } catch (e) {
     if (wentQuiet && !o.signal.aborted) {
       await settledWithin(running, RUN_GRACE_MS);
-      throw new BotCallFailed(wentQuietOf(agent));
+      throw new BotWentQuiet(agent);
     }
     if (o.signal.aborted) {
       // Give the process time to end before its folder is used again.
@@ -161,13 +179,15 @@ export async function botCall(
     quietMs?: number;
     /** `work` is a git worktree the run may change, as a dream's is. */
     edit?: boolean;
+    /** It is the Security auditor's, which is counted apart. */
+    apart?: boolean;
     signal: AbortSignal;
     onLine?: (line: string) => void;
   },
 ): Promise<{ sessionId: string | null; others: string[] }> {
   const cmd = d.platform.opencodeCommand(
     undefined,
-    botArgs(o.model, o.project),
+    botArgs(o.model, o.project, o.apart),
   );
   const env = dreamEnv(cmd.env ?? {}, {
     model: o.model,

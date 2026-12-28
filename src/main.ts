@@ -2337,6 +2337,7 @@ async function boot(): Promise<void> {
     const limitFacts = () => {
       const projects = connections.list();
       return {
+        installId: installIdHere,
         projects,
         bots: settings.get().bots,
         brains: brains
@@ -2761,6 +2762,7 @@ async function boot(): Promise<void> {
           brain.connectionId,
           () => readBotPages(git, brain.path),
           {
+            installId: installIdHere,
             off: botStore.setup(brain.connectionId).off,
             holdOf: (b) => {
               const held = bots?.holdOfBot(brain.connectionId, b);

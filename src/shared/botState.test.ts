@@ -12,6 +12,8 @@ type Facts = {
   hold?: BotHold;
   shadow?: boolean;
   paused?: boolean;
+  elsewhere?: boolean;
+  auditor?: boolean;
 };
 const stateOf = (f: Facts): BotState => {
   const view = {
@@ -24,9 +26,14 @@ const stateOf = (f: Facts): BotState => {
     off: f.shellieOff ?? null,
   } as BotsView;
   const card = {
-    bot: { id: 'triage', ...(f.shadow ? { shadow: true } : {}) },
+    bot: {
+      id: 'triage',
+      kind: f.auditor ? 'auditor' : 'triage',
+      ...(f.shadow ? { shadow: true } : {}),
+    },
     allowed: f.allowed ?? true,
     hold: f.hold ? { why: f.hold, reason: null } : null,
+    state: f.elsewhere ? 'elsewhere' : 'on',
   } as BotCard;
   return botState(view, card);
 };
@@ -41,6 +48,16 @@ describe('the one state of a bot', () => {
     [
       'Shellie switched them off',
       { shellieOff: 'git is not found' },
+      'all-off',
+    ],
+    [
+      'the Security auditor goes on when Shellie switched the others off',
+      { shellieOff: 'git is not found', auditor: true },
+      'live',
+    ],
+    [
+      'and not when the person did',
+      { enabled: false, shellieOff: 'x', auditor: true },
       'all-off',
     ],
     ['no agent', { hold: 'no-model' }, 'no-agent'],
@@ -100,6 +117,11 @@ describe('the one state of a bot', () => {
       { shadow: true, hold: 'agent-off' },
       'no-agent',
     ],
+    [
+      'another computer’s asks nothing here, whatever this one lacks',
+      { elsewhere: true, allowed: false, enabled: false, offHere: true },
+      'elsewhere',
+    ],
   ])('%s', (_name, facts, state) => expect(stateOf(facts)).toBe(state));
 
   it('a page this Shellie cannot run has no card: that comes before everything', () => {
@@ -115,6 +137,7 @@ describe('the one state of a bot', () => {
       ),
     ).toEqual({
       cannot: 'Can’t run',
+      elsewhere: 'Not here',
       'needs-ok': 'Needs your OK',
       'off-here': 'Off here',
       'all-off': 'Bots are off here',

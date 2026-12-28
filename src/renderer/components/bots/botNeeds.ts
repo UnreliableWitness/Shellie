@@ -46,8 +46,33 @@ export type BotNeed = {
 };
 
 /**
+ * The Security auditor's one row, however many findings are open: it stays until each has an answer. What they say is on
+ * its own page alone.
+ */
+function auditNeed(
+  audit: NonNullable<BotsView['audit']>,
+  card: BotsView['bots'][number] | undefined,
+): BotNeed {
+  const name = card?.bot.name ?? BOT_KINDS.auditor.name;
+  return {
+    key: 'audit',
+    creature: card?.creature ?? BOT_KINDS.auditor.creature,
+    name,
+    tone: 'warn',
+    text: audit.unreadable
+      ? `${name} · the file with its findings cannot be read`
+      : `${name} · ${plural(audit.open, 'finding')} to decide on`,
+    sub: audit.unreadable
+      ? 'Nothing was deleted. The bot waits until the file is put right.'
+      : undefined,
+    holds: null,
+    botId: audit.botId,
+  };
+}
+
+/**
  * Everything of the bots that waits for the person, in one order: the state lines, the fixes, the keeper's, the
- * Implementer's questions and builds. The Bots page and Home's list both come from here.
+ * Implementer's questions and builds, the Security auditor's findings. The Bots page and Home's list both come from here.
  */
 export function botNeeds(view: BotsView, lines: BotLine[]): BotNeed[] {
   const card = (botId?: string) => view.bots.find((b) => b.bot.id === botId);
@@ -171,6 +196,9 @@ export function botNeeds(view: BotsView, lines: BotLine[]): BotNeed[] {
           };
         }),
     ),
+    ...(view.audit && (view.audit.open > 0 || view.audit.unreadable)
+      ? [auditNeed(view.audit, card(view.audit.botId))]
+      : []),
     ...(view.keeperUnreadable
       ? [
           {

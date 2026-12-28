@@ -91,6 +91,11 @@ function LimitField({
     track('limits.changed', { of: row.what.of, kind: next.kind });
     try {
       await save(row, next);
+      // It is never without: the amount it goes back to shows once it is read.
+      if (next.kind === 'none' && row.usual) {
+        sent.current = null;
+        setText(shown);
+      }
       onSaved();
     } catch (e) {
       sent.current = was;
@@ -109,6 +114,11 @@ function LimitField({
         return setProblem('This limit is always there. Type another amount.');
       }
       if (limit.kind === 'none') return setText('');
+      // It has that amount already.
+      if (row.usual && !row.usual.isSet) {
+        setText(shown);
+        return setProblem(null);
+      }
       if (row.what.of === 'bots') return setAskNone(true);
       return void send({ kind: 'none' });
     }
@@ -239,6 +249,14 @@ function Row({
             beside the bots&rsquo; limit, not in it
           </span>
         )}
+        {row.usual && (
+          <span className="muted small limit-note">
+            beside the bots&rsquo; limit, not in it.{' '}
+            {row.usual.isSet
+              ? `Empty it to go back to ${amount(row.usual.limit.kind, row.usual.limit.perDay)}.`
+              : 'This is what Shellie gives it until you set one.'}
+          </span>
+        )}
         {why && <span className="muted small limit-note">{why}</span>}
       </th>
       <td className="num">
@@ -351,6 +369,13 @@ export function Limits() {
                     project, and that on top of the one for all projects. Leave
                     a bot&rsquo;s empty for no limit of its own.
                   </p>
+                  {q.value.some((r) => r.usual) && (
+                    <p>
+                      The Security auditor&rsquo;s stands alone: what it uses
+                      counts only there, and the limits over more bots do not
+                      stop it.
+                    </p>
+                  )}
                   <p>
                     What a brain does by itself, its dreams too, stops at 80%:
                     the rest is kept for what you ask of it.

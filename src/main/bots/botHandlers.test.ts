@@ -629,6 +629,26 @@ describe('switching on', () => {
       'needs Build: Read',
     );
   });
+  it('why a press on the Security auditor started nothing is on its card, and no failure', async () => {
+    await h()['bot:add'](P, 'security-auditor');
+    (scheduler.bots as { status: unknown }).status = () => ({
+      wait: 'nothing-new',
+      broken: [],
+      lookFailed: [],
+      didNothing: [{ id: 'security-auditor', reason: 'It rests.' }],
+      notFor: [],
+    });
+    const [card] = (await h()['bot:get'](P)).bots;
+    expect(card.didNothing).toBe('It rests.');
+    expect(card.lookFailed).toBeUndefined();
+  });
+  it('bots that switched themselves off are not said of a Security auditor that is alone', async () => {
+    await h()['bot:add'](P, 'security-auditor');
+    await store.switchOff(P, 'The token is refused');
+    expect((await h()['bot:get'](P)).off).toBeNull();
+    await h()['bot:add'](P);
+    expect((await h()['bot:get'](P)).off).toBe('The token is refused');
+  });
   it('an OK is for the bots as the page showed them: one that changed or is gone is refused, and nothing starts', async () => {
     await h()['bot:add'](P);
     await h()['bot:add'](P, 'scope-guard');
@@ -1237,6 +1257,42 @@ describe('an agent per bot', () => {
       ok: true,
     });
   });
+  it('whether the Security auditor may use a model without a price goes by its own limit', async () => {
+    const id = 'security-auditor';
+    await h()['bot:add'](P, id);
+    const refused = { ok: false, message: NO_PRICE };
+    const both = async () => [
+      await h()['bot:test'](P, UNPRICED, id),
+      await h()['bot:second'](P, id, UNPRICED),
+    ];
+    // The project's is in euros, its own is the default, in tokens.
+    set({
+      model: 'claude-code:haiku',
+      testedModel: 'claude-code:haiku',
+      limit: { kind: 'eur', perDay: 5 },
+    });
+    expect(await both()).toEqual([{ ok: true }, { ok: true }]);
+    // For every bot, and for another one, it is the project's that counts.
+    expect(await h()['bot:test'](P, UNPRICED)).toEqual(refused);
+    expect(await h()['bot:test'](P, UNPRICED, 'triage')).toEqual(refused);
+    set({
+      limit: { kind: 'tokens', perDay: 500_000 },
+      limitsEur: { [id]: 2 },
+      agents: {},
+      seconds: {},
+    });
+    expect(await both()).toEqual([refused, refused]);
+  });
+  it('the project’s limit can be in euros whatever the Security auditor runs with: it has its own', async () => {
+    await h()['bot:add'](P, 'security-auditor');
+    set({
+      model: 'claude-code:haiku',
+      testedModel: 'claude-code:haiku',
+      agents: { 'security-auditor': UNPRICED },
+    });
+    await h()['bot:switchOn'](P, await seenAll());
+    expect((await h()['bot:get'](P)).euroLimitOffered).toBe(true);
+  });
   it('a limit in euros needs a priced model for every bot that is on here', async () => {
     await h()['bot:add'](P, 'scope-guard');
     const euros = {
@@ -1276,6 +1332,11 @@ describe('an agent per bot', () => {
     set({ agents: { triage: 'claude-code:haiku' } });
     await h()['bot:limitOf'](P, 'triage', eur);
     expect(ownLimitOf(botsOf(all, P), 'triage')).toEqual(eur);
+    // Its second model counts against the same limit.
+    set({ seconds: { triage: UNPRICED } });
+    await expect(h()['bot:limitOf'](P, 'triage', eur)).rejects.toThrow(
+      BOT_REFUSALS.euroSecond,
+    );
     const tokens = { kind: 'tokens' as const, perDay: 5 };
     await h()['bot:limitOf'](P, 'triage', tokens);
     expect(ownLimitOf(botsOf(all, P), 'triage')).toEqual(tokens);
@@ -2404,6 +2465,7 @@ describe('the Brain keeper on the screens', () => {
       'triage',
       'implementer',
       'keeper',
+      'security-auditor',
       'scope-guard',
       'ci-fixer',
       'pr-reviewer',
@@ -2424,6 +2486,7 @@ describe('the Brain keeper on the screens', () => {
     expect(v.addable).toEqual([
       'triage',
       'implementer',
+      'security-auditor',
       'scope-guard',
       'ci-fixer',
       'pr-reviewer',
@@ -2437,6 +2500,16 @@ describe('the Brain keeper on the screens', () => {
       accepted: 0,
       declined: 0,
     });
+  });
+
+  it('takes the Security auditor to no work items, and tries its failed part again without a tag', async () => {
+    await h()['bot:add'](P, 'security-auditor');
+    await expect(h()['bot:items'](P, '', 'security-auditor')).rejects.toThrow(
+      BOT_REFUSALS.noItem,
+    );
+    await expect(
+      h()['bot:retry'](P, -3, 'security-auditor'),
+    ).resolves.toBeUndefined();
   });
 
   it('adds a ready-made bot with its own blocks, which the colleague ticks like any bot', async () => {
@@ -2463,6 +2536,7 @@ describe('the Brain keeper on the screens', () => {
       'triage',
       'implementer',
       'keeper',
+      'security-auditor',
       'ci-fixer',
       'pr-reviewer',
       'wiki-keeper',

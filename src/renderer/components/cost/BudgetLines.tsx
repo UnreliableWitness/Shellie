@@ -60,7 +60,7 @@ export function BudgetLines() {
         <HelpTip label="Monthly budgets">
           <p>
             Everything spent on this computer with that provider counts, your
-            own tasks too. What you start yourself is never stopped.
+            own tasks too. Tasks you start yourself still run.
           </p>
         </HelpTip>
       </p>

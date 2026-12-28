@@ -1,3 +1,4 @@
+import { auditKey, isAuditKey, PLAN_PART } from '../../shared/botAudit';
 import { insteadWords } from '../../shared/secondModel';
 import { FIX_UNTESTED, fixSaid, isBuildKey } from '../../shared/botFix';
 import { FixBody, FixCard } from '../components/bots/FixCards';
@@ -324,7 +325,11 @@ function OwnRun({
         </div>
       </div>
     );
-  const { run, itemUrl, bot, newer } = s.value;
+  const { run, bot, newer } = s.value;
+  const isAudit = isAuditKey(run.itemId);
+  const isPlan = run.itemId === auditKey(PLAN_PART);
+  // A part of an audit is no item of the tracker's.
+  const itemUrl = isAudit ? null : s.value.itemUrl;
   const rep = run.report;
   const custom = run.custom;
   const pr = run.pr;
@@ -392,19 +397,23 @@ function OwnRun({
       ? fix
       : null;
   // One verb per kind of bot: what it did with the thing it ran on.
-  const did = fix
-    ? 'Read the build'
-    : pr
-      ? 'Reviewed'
-      : wiki
-        ? 'Read'
-        : custom || run.keeper
-          ? 'Checked'
-          : 'Triaged';
+  const did = isAudit
+    ? isPlan
+      ? 'Made'
+      : 'Looked at'
+    : fix
+      ? 'Read the build'
+      : pr
+        ? 'Reviewed'
+        : wiki
+          ? 'Read'
+          : custom || run.keeper
+            ? 'Checked'
+            : 'Triaged';
   const facts = [
     run.outcome === 'posted'
       ? `${did} ${dateTime(run.endedAt ?? run.startedAt)} on this computer`
-      : `${outcomeWords({ ...run, triage: !custom && !run.keeper })} · ${dateTime(run.startedAt)} on this computer`,
+      : `${outcomeWords({ ...run, triage: !custom && !run.keeper && !isAudit })} · ${dateTime(run.startedAt)} on this computer`,
     botModelLabel(run.model),
     run.tokens ? `${compact(run.tokens)} tokens` : null,
     run.eur !== null ? eur(run.eur) : null,
@@ -485,8 +494,39 @@ function OwnRun({
           </p>
         )}
         <div className="bot-cols">
-          <section className="bot-main" aria-label="The comment">
-            {shadowFix ? (
+          <section
+            className="bot-main"
+            aria-label={isAudit ? 'What came of it' : 'The comment'}
+          >
+            {isAudit ? (
+              <div className="card bot-failed" role="status">
+                <strong>
+                  {run.outcome === 'posted'
+                    ? isPlan
+                      ? 'It made the plan'
+                      : 'It looked at this part'
+                    : outcomeWords({ ...run, triage: false })}
+                </strong>
+                <span className="muted">
+                  {run.outcome === 'posted'
+                    ? 'The parts and everything it found are on the bot’s own page.'
+                    : run.outcome === 'running'
+                      ? 'What it finds is on the bot’s own page once it is done.'
+                      : 'It gave nothing that could be used, so the parts and findings are as they were. It is tried again later.'}
+                </span>
+                {bot && (
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => useStore.getState().go(botPage(bot.id))}
+                    >
+                      See what it found
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : shadowFix ? (
               <>
                 <span className="bot-rail-label">
                   The fix it made while practising
@@ -726,10 +766,10 @@ function OwnRun({
               />
             )}
           </section>
-          {/* A failed run rests on nothing: the side shows only what it opened, when it opened anything. */}
-          {(run.outcome !== 'failed' || run.read.length > 0) && (
+          {/* A failed run rests on nothing, and an audit's findings are not on this page: the side shows only what it opened, when it opened anything. */}
+          {((run.outcome !== 'failed' && !isAudit) || run.read.length > 0) && (
             <aside className="bot-side">
-              {run.outcome !== 'failed' && (
+              {run.outcome !== 'failed' && !isAudit && (
                 <section
                   className="card bot-rail"
                   aria-label="What it rests on"

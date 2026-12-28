@@ -3,6 +3,9 @@ import path from 'node:path';
 import { sleep } from './async';
 
 const RETRYABLE = new Set(['EPERM', 'EBUSY', 'EACCES']);
+/** An error of a file that another program holds, which passes; of rights that are missing too, which does not. */
+export const isLocked = (e: unknown): boolean =>
+  RETRYABLE.has((e as NodeJS.ErrnoException).code ?? '');
 const WAITS = [50, 100, 200, 400, 800];
 
 export type Wait = (ms: number) => Promise<void>;
@@ -77,11 +80,7 @@ export async function renameWithRetry(
   rename: (a: string, b: string) => Promise<void> = fs.rename,
   wait: Wait = realWait,
 ): Promise<void> {
-  await withRetry(
-    () => rename(from, to),
-    (e) => RETRYABLE.has((e as NodeJS.ErrnoException).code ?? ''),
-    wait,
-  );
+  await withRetry(() => rename(from, to), isLocked, wait);
 }
 
 /**
@@ -145,10 +144,9 @@ export async function removeTree(
   const retry = <T>(fn: () => Promise<T>, extra?: string) =>
     withRetry(
       fn,
-      (e) => {
-        const code = (e as NodeJS.ErrnoException).code ?? '';
-        return RETRYABLE.has(code) || code === extra;
-      },
+      (e) =>
+        isLocked(e) ||
+        (extra !== undefined && (e as NodeJS.ErrnoException).code === extra),
       wait,
     );
   const unlink = async (p: string) => {

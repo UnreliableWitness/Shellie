@@ -126,7 +126,7 @@ export function JobTab({
                 >
                   Save for the team
                 </button>
-                {b.kind !== 'keeper' && (
+                {b.kind !== 'keeper' && b.kind !== 'auditor' && (
                   <button
                     type="button"
                     className="btn"
