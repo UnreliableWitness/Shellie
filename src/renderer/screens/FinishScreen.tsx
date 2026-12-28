@@ -195,6 +195,8 @@ function useLearnWays(brain: BrainView | null) {
     offered,
     /** Its skills also say what the task taught. */
     lessons: brain !== null && lessonsReady(brain),
+    /** Most ways of working go into the brain without a question. */
+    byItself: brain?.options.waysByItself ?? false,
     learn,
     /** What Finish is told: also a no, which is not the same as not being asked. */
     answer: offered ? { learnWays: learn } : {},
@@ -203,6 +205,23 @@ function useLearnWays(brain: BrainView | null) {
       if (offered) writeWaysOff(brain.connectionId, !learn);
     },
   };
+}
+
+/** What a dream about the task does, and what of it a person is asked about. */
+function dreamWords({
+  lessons,
+  byItself,
+}: Pick<ReturnType<typeof useLearnWays>, 'lessons' | 'byItself'>): string {
+  const looks = lessons
+    ? 'Shellie looks back at the sessions and proposes what the brain should keep: something to know, or a way of working.'
+    : 'Shellie looks back at the sessions and proposes ways of working for the brain.';
+  const decides = byItself
+    ? 'Most ways of working go in by themselves, and you can take them back. You decide about the rest.'
+    : 'You decide.';
+  const update = lessons
+    ? ''
+    : ' Update the brain’s skills in its settings and it also proposes things to know.';
+  return `${looks} ${decides}${update}`;
 }
 
 /**
@@ -248,11 +267,7 @@ function BrainCaptureOptions({
             />
             Dream about this task
           </label>
-          <div className="muted small">
-            {ways.lessons
-              ? 'Shellie looks back at the sessions and proposes what the brain should keep: something to know, or a way of working. You decide.'
-              : 'Shellie looks back at the sessions and proposes ways of working for the brain. You decide. Update the brain’s skills in its settings and it also proposes things to know.'}
-          </div>
+          <div className="muted small">{dreamWords(ways)}</div>
         </>
       )}
     </>

@@ -689,8 +689,11 @@ function sessionsRow(input: SourcesInput, log: Log): SourceRow {
       id: 'sessions',
       group: 'work',
       name: 'Task sessions',
-      story:
-        'When a task finishes, Shellie dreams about it: it reads what was said in its Claude Code and OpenCode sessions and proposes what is worth keeping. You decide on the Dreams tab.',
+      story: `When a task finishes, Shellie dreams about it: it reads what was said in its Claude Code and OpenCode sessions and proposes what is worth keeping. ${
+        brain.options.waysByItself
+          ? 'Most ways of working go in by themselves. You decide about the rest, and can take one back, on the Dreams tab.'
+          : 'You decide on the Dreams tab.'
+      }`,
     },
     input,
     log,
