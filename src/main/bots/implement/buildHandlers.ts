@@ -92,8 +92,8 @@ export type BuildHandlerNeeds = {
   repos?: () => Repo[];
   /** Folders of this computer that no page shows, beside the tasks' own. */
   folders?: () => Folder[];
-  /** Whether Claude Code or OpenCode still has the session. */
-  sessionExists?: (id: string) => boolean;
+  /** Whether the build's agent, Claude Code or OpenCode, still has the session. */
+  sessionExists?: (agent: Build['agent'], id: string) => boolean;
   openClaude?: TaskServices['openClaude'];
   openOpencode?: TaskServices['openOpencode'];
   closeAgentTab?: TaskServices['closeAgentTab'];
@@ -203,7 +203,7 @@ export function createBuildHandlers(d: Deps) {
   const isSessionGone = (b: Build): boolean => {
     const session = lastSession(b);
     if (session === null || !d.sessionExists) return false;
-    return (isOpenBuild(b) || isKept(b)) && !d.sessionExists(session);
+    return (isOpenBuild(b) || isKept(b)) && !d.sessionExists(b.agent, session);
   };
 
   const factsOf = (lane: Lane, b: Build): BuildFacts => {
@@ -250,7 +250,7 @@ export function createBuildHandlers(d: Deps) {
     };
   };
   const viewOf = (lane: Lane, b: Build): BuildView =>
-    buildView(b, { ...factsOf(lane, b), sessionGone: isSessionGone(b) });
+    buildView(b, { ...factsOf(lane, b), sessionGone: () => isSessionGone(b) });
 
   const viewsOf = (project: string): BuildView[] => {
     const lane = d.lane();
@@ -518,7 +518,8 @@ export function createBuildHandlers(d: Deps) {
     session: string | null,
     isAgain: boolean,
   ): Promise<BuildTakenOver> => {
-    const goesOn = session !== null && d.sessionExists?.(session) === true;
+    const goesOn =
+      session !== null && d.sessionExists?.(b.agent, session) === true;
     const taken = { ok: true as const, taskId };
     const now = find(b.project, b.id) ?? b;
     const has = personHas(now);

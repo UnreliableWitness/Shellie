@@ -90,8 +90,11 @@ export type BuildFacts = {
   standsStill?: boolean;
   /** Its setup failed and nothing is built in its repository until a person does something (`setupFails.ts`). */
   holdsRepository?: boolean;
-  /** The conversation of its last session is not there any more, so a tab begins one of its own. */
-  sessionGone?: boolean;
+  /**
+   * The conversation of its last session is not there any more, so a tab begins one of its own. It looks on the disk,
+   * so it is asked only for a tab note that is shown.
+   */
+  sessionGone?: () => boolean;
   /** The agent in the tab of its conversation works now. */
   working?: boolean;
   /** A person has it, and nothing was done in its task for long (`LaneState.forgotten`). */
@@ -809,8 +812,8 @@ export const lastSession = (b: Pick<Build, 'rounds'>): string | null =>
 export const NEW_CONVERSATION = 'The tab starts a new conversation.';
 const tabNote = (b: Build, f: Pick<BuildFacts, 'sessionGone'>): string =>
   lastSession(b) === null ||
-  f.sessionGone === true ||
-  personHas(b)?.tabs?.at(-1)?.own === true
+  personHas(b)?.tabs?.at(-1)?.own === true ||
+  f.sessionGone?.() === true
     ? NEW_CONVERSATION
     : `The tab goes on in the bot’s conversation, with the bot’s model (${botModelName(b.model)})${b.agent === 'opencode' ? ' and your own OpenCode settings' : ''}.`;
 

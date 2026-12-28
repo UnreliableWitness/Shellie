@@ -2509,8 +2509,10 @@ async function boot(): Promise<void> {
         { path: userData, as: 'Shellie’s folder' },
         { path: app.getPath('home'), as: '~' },
       ],
-      sessionExists: (id) =>
-        claudeSessionExists(id) || openCodeSessions.sessionExists(id) === true,
+      sessionExists: (agent, id) =>
+        agent === 'opencode'
+          ? openCodeSessions.sessionExists(id) === true
+          : claudeSessionExists(id),
       openClaude: async (taskId, session) => {
         if (!taskServices) throw new Error(BOT_REFUSALS.notStarted);
         return taskServices.openClaude(taskId, session);
