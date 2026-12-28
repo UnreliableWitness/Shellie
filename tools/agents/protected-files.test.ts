@@ -1,5 +1,6 @@
 // What runs in a job that holds a secret, a signing login or a write token is the owner's to change. This follows
-// every such job of every workflow to the repository files it runs, so a new script cannot be forgotten on the lists.
+// every such job of every workflow to the scripts and configs it runs, so a new one cannot be forgotten on the lists.
+// The app's own code (src/, reader/) is not covered by the lists.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -151,11 +152,15 @@ describe('files that run beside a secret or a write token', () => {
 it('CODEOWNERS names the same files as DENIED', () => {
   const owned = read('.github/CODEOWNERS')
     .split('\n')
-    .filter((l) => l.startsWith('/'))
-    .map((l) => l.split(' ')[0].slice(1));
-  // all of .github/ is one line there
+    .filter((l) => l && !l.startsWith('#'))
+    .map((l) => l.split(' ')[0].replace(/^\//, ''));
+  // all of .github/ is one line there, and one line covers node_modules at any depth
   const denied = DENIED.map((d) =>
-    d.startsWith('.github/') ? '.github/' : d.replace(/\*\*$/, ''),
+    d.startsWith('.github/')
+      ? '.github/'
+      : /(^|\/)node_modules(\/|$)/.test(d)
+        ? '**/node_modules'
+        : d.replace(/\*\*$/, ''),
   );
   expect(owned.sort()).toEqual([...new Set(denied)].sort());
 });

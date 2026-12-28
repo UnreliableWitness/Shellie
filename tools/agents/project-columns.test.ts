@@ -24,6 +24,11 @@ describe('columnFor', () => {
     expect(columnFor(issue(['agent:merged'], 'CLOSED'))).toBe('Merged');
     expect(columnFor(issue(['agent:released'], 'CLOSED'))).toBe('Released');
   });
+  it('shows an issue that needs the owner as that, also while agent:ready is still on it', () => {
+    expect(columnFor(issue(['agent:ready', 'agent:needs-owner']))).toBe(
+      'Needs you',
+    );
+  });
   it('puts a closed issue without a release in Closed', () => {
     expect(columnFor(issue(['kind:bug'], 'CLOSED'))).toBe('Closed');
   });

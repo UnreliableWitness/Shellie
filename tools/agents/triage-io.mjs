@@ -161,6 +161,14 @@ function askOwnerActions({ next, reason, question, owner }) {
         `${owner ? `@${owner} ` : ''}triage needs your decision: ${why}\n\nAnswer here (it is triaged again), or add \`agent:go\` to have it built as triaged.`,
       ),
     },
+    // a go that came in meanwhile was for what was asked before. The label goes off and on again, also when it was on
+    // already: GitHub then dates it to this question, and a card moved to Ready earlier is no answer (ownerIntent).
+    // `always`: whatever the labels were when this run started
+    {
+      type: 'removeLabels',
+      labels: ['agent:go', 'agent:needs-owner'],
+      always: true,
+    },
     ...setStateLabels('needs-owner'),
     {
       type: 'status',
@@ -191,7 +199,7 @@ export const askOwnerAboutReady = (issue, status, owner) =>
  * @param {any} result a validated triage answer
  * @param {{ issue: any, previous: any, lastCommentId: number, tokens: number, now: Date, owner?: string, bot?: string }} ctx
  *   `bot`: the agents' login; an issue they opened (the nightly agent's) has no reporter to ask
- * @returns {({ type: 'comment' | 'status', body: string } | { type: 'addLabels' | 'removeLabels', labels: string[] }
+ * @returns {({ type: 'comment' | 'status', body: string } | { type: 'addLabels' | 'removeLabels', labels: string[], always?: boolean }
  *   | { type: 'close', reason: 'completed' | 'not_planned' })[]}
  */
 export function planActions(

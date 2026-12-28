@@ -8,3 +8,4 @@
 /tools/forge/ @UnreliableWitness
 /tools/windows-sign/ @UnreliableWitness
 /assets/entitlements.mac.plist @UnreliableWitness
+**/node_modules @UnreliableWitness

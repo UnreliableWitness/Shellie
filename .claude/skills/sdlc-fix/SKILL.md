@@ -26,7 +26,7 @@ The prompt holds triage's spec in `<spec>`, review findings in `<finding>` (file
 
 ## Never
 
-- Never touch: `.github/workflows/`, `.github/agents/`, `.github/CODEOWNERS`, `.claude/skills/sdlc-*`, `tools/agents/`, `tools/release/`, `tools/ci/`, `tools/forge/`, `tools/windows-sign/`, `assets/entitlements.mac.plist` (the fix is refused and the PR goes to the owner).
+- Never touch: `.github/workflows/`, `.github/agents/`, `.github/CODEOWNERS`, `.claude/skills/sdlc-*`, `tools/agents/`, `tools/release/`, `tools/ci/`, `tools/forge/`, `tools/windows-sign/`, `assets/entitlements.mac.plist`, any `node_modules` (the fix is refused and the PR goes to the owner).
 - No changes beyond what the findings, failures and comments need.
 
 ## Your answer

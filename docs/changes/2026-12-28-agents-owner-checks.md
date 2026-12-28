@@ -13,12 +13,15 @@ Asked by the owner. The rules are in `docs/agents.md` ("Trust", and the two file
 - Titles of such issues stay out of the prompts of the code review, the gardener and the triage of other issues, until they
   are built.
 - **The gardener reads test reports only from CI runs of a push to `main`** in this repository (`test-runs.mjs`).
-- **A card counts as dragged to Ready only when it moved after the owner was asked.** One that stood in Ready already goes
-  back to Needs you.
-- **`tools/ci/`, `tools/forge/` and `tools/windows-sign/` are never changed by an agent**, like `tools/release/`. Configs that
-  npm, vite or Forge pick up by name are the owner's to merge. Paths are compared without regard to capitals.
-- `protected-files.test.ts` follows every workflow job with a secret, a login or a write token to the repository files it
-  runs, and fails when one is on neither list. It also keeps `.github/CODEOWNERS` the same as the list.
+- **A card counts as dragged to Ready only when it moved after the last question.** Triage takes `agent:needs-owner`
+  off and puts it on again at every question, so GitHub dates it, and takes off an `agent:go` given before. The sync reads the
+  board again right before it passes on a go. `agent:needs-owner` now wins over `agent:ready` for the column.
+- **`tools/ci/`, `tools/forge/` and `tools/windows-sign/` are never changed by an agent**, like `tools/release/`, nor any
+  `node_modules` folder. Configs that npm, vite, Forge, oxlint or oxfmt pick up by name are the owner's to merge. Paths are
+  compared without regard to capitals.
+- `protected-files.test.ts` follows every workflow job with a secret, a login or a write token to the scripts and configs
+  it runs, and fails when one is on neither list. The app's own code (`src/`, `reader/`) is not covered by the lists. It
+  also keeps `.github/CODEOWNERS` the same as the list.
 
 ## Verified
 

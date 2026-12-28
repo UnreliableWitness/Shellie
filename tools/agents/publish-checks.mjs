@@ -5,7 +5,8 @@ import { defang } from './state.mjs';
 /**
  * Paths an agent PR may never touch: the agents' own rules, workflows, and the scripts that build, package, sign and
  * release the app or run beside the agents' tokens. .github/CODEOWNERS names the same; protected-files.test.ts
- * checks that, and that every script a job with a secret or a write token runs is on one of these two lists.
+ * checks that, and that every script and config a job with a secret or a write token runs is on one of these two
+ * lists. The app's own code (src/, reader/) is not covered by them.
  */
 export const DENIED = [
   '.github/workflows/**',
@@ -18,6 +19,11 @@ export const DENIED = [
   'tools/forge/**',
   'tools/windows-sign/**',
   'assets/entitlements.mac.plist',
+  // installed from the lock file, never committed
+  'node_modules',
+  'node_modules/**',
+  '**/node_modules',
+  '**/node_modules/**',
 ];
 /** Paths an agent PR may touch, but then only the owner merges it. */
 const OWNER_ONLY = [
@@ -40,6 +46,15 @@ const OWNER_ONLY = [
   'binding.gyp',
   'postcss.config.*',
   '.postcssrc*',
+  // the lint and format configs, read in every folder
+  '.oxlintrc.*',
+  '**/.oxlintrc.*',
+  'oxlint.config.*',
+  '**/oxlint.config.*',
+  '.oxfmtrc.*',
+  '**/.oxfmtrc.*',
+  'oxfmt.config.*',
+  '**/oxfmt.config.*',
   // project memory every later agent reads; change notes go to docs/changes/ instead
   'CLAUDE.md',
 ];

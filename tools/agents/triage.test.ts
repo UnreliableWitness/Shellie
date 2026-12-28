@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseConfig, parseTrusted } from './config.mjs';
+import { COLUMNS } from './project-columns.mjs';
+import { runSync } from './project.mjs';
 import { renderStatus, parseStatus } from './state.mjs';
 import { runTriage } from './triage.mjs';
 
@@ -706,5 +708,205 @@ describe('runTriage', () => {
     const d = deps(gh, 'triage');
     await runTriage(d.opts);
     expect(d.prompts).toEqual([]);
+  });
+});
+
+describe('one go, one plan', () => {
+  const ready = (change: string) => ({
+    ok: true,
+    tokens: 1,
+    limited: false,
+    output: {
+      decision: 'ready',
+      kind: 'bug',
+      risk: 'low',
+      summary: 's',
+      spec: { problem: 'p', cause: 'c', change, test: 't' },
+    },
+  });
+  const question = {
+    ok: true,
+    tokens: 1,
+    limited: false,
+    output: { decision: 'needs-owner', reason: 'unclear', question: 'Which?' },
+  };
+
+  /** One telemetry issue on GitHub with its card: labels and the card's column get a time, as GitHub keeps them. */
+  function world(results: unknown[]) {
+    let tick = 0;
+    const time = () => new Date(now.getTime() + ++tick * 60000).toISOString();
+    const gh = fakeGitHub([
+      issue(1, bot, { labels: [{ name: 'source:health' }] }),
+    ]);
+    const events: { createdAt: string; label: { name: string } }[] = [];
+    const card = { column: 'Inbox', movedAt: time() };
+    const add = gh.addLabels;
+    gh.addLabels = async (n, names) => {
+      // a label that is on already gives no new event
+      for (const name of names)
+        if (!gh.issues[0].labels.some((l) => l.name === name))
+          events.push({ createdAt: time(), label: { name } });
+      await add(n, names);
+    };
+    // GitHub hands out a copy: a run works from what the labels were when it started
+    gh.listOpenIssues = async () =>
+      structuredClone(gh.issues).map((i) => ({
+        ...i,
+        comments: gh.comments[i.number]?.length ?? 0,
+      }));
+    let duringLoad = async () => {};
+    const ql = async (query: string, vars: any) => {
+      if (query.includes('projectsV2('))
+        return {
+          repository: { id: 'R' },
+          user: {
+            id: 'U',
+            projectsV2: {
+              nodes: [
+                {
+                  id: 'P',
+                  title: 'Shellie',
+                  url: 'u',
+                  fields: {
+                    nodes: [
+                      {
+                        id: 'F',
+                        name: 'Status',
+                        options: COLUMNS.map((name) => ({ id: name, name })),
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        };
+      if (query.includes('updateProjectV2ItemFieldValue')) {
+        Object.assign(card, { column: vars.o, movedAt: time() });
+        return {};
+      }
+      const answer = {
+        node: {
+          items: {
+            pageInfo: { hasNextPage: false, endCursor: null },
+            nodes: [
+              {
+                id: 'C',
+                fieldValueByName: {
+                  name: card.column,
+                  updatedAt: card.movedAt,
+                },
+                content: {
+                  __typename: 'Issue',
+                  number: 1,
+                  state: 'OPEN',
+                  labels: { nodes: structuredClone(gh.issues[0].labels) },
+                  repository: { nameWithOwner: 'UnreliableWitness/Shellie' },
+                  timelineItems: { nodes: [...events] },
+                },
+              },
+            ],
+          },
+        },
+      };
+      const then = duringLoad;
+      duringLoad = async () => {};
+      await then();
+      return answer;
+    };
+    return {
+      gh,
+      card,
+      triage: () => runTriage(deps(gh, 'triage', results).opts),
+      sync: () =>
+        runSync({ ql, gh, config: parseConfig(''), summary: () => {} }),
+      drag: () => Object.assign(card, { column: 'Ready', movedAt: time() }),
+      comment: () =>
+        gh.comments[1].push({
+          id: 5000 + tick,
+          user: { login: 'UnreliableWitness' },
+          body: 'an answer',
+          created_at: time(),
+        }),
+      whileSyncReads: (f: () => Promise<void>) => (duringLoad = f),
+      labels: () => gh.issues[0].labels.map((l) => l.name),
+      block: () =>
+        parseStatus(gh.comments[1].findLast((c) => parseStatus(c.body))!.body),
+    };
+  }
+  /** The plan on the table was asked about and is not approved; a drag from here on approves it. */
+  async function onlyANewDragApproves(w: ReturnType<typeof world>) {
+    expect(w.block()).toMatchObject({
+      state: 'needs-owner',
+      spec: { change: 'plan 2' },
+    });
+    await w.sync();
+    expect(w.labels()).not.toContain('agent:go');
+    expect(w.card.column).toBe('Needs you');
+    await w.triage();
+    expect(w.block().state).toBe('needs-owner');
+
+    w.drag();
+    await w.sync();
+    expect(w.labels()).toContain('agent:go');
+    await w.triage();
+    expect(w.labels()).toContain('agent:ready');
+    expect(w.block()).toMatchObject({
+      state: 'ready',
+      spec: { change: 'plan 2' },
+      ownerGo: expect.any(String),
+    });
+  }
+
+  it('a drag that answered a question does not approve the plan written after it', async () => {
+    const w = world([question, ready('plan 2')]);
+    await w.triage();
+    await w.sync();
+    w.drag();
+    await w.sync();
+    expect(w.labels()).toContain('agent:go');
+    await w.triage();
+    await onlyANewDragApproves(w);
+  });
+
+  it('nor does a drag followed by a comment, when triage ran before the sync', async () => {
+    const w = world([ready('plan 1'), ready('plan 2')]);
+    await w.triage();
+    await w.sync();
+    w.drag();
+    w.comment();
+    await w.triage();
+    await onlyANewDragApproves(w);
+  });
+
+  it('nor a go that came in while the new plan was being written', async () => {
+    const w = world([ready('plan 1')]);
+    await w.triage();
+    await w.sync();
+    w.comment();
+    const d = deps(w.gh, 'triage');
+    await runTriage({
+      ...d.opts,
+      runAgent: async () => {
+        w.drag();
+        await w.sync();
+        expect(w.labels()).toContain('agent:go');
+        return ready('plan 2');
+      },
+    });
+    expect(w.labels()).not.toContain('agent:go');
+    await onlyANewDragApproves(w);
+  });
+
+  it('nor a sync that had read the board before the new plan was asked about', async () => {
+    const w = world([ready('plan 1'), ready('plan 2')]);
+    await w.triage();
+    await w.sync();
+    w.drag();
+    w.comment();
+    w.whileSyncReads(w.triage);
+    await w.sync();
+    expect(w.labels()).not.toContain('agent:go');
+    await onlyANewDragApproves(w);
   });
 });

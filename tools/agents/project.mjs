@@ -8,7 +8,7 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { parseConfig } from './config.mjs';
 import { createGitHub, readTokenFile, withRetry } from './github.mjs';
-import { COLUMNS } from './project-columns.mjs';
+import { COLUMNS, ownerIntent } from './project-columns.mjs';
 import { planSync, readyRank } from './project-sync.mjs';
 
 const OWNER = 'UnreliableWitness';
@@ -233,6 +233,16 @@ export async function runSync({ ql, gh, config, summary }) {
         await setColumn(a.addProjectV2ItemById.item.id, 'Inbox');
         summary(`#${step.number}: added to the board`);
       } else if (step.type === 'go') {
+        // read again right before: the owner may have been asked something new since the board was read
+        const card = (await loadBoard(ql, board.projectId)).find(
+          (c) =>
+            c.content?.number === step.number &&
+            c.content.repo === `${OWNER}/${REPO}`,
+        );
+        if (!card || ownerIntent({ ...card, issue: card.content }) !== 'go') {
+          summary(`#${step.number}: asked again meanwhile, no go`);
+          continue;
+        }
         await gh.addLabels(step.number, ['agent:go']);
         summary(`#${step.number}: moved to Ready by the owner: agent:go`);
       } else if (step.type === 'move') {

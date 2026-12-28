@@ -188,7 +188,7 @@ export async function runTriage({
           await gh.addLabels(issue.number, a.labels);
         else if (a.type === 'removeLabels') {
           for (const l of a.labels)
-            if (issue.labels.some((x) => x.name === l))
+            if (a.always || issue.labels.some((x) => x.name === l))
               await gh.removeLabel(issue.number, l);
         } else if (a.type === 'close') await gh.close(issue.number, a.reason);
       }
