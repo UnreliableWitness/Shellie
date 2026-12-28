@@ -66,19 +66,29 @@ What should every agent know that is not in the code?
 [ For example: we never change the price table by hand.          ]
 Add documents…
 
-Your agent writes this up as a page: one short run on your own Claude Code subscription.
+Your agent writes this up as a page and then checks the brain: 2 runs on your own
+Claude Code subscription.
 
 [ Create brain ]                      More choices: name, folder, agent, wiki
 ```
 
-- With the question left empty and no documents, the line about the run is not shown, and nothing runs. Making a
-  brain only makes a folder.
+- The number counts what was given: each text or document is one run to write it up and one to check the brain after it.
+  With nothing given the line is not shown and nothing runs. Making a brain only makes a folder.
 - The name, folder, agent and wiki have the values they have today, folded under "More choices".
 - **There is no skip on this step.** A person who chose no tracker has no project, so no brain, as today.
-- When the agent that would write the page is not found or not signed in, the brain is made anyway and what was typed is
-  kept as a source. The page says so, and it is written up later from the brain's own screen.
+- A skip from before the update no longer counts as done: those people see the step again in Get started.
+- **Several projects connected at once:** the step is about one of them, which can be chosen, as today. Each other one
+  gets its brain through the offer on Home (part 3) when the person works in it.
+- The page checks the agent before it promises a run. Not found or not signed in: the brain is made anyway, what was
+  typed is kept as a source, and the page says it can be written up later from the brain's own screen.
+- Text that looks like it holds a secret is refused by the brain, as today. The page says so and keeps the text in the box.
 - What was typed goes through the brain's existing "add text", as a note with the title "What every agent should know".
   Documents go through "add files".
+
+### The repositories step
+
+As today, with one change: setup tells the page which project it is for, so the repository is added to that project and
+its brain also when the two are on different sites (work items on Azure DevOps, code on GitHub).
 
 ### The first task step
 
@@ -95,6 +105,8 @@ Task 401  Add a unit test for the discount         no size    [ Start ]
 
 - At most three of the person's own items in the current sprint that nobody started, the smallest first: `size-s`, then
   an estimate up to 4 hours, then the rest in sprint order. Items of `size-l`, epics and features are left out.
+- The items are read fresh when the step opens, for this project only. While they are read the page says so; when that
+  fails it says so too, with "Try again" and New task. It never says there is nothing before it knows.
 - Start is the same Start as on Home. "Something else…" opens New task.
 - With no such items the page says "Nothing in this sprint is yours and still to do" and offers New task.
 - The step is done once this computer has a task, of any age. So nobody who already works with Shellie sees it.
@@ -112,7 +124,12 @@ A finished task's page gets one line under its facts, **What this taught the bra
 | Held until the work is accepted | 1 way of working goes in once this work is accepted. |
 | Nothing | Nothing new to keep from this one. |
 | Stopped | Not looked back yet: Claude Code is not signed in. (or: the daily limit is reached) |
+| Given up | Shellie could not look back at this task. |
 | Not asked | The line is not shown. |
+
+Shellie does not keep this today: a look back that finds nothing leaves no trace, and a way that went in does not know its
+task. So the look back writes a small record of what it concluded, by task, on this computer. **The line tells what
+happened then**, also when a way was taken back since. Tasks from before this have no record and no line.
 
 Several can be true at once; they are then joined in one line. "Look" opens the brain's Dreams or Ways of working. The
 line is on every finished task that was dreamt about, not only the first: it is point 3 of the story, shown where the
@@ -124,7 +141,7 @@ Home's offers stay as they are: at most one, either button is an answer, none wh
 added. The order is:
 
 1. **Brain** (new): the active project has no brain. "Webshop has no brain yet" / "Create brain". This reaches the
-   people who skipped it before, and projects connected later. It is remembered per project, not once for all.
+   people who put Get started away, and projects connected later. It is remembered per project, not once for all.
 2. **Colleague** (new): a task is finished and the brain is not shared. "Work with colleagues? They can use the same
    brain." / "Share the brain". It opens the sharing guide that exists.
 3. Dreaming, as today.
@@ -170,10 +187,10 @@ walked on an empty data folder against both test projects, Azure DevOps and GitH
 
 - No AI runs before a button that says so was pressed. Nothing that costs money beyond the person's own subscription.
 - The words of `docs/words.md`. A figure has its ⓘ.
-- A setup that was half done before the update goes on: a brain step that was skipped counts as done, and the offer asks.
+- A setup that was half done before the update goes on where it was, with the skipped brain as a step again.
 - Works for Azure DevOps and GitHub, and with every agent a brain can run on.
 
 ## Left to the builder
 
-The exact words, the layout within the app's own components, how the finished task finds what its dream concluded, and
+The exact words, the layout within the app's own components, where the record of a look back is kept, and
 where the per-project answer to the brain offer is kept.
