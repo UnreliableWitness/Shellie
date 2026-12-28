@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   aBuild,
   aCheck,
@@ -19,6 +19,7 @@ import {
   elsewhere,
   finishWaitsWords,
   hiding,
+  NEW_CONVERSATION,
   taskWork,
   type BuildAct,
   type BuildFacts,
@@ -979,13 +980,28 @@ it('says that the tab has a conversation of its own when the bot’s is not ther
   const GOES_ON = expect.stringContaining('goes on in the bot’s conversation');
   const NEW = 'The tab starts a new conversation.';
   expect(view(b).tabNote).toEqual(GOES_ON);
-  expect(view(b, { sessionGone: true }).tabNote).toBe(NEW);
+  expect(view(b, { sessionGone: () => true }).tabNote).toBe(NEW);
+  expect(view(b, { sessionGone: () => false }).tabNote).toEqual(GOES_ON);
   const tabs = (...own: boolean[]) => ({
     ...b,
     steers: [aSteer({ tabs: own.map((x, i) => ({ id: `t${i}`, own: x })) })],
   });
   expect(view(tabs(false)).tabNote).toEqual(GOES_ON);
   expect(view(tabs(false, true)).tabNote).toBe(NEW);
+});
+
+it('looks whether the bot’s conversation is gone only when the tab note is shown', () => {
+  const sessionGone = vi.fn(() => true);
+  const b = { rounds: [aRound({ session: 's1' })] };
+  expect(view({ ...b, state: 'opened' }, { sessionGone }).tabNote).toBeNull();
+  expect(view({ state: 'ready', rounds: [] }, { sessionGone }).tabNote).toBe(
+    NEW_CONVERSATION,
+  );
+  expect(sessionGone).not.toHaveBeenCalled();
+  expect(view({ ...b, state: 'ready' }, { sessionGone }).tabNote).toBe(
+    NEW_CONVERSATION,
+  );
+  expect(sessionGone).toHaveBeenCalledTimes(1);
 });
 
 it('shows the comment and the tags only of a build that wrote them', () => {

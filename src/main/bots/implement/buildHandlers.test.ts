@@ -69,7 +69,7 @@ const make = (over: Partial<Parameters<typeof createBuildHandlers>[0]> = {}) =>
       { id: TASK.repoId, name: 'shop-api', path: '/src/shop-api' } as Repo,
     ],
     folders: () => [{ path: '/home/robin', as: '~' }],
-    sessionExists: (id) => id === 'kept',
+    sessionExists: (_agent, id) => id === 'kept',
     openClaude: async (_task, session) => {
       order.push(`tab ${session}`);
       return { id: 'tab1', kind: 'claude', label: 'Claude Code' };
@@ -346,6 +346,31 @@ describe('Take over', () => {
       'opencode tab kept lab/m1',
       'opencode tab null lab/m1',
     ]);
+  });
+
+  it('looks for the bot’s conversation only for a tab note that is shown, with the build’s own agent', () => {
+    const asked: string[] = [];
+    const m = make({
+      sessionExists: (agent, id) => {
+        asked.push(`${agent} ${id}`);
+        return true;
+      },
+    });
+    const at = (id: string, over: Partial<Build>) =>
+      aBuild({ id, project: P, rounds: [aRound({ session: id })], ...over });
+    builds = [
+      at('s1', { state: 'opened' }),
+      at('s2', { state: 'opened', agent: 'opencode', model: 'lab/m1' }),
+      at('s3', { state: 'failed' }),
+    ];
+    expect(m.viewsOf(P).map((v) => v.tabNote)).toEqual([null, null, null]);
+    expect(asked).toEqual([]);
+    builds = [
+      at('s4', { state: 'stuck', agent: 'claude' }),
+      at('s5', { state: 'stuck', agent: 'opencode', model: 'lab/m1' }),
+    ];
+    m.viewsOf(P);
+    expect(asked).toEqual(['claude s4', 'opencode s5']);
   });
 
   it('opens the tab after the agent ended, in its session', async () => {
