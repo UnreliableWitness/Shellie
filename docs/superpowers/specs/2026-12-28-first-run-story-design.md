@@ -1,6 +1,6 @@
 # First run tells the story
 
-Status: draft, waits for the owner's yes.
+Status: approved by the owner on 2026-12-28, the row on Home included.
 
 ## Why
 
@@ -163,7 +163,7 @@ Webshop, from item to merged ⓘ   12 to size · 5 sized · 2 being built · 3 i
 - It uses the call and the five-minute memory the Overview uses. The first time in five minutes it asks the tracker, so
   it loads after the rest of Home and never holds Home up. It is not refreshed on a timer.
 - It is not shown while Get started has steps left, while every stage is empty, or when nothing could be read.
-- This is permanent space on Home, so it needs the owner's explicit yes.
+- This is permanent space on Home; the owner said yes to it on 2026-12-28.
 
 ## Measuring
 
