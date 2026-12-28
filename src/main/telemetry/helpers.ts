@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { Handlers } from '../../shared/ipc';
+import { callSentAt } from '../ipc/sentAt';
 import { RendererTelemetrySchema } from '../../shared/telemetry';
 import { TokenUnavailableError } from '../services/ConnectionStore';
 import type { Telemetry } from './AppInsightsClient';
@@ -147,7 +148,8 @@ export class PrivateMessageError extends Error {
 }
 
 /**
- * Times every IPC call into `stats` under its channel (metric `ipc.ms`), and records a rejected one as an
+ * Times every IPC call into `stats` under its channel (metric `ipc.ms`), and the wait from the renderer's send to
+ * the handler's start when the send time is known (`ipc.queue.ms`). Records a rejected call as an
  * exception tagged with its channel (never its arguments), then rethrows. A `PrivateMessageError` is recorded with its
  * public sentence only.
  */
@@ -163,6 +165,9 @@ export function trackHandlerFailures(
   ][]) {
     out[channel] = async (...args) => {
       const t0 = performance.now();
+      const sent = callSentAt();
+      if (sent !== null)
+        stats.record('ipc.queue.ms', channel, Math.max(0, Date.now() - sent));
       const end = stats.begin(channel);
       try {
         const result = await fn(...args);

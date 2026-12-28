@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Handlers } from '../../shared/ipc';
 import { callingWindow } from './callingWindow';
+import { wrapSent } from '../../shared/ipcSentAt';
 import { registerIpc } from './register';
+import { callSentAt } from './sentAt';
 
 type Fn = (event: never, ...args: unknown[]) => Promise<unknown>;
 
@@ -50,6 +52,26 @@ describe('registerIpc', () => {
     await expect(
       registered.get('repos:remove')?.(fromApp, 'x'),
     ).rejects.toThrow('boom');
+  });
+
+  it('unwraps the preload envelope: the handler gets the original arguments and the send time', async () => {
+    const { ipc, registered } = fakeIpc();
+    const calls: unknown[][] = [];
+    const handlers = {
+      'terminals:write': async (...args: unknown[]) => {
+        calls.push([...args, callSentAt()]);
+      },
+    } as unknown as Handlers;
+    registerIpc(ipc, handlers, isApp);
+    await registered.get('terminals:write')?.(
+      fromApp,
+      wrapSent(['t1', 'ls\r'], 1234),
+    );
+    await registered.get('terminals:write')?.(fromApp, 't2', 'pwd\r');
+    expect(calls).toEqual([
+      ['t1', 'ls\r', 1234],
+      ['t2', 'pwd\r', null],
+    ]);
   });
 
   it('lets a handler know the window that asks', async () => {
