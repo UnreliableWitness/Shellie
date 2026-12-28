@@ -62,13 +62,28 @@ let replies: Reply[];
 let asked: string[];
 let ids: number;
 
+/** The git commands whose answer stays the same while nobody commits, here or on the origin. */
+const STEADY = new Set([
+  'cat-file',
+  'config',
+  'fetch',
+  'ls-tree',
+  'remote',
+  'rev-parse',
+]);
 /** The real git, counted; `broken` says which commands fail. */
 class CountingGit extends GitClient {
   broken: (cwd: string, args: string[]) => boolean = () => false;
+  /** What git said of a repository, for a test in which none changes for months: a git process is slow. */
+  kept: Map<string, ReturnType<GitClient['run']>> | null = null;
   override run(...a: Parameters<GitClient['run']>) {
     asked.push(a[1][0]);
     if (this.broken(a[0], a[1])) return Promise.reject(new Error('git broke'));
-    return super.run(...a);
+    if (!this.kept || !STEADY.has(a[1][0])) return super.run(...a);
+    const key = JSON.stringify([a[0], a[1]]);
+    const said = this.kept.get(key) ?? super.run(...a);
+    this.kept.set(key, said);
+    return said;
   }
 }
 
@@ -543,6 +558,7 @@ describe('code that does not change', () => {
   const plan = planOf('src/orders', 'src/users');
   /** The days, counted from now, on which each run was made: all the calls of the agent. */
   const over = async (days: number) => {
+    (client as CountingGit).kept = new Map();
     const made: Record<number, number[]> = {};
     for (let day = 0; day < days; day += 1) {
       for (let next = await look(); next; next = await look()) {
