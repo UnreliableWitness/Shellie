@@ -651,6 +651,9 @@ describe("a brain in a repo of the keeper's own", () => {
     expect(
       (await git.run(b.path, ['config', '--get', 'core.autocrlf'])).trim(),
     ).toBe('false');
+    expect(
+      (await git.run(b.path, ['config', '--get', 'core.symlinks'])).trim(),
+    ).toBe('false');
     await expect(joinBrain(own(), server)).rejects.toThrow(
       /already have a brain/,
     );

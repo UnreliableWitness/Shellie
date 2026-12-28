@@ -72,6 +72,18 @@ export const jobOutputChanged = async (
     ])
   ).trim() !== '';
 
+/**
+ * A link a colleague committed could lead anywhere on this disk: git writes it as a small text file. A joined brain has
+ * this from its clone; one shared from here, or joined before 2026-12-28, gets it before a pull brings anything in.
+ */
+export async function linksAsText(git: GitRun, dir: string): Promise<void> {
+  const now = await git
+    .run(dir, ['config', '--local', '--get', 'core.symlinks'])
+    .catch(() => '');
+  if (now.trim() !== 'false')
+    await git.run(dir, ['config', '--local', 'core.symlinks', 'false']);
+}
+
 /** What the brain is compared with: the server's main, or the empty tree before it has one. */
 export const serverBase = async (
   git: GitClient,

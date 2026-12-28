@@ -3080,10 +3080,49 @@ describe('brain handlers', () => {
     await expect(
       h['brain:openSource'](v.id, 'sources/../SCHEMA.md'),
     ).rejects.toThrow(/under sources/);
+    await fs.writeFile(path.join(v.path, 'sources/k.pdf'), 'x');
     await expect(
       h['brain:openSource'](v.id, 'sources/k.pdf'),
     ).resolves.toBeUndefined();
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'opens the real file behind a source, and only when that is a document under sources too',
+    async () => {
+      const opened: string[] = [];
+      h = createBrainHandlers({
+        ...deps,
+        openPath: async (p) => {
+          opened.push(p);
+          return '';
+        },
+      });
+      const v = await h['brain:create'](NEW);
+      const at = (rel: string) => path.join(v.path, rel);
+      await fs.mkdir(at('sources/more'), { recursive: true });
+      const outside = path.join(userData, 'outside.pdf');
+      await fs.writeFile(outside, 'x');
+      await fs.writeFile(at('sources/run.command'), 'x');
+      await fs.writeFile(at('wiki/page.md'), 'x');
+      await fs.writeFile(at('sources/real.pdf'), 'x');
+      await fs.symlink(outside, at('sources/out.pdf'));
+      await fs.symlink('run.command', at('sources/program.pdf'));
+      await fs.symlink('../wiki/page.md', at('sources/page.md'));
+      await fs.symlink(userData, at('sources/folder'));
+      await fs.symlink('../real.pdf', at('sources/more/same.pdf'));
+      for (const rel of [
+        'sources/out.pdf',
+        'sources/program.pdf',
+        'sources/page.md',
+        'sources/folder/outside.pdf',
+        'sources/gone.pdf',
+      ])
+        await expect(h['brain:openSource'](v.id, rel), rel).rejects.toThrow();
+      expect(opened).toEqual([]);
+      await h['brain:openSource'](v.id, 'sources/more/same.pdf');
+      expect(opened).toEqual([await fs.realpath(at('sources/real.pdf'))]);
+    },
+  );
 
   it("forTask resolves by connection and the work item's project", async () => {
     const v = await h['brain:create'](NEW);
