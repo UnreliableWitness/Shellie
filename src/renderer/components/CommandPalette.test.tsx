@@ -37,7 +37,7 @@ describe('CommandPalette', () => {
     open();
     expect(field()).toHaveFocus();
     expect(screen.getByText('Go to')).toBeInTheDocument();
-    expect(rows()[0]).toContain('Home');
+    expect(rows()[0]).toContain('My work');
     expect(screen.getAllByRole('option')[0]).toHaveAttribute(
       'aria-selected',
       'true',

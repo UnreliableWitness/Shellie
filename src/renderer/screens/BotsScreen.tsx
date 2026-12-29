@@ -83,7 +83,7 @@ function ProjectBots() {
   const at = useStore((s) => (s.screen.kind === 'bots' ? s.screen : null));
   const { view, failed, retry, project } = useBotsState();
   const { act, run, busy, error } = useBotActions(project);
-  const back = <BotBack to={{ kind: 'project' }} label="Overview" />;
+  const back = <BotBack to={{ kind: 'project' }} label="Home" />;
   if (project === null || view === null)
     return (
       <BotsLoading

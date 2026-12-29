@@ -393,7 +393,7 @@ export function GetStartedScreen() {
           </p>
           <StepCards />
           <p className="small muted">
-            Nothing here is required. Skip to Home and Shellie works with a
+            Nothing here is required. Skip to My work and Shellie works with a
             shell alone; every step is in Settings later.{' '}
             <button type="button" className="link" onClick={() => void skip()}>
               Skip for now

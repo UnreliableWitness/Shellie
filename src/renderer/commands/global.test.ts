@@ -38,7 +38,7 @@ describe('globalCommands', () => {
     expect(
       Object.fromEntries(keyed.map((c) => [c.id, c.shortcut!.code])),
     ).toEqual({
-      'goto.home': 'KeyH',
+      'goto.project': 'KeyH',
       'goto.sprint': 'KeyS',
       'goto.week': 'KeyW',
       'goto.newTask': 'KeyN',
@@ -73,6 +73,18 @@ describe('globalCommands', () => {
         'app.getStarted',
       ]),
     );
+  });
+
+  it('goes to the project’s Home and to My work, and finds both under their old names', () => {
+    const of = (id: string) => commands().find((c) => c.id === id)!;
+    expect(of('goto.home').title).toBe('My work');
+    expect(of('goto.home').keywords).toContain('dashboard');
+    expect(of('goto.project').title).toBe('Home');
+    expect(of('goto.project').keywords).toContain('overview');
+    of('goto.project').run();
+    expect(useStore.getState().screen).toEqual({ kind: 'project' });
+    of('goto.home').run();
+    expect(useStore.getState().screen).toEqual({ kind: 'home' });
   });
 
   it('goes where a place command says', () => {
@@ -147,7 +159,7 @@ describe('globalCommands', () => {
     expect(useStore.getState().screen.kind).toBe('sprint');
   });
 
-  it('goes Home on a switch from a page of the project left behind', () => {
+  it('goes to the other project’s Home on a switch from a page of the project left behind', () => {
     useStore.setState({
       connections: [connection('c1', 'Rome'), connection('c2', 'Oslo')],
       screen: { kind: 'brain', brainId: 'b1' },
@@ -155,7 +167,7 @@ describe('globalCommands', () => {
     commands()
       .find((c) => c.id.startsWith('goto.connection.'))
       ?.run();
-    expect(useStore.getState().screen.kind).toBe('home');
+    expect(useStore.getState().screen).toEqual({ kind: 'project' });
   });
 
   it('Next project goes round the projects, and is not there with one', () => {

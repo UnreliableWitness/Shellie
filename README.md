@@ -63,7 +63,7 @@ flowchart LR
 
 <table>
 <tr>
-<td width="50%" valign="top"><img src="docs/screenshots/home.png" alt="Home: what needs you, your tasks with their cost, your pull requests" /><br /><b>Home.</b> What needs you now, across every project and organization.</td>
+<td width="50%" valign="top"><img src="docs/screenshots/home.png" alt="My work: what needs you, your tasks with their cost, your pull requests" /><br /><b>My work.</b> What needs you now, across every project and organization.</td>
 <td width="50%" valign="top"><img src="docs/screenshots/sprint.png" alt="The sprint in backlog order with time spent against the estimate and a Start button per item" /><br /><b>Sprint.</b> Your real backlog, time spent against the estimate, and Start on every row.</td>
 </tr>
 <tr>

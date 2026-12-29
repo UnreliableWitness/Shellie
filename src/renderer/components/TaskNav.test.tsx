@@ -285,13 +285,14 @@ describe('the quiet nav', () => {
     screen.queryByRole('group', { name: /^(Needs you|Now)$/ });
   const withNeeds = { wrapper: NeedsProvider };
 
-  it('shows the palette field, Home, the tasks and New task, and of the places only Sprint, the brain, Bots and Settings', async () => {
+  it('shows the palette field, My work, the tasks and New task, and of the places only Home, Sprint, the brain, Bots and Settings', async () => {
     installFakeApi({ 'brain:list': () => [listedBrain()] });
     useStore.setState({ connections: [conn('c1', 'Shellie')], reading: [] });
     render(<TaskNav />);
     expect(
       screen.getByRole('button', { name: 'Go to or run' }),
     ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'My work' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Home' })).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: /New task/ }),
@@ -299,9 +300,45 @@ describe('the quiet nav', () => {
     await waitFor(() =>
       expect(allCommands().map((c) => c.title)).toContain('Brain: Acme'),
     );
-    for (const name of ['Week', 'Project', 'Dreams'])
+    for (const name of ['Week', 'Project', 'Overview', 'Dreams'])
       expect(screen.queryByRole('button', { name })).toBeNull();
     expect(within(needsYou()!).queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('has the project’s Home under the switcher and above Sprint, one click away', async () => {
+    installFakeApi();
+    useStore.setState({
+      screen: { kind: 'home' },
+      connections: [conn('c1', 'Shellie'), conn('c2', 'Oslo')],
+      connectionId: 'c1',
+    });
+    render(<TaskNav />);
+    const names = screen
+      .getAllByRole('button')
+      .map((b) => b.getAttribute('aria-label') ?? b.textContent);
+    const at = names.indexOf('My work');
+    expect(names.slice(at, at + 4)).toEqual([
+      'My work',
+      'Project Shellie, switch project',
+      'Home',
+      'Sprint',
+    ]);
+    const home = screen.getByRole('button', { name: 'Home' });
+    const mine = screen.getByRole('button', { name: 'My work' });
+    expect(mine).toHaveAttribute('aria-current', 'page');
+    expect(home).not.toHaveAttribute('aria-current');
+    await userEvent.click(home);
+    expect(useStore.getState().screen).toEqual({ kind: 'project' });
+    expect(home).toHaveAttribute('aria-current', 'page');
+    expect(mine).not.toHaveAttribute('aria-current');
+  });
+
+  it('has no Home while there is no project', () => {
+    installFakeApi();
+    useStore.setState({ connections: [], connectionId: null });
+    render(<TaskNav />);
+    expect(screen.getByRole('button', { name: 'My work' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Home' })).toBeNull();
   });
 
   it('names the Sprint place Issues for a GitHub project', async () => {
@@ -1614,11 +1651,11 @@ describe('TaskNav', () => {
       ),
     ).toBeInTheDocument();
     await userEvent.unhover(rail);
-    // The rail keeps the palette, Home and Sprint; the other places are behind them.
+    // The rail keeps the palette, My work and Sprint; the other places are behind them.
     expect(
       screen.getByRole('button', { name: 'Go to or run' }),
     ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Home' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'My work' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sprint' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Week' })).toBeNull();
     await userEvent.click(

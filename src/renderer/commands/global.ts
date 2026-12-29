@@ -47,7 +47,7 @@ export function nextProjectCommand(): Command {
 type Screen = Parameters<Store['go']>[0];
 
 /**
- * The places every project has, with their keys: Mod+Shift and a letter, since Mod and a letter alone belongs to
+ * The places that are always there, with their keys (the project's Home has its own, `projectHome`): Mod+Shift and a letter, since Mod and a letter alone belongs to
  * the shell on Windows (Ctrl+S, Ctrl+W) and to the window on macOS (Cmd+W, Cmd+H). Dreams (M, for its moon) and
  * the project's brain (B) are offered by `usePlaceCommands`, which knows whether the project has them.
  */
@@ -58,7 +58,13 @@ const PLACES: {
   code?: string;
   keywords?: string[];
 }[] = [
-  { id: 'goto.home', title: 'Home', screen: { kind: 'home' }, code: 'KeyH' },
+  {
+    id: 'goto.home',
+    title: 'My work',
+    screen: { kind: 'home' },
+    // Its name until 2026-12-29 is the project's page now.
+    keywords: ['dashboard', 'needs you', 'all projects'],
+  },
   {
     id: 'goto.sprint',
     title: 'Sprint',
@@ -113,13 +119,33 @@ const placeCommand = (
   run: () => go(p.screen),
 });
 
+/** The active project's Home. Its key goes to My work while there is no project. */
+function projectHome(from: 'key' | 'palette'): Command {
+  return {
+    id: 'goto.project',
+    title: 'Home',
+    group: 'goto',
+    shortcut: { code: 'KeyH', shift: true },
+    keywords: ['overview', 'project'],
+    run: () => {
+      const s = useStore.getState();
+      if (!activeConnection(s)) return s.go({ kind: 'home' });
+      s.go({ kind: 'project' });
+      track('project.open', { from });
+    },
+  };
+}
+
 /**
  * The places with a key, for the shortcut handler: built once, and they read the store when they run, so asking
  * on every key press with the mod key down costs nothing.
  */
-const PLACE_SHORTCUTS: Command[] = PLACES.filter((p) => p.code).map((p) =>
-  placeCommand(p, (screen) => useStore.getState().go(screen)),
-);
+const PLACE_SHORTCUTS: Command[] = [
+  projectHome('key'),
+  ...PLACES.filter((p) => p.code).map((p) =>
+    placeCommand(p, (screen) => useStore.getState().go(screen)),
+  ),
+];
 export const placeShortcutCommands = (): Command[] => PLACE_SHORTCUTS;
 
 /**
@@ -142,6 +168,7 @@ export function globalCommands(s: Store): Command[] {
     );
   return [
     place('goto.home'),
+    ...(connection ? [projectHome('palette')] : []),
     {
       ...place('goto.sprint'),
       // A GitHub project whose board has no sprints: the page lists its open issues.
@@ -154,15 +181,6 @@ export function globalCommands(s: Store): Command[] {
     place('goto.limits'),
     ...(connection
       ? [
-          {
-            id: 'goto.project',
-            title: 'Overview',
-            group: 'goto' as const,
-            run: () => {
-              s.go({ kind: 'project' });
-              track('project.open', { from: 'palette' });
-            },
-          },
           {
             id: 'goto.bots',
             title: 'Bots',

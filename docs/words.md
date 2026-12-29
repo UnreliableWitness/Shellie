@@ -8,7 +8,8 @@ The story these words serve is at the top of `CLAUDE.md`.
 | Word | Means | Not |
 | --- | --- | --- |
 | project | What a team works on: one tracker project with its brain, repositories and bots. | workspace (that is a task's checkout) |
-| Overview | The app's page with what goes on in a project: sprint, brains, bots, repositories. It defines nothing. | Project page |
+| My work | The page Shellie opens on: what needs you, your tasks and pull requests, across every project. | Home (that is a project's), dashboard |
+| Home | A project's page with what goes on in it: the line, sprint, brains, bots, repositories. It defines nothing. A brain has a Home tab of its own. | Overview, Project page |
 | the line | A project's work from item to merged, in five stages: to size, sized, being built, in review, merged. | pipeline (that is a build in Azure DevOps), board |
 | brain | The project's memory and definition: pages, sources, structure, ways of working, the project's repositories. | wiki (that is the tracker's or Confluence's own), knowledge base |
 | page | One Markdown page in a brain. | article, note, doc |

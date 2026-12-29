@@ -19,7 +19,7 @@ export function NotificationsCategory() {
         id="user-notify-reading"
         category="Notifications"
         title="Reading tips"
-        description="Says on Home, on a brain and before a task that there is something to read that fits your work. The reading list in a brain stays either way."
+        description="Says on My work, on a brain and before a task that there is something to read that fits your work. The reading list in a brain stays either way."
         keywords={['long reads', 'letters', 'reading list', 'nudge', 'brain']}
         label="Say what there is to read in a brain"
       />
