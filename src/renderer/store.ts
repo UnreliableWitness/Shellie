@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { BotWork } from '../shared/buildView';
 import type { BotOnItem } from '../shared/botStart';
 import { errorMessage } from '../shared/errors';
+import type { LineStage } from '../shared/line';
 import type { AttentionSnapshot } from '../shared/attention';
 import type { SourceType } from '../shared/brain';
 import {
@@ -238,7 +239,11 @@ export type Screen =
       at?: string;
     }
   /** The active project's Overview: what goes on in it. What the project is stands in its brain. */
-  | { kind: 'project' }
+  | {
+      kind: 'project';
+      /** The stage of its line that is chosen when it opens. */
+      stage?: LineStage;
+    }
   /** A brain: the local knowledge folder of one Azure DevOps project. */
   | {
       kind: 'brain';

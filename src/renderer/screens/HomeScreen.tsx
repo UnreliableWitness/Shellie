@@ -1,9 +1,10 @@
 import { Failed, Loading, Stale } from '../components/ui/LoadState';
 import { ArrowClockwise16Regular } from '@fluentui/react-icons';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { SwitchedOffNotice } from '../components/dreams/SwitchedOffNotice';
 import { useDreams } from '../components/dreams/useDreams';
 import { Band } from '../components/home/Band';
+import { LineRow } from '../components/home/LineRow';
 import { NeedsYouCard } from '../components/home/NeedsYouCard';
 import {
   GetStartedBand,
@@ -54,6 +55,9 @@ export function HomeScreen() {
       },
     [raw, connections],
   );
+  // The first reading is done, or it failed. It stays so: a later refresh does not read the line again.
+  const [ready, setReady] = useState(false);
+  if (!ready && snapshot && !refreshing) setReady(true);
   const go = useStore((s) => s.go);
   const setConnectionId = useStore((s) => s.setConnectionId);
   const loadTypes = useWorkItemTypes((s) => s.load);
@@ -131,6 +135,9 @@ export function HomeScreen() {
         )}
         <div className="home-cols">
           <div className="home-work">
+            {settingUp === false && (snapshot || !failed) && (
+              <LineRow ready={ready} />
+            )}
             <TasksBand today={today} />
             {connections.length > 0 && <UpNextBand snapshot={snapshot} />}
             {connections.length > 0 &&

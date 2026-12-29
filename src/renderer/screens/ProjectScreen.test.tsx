@@ -273,6 +273,19 @@ const fake = (over: FakeHandlers = {}) =>
 const band = (name: string) => screen.findByRole('region', { name });
 
 describe('Overview', () => {
+  it('opens at the stage pressed on Home once: not for another project, nor on the way back', async () => {
+    fake();
+    useStore.setState({ screen: { kind: 'project', stage: 'merged' } });
+    render(<Shell />);
+    const merged = () => screen.findByRole('button', { name: /Merged/ });
+    expect(await merged()).toHaveAttribute('aria-pressed', 'true');
+    expect(useStore.getState().screen).toEqual({ kind: 'project' });
+    act(() => useStore.getState().switchProject('c2'));
+    await waitFor(async () =>
+      expect(await merged()).toHaveAttribute('aria-pressed', 'false'),
+    );
+  });
+
   it('shows the sprint band with whole-sprint counts and my items', async () => {
     const a = fake();
     render(<Shell />);

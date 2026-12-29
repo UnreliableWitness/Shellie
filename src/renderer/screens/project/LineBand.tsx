@@ -14,16 +14,10 @@ import { eur, plural } from '../../format';
 import type { NeedRow } from '../../home/needsYou';
 import { useNeeds } from '../../home/useNeeds';
 import { useLiveQuery } from '../../hooks/useLiveQuery';
+import { LINE_STAGE, LineCounts } from '../../lineWords';
 import { useStore } from '../../store';
 import { track } from '../../telemetry';
 
-const STAGE: Record<LineStage, string> = {
-  'to-size': 'To size',
-  sized: 'Sized',
-  building: 'Being built',
-  review: 'In review',
-  merged: 'Merged',
-};
 /** How many items the list shows before it is asked for all. */
 const SHOWN = 6;
 
@@ -115,7 +109,7 @@ function Row({ i, need }: { i: LineItem; need: NeedRow | undefined }) {
       ) : (
         <span className="line-title">{title}</span>
       )}
-      <span className="small">{STAGE[i.stage]}</span>
+      <span className="small">{LINE_STAGE[i.stage]}</span>
       <span className="muted small">
         {i.by === 'bot' ? 'Implementer' : i.by === 'person' ? 'a person' : ''}
       </span>
@@ -155,9 +149,16 @@ function Row({ i, need }: { i: LineItem; need: NeedRow | undefined }) {
 }
 
 /** The project's work from item to merged: where it stands, what it took and where a person stepped in. */
-export function LineBand({ connection }: { connection: Connection }) {
+export function LineBand({
+  connection,
+  stage: first = null,
+}: {
+  connection: Connection;
+  /** The stage it opens at. */
+  stage?: LineStage | null;
+}) {
   const id = connection.id;
-  const [stage, setStage] = useState<LineStage | null>(null);
+  const [chosen, setStage] = useState<LineStage | null>(first);
   const [all, setAll] = useState(false);
   const { rows: needs } = useNeeds();
   // A task that starts, ends or gets its pull request moves on the line.
@@ -193,6 +194,8 @@ export function LineBand({ connection }: { connection: Connection }) {
         )}
       </Band>
     );
+  // A project without a Triage bot has no first two.
+  const stage = chosen && value.stages.includes(chosen) ? chosen : null;
   const of = (s: LineStage) => value.items.filter((i) => i.stage === s);
   // What goes on now; when nothing does, what was merged last.
   const now = value.items.filter(
@@ -208,13 +211,11 @@ export function LineBand({ connection }: { connection: Connection }) {
         <span className="muted small">
           Merged in the last {LINE_DAYS.merged} days{' '}
           <HelpTip label="From item to merged">
-            The stages come from the tracker and from the tasks on this
-            computer. Open items count when they were made in the last{' '}
-            {LINE_DAYS.items} days. Hours and euros are of what ran on this
-            computer, all of it, billable or not; person hours and agent hours
-            are never added together. Work of colleagues shows without figures.
-            Steered: a person took over a build of the bot for a while, said or
-            changed something, and handed it back.
+            <LineCounts /> Hours and euros are of what ran on this computer, all
+            of it, billable or not; person hours and agent hours are never added
+            together. Work of colleagues shows without figures. Steered: a
+            person took over a build of the bot for a while, said or changed
+            something, and handed it back.
           </HelpTip>
         </span>
       }
@@ -241,7 +242,7 @@ export function LineBand({ connection }: { connection: Connection }) {
               {of(s).length}
               {value.more.includes(s) ? '+' : ''}
             </b>
-            <span>{STAGE[s]}</span>
+            <span>{LINE_STAGE[s]}</span>
           </button>
         ))}
       </div>

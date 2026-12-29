@@ -1,4 +1,5 @@
 import { codexModels } from '../services/codexModels';
+import type { LineView } from '../../shared/line';
 import { captureOffText, USAGE_PORT_SECTION } from '../../shared/usage';
 import { codexHome } from '../budget/codexSessions';
 import type { LimitRow } from '../../shared/limitsView';
@@ -2225,7 +2226,12 @@ export function createHandlers(s: Services): Handlers {
       changes: Map<string, number>;
     }
   >();
-  const lineOf = async (connectionId: string, fresh: boolean) => {
+  /** A read under way, by project: Home and the Overview may ask at once. */
+  const linesRunning = new Map<string, Promise<LineView>>();
+  const lineOf = async (
+    connectionId: string,
+    fresh: boolean,
+  ): Promise<LineView> => {
     const c = s.connections.find(connectionId);
     if (!c) throw new Error('This project is no longer connected.');
     const github = c.provider === 'github';
@@ -5923,8 +5929,16 @@ export function createHandlers(s: Services): Handlers {
       );
     },
     'usage:receiverStatus': async () => receiverStatus(),
-    'line:get': async (connectionId, fresh) =>
-      lineOf(connectionId, fresh === true),
+    'line:get': async (connectionId, fresh) => {
+      if (fresh === true) return lineOf(connectionId, true);
+      const running = linesRunning.get(connectionId);
+      if (running) return running;
+      const line = lineOf(connectionId, false).finally(() =>
+        linesRunning.delete(connectionId),
+      );
+      linesRunning.set(connectionId, line);
+      return line;
+    },
     'cost:report': async (q) => {
       const report = costReport(
         (await ledger()) ?? [],

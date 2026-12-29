@@ -4,8 +4,8 @@ import { stepsFrom } from '../../onboardingState';
 import { dismissOnboarding, StepCards } from '../../screens/GetStartedScreen';
 import { useStore } from '../../store';
 
-/** Whether first-run steps are left and not put away; false until that is known. */
-export function useGetStarted(): boolean {
+/** Whether first-run steps are left and not put away; null until that is known. */
+export function useGetStarted(): boolean | null {
   const settings = useStore((s) => s.settings);
   const connections = useStore((s) => s.connections);
   const repos = useStore((s) => s.repos);
@@ -13,8 +13,8 @@ export function useGetStarted(): boolean {
   const { brains, loaded } = useActiveBrainsLoaded();
   const fetching = useFetching();
   // Before the brains are in, the brain step would read as todo and flash the band.
-  if (!settings || !loaded || settings.onboarding.dismissedAt !== null)
-    return false;
+  if (settings && settings.onboarding.dismissedAt !== null) return false;
+  if (!settings || !loaded) return null;
   return (
     stepsFrom({ settings, connections, repos, brains, tasks, fetching })
       .current !== null
