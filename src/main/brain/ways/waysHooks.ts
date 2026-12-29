@@ -45,6 +45,7 @@ import {
 import { errorMessage } from '../../../shared/errors';
 import { LESSON_LIMITS } from '../../../shared/lessons';
 import { oneLine, plural } from '../../../shared/text';
+import type { Taught, TaughtHold } from '../../../shared/taught';
 import type { TelemetryProps } from '../../../shared/telemetry';
 import { dayKey } from '../../../shared/time';
 import type { LeakMatcher } from '../../secrets/LeakMatcher';
@@ -130,7 +131,7 @@ const watchable = (w: WorkToLearn): Omit<Watched, 'since'> => ({
   buildId: w.buildId ?? null,
 });
 
-type Runner = Pick<BrainJobRunner, 'jobs' | 'enqueue' | 'stopJob'>;
+type Runner = Pick<BrainJobRunner, 'jobs' | 'enqueue' | 'stopJob' | 'held'>;
 
 const GONE = 'There is nothing left to learn from in this work.';
 const TOO_SHORT =
@@ -302,6 +303,10 @@ type ReflectRun = Run & {
 type Before = SessionRun | ReviewRun | ReflectRun;
 /** What was kept of an answer: the sentence of it, how many ways wait for a look, and how many were seen again. */
 type Kept = { said: string; staged: number; seenAgain: number };
+
+/** Where a look back that is not done is. */
+type NotDone = OmitBrain<Exclude<Taught, { state: 'done' }>>;
+type OmitBrain<T> = T extends unknown ? Omit<T, 'brainId'> : never;
 
 /** What a read needs to ask for lessons, and to keep them. */
 export type LessonsOf = {
@@ -622,7 +627,7 @@ export function createWaysHooks(d: {
       if (look.length)
         await d.queue.stageDone(
           brainId,
-          { ...of, ways: look },
+          { ...of, ways: look, taskId: b.work.taskId },
           idsOf(b.work),
           watch,
           hold,
@@ -635,6 +640,7 @@ export function createWaysHooks(d: {
           workBy(b.work),
           watch,
           hold,
+          b.work.taskId,
         );
         // What there was to keep is in the brain: work that stays in the queue is only read once more. Not what is held.
         await (hold
@@ -1099,7 +1105,15 @@ export function createWaysHooks(d: {
       const mask = maskFor(d.matcher(work.repoIds));
       const bot = work.by === 'bot';
       const skip = async (why: string) => {
-        await d.queue.done(work.brainId, work.work, idsOf(work), workBy(work));
+        await d.queue.done(
+          work.brainId,
+          work.work,
+          idsOf(work),
+          workBy(work),
+          null,
+          null,
+          work.taskId,
+        );
         return { skip: why };
       };
       const turns = await d.turns(work);
@@ -1318,7 +1332,7 @@ export function createWaysHooks(d: {
         // Before the ways, which take the work out of the queue: one that is read again adds none twice.
         if (b.mode === 'session' && b.lessons && d.lessons) {
           const { store } = d.lessons;
-          taught = await store.add(
+          const ids = await store.add(
             job.brainId,
             { work: b.work.work, from: b.title, at: now().toISOString() },
             lessonsAnswer(raw, {
@@ -1328,6 +1342,10 @@ export function createWaysHooks(d: {
               leftOut: store.leftOut(job.brainId),
             }).lessons,
           );
+          taught = ids.length;
+          const { taskId } = b.work;
+          if (taught && taskId !== undefined)
+            await d.queue.foundFacts(job.brainId, taskId, ids);
         }
         kept =
           b.mode === 'review'
@@ -1460,6 +1478,41 @@ export function createWaysHooks(d: {
       );
       for (const w of queued) enqueue(w);
       return queued.length;
+    },
+
+    /** Where the look back at a finished task is; null when it is done, or none was asked. */
+    lookAt: (brainId: string, taskId: string): NotDone | null => {
+      const works = d.queue
+        .pending(brainId)
+        .filter((w) => w.taskId === taskId && w.from === 'finish');
+      if (!works.length)
+        return d.queue.givenUp(brainId).some((w) => w.taskId === taskId)
+          ? { state: 'failed' }
+          : null;
+      if (isStarting) return { state: 'looking' };
+      const all = d.runner().jobs(brainId);
+      // The newest first; one that ended may still tell why.
+      const mine = all.filter(
+        (j) => j.kind === 'ways' && works.some((w) => isSame(w, workOf(j))),
+      );
+      const live = mine.filter((j) => !ENDED.has(j.status));
+      const job = live[0] ?? mine[0];
+      const stopped = (why: TaughtHold): NotDone => ({
+        state: 'stopped',
+        why,
+        agent: job?.agent ?? null,
+      });
+      if (!live.length) {
+        const why = job?.status === 'failed' ? job.reason : undefined;
+        return stopped(why && NOT_THE_WORK.has(why) ? why : null);
+      }
+      if (live.some((j) => j.status === 'running')) return { state: 'looking' };
+      if (d.runner().held(brainId)) return stopped('held');
+      // The day's limit pauses one job, and the rest wait behind it.
+      if (all.some((j) => j.status === 'paused')) return stopped('limit');
+      return live.every((j) => j.waitsFor)
+        ? stopped(job.waitsFor ?? null)
+        : { state: 'looking' };
     },
 
     /** Whether work of the training waits and none of it has a job, and why the last one failed; null when not so. */

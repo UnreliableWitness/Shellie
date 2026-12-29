@@ -88,7 +88,7 @@ export type UnpricedModel = {
 export const OFFICIAL_USD_TO_EUR = 0.92;
 
 /** What Home offers once, when it is of use. */
-export const OFFER_IDS = ['dreaming', 'triage'] as const;
+export const OFFER_IDS = ['colleague', 'dreaming', 'triage'] as const;
 export type OfferId = (typeof OFFER_IDS)[number];
 
 const OnboardingSchema = z.object({
@@ -190,6 +190,8 @@ export const AppSettingsSchema = z.object({
   }),
   /** The offers on Home a person answered, with either button: each comes once. */
   offersAnswered: z.array(z.enum(OFFER_IDS)).optional().catch(undefined),
+  /** The projects (connection ids) whose offer of a brain was answered: that one comes once per project. */
+  brainOfferAnswered: z.array(z.string()).optional().catch(undefined),
   /** Repositories (ids) whose `.shellie.yml` the person keeps: Needs you does not ask to move it again. */
   keepShellieYml: z.array(z.string()).optional(),
   /** The version whose What's new card on Home was dismissed (or a fresh install's first version); unset before #126. */

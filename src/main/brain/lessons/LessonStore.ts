@@ -53,22 +53,22 @@ export class LessonStore {
     return this.store.value.leftOut[brainId] ?? [];
   }
 
-  /** Puts what a piece of work taught aside for a person's yes; how many are new to what waits. */
+  /** Puts what a piece of work taught aside for a person's yes; the ids of those new to what waits. */
   async add(
     brainId: string,
     of: Pick<Lesson, 'work' | 'from' | 'at'>,
     found: readonly FoundLesson[],
-  ): Promise<number> {
+  ): Promise<string[]> {
     await this.load();
     const had = new Set(this.waiting(brainId).map((l) => lessonKey(l.title)));
-    const fresh = found.filter((l) => !had.has(lessonKey(l.title)));
+    const fresh = found
+      .filter((l) => !had.has(lessonKey(l.title)))
+      .map((l) => ({ ...l, ...of, id: randomUUID() }));
     if (fresh.length)
       await this.store.update((f) => {
-        (f.waiting[brainId] ??= []).push(
-          ...fresh.map((l) => ({ ...l, ...of, id: randomUUID() })),
-        );
+        (f.waiting[brainId] ??= []).push(...fresh);
       });
-    return fresh.length;
+    return fresh.map((l) => l.id);
   }
 
   /** It was answered: gone from what waits, and with `leftOut` not proposed again. */

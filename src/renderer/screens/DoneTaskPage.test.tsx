@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { TaskSummary, TaskView } from '../../shared/types';
@@ -121,6 +121,58 @@ describe('DoneTaskPage', () => {
       <DoneTaskPage task={{ ...task, finishedEnvironment: 'development' }} />,
     );
     expect(screen.queryByText('Environment', { selector: 'dt' })).toBeNull();
+  });
+
+  it('says what the task taught the brain, and leads there', async () => {
+    let asks = 1;
+    const { emit, calls } = installFakeApi({
+      'usage:task': () => usage,
+      'brain:taught': () => ({
+        brainId: 'b1',
+        state: 'done',
+        ways: 2 - asks,
+        facts: 0,
+        asks,
+        held: 0,
+        waits: 0,
+      }),
+    });
+    render(<DoneTaskPage task={task} />);
+    const line = await screen.findByRole('region', {
+      name: 'What this taught the brain',
+    });
+    expect(line).toHaveTextContent(
+      '1 way of working went in. 1 thing waits for your answer.',
+    );
+    expect(calls.find((c) => c.channel === 'brain:taught')?.args).toEqual([
+      'a',
+    ]);
+    // Another brain says nothing about this one.
+    act(() => emit('brain:changed', { brainId: 'b2' }));
+    await act(() => new Promise((r) => setTimeout(r, 300)));
+    expect(calls.filter((c) => c.channel === 'brain:taught')).toHaveLength(1);
+    // Answered elsewhere: the line follows.
+    asks = 0;
+    act(() => emit('brain:changed', { brainId: 'b1' }));
+    await waitFor(() =>
+      expect(line).toHaveTextContent('2 ways of working went in.'),
+    );
+    await userEvent.click(within(line).getByRole('button', { name: 'Look' }));
+    expect(useStore.getState().screen).toEqual({
+      kind: 'brain',
+      brainId: 'b1',
+      focus: 'ways',
+    });
+  });
+
+  it('shows no such line for a task that was not looked back at', async () => {
+    const { calls } = installFakeApi({ 'usage:task': () => usage });
+    render(<DoneTaskPage task={task} />);
+    await waitFor(() =>
+      expect(calls.some((c) => c.channel === 'brain:taught')).toBe(true),
+    );
+    await screen.findByRole('region', { name: 'AI usage' });
+    expect(screen.queryByText(/taught the brain/)).toBeNull();
   });
 
   it('adds OpenCode and Codex to the AI cost split when they have a cost', async () => {

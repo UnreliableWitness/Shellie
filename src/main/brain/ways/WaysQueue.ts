@@ -121,6 +121,23 @@ const NotAskedSchema = z.object({
   taskId: z.string(),
 });
 
+/** What a finished task taught: the ids of what was found, never its words, and what became of each. */
+const TaughtSchema = z.object({
+  brainId: z.string(),
+  taskId: z.string(),
+  found: z.array(
+    z.object({
+      id: z.string(),
+      kind: z.enum(['way', 'fact']),
+      /** `in` stays when it is taken back later; `gone`: a person left it out, or it went with its page. */
+      state: z.enum(['open', 'in', 'gone']),
+    }),
+  ),
+});
+type TaughtRecord = z.infer<typeof TaughtSchema>;
+/** Of so many tasks it is remembered. */
+const MAX_TAUGHT = 500;
+
 /** What Shellie did without a yes, with what taking it back needs. */
 const DoneSchema = WayDoneSchema.extend({
   /** Of a merge: the pages that went. */
@@ -196,6 +213,8 @@ const FileSchema = z.object({
   usedMerges: z.array(UsedMergeSchema).default([]).catch([]),
   /** The newest last. A bot's sessions are looked back at all the same, but nothing of them is held. */
   notAsked: z.array(NotAskedSchema).default([]).catch([]),
+  /** One per brain and task, the newest last. */
+  taught: z.array(TaughtSchema).default([]).catch([]),
 });
 type File = z.infer<typeof FileSchema>;
 
@@ -311,17 +330,62 @@ type ToStage = Pick<Staged, 'work' | 'title' | 'from'> & {
 };
 /** More than one weekly look can be shown (`findings.ts`), many times over. */
 const MAX_FINDINGS = 400;
-/** Puts ways aside for a look: the entry and each way get an id. */
-function stage(f: File, brainId: string, { ways, ...of }: ToStage): void {
-  if (!ways.length) return;
+/** Puts ways aside for a look: the entry and each way get an id. Gives those that say something new. */
+function stage(f: File, brainId: string, { ways, ...of }: ToStage): string[] {
+  if (!ways.length) return [];
+  const staged = ways.map((w) => ({ ...w, id: shortId() }));
   (f.staged[brainId] ??= []).push({
     id: shortId(),
     work: of.work,
     title: of.title,
     from: of.from,
-    ways: ways.map((w) => ({ ...w, id: shortId() })),
+    ways: staged,
   });
+  // One that was only seen again has no steps of its own.
+  return staged.flatMap((w) => (w.steps.length ? w.id : []));
 }
+
+/** Adds to what the task taught; without ids that it was looked back at. */
+function rememberTaught(
+  f: File,
+  brainId: string,
+  taskId: string | null | undefined,
+  ids: readonly string[],
+  kind: TaughtRecord['found'][number]['kind'] = 'way',
+): void {
+  if (!taskId) return;
+  const isIt = (t: TaughtRecord) =>
+    t.brainId === brainId && t.taskId === taskId;
+  const found = f.taught.find(isIt)?.found ?? [];
+  f.taught = [
+    ...f.taught.filter((t) => !isIt(t)),
+    {
+      brainId,
+      taskId,
+      found: [
+        ...found,
+        ...ids.map((id) => ({ id, kind, state: 'open' as const })),
+      ],
+    },
+  ].slice(-MAX_TAUGHT);
+}
+
+/** Keeps what became of these, where a task taught them. */
+function settleTaught(
+  f: File,
+  brainId: string,
+  ids: ReadonlySet<string>,
+  went: (id: string) => boolean,
+): void {
+  for (const t of f.taught)
+    if (t.brainId === brainId)
+      for (const x of t.found)
+        if (x.state === 'open' && ids.has(x.id))
+          x.state = went(x.id) ? 'in' : 'gone';
+}
+
+const stagedIds = (f: File, brainId: string): string[] =>
+  (f.staged[brainId] ?? []).flatMap((s) => s.ways.map((w) => w.id));
 
 type TaskWork = Pick<Watched, 'brainId' | 'work' | 'taskId'>;
 /** Whether it is the same work, or the same task: a branch may have been renamed since. */
@@ -423,12 +487,13 @@ function letGo(
       // A person can have answered while it was held.
       .flatMap((x) => besideSettled(x, f.settled[w.brainId] ?? []) ?? []);
     any ||= left.length > 0;
-    stage(f, w.brainId, {
+    const ids = stage(f, w.brainId, {
       work,
       title,
       from,
       ways: left.map((x) => ({ ...x, ownBy: by })),
     });
+    if (ids.length) rememberTaught(f, w.brainId, w.taskId, ids);
   }
   return any;
 }
@@ -495,6 +560,7 @@ export class WaysQueue {
       held: [],
       usedMerges: [],
       notAsked: [],
+      taught: [],
     }));
   }
 
@@ -677,7 +743,7 @@ export class WaysQueue {
 
   /**
    * These sessions of the work were read, and there is nothing to keep for a look. `watch`: a use of it was kept, or own
-   * routes of it are to be held (`own`).
+   * routes of it are to be held (`own`). `taskId`: the task that was read, as another on the item may be finished since.
    */
   done(
     brainId: string,
@@ -686,8 +752,11 @@ export class WaysQueue {
     by: WorkBy = 'person',
     watch: Watched | null = null,
     own: ToHold | null = null,
+    taskId?: string,
   ): Promise<void> {
     return this.change((f) => {
+      const isIt = isWork(brainId, work, by);
+      rememberTaught(f, brainId, taskId ?? f.pending.find(isIt)?.taskId, []);
       markRead(f, brainId, work, sessions, by);
       startWatch(f, watch);
       if (own) hold(f, watch, by, own);
@@ -827,8 +896,10 @@ export class WaysQueue {
   ): Promise<void> {
     return this.change((f) => {
       const it = isWatch({ brainId, work });
+      const taskId = f.reviews.find(it)?.taskId;
       f.reviews = f.reviews.filter((r) => !it(r));
-      stage(f, brainId, { ...showed, work, from: 'review' });
+      const ids = stage(f, brainId, { ...showed, work, from: 'review' });
+      if (ids.length) rememberTaught(f, brainId, taskId, ids);
     });
   }
 
@@ -863,21 +934,23 @@ export class WaysQueue {
 
   /**
    * Keeps the ways these sessions of a person's work showed for a person's look (the entry and each way get an id), and
-   * marks the sessions read: one write, so a quit never leaves work staged and still to be read. `watch` and `own` as in
-   * `done`.
+   * marks the sessions read: one write, so a quit never leaves work staged and still to be read. `watch`, `own` and
+   * `taskId` as in `done`.
    */
   async stageDone(
     brainId: string,
-    s: ToStage,
+    { taskId: ofTask, ...s }: ToStage & { taskId?: string },
     sessions: string[],
     watch: Watched | null = null,
     own: ToHold | null = null,
   ): Promise<void> {
     await this.change((f) => {
+      const isIt = isWork(brainId, s.work, 'person');
+      const taskId = ofTask ?? f.pending.find(isIt)?.taskId;
       markRead(f, brainId, s.work, sessions, 'person');
       startWatch(f, watch);
       if (own) hold(f, watch, 'person', own);
-      stage(f, brainId, s);
+      rememberTaught(f, brainId, taskId, stage(f, brainId, s));
     });
   }
 
@@ -1043,6 +1116,34 @@ export class WaysQueue {
     });
   }
 
+  /** What a task taught; null when it was not looked back at. */
+  taught(brainId: string, taskId: string): TaughtRecord | null {
+    return (
+      this.store.value.taught.find(
+        (t) => t.brainId === brainId && t.taskId === taskId,
+      ) ?? null
+    );
+  }
+
+  /** The task taught these things to know (`LessonStore`), which wait for a yes. */
+  foundFacts(brainId: string, taskId: string, ids: string[]): Promise<void> {
+    return this.change((f) => rememberTaught(f, brainId, taskId, ids, 'fact'));
+  }
+
+  /** A person answered these things to know: they are in the brain, or left out. */
+  settled(brainId: string, ids: string[], went: boolean): Promise<void> {
+    return this.change((f) =>
+      settleTaught(f, brainId, new Set(ids), () => went),
+    );
+  }
+
+  /** How many ways of this task go in, or wait for an answer, only once its work ended good. */
+  heldFor(brainId: string, taskId: string): number {
+    return this.store.value.held
+      .filter((h) => h.brainId === brainId && h.taskId === taskId)
+      .flatMap((h) => h.ways.filter((w) => w.steps.length)).length;
+  }
+
   /** The page an accepted way became, by its `stagedKey`, since Shellie was started. */
   becamePage(key: string): string | undefined {
     return this.became.get(key);
@@ -1053,7 +1154,7 @@ export class WaysQueue {
    * page each kept way became, by its `stagedKey`, for those still waiting that say the same. One that only says a way
    * was seen again goes with that way when it became no page. `leftOut`: those of them a person said no to; what a
    * weekly look proposed is not put aside again then, and the `when` of a new way is kept (`notWanted`). `wanted`:
-   * the `when` of the new ways that were put in, which are no longer among those.
+   * the `when` of the new ways that were put in, which are no longer among those. `went`: the ids of all that was put in.
    */
   async clearStaged(
     brainId: string,
@@ -1061,8 +1162,10 @@ export class WaysQueue {
     pages: ReadonlyMap<string, string> = new Map(),
     leftOut: string[] = [],
     wanted: string[] = [],
+    went: string[] = [],
   ): Promise<void> {
     await this.change((f) => {
+      const before = stagedIds(f, brainId);
       rememberNotWanted(
         f,
         brainId,
@@ -1107,6 +1210,13 @@ export class WaysQueue {
           }),
         }))
         .filter((s) => s.ways.length > 0);
+      const left = new Set(stagedIds(f, brainId));
+      settleTaught(
+        f,
+        brainId,
+        new Set(before.filter((id) => !left.has(id))),
+        (id) => went.includes(id),
+      );
     });
     for (const [key, page] of pages) this.became.set(key, page);
   }

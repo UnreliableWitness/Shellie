@@ -950,3 +950,141 @@ describe("an agent's own routes", () => {
     expect(next.heldBy(WATCH)).toBeNull();
   });
 });
+
+describe('what a finished task taught', () => {
+  const of = (over: Partial<WorkToLearn> = {}) =>
+    work({ from: 'finish', taskId: 't1', ...over });
+  const seenAgain = { known: 'wiki/way-x.md', when: '', steps: [], ends: '' };
+  const watch: Watched = {
+    brainId: 'b1',
+    work: 'item-7',
+    taskId: 't1',
+    buildId: null,
+    since: '2026-12-01T09:00:00.000Z',
+  };
+  const states = (q: WaysQueue) =>
+    q.taught('b1', 't1')?.found.map((x) => [x.kind, x.state]);
+  const ids = (q: WaysQueue) =>
+    q.staged('b1').flatMap((s) => s.ways.map((w) => w.id));
+
+  it('is known by its task, over a restart, and says what became of each', async () => {
+    const q = new WaysQueue(file);
+    await q.add(of());
+    expect(q.taught('b1', 't1')).toBeNull();
+    await q.stageDone(
+      'b1',
+      {
+        work: 'item-7',
+        title: 'x',
+        from: 'finish',
+        ways: [way, { ...way, when: 'B' }, seenAgain],
+      },
+      ['s1'],
+    );
+    await q.foundFacts('b1', 't1', ['f1']);
+    // One that was only seen again is nothing new.
+    expect(states(q)).toEqual([
+      ['way', 'open'],
+      ['way', 'open'],
+      ['fact', 'open'],
+    ]);
+    const [a, b, c] = ids(q);
+    await q.clearStaged('b1', [a, b, c], new Map(), [b], [], [a, c]);
+    await q.settled('b1', ['f1'], true);
+    const next = new WaysQueue(file);
+    await next.load();
+    expect(states(next)).toEqual([
+      ['way', 'in'],
+      ['way', 'gone'],
+      ['fact', 'in'],
+    ]);
+    expect(next.taught('b1', 't2')).toBeNull();
+    expect(next.taught('b2', 't1')).toBeNull();
+    // Nothing of what was found or said is in it.
+    expect(JSON.stringify(next.taught('b1', 't1'))).not.toContain('large');
+  });
+
+  it('is there when nothing was found, and adds up when the task is done again', async () => {
+    const q = new WaysQueue(file);
+    await q.add(of());
+    await q.done('b1', 'item-7', ['s1']);
+    expect(states(q)).toEqual([]);
+    await q.add(of({ sessions: [{ agent: 'claude', id: 's2' }] }));
+    await q.stageDone(
+      'b1',
+      { work: 'item-7', title: 'x', from: 'finish', ways: [way] },
+      ['s2'],
+    );
+    expect(states(q)).toEqual([['way', 'open']]);
+  });
+
+  it('is not kept of the training', async () => {
+    const q = new WaysQueue(file);
+    await q.add(work());
+    await q.done('b1', 'item-7', ['s1']);
+    expect(q.taught('b1', 't1')).toBeNull();
+  });
+
+  it('knows what is held until the work is accepted, and what it became', async () => {
+    const q = new WaysQueue(file);
+    await q.add(of());
+    await q.done('b1', 'item-7', ['s1'], 'person', watch, {
+      title: 'x',
+      from: 'finish',
+      ways: [{ ...way, own: true }],
+    });
+    expect(q.heldFor('b1', 't1')).toBe(1);
+    expect(q.heldFor('b1', 't2')).toBe(0);
+    await q.unwatch(watch, null, ['person']);
+    expect(q.heldFor('b1', 't1')).toBe(0);
+    expect(states(q)).toEqual([['way', 'open']]);
+  });
+
+  it('goes to the task that was read, also when another on the item was finished meanwhile', async () => {
+    const q = new WaysQueue(file);
+    const what = { work: 'item-7', title: 'x', from: 'finish' as const };
+    await q.add(of());
+    await q.add(
+      of({ taskId: 't2', sessions: [{ agent: 'claude', id: 's2' }] }),
+    );
+    await q.stageDone('b1', { ...what, ways: [way], taskId: 't1' }, ['s1']);
+    expect(states(q)).toEqual([['way', 'open']]);
+    expect(q.taught('b1', 't2')).toBeNull();
+    await q.done('b1', 'item-7', ['s2'], 'person', null, null, 't2');
+    expect(q.taught('b1', 't2')?.found).toEqual([]);
+    expect(states(q)).toEqual([['way', 'open']]);
+  });
+
+  it('has what its review taught too', async () => {
+    const q = new WaysQueue(file);
+    await q.add(of());
+    await q.done('b1', 'item-7', ['s1'], 'person', watch);
+    await q.unwatch(watch, {
+      brainId: 'b1',
+      work: 'item-7',
+      title: 'x',
+      taskId: 't1',
+      buildId: null,
+      by: 'person',
+      since: watch.since,
+    });
+    await q.reviewDone('b1', 'item-7', { title: 'x', ways: [way] });
+    expect(states(q)).toEqual([['way', 'open']]);
+  });
+
+  it('is none in a file that has it in a way this Shellie cannot read', async () => {
+    const q = new WaysQueue(file);
+    await q.add(of());
+    await fs.writeFile(
+      file,
+      JSON.stringify({
+        ...(JSON.parse(await fs.readFile(file, 'utf8')) as object),
+        taught: 'x',
+      }),
+    );
+    const next = new WaysQueue(file);
+    await next.load();
+    expect(next.taught('b1', 't1')).toBeNull();
+    expect(next.pending()).toHaveLength(1);
+  });
+});

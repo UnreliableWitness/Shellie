@@ -12,6 +12,16 @@
   display: flex;
   flex-direction: column;
 }
+/* Beside the share guide Home keeps the room it needs, and the page scrolls. */
+.brain-body:has(> .brain-share) {
+  overflow-y: auto;
+}
+.brain-share ~ .brain-view-home {
+  flex: 1 0 420px;
+}
+.brain-body > .brain-share {
+  flex: none;
+}
 .brain-view[hidden] {
   display: none;
 }

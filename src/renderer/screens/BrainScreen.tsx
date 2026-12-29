@@ -157,6 +157,7 @@ export function BrainScreen({
   focus,
   source,
   repoId,
+  share = false,
   open,
 }: {
   brainId: string;
@@ -165,6 +166,8 @@ export function BrainScreen({
   source?: SourceId;
   /** With `focus: 'project'`: the repository whose card the Project view brings into view. */
   repoId?: string;
+  /** Opens the guide that shares it with colleagues. */
+  share?: boolean;
   /** A page, long read or letter the route asks the Read view to open; another `n` opens it again. */
   open?: { path: string; n: number };
 }) {
@@ -297,6 +300,19 @@ export function BrainScreen({
   const [scrubAsk, setScrubAsk] = useState(0);
   // Open again while a share is under way or its end was not seen, so leaving the page does not lose it.
   const [sharing, setSharing] = useState(() => shareWaiting(brainId));
+  // Asked for by the route: only for a brain that is not shared, which is known once it is read.
+  const [shareAsked, setShareAsked] = useState(share);
+  if (shareAsked && brain) {
+    setShareAsked(false);
+    if (!brain.sharing) setSharing(true);
+  }
+  // Asked once: Back to this page does not open it again.
+  useEffect(() => {
+    const { screen, go } = useStore.getState();
+    if (!share || screen.kind !== 'brain') return;
+    const { share: _used, ...rest } = screen;
+    go(rest);
+  }, [share]);
   const shareEnded = useShareEndedUnseen(brainId);
   useEffect(() => {
     if (shareEnded) setSharing(true);

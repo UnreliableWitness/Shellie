@@ -120,6 +120,7 @@ function Page({ pages, failed }: { pages: Pages | null; failed: boolean }) {
           focus={screen.focus}
           source={screen.source}
           repoId={screen.repoId}
+          share={screen.share}
           open={screen.open}
         />
       );

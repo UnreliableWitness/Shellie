@@ -1085,6 +1085,12 @@
   display: flex;
   flex-direction: column;
 }
+.done-taught {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 12px 32px 0;
+}
 .done-body .usagepanel {
   flex: none;
   overflow: visible;

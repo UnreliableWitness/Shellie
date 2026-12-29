@@ -10,6 +10,7 @@ import {
 } from '../../shared/workspaces';
 import { api, tryInvoke } from '../api';
 import { StartAgentMenu } from '../components/StartAgentMenu';
+import { TaughtLine } from '../components/TaughtLine';
 import { TaskTypeIcon } from '../components/TaskTypeIcon';
 import { PageHeader, StateDot } from '../components/ui';
 import { envTextClass } from '../components/secrets/environment';
@@ -415,6 +416,7 @@ export function DoneTaskPage({ task }: { task: TaskView }) {
               : 'Not booked'}
           </Fact>
         </dl>
+        <TaughtLine taskId={task.id} />
         <PendingCleanupStatus task={task} />
         {multi ? (
           <>

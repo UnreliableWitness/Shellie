@@ -110,7 +110,12 @@ export function useBrainQuery<T>(
   return query;
 }
 
-type BrainList = { brains: BrainView[]; loaded: boolean };
+type BrainList = {
+  brains: BrainView[];
+  loaded: boolean;
+  /** Nothing could be read yet: an empty list says nothing then. */
+  failed?: true;
+};
 const UNLOADED: BrainList = { brains: [], loaded: false };
 
 /**
@@ -151,7 +156,7 @@ const loadList = () => {
       // A failed answer keeps what was shown but still counts as loaded.
       () => {
         if (g === list.gen && !list.state.loaded)
-          setList({ ...list.state, loaded: true });
+          setList({ ...list.state, loaded: true, failed: true });
       },
     )
     .finally(() => {
@@ -203,7 +208,7 @@ export function watchBrainList(
 }
 
 /** Every brain, fetched on mount and again when one changes; `loaded` once the first answer came. */
-function useBrainList(): BrainList {
+export function useBrainList(): BrainList {
   return useSyncExternalStore(subscribeList, listNow);
 }
 
@@ -216,10 +221,11 @@ export function useBrains(): BrainView[] {
 export function useActiveBrainsLoaded(): {
   brains: BrainView[];
   loaded: boolean;
+  failed: boolean;
 } {
-  const { brains, loaded } = useBrainList();
+  const { brains, loaded, failed = false } = useBrainList();
   const active = useMemo(() => brains.filter((b) => !b.archived), [brains]);
-  return { brains: active, loaded };
+  return { brains: active, loaded, failed };
 }
 
 /** The brains that are not archived: what "the project has a brain" means in the first-run steps. */

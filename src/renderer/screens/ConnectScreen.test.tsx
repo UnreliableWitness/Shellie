@@ -1,10 +1,12 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
+import type { BrainView } from '../../shared/brain';
 import type { Channels } from '../../shared/ipc';
 import type { Connection } from '../../shared/types';
 import type { AppSettings } from '../../shared/usage';
 import { useStore } from '../store';
+import { brainView } from '../test-helpers/brainFixture';
 import { installFakeApi } from '../test-helpers/fakeApi';
 import { ConnectScreen } from './ConnectScreen';
 
@@ -406,10 +408,7 @@ describe('ConnectScreen', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'Infra' }));
     await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await waitFor(() =>
-      expect(useStore.getState().screen).toEqual({
-        kind: 'settings',
-        section: 'ado',
-      }),
+      expect(useStore.getState().screen.kind).not.toBe('connect'),
     );
     expect(callsOf(calls, 'connections:saveMany')).toEqual([
       {
@@ -455,6 +454,39 @@ describe('ConnectScreen', () => {
       name: 'onboarding.step',
       props: { step: 'connect', outcome: 'skipped' },
     });
+  });
+
+  it('from Settings, a new project goes on to its brain, unless it has one', async () => {
+    const added = { ...conn, id: 'c3', project: 'Infra' };
+    const add = async (brains: BrainView[]) => {
+      open('settings', 'c1', [conn]);
+      installFakeApi({
+        'connections:probe': () => three,
+        'connections:saveMany': () => [added],
+        'connections:list': () => [conn, added],
+        'brain:list': () => brains,
+      });
+      const { unmount } = render(<ConnectScreen />);
+      await userEvent.click(
+        await screen.findByRole('checkbox', { name: 'Infra' }),
+      );
+      await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+      await waitFor(() =>
+        expect(useStore.getState().screen.kind).not.toBe('connect'),
+      );
+      unmount();
+      return useStore.getState().screen;
+    };
+    // The brain of another project says nothing.
+    const other = brainView({ connectionId: 'c1', project: 'Shellie' });
+    expect(await add([other])).toEqual({
+      kind: 'brain-new',
+      from: 'settings',
+      connectionId: 'c3',
+    });
+    expect(
+      await add([brainView({ connectionId: 'c3', project: 'Infra' })]),
+    ).toEqual({ kind: 'settings', section: 'ado' });
   });
 
   it('from Settings, Back returns to the connections section', async () => {

@@ -611,6 +611,81 @@ describe('brain handlers', () => {
       );
       return { v, store, ids: store.waiting(v.id).map((l) => l.id) };
     };
+    it('says that what waits changed when settling only let one go', async () => {
+      const queue = new WaysQueue(path.join(userData, 'ways.json'));
+      h = createBrainHandlers({
+        ...deps,
+        ways: {
+          queue,
+          hooks: { lookAt: () => null },
+        } as unknown as NonNullable<typeof deps.ways>,
+      });
+      const v = await h['brain:create'](NEW);
+      const way = { known: null, when: '', steps: [], ends: '' };
+      const gone = { keep: 'wiki/way-a.md', drop: ['wiki/way-b.md'] };
+      const outside = [{ do: 'Ask the API.', needs: '', outside: true }];
+      await queue.stageDone(
+        v.id,
+        {
+          work: 'item-7',
+          title: 'Orders',
+          from: 'finish',
+          ways: [
+            { ...way, merge: gone },
+            { ...way, when: 'An API is asked.', steps: outside },
+          ],
+        },
+        ['s1'],
+      );
+      broadcasts = [];
+      expect(await h['brain:ways:settle'](v.id)).toBe(0);
+      expect(queue.staged(v.id)[0].ways).toHaveLength(1);
+      expect(broadcasts).toContainEqual(['brain:changed', { brainId: v.id }]);
+    });
+
+    it('tells what the task taught once it is answered', async () => {
+      const store = new LessonStore(path.join(userData, 'lessons.json'));
+      const queue = new WaysQueue(path.join(userData, 'ways.json'));
+      h = createBrainHandlers({
+        ...deps,
+        lessons: store,
+        task: () =>
+          ({
+            id: 't1',
+            connectionId: 'c1',
+            workItem: { project: 'Acme' },
+          }) as Task,
+        ways: {
+          queue,
+          hooks: { lookAt: () => null },
+        } as unknown as NonNullable<typeof deps.ways>,
+      });
+      const v = await h['brain:create'](NEW);
+      expect(await h['brain:taught']('t1')).toBeNull();
+      const ids = await store.add(
+        v.id,
+        { work: 'item-7', from: 'Orders', at: '2026-12-25T09:00:00.000Z' },
+        [FOUND, { ...FOUND, title: 'Another' }],
+      );
+      await queue.foundFacts(v.id, 't1', ids);
+      const done = { brainId: v.id, state: 'done', ways: 0, held: 0, waits: 0 };
+      expect(await h['brain:taught']('t1')).toEqual({
+        ...done,
+        facts: 0,
+        asks: 2,
+      });
+      await h['brain:lessons:answer'](v.id, ids[0], FOUND);
+      await h['brain:lessons:answer'](v.id, ids[1], null);
+      expect(await h['brain:taught']('t1')).toEqual({
+        ...done,
+        facts: 1,
+        asks: 0,
+      });
+      // One that takes no work any more says nothing.
+      await brains.patch(v.id, { archived: true });
+      expect(await h['brain:taught']('t1')).toBeNull();
+    });
+
     const lessonPages = async (dir: string) =>
       (await fs.readdir(path.join(dir, 'wiki'))).filter((f) =>
         f.startsWith('lesson-'),
@@ -696,6 +771,7 @@ describe('brain handlers', () => {
             takeBack: async () => undefined,
             reflectPass: async () => undefined,
             reflectRunning: () => false,
+            lookAt: () => null,
           },
           sessions: async () => [
             {
