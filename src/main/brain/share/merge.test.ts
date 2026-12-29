@@ -982,6 +982,52 @@ describe('mergeServer', () => {
     await expectCleanTree(a);
   });
 
+  describe('the page of a service', () => {
+    const PAGE = 'wiki/shellie-service-shop.md';
+    const page = (code: string, said: string, day = '2026-12-28') =>
+      `---\ntitle: shop\nsummary: Runs.\ntype: shellieService\n${code}\nlast_updated: ${day}\n---\n\n# shop\n\nRuns in dev.\n\n## Code\n\n${said}\n`;
+    const open = (day?: string) => page('code: not-known', 'Not known.', day);
+    const REPO = 'wiki/shellie-repo-shop.md';
+
+    it('keeps what a person said here beside the server’s newer read', async () => {
+      await write(a, PAGE, open());
+      await commit(a, 'Brain: Azure read');
+      await push(a);
+      await git.run(b, ['pull', '-q', 'origin', 'main']);
+      const said = `code: known\nrunsRepository: ${REPO}`;
+      await write(a, PAGE, page(said, 'It is in shop.'));
+      await commit(a, 'Brain: repositories of the services');
+      await write(
+        b,
+        PAGE,
+        open('2026-12-29').replace('Runs in dev.', 'Runs in dev and test.'),
+      );
+      await commit(b, 'Brain: Azure read');
+      await serverThenMerge();
+      expect(await read(a, PAGE)).toBe(
+        page(said, 'It is in shop.', '2026-12-29').replace(
+          'Runs in dev.',
+          'Runs in dev and test.',
+        ),
+      );
+      await expectCleanTree(a);
+    });
+
+    it('takes the server’s when both said something', async () => {
+      await write(a, PAGE, page('code: not-ours', 'Not ours.'));
+      await commit(a, 'Brain: repositories of the services');
+      const theirs = page(
+        `code: known\nrunsRepository: ${REPO}`,
+        'It is in shop.',
+      );
+      await write(b, PAGE, theirs);
+      await commit(b, 'Brain: repositories of the services');
+      await serverThenMerge();
+      expect(await read(a, PAGE)).toBe(theirs);
+      await expectCleanTree(a);
+    });
+  });
+
   describe("Shellie's project and repository pages", () => {
     const REPO = 'wiki/shellie-repo-api.md';
     const page = (fields: string[], body = '# api\n') =>
