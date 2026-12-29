@@ -1,6 +1,6 @@
 # What runs, and what calls what: Application Insights as a source of the brain
 
-Date: 2026-12-29. Status: waiting for the owner's approval.
+Date: 2026-12-29. Status: approved by the owner on 2026-12-29 ("Yes run unattended and release").
 
 ## Why
 
@@ -39,9 +39,10 @@ draw or keep up anything by hand.
 
 ## What is read
 
-Shellie writes the questions, for the last 7 days, to each Application Insights in the environment's resource groups:
+Shellie writes the questions, for the last 30 days (figures: the last 7), to each Application Insights in the environment's resource groups:
 
-- **Services:** the names that logged requests or calls, and their running version when it is logged.
+- **Services:** the names that logged requests or calls. Not their version: that changes with every deployment, so the live
+  view asks for it when it is open.
 - **Calls:** from a service to another service, database, queue or outside system. Between two services it counts when a
   logged call and the request that answered it belong together, or when the address called is exactly one resource's.
 - **Routes:** per service, how often, how long, and what share fails.
