@@ -25,6 +25,7 @@ export function ConfirmBar({
   keepFocus = false,
   field,
   children,
+  second,
   onConfirm,
   onCancel,
 }: {
@@ -45,6 +46,8 @@ export function ConfirmBar({
   field?: RefObject<HTMLElement | null>;
   /** What is filled in or read before the answer, between the question and the buttons. */
   children?: ReactNode;
+  /** Another way to say yes, beside the action; it waits when the action does. */
+  second?: { label: string; onClick: () => void };
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -88,6 +91,16 @@ export function ConfirmBar({
         >
           {confirmLabel}
         </button>
+        {second && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busy || confirmDisabled}
+            onClick={second.onClick}
+          >
+            {second.label}
+          </button>
+        )}
         <button
           ref={cancel}
           type="button"

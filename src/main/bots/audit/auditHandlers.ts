@@ -5,6 +5,10 @@ import {
   DECISION_TITLE_MAX,
   dueAt,
   FINE_REASON_MAX,
+  fixTypes,
+  isUndecided,
+  ITEM_TEXT_MAX,
+  ITEM_TITLE_MAX,
   lookedAt,
   partOf,
   type Audit,
@@ -17,8 +21,11 @@ import {
   type BotsView,
   type FindingView,
 } from '../../../shared/botView';
+import type { BotTarget } from '../../../shared/botTracker';
 import type { Handlers } from '../../../shared/ipc';
 import { dayKey } from '../../../shared/time';
+import { refuseSecret } from '../../brain/lessons/lessonPages';
+import type { ItemsPart, ReposPart } from '../../trackers/Tracker';
 import type { BrainWriter } from '../pages';
 import type { Bots } from '../startBots';
 import { AuditUnreadable } from './AuditStore';
@@ -32,6 +39,8 @@ type Channel =
   | 'bot:auditSet'
   | 'bot:auditNow'
   | 'bot:auditFine'
+  | 'bot:auditItemForm'
+  | 'bot:auditItem'
   | 'bot:auditReopen'
   | 'bot:takeOver';
 export type AuditHandlers = Pick<Handlers, Channel>;
@@ -40,6 +49,8 @@ export const AUDIT_CHANNELS = [
   'bot:auditSet',
   'bot:auditNow',
   'bot:auditFine',
+  'bot:auditItemForm',
+  'bot:auditItem',
   'bot:auditReopen',
   'bot:takeOver',
 ] as const satisfies readonly Channel[];
@@ -56,7 +67,15 @@ const SetSchema = z.union([
 
 type Deps = {
   /** Throws until the bots have started: the one store of the audits is theirs. */
-  bots: () => Pick<Bots, 'audits' | 'auditNow'>;
+  bots: () => Pick<Bots, 'audits' | 'auditNow' | 'startable'>;
+  /** The project's tracker with the place its items are in; throws when it has none. */
+  tracker: (project: string) => {
+    place: string;
+    items: Pick<ItemsPart, 'types' | 'newIn' | 'create' | 'link'>;
+    repos: Pick<ReposPart, 'isPublic'>;
+  };
+  /** What the tracker calls a repository that findings know by its name here. */
+  trackerRepo: (project: string, repo: string) => string;
   installId: string;
   /** The bots of the project as its brain has them; throws for a project that is not in Shellie. */
   botsOf: (project: string) => Promise<BotPage[]>;
@@ -84,7 +103,10 @@ export async function auditCount(
   botId: string,
 ): Promise<NonNullable<BotsView['audit']>> {
   try {
-    return { botId, open: openIn(await audits.read(project)).length };
+    return {
+      botId,
+      open: (await audits.read(project)).findings.filter(isUndecided).length,
+    };
   } catch {
     return { botId, open: 0, unreadable: true };
   }
@@ -156,6 +178,36 @@ function checkFine(o: unknown): {
   return { reason, inBrain: { title, text } };
 }
 
+const NOT_OPEN = 'This finding is not open any more.';
+
+type ItemAsked = Parameters<Handlers['bot:auditItem']>[3];
+/** A work item as a person wrote it, as it may be made; throws why it may not. */
+function checkItem(o: Partial<Record<keyof ItemAsked, unknown>>): ItemAsked {
+  const words = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const [title, text] = [words(o?.title), words(o?.text)];
+  if (title === '' || text === '')
+    throw new Error('The work item needs a title and a text.');
+  if (title.length > ITEM_TITLE_MAX || /[\r\n]/.test(title))
+    throw new Error(
+      `The title must be one line of at most ${ITEM_TITLE_MAX} characters.`,
+    );
+  if (text.length > ITEM_TEXT_MAX)
+    throw new Error(
+      `The text is too long: ${ITEM_TEXT_MAX} characters at most.`,
+    );
+  refuseSecret(`${title}\n${text}`);
+  return {
+    title,
+    text,
+    type: words(o.type),
+    repo: words(o.repo) || null,
+    publicOk: o.publicOk === true,
+    ...(typeof o.instead === 'number' ? { instead: o.instead } : {}),
+  };
+}
+
+const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
 export function createAuditHandlers(d: Deps): AuditHandlers {
   const auditorOf = async (
     project: string,
@@ -201,7 +253,6 @@ export function createAuditHandlers(d: Deps): AuditHandlers {
     id: string,
     { reason, inBrain }: ReturnType<typeof checkFine>,
   ): Promise<void> => {
-    const notOpen = 'This finding is not open any more.';
     const now = new Date(d.now());
     const fine =
       (decision: string | null) =>
@@ -212,12 +263,12 @@ export function createAuditHandlers(d: Deps): AuditHandlers {
       });
     if (!inBrain) {
       await audits.change(project, (a) =>
-        withFinding(a, id, 'open', notOpen, fine(null)),
+        withFinding(a, id, 'open', NOT_OPEN, fine(null)),
       );
       return;
     }
     const isOpen = openIn(await audits.read(project)).some((f) => f.id === id);
-    if (!isOpen) throw new Error(notOpen);
+    if (!isOpen) throw new Error(NOT_OPEN);
     const brain = d.brainOf(project);
     if (!brain) throw new Error(BOT_REFUSALS.brain);
     const page = await keepDecision(d.writer(project), brain.dir, {
@@ -242,6 +293,88 @@ export function createAuditHandlers(d: Deps): AuditHandlers {
         'The page is in the brain, but your answer could not be saved on this computer. Try again.',
       );
     }
+  };
+
+  /** Runs one answer to a finding at a time. */
+  const answer = async <T>(
+    project: string,
+    findingId: string,
+    fn: () => Promise<T>,
+  ): Promise<T> => {
+    const key = `${project} ${findingId}`;
+    if (answering.has(key))
+      throw new Error('This finding is being answered already.');
+    answering.add(key);
+    try {
+      return await fn();
+    } finally {
+      answering.delete(key);
+      // Refused too: what became of the finding is why.
+      d.changed();
+    }
+  };
+
+  const openFinding = async (
+    audits: Bots['audits'],
+    project: string,
+    id: string,
+  ): Promise<Finding> => {
+    const found = openIn(await audits.read(project)).find((f) => f.id === id);
+    if (!found) throw new Error(NOT_OPEN);
+    return found;
+  };
+
+  type Of = ReturnType<Deps['tracker']>;
+  const typesOf = async (t: Of) =>
+    fixTypes((await t.items.types(t.place)).map((x) => x.name));
+  /** Null when the tracker does not say, or does not answer. */
+  const isPublic = (t: Of, repo: string | null) =>
+    t.repos.isPublic(t.place, repo ?? '').catch(() => null);
+
+  const makeItem = async (
+    project: string,
+    audits: Bots['audits'],
+    id: string,
+    { publicOk, instead, ...o }: ItemAsked,
+  ): Promise<BotTarget & { title: string }> => {
+    const was = (await openFinding(audits, project, id)).item;
+    if (was && was.id !== instead)
+      throw new Error('This finding has a work item already.');
+    const t = d.tracker(project);
+    const repos = await t.items.newIn();
+    const repo = repos?.find((r) => sameRepo(r, o.repo ?? '')) ?? null;
+    if (repos && repo === null) throw new Error('Choose a repository for it.');
+    if (!(await typesOf(t)).types.includes(o.type))
+      throw new Error('The project has no such type of work item.');
+    if (!publicOk && (await isPublic(t, repo)) === true)
+      throw new Error(
+        'Everyone on the internet can read it there. Say that this is all right first.',
+      );
+    const made = await t.items.create(t.place, { ...o, repo });
+    const url = t.items.link(made);
+    const item = {
+      id: made.id,
+      repo,
+      url,
+      at: new Date(d.now()).toISOString(),
+    };
+    try {
+      // Whatever became of the finding meanwhile: the item is there.
+      await audits.change(project, (a) => ({
+        ...a,
+        findings: a.findings.map((f) => {
+          if (f.id !== id) return f;
+          const { reopened: _was, ...kept } = f;
+          return { ...kept, item };
+        }),
+      }));
+    } catch (e) {
+      logNotKept('the work item of a finding was not kept', e);
+      throw new Error(
+        `The work item was made (${url}), but this computer could not keep that with the finding. Do not make it again.`,
+      );
+    }
+    return { itemId: made.id, repo, title: o.title };
   };
 
   return {
@@ -288,17 +421,47 @@ export function createAuditHandlers(d: Deps): AuditHandlers {
     'bot:auditFine': async (project, botId, findingId, o) => {
       const audits = await auditsHere(project, botId);
       const said = checkFine(o);
-      const key = `${project} ${findingId}`;
-      if (answering.has(key))
-        throw new Error('This finding is being answered already.');
-      answering.add(key);
-      try {
-        await answerFine(project, audits, findingId, said);
-      } finally {
-        answering.delete(key);
-        // Refused too: what became of the finding is why.
-        d.changed();
-      }
+      await answer(project, findingId, () =>
+        answerFine(project, audits, findingId, said),
+      );
+    },
+
+    'bot:auditItemForm': async (project, botId, findingId) => {
+      const audits = await auditsHere(project, botId);
+      const finding = await openFinding(audits, project, findingId);
+      const t = d.tracker(project);
+      const [types, repos, bots] = await Promise.all([
+        typesOf(t),
+        t.items.newIn(),
+        // Without an answer an item can still be made.
+        d
+          .bots()
+          .startable(project)
+          .catch(() => []),
+      ]);
+      const name = d.trackerRepo(project, finding.repo);
+      const bot = bots.find((b) => b.kind === 'implementer');
+      return {
+        ...types,
+        places: await Promise.all(
+          (repos ?? [null]).map(async (repo) => ({
+            repo,
+            isPublic: await isPublic(t, repo),
+          })),
+        ),
+        repo: repos?.find((r) => sameRepo(r, name)) ?? null,
+        implementer: bot
+          ? { botId: bot.botId, name: bot.name, practising: bot.practising }
+          : null,
+      };
+    },
+
+    'bot:auditItem': async (project, botId, findingId, o) => {
+      const audits = await auditsHere(project, botId);
+      const asked = checkItem(o);
+      return answer(project, findingId, () =>
+        makeItem(project, audits, findingId, asked),
+      );
     },
 
     'bot:auditReopen': async (project, botId, findingId) => {

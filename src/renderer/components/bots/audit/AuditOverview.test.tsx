@@ -1076,3 +1076,193 @@ describe('the rest of its page', () => {
     expect(screen.queryByText(/findings? to decide on/)).toBeNull();
   });
 });
+
+describe('Make work item', () => {
+  const FORM = {
+    types: ['Bug', 'Task'],
+    type: 'Bug',
+    places: [{ repo: null, isPublic: false as boolean | null }],
+    repo: null as string | null,
+    implementer: { botId: 'imp', name: 'Implementer', practising: false },
+  };
+  const made = { itemId: 41, repo: null, title: 'T' };
+  const ITEM = {
+    id: 41,
+    repo: null,
+    url: 'https://tracker/41',
+    at: '2026-12-28T09:00:00.000Z',
+  };
+  const BOT = {
+    botId: 'imp',
+    name: 'Implementer',
+    kind: 'implementer' as const,
+    practising: false,
+    why: null,
+  };
+  const start = (extra: Extra = {}, audit: AuditView = auditOf()) =>
+    show(audit, {
+      extra: {
+        'bot:auditItemForm': () => FORM,
+        'bot:auditItem': () => made,
+        'bot:start': () => ({ ok: true }),
+        'bot:startable': () => [BOT],
+        'shell:openExternal': () => undefined,
+        ...extra,
+      },
+    });
+  const open = async (name: RegExp = /^Make work item…/) => {
+    await found();
+    await click(name);
+    const d = within(await screen.findByRole('alertdialog'));
+    await d.findByRole('combobox', { name: 'Type' });
+    return d;
+  };
+
+  it('makes it as it is shown and changed, and starts nothing', async () => {
+    const { sent } = start();
+    const d = await open();
+    const title = d.getByRole('textbox', { name: 'Title' });
+    expect(title).toHaveFocus();
+    const text = d.getByRole<HTMLTextAreaElement>('textbox', { name: 'Text' });
+    expect(text.value).toContain('Where: shop-api, src/orders/export.ts:41');
+    expect(d.getByText(/Everyone who sees the project/)).toBeVisible();
+    await userEvent.clear(title);
+    await userEvent.type(title, 'Orders');
+    await userEvent.selectOptions(d.getByRole('combobox'), 'Task');
+    await userEvent.click(d.getByRole('button', { name: 'Make work item' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(sent('bot:auditItem')).toEqual([
+      [
+        P,
+        ID,
+        'f1',
+        {
+          title: 'Orders',
+          text: text.value,
+          type: 'Task',
+          repo: null,
+          publicOk: false,
+        },
+      ],
+    ]);
+    expect(sent('bot:start')).toEqual([]);
+  });
+
+  it('starts the Implementer on it in the same press', async () => {
+    const { sent } = start();
+    const d = await open();
+    await userEvent.click(
+      d.getByRole('button', { name: 'Make it and start Implementer' }),
+    );
+    await waitFor(() => expect(sent('bot:start')).toEqual([[P, 'imp', made]]));
+  });
+
+  it('says that the item is there when the Implementer did not start', async () => {
+    start({ 'bot:start': () => ({ ok: false, reason: 'It is paused.' }) });
+    const d = await open();
+    await userEvent.click(d.getByRole('button', { name: /^Make it and/ }));
+    await waitFor(() =>
+      expect(useStore.getState().notices.at(-1)?.message).toBe(
+        'The work item was made, but Implementer was not started. It is paused.',
+      ),
+    );
+  });
+
+  it('has no second button without an Implementer, and keeps what was written when it is refused', async () => {
+    start({
+      'bot:auditItemForm': () => ({ ...FORM, implementer: null }),
+      'bot:auditItem': refuse('The tracker says no.'),
+    });
+    const d = await open();
+    expect(d.queryByRole('button', { name: /start/ })).toBeNull();
+    await userEvent.type(d.getByRole('textbox', { name: 'Title' }), '!');
+    await userEvent.click(d.getByRole('button', { name: 'Make work item' }));
+    expect(await d.findByText('The tracker says no.')).toBeVisible();
+    expect(
+      d.getByRole<HTMLInputElement>('textbox', { name: 'Title' }).value,
+    ).toMatch(/!$/);
+  });
+
+  it('on GitHub asks for the repository, and once more where everyone can read it', async () => {
+    useStore.setState((s) => ({
+      connections: s.connections.map((c) => ({ ...c, provider: 'github' })),
+    }));
+    const { sent } = start({
+      'bot:auditItemForm': () => ({
+        ...FORM,
+        places: [
+          { repo: 'open', isPublic: true },
+          { repo: 'api', isPublic: null },
+        ],
+      }),
+    });
+    const d = await open(/^Make issue…/);
+    const go = d.getByRole('button', { name: 'Make issue' });
+    expect(go).toBeDisabled();
+    const repo = d.getByRole('combobox', { name: 'Repository' });
+    await userEvent.selectOptions(repo, 'api');
+    expect(d.getByText(/could not tell/)).toBeVisible();
+    expect(go).toBeEnabled();
+    await userEvent.selectOptions(repo, 'open');
+    expect(go).toBeDisabled();
+    await userEvent.click(d.getByRole('checkbox'));
+    await userEvent.click(go);
+    await waitFor(() =>
+      expect(sent('bot:auditItem')[0]?.[3]).toMatchObject({
+        repo: 'open',
+        publicOk: true,
+      }),
+    );
+  });
+
+  const withItem = auditOf({ findings: [auditFinding({ item: ITEM })] });
+
+  it('shows the item of a finding, counts it apart, and starts the Implementer on it', async () => {
+    const { sent } = start({}, withItem);
+    const f = await found();
+    expect(f.getByText(/0 open findings · 1 with a work item/)).toBeVisible();
+    await click('Work item 41');
+    expect(sent('shell:openExternal')).toEqual([['https://tracker/41']]);
+    await userEvent.click(
+      await screen.findByRole('button', {
+        name: 'Start Implementer on work item 41',
+      }),
+    );
+    expect(sent('bot:start')).toEqual([
+      [P, 'imp', { itemId: 41, repo: null, title: auditFinding().title }],
+    ]);
+  });
+
+  it('says what the Implementer does with it, and then has no start', async () => {
+    useStore.setState({
+      onItems: [
+        {
+          project: P,
+          itemId: 41,
+          repo: null,
+          botId: 'imp',
+          bot: 'Implementer',
+          state: 'busy',
+          does: 'checks it',
+          why: null,
+          runId: null,
+          off: null,
+        },
+      ],
+    });
+    start({}, withItem);
+    await found();
+    expect(await screen.findByText('checks it')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /^Start/ })).toBeNull();
+    useStore.setState({ onItems: [] });
+  });
+
+  it('can make another one, which names the one it had', async () => {
+    const { sent } = start({}, withItem);
+    const d = await open(/^Make another work item…/);
+    await userEvent.click(d.getByRole('button', { name: 'Make work item' }));
+    await waitFor(() =>
+      expect(sent('bot:auditItem')[0]?.[3]).toMatchObject({ instead: 41 }),
+    );
+  });
+});

@@ -58,6 +58,13 @@ export interface ItemsPart {
     closed?: true;
   }>;
   details(key: ItemKey): Promise<ItemDetails>;
+  /** Makes an item, on no sprint and given to nobody. `repo`: where a GitHub issue goes, one of `newIn`. */
+  create(
+    place: string,
+    o: { title: string; text: string; type: string; repo: string | null },
+  ): Promise<{ id: number; place: string }>;
+  /** The project's repositories an item can be made in; null for a tracker whose items are in none. */
+  newIn(): Promise<string[] | null>;
   update(
     key: ItemKey,
     change: {

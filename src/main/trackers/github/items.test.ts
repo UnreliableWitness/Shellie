@@ -302,6 +302,66 @@ describe('githubItems.search without a board', () => {
   });
 });
 
+describe('githubItems.create', () => {
+  const o = { title: 'T', text: 'Body', repo: 'APP' };
+  const made = async () => ({ number: 12 });
+
+  it('makes an issue in a repository of the project, a bug by its label, and puts it on the board', async () => {
+    const { client, items } = setup();
+    client.rest.mockImplementation(made);
+    client.graphql.mockImplementation(async (q: string) =>
+      q.startsWith('mutation')
+        ? { addProjectV2ItemById: { item: { id: 'i' } } }
+        : {
+            repository: { issue: { id: 'I_12', projectItems: { nodes: [] } } },
+          },
+    );
+    expect(await items.create('', { ...o, type: 'Bug' })).toEqual({
+      id: 12,
+      place: 'app',
+    });
+    expect(client.rest).toHaveBeenCalledWith('POST', '/repos/Acme/app/issues', {
+      title: 'T',
+      body: 'Body',
+      labels: ['bug'],
+    });
+    expect(client.graphql).toHaveBeenLastCalledWith(
+      expect.stringContaining('addProjectV2ItemById'),
+      { projectId: 'PVT_board', contentId: 'I_12' },
+    );
+  });
+
+  it('gives a type of the organization as one, and a plain issue nothing', async () => {
+    const { client, items } = setup({ board: null });
+    client.rest.mockImplementation(made);
+    await items.create('', { ...o, type: 'Task' });
+    expect(client.rest.mock.lastCall?.[2]).toMatchObject({ type: 'Task' });
+    await items.create('', { ...o, type: 'Issue' });
+    expect(client.rest.mock.lastCall?.[2]).toEqual({
+      title: 'T',
+      body: 'Body',
+    });
+  });
+
+  it('is made also when the board refuses it', async () => {
+    const { client, items } = setup();
+    client.rest.mockImplementation(made);
+    client.graphql.mockRejectedValue(new Error('no'));
+    expect(await items.create('', { ...o, type: 'Issue' })).toMatchObject({
+      id: 12,
+    });
+  });
+
+  it('makes none in a repository that is not the project’s', async () => {
+    const { client, items } = setup();
+    await expect(
+      items.create('', { ...o, repo: 'other', type: 'Bug' }),
+    ).rejects.toThrow('other');
+    expect(client.rest).not.toHaveBeenCalled();
+    expect(await items.newIn()).toEqual(['app']);
+  });
+});
+
 describe('githubItems other methods', () => {
   it('list answers for a known repository with null estimates', async () => {
     const { client, items } = setup({ board: null });

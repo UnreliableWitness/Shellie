@@ -1222,6 +1222,42 @@ describe('work item state and pull request calls', () => {
     await client.updateWorkItem(7, {});
     expect(server.requests.length).toBe(count);
   });
+  it('makes a work item, its text where the form of its type shows it', async () => {
+    const at = '/unreliablewitness/My%20Shop/_apis/wit';
+    server.route('GET', `${at}/workitemtypes/Bug/fields`, {
+      body: {
+        value: [
+          { referenceName: 'System.Description' },
+          { referenceName: 'Microsoft.VSTS.TCM.ReproSteps' },
+        ],
+      },
+    });
+    server.route('GET', `${at}/workitemtypes/Task/fields`, {
+      body: { value: [{ referenceName: 'System.Description' }] },
+    });
+    server.route('POST', `${at}/workitems/`, { body: { id: 41 } });
+    const o = { title: 'A <b> & c', text: 'One <i>\nTwo\n\nThree' };
+    const html = '<p>One &lt;i&gt;<br>Two</p><p>Three</p>';
+    expect(
+      await client.createWorkItem('My Shop', { ...o, type: 'Bug' }),
+    ).toEqual({ id: 41 });
+    const made = server.requests.at(-1)!;
+    expect(made.path).toBe(`${at}/workitems/$Bug?api-version=7.1`);
+    expect(JSON.parse(made.body)).toEqual([
+      { op: 'add', path: '/fields/System.Title', value: 'A <b> & c' },
+      {
+        op: 'add',
+        path: '/fields/Microsoft.VSTS.TCM.ReproSteps',
+        value: html,
+      },
+    ]);
+    await client.createWorkItem('My Shop', { ...o, type: 'Task' });
+    expect(JSON.parse(server.requests.at(-1)!.body)[1]).toEqual({
+      op: 'add',
+      path: '/fields/System.Description',
+      value: html,
+    });
+  });
   it('takes the assignee off, only while the item is at a revision', async () => {
     server.route('PATCH', '/unreliablewitness/_apis/wit/workitems/7', {
       body: { id: 7 },

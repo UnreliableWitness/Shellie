@@ -88,6 +88,7 @@ import type {
   BuildView,
 } from './buildView';
 import type {
+  AuditItemForm,
   AuditView,
   BotPick,
   BotRunLog,
@@ -2043,6 +2044,31 @@ export type Channels = {
       o: { reason: string; inBrain: { title: string; text: string } | null },
     ];
     result: void;
+  };
+  /** What a work item of a finding can be, and who can read it there. Asks the tracker. */
+  'bot:auditItemForm': {
+    args: [connectionId: string, botId: string, findingId: string];
+    result: AuditItemForm;
+  };
+  /**
+   * Makes a work item of an open finding, with the text the person saw. `publicOk`: they know that everyone can read it;
+   * `instead`: the item it has already, to make another one.
+   */
+  'bot:auditItem': {
+    args: [
+      connectionId: string,
+      botId: string,
+      findingId: string,
+      o: {
+        title: string;
+        text: string;
+        type: string;
+        repo: string | null;
+        publicOk: boolean;
+        instead?: number;
+      },
+    ];
+    result: BotTarget & { title: string };
   };
   /** Opens a fine finding again; its page in the brain stays. */
   'bot:auditReopen': {

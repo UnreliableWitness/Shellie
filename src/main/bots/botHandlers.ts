@@ -129,6 +129,8 @@ import type {
   ReposPart,
 } from '../trackers/Tracker';
 import type { BotRun, BotStore } from './BotStore';
+import { githubRepoName } from '../trackers/github/repoNames';
+import { namedRepos } from './audit/prepare';
 import {
   AUDIT_CHANNELS,
   auditCount,
@@ -223,7 +225,10 @@ export type BotHandlerDeps = BuildHandlerNeeds & {
   installId: string;
   connection: (connectionId: string) => Connection | null;
   tracker: (connectionId: string) => {
-    items: Pick<ItemsPart, 'recent' | 'forBot' | 'comments' | 'link'>;
+    items: Pick<
+      ItemsPart,
+      'recent' | 'forBot' | 'comments' | 'link' | 'types' | 'newIn' | 'create'
+    >;
     marks: Pick<
       MarksPart,
       | 'botCandidates'
@@ -237,7 +242,7 @@ export type BotHandlerDeps = BuildHandlerNeeds & {
     >;
     pulls: Pick<PullsPart, 'open' | 'versions' | 'closed' | 'forBot'>;
     builds: Pick<BuildsPart, 'failedBuilds' | 'buildsByIds'>;
-    repos: Pick<ReposPart, 'list'>;
+    repos: Pick<ReposPart, 'list' | 'isPublic'>;
   } | null;
   /** The project's brain; null when it has none this Shellie can use. */
   brainOf: (
@@ -2668,6 +2673,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
 
   const audit = createAuditHandlers({
     bots: scheduler,
+    tracker: (project) => ({
+      ...trackerOf(project),
+      place: connectionOf(project).project,
+    }),
+    trackerRepo: (project, repo) => {
+      const own = (d.repos?.() ?? []).filter((r) => r.connectionId === project);
+      const at = namedRepos(own).find((r) => r.name === repo)?.path;
+      return (at && githubRepoName(at)) || repo;
+    },
     installId: d.installId,
     botsOf: async (project) => {
       connectionOf(project);

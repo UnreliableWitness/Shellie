@@ -61,6 +61,17 @@ const FIELDS = [
   'System.AssignedTo',
   'System.Tags',
 ];
+const REPRO_STEPS = 'Microsoft.VSTS.TCM.ReproSteps';
+/** Plain text as a rich text field keeps it. */
+const asHtml = (text: string): string =>
+  text
+    .replace(/\r\n?/g, '\n')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .split(/\n{2,}/)
+    .map((p) => `<p>${p.replace(/\n/g, '<br>')}</p>`)
+    .join('');
 const REMAINING_WORK = 'Microsoft.VSTS.Scheduling.RemainingWork';
 const ORIGINAL_ESTIMATE = 'Microsoft.VSTS.Scheduling.OriginalEstimate';
 const COMPLETED_WORK = 'Microsoft.VSTS.Scheduling.CompletedWork';
@@ -1328,6 +1339,32 @@ export class AdoClient {
       `/${encodeURIComponent(project)}/_apis/wit/workitemtypes/${encodeURIComponent(type)}/states?${API}`,
     );
     return data.value ?? [];
+  }
+
+  /** Makes a work item; its text goes where the form of its type shows it, which for most bugs is Repro Steps. */
+  async createWorkItem(
+    project: string,
+    o: { title: string; text: string; type: string },
+  ): Promise<{ id: number }> {
+    const wit = `/${encodeURIComponent(project)}/_apis/wit`;
+    const type = encodeURIComponent(o.type);
+    const { value } = await this.request<{
+      value?: { referenceName?: string }[];
+    }>(`${wit}/workitemtypes/${type}/fields?${API}`);
+    const field = value?.some((v) => v.referenceName === REPRO_STEPS)
+      ? REPRO_STEPS
+      : 'System.Description';
+    const { id } = await this.send<{ id: number }>(
+      'POST',
+      `${wit}/workitems/$${type}?${API}`,
+      [
+        { op: 'add', path: '/fields/System.Title', value: o.title },
+        { op: 'add', path: `/fields/${field}`, value: asHtml(o.text) },
+      ],
+      { write: true },
+      'application/json-patch+json',
+    );
+    return { id };
   }
 
   async updateWorkItem(

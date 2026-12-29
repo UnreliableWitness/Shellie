@@ -1,7 +1,8 @@
 # The Security auditor bot: design
 
 Date: 2026-12-28. Status: approved by the owner, 2026-12-28. Release 1 (the audit) is built; what it does, its numbers and
-its gaps are in `docs/changes/2026-12-28-security-auditor.md`. Releases 2 and 3 are not.
+its gaps are in `docs/changes/2026-12-28-security-auditor.md`. Release 2 (Make work item) is built too:
+`docs/changes/2026-12-29-security-auditor-work-item.md`. Release 3 is not.
 
 ## Intent
 
@@ -217,7 +218,8 @@ Parts
 2. **Make work item**, on Azure DevOps and GitHub.
 3. **Questions and lessons** for the brain.
 
-Release 2 starts after the owner has read the findings of at least one full round on a real project and finds them worth it.
+Release 2 was to start after the owner had read one full round on a real project. They asked for it on 2026-12-29, after the
+first parts, and also to start the Implementer from a finding.
 
 ## How it is checked
 

@@ -44,7 +44,7 @@ export function useStartableBotsOf(
 const NO_BOTS: StartableBot[] = [];
 
 /** What a bot does with an item that has no task here. */
-const useBotOnItem = (
+export const useBotOnItem = (
   connectionId: string,
   item: BotTarget,
 ): BotOnItem | null => {
@@ -186,7 +186,7 @@ export function ItemStart({
 }
 
 /** What the bot does, in words; a click opens the run it is about. */
-function BotSays({ on, label }: { on: BotOnItem; label: string }) {
+export function BotSays({ on, label }: { on: BotOnItem; label: string }) {
   const { runId } = on;
   const isReason = on.state === 'failed' && on.does === 'could not' && !!on.why;
   const does = isReason ? `${on.does}: ${on.why}` : on.does;

@@ -496,6 +496,30 @@ export function githubItems(
       };
     },
 
+    async create(_place, o) {
+      const repo = (await scope.repos()).find((r) => same(r, o.repo ?? ''));
+      if (!repo)
+        throw new Error(`${o.repo} is not a repository of this project.`);
+      const type = same(o.type, 'Bug')
+        ? { labels: ['bug'] }
+        : same(o.type, 'Issue')
+          ? {}
+          : { type: o.type };
+      const { number: id } = await client.rest<{ number: number }>(
+        'POST',
+        `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues`,
+        { title: o.title, body: o.text, ...type },
+      );
+      if (scope.board) {
+        // The issue is there: a board that refuses it is no reason to say that it was not made.
+        await itemId({ place: repo, id }, scope.board.id).catch(() => null);
+        reader?.drop();
+      }
+      return { id, place: repo };
+    },
+
+    newIn: () => scope.repos(),
+
     async update(key, change) {
       const board = change.state !== undefined && reader && statusFieldId;
       // Check the status first, so a conflict changes nothing.
