@@ -77,7 +77,16 @@ shows the app icon in the same box. No Gemini key was available when the prompt 
 
 ## App icon (assets/icon)
 
-Since 2026-10-21 the app icon is a vector clam, not a Gemini picture: the conch sat small inside its navy tile and its
+Since 2026-12-29 the app icon is the shebang, `#!`: how every shell script starts, and the line that says who runs it.
+The owner asked for a more corporate set, then for something other than sea creatures and shells, and nerdier. Drawn by
+hand as SVG on the bots' graphite tile (`#22262f`, edge `#3d4452`), `#` in `#f3f5f8` and `!` in `#6cb6ff`. The -small
+drawings (16-32 px) are larger, with thicker strokes and no edge. Turned down on the way: nautilus shells, an S with a
+cursor, merging lines, a hub, tally marks, `$_`, a glider, S in bits, Rule 90 and `&`. CrunchBang Linux (ended 2015) and
+its successor CrunchBang++ also use `#!` as a logo; no trademark search was done.
+
+### The clam (2026-10-21 to 2026-12-29)
+
+Until 2026-12-29 the app icon was a vector clam, not a Gemini picture: the conch sat small inside its navy tile and its
 detail turned to mush at taskbar sizes, so next to other Windows icons it looked shrunken. In a brainstorm with mockups
 at real sizes the owner picked a faceted clam (hinge up, tilted 12°, four growth bands from near-white `#f1f7ff`
 through `#a9d0f8` and `#1f56a8` to a navy rim `#122f5c`) over conch, nautilus, cowrie and scallop shapes, asked for
@@ -114,7 +123,28 @@ the Shell oil scallop. On Windows the clam fills the square with no tile; the -s
   >
   > A tiny faceted robot hermit crab peeking out of a faceted clam shell, two glowing ice-cyan eyes on short stalks, one small claw raised in a wave, the shell bigger than the crab.
 
-## bots/*.png (the crew: a sea creature per kind of bot)
+## bots/*.svg (the crew: a symbol of the job per kind of bot)
+
+Since 2026-12-29. Drawn by hand as SVG, 64 units square, after drafts made with `gemini-3-pro-image`; the owner chose
+"Job", made nerdier, in the colours "Syntax": graphite tile, near-white symbol, grey second part, and one accent per bot,
+as code is coloured in an editor.
+
+| File                                 | Bot                   | Symbol                  | Accent                                     |
+| ------------------------------------ | --------------------- | ----------------------- | ------------------------------------------ |
+| `octopus`                            | Triage                | decision tree           | `#ffc857`                                  |
+| `jelly`                              | Implementer           | terminal prompt         | `#4fd1a5`                                  |
+| `crab`                               | Pull request reviewer | pull request            | `#6cb6ff`                                  |
+| `shrimp`                             | CI fixer              | bug                     | `#ff7b72`                                  |
+| `snail`                              | Brain keeper          | knowledge graph         | `#c49bff`                                  |
+| `puffer`                             | Scope guard           | braces around a dot     | `#4dd4e6`                                  |
+| `seahorse`                           | Wiki keeper           | page                    | `#d2601a`                                  |
+| `angler`                             | Security auditor      | shield with an asterisk | `#3f8a14`                                  |
+| `markup`, `lambda`, `binary`, `loop` | bots people make      | `</>`, λ, 01, a loop    | `#f58fc0`, `#ff9f5a`, `#8f9bff`, `#8ddb5c` |
+
+The first eight keep the names of the sea creatures they replaced: bot pages in brains say them, and older versions of
+Shellie read those pages.
+
+### The sea creatures, bots/*.png (2026-12-05 to 2026-12-29)
 
 - Generated 2026-12-05 with `gemini-2.5-flash-image`, 1:1, one candidate each (section "Bot avatar, sea creatures" in
   `tools/art/prompts.md`); the pufferfish twice, because the first came back inside a rounded tile with black corners.

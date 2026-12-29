@@ -24,6 +24,7 @@ import {
 } from '../../../shared/botMenu';
 import {
   BOT_CREATURES,
+  FACE_NAMES,
   blockChanges,
   blocksOf,
   type BotBlocks,
@@ -522,12 +523,16 @@ export function FacePicker({
             <label
               key={c}
               className={`bot-face${blocks.creature === c ? ' is-on' : ''}${taken ? ' is-off' : ''}`}
-              title={taken ? 'Another bot of this project has this face' : c}
+              title={
+                taken
+                  ? 'Another bot of this project has this face'
+                  : FACE_NAMES[c]
+              }
             >
               <input
                 type="radio"
                 name="bot-face"
-                aria-label={taken ? `${c}, taken` : c}
+                aria-label={taken ? `${FACE_NAMES[c]}, taken` : FACE_NAMES[c]}
                 checked={blocks.creature === c}
                 disabled={disabled || taken}
                 onChange={() =>

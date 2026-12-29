@@ -1,8 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- Windows, 48 px and up: a faceted clam, hinge up, tilted slightly, filling the square with no tile.
-       Four growth bands from near-white at the hinge to a navy rim, so it holds on light and dark taskbars. -->
-  <polygon fill="#122f5c" points="496,208 491,301 439,386 352,446 245,469 140,450 59,393 16,310 51,210 137,118 192,65 235,56 307,82 423,131"/>
-  <polygon fill="#1f56a8" points="439,174 435,248 393,316 323,364 238,382 154,367 89,322 55,255 83,175 151,102 195,59 230,52 288,73 380,112"/>
-  <polygon fill="#a9d0f8" points="375,136 373,190 343,240 292,274 230,287 169,276 122,244 97,195 117,137 167,84 199,53 224,48 266,63 333,91"/>
-  <polygon fill="#f1f7ff" points="306,95 305,127 287,156 257,176 221,184 186,177 158,158 143,130 155,96 184,64 203,46 218,43 242,52 282,69"/>
+  <!-- Windows, 48 px and up: the shebang, #!, on a graphite tile. -->
+  <rect x="6" y="6" width="500" height="500" rx="104" fill="#22262f" stroke="#3d4452" stroke-width="10"/>
+  <path d="M184 130L150 382M284 130L250 382M110 210H322M98 302H310" fill="none" stroke="#f3f5f8" stroke-width="42" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M414 134L397 266" fill="none" stroke="#6cb6ff" stroke-width="50.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="389" cy="371" r="30.2" fill="#6cb6ff"/>
 </svg>

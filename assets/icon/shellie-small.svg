@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- Windows, 16-32 px: the same clam with fewer facets, almost to the edge. -->
-  <polygon fill="#122f5c" points="508,209 497,323 421,421 301,476 169,474 60,416 4,316 58,193 154,90 211,48 279,64 409,118"/>
-  <polygon fill="#1f56a8" points="448,173 439,264 378,342 282,387 177,385 90,338 44,259 87,160 164,78 210,45 265,57 368,100"/>
-  <polygon fill="#a9d0f8" points="381,133 375,200 331,256 262,288 185,287 122,253 89,196 120,124 176,65 209,40 249,49 324,81"/>
-  <polygon fill="#f1f7ff" points="309,90 305,129 280,162 239,181 194,181 157,161 138,127 156,85 189,50 208,36 231,41 275,60"/>
+  <!-- Windows, 16-32 px: larger, thicker strokes. -->
+  <rect x="0" y="0" width="512" height="512" rx="100" fill="#22262f"/>
+  <path d="M173.9 112.4L135.2 399.6M287.9 112.4L249.2 399.6M89.6 203.6H331.2M75.9 308.4H317.6" fill="none" stroke="#f3f5f8" stroke-width="52.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M436.1 116.9L416.7 267.4" fill="none" stroke="#6cb6ff" stroke-width="62.9" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="407.6" cy="387.1" r="37.8" fill="#6cb6ff"/>
 </svg>

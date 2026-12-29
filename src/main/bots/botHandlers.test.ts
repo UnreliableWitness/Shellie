@@ -4629,7 +4629,7 @@ describe('making a bot by asking', () => {
     const blank = (await a.handlers['bot:get'](P)).making;
     expect(blank).toMatchObject({
       bot: { id: NEW_BOT, kind: 'custom', name: '', job: '' },
-      creature: 'puffer',
+      creature: 'markup',
       draft: null,
     });
     const b = await made(REPLY, a);
@@ -4649,7 +4649,7 @@ describe('making a bot by asking', () => {
           reads: ['work-items'],
           writes: ['comment', 'tags'],
           tags: ['duplicate'],
-          creature: 'puffer',
+          creature: 'markup',
         },
       },
       draft: { text: { name: 'Duplicate finder' } },
@@ -4818,7 +4818,7 @@ describe('making a bot by asking', () => {
         kind: 'custom',
         name: 'Duplicate finder',
         job: REPLY.job,
-        blocks: { tags: ['duplicate'], creature: 'puffer' },
+        blocks: { tags: ['duplicate'], creature: 'markup' },
       },
     });
     const v = await a.handlers['bot:get'](P);
@@ -4927,12 +4927,16 @@ describe('making a bot by asking', () => {
 
   it('takes another face when the crew took its own meanwhile, and a run of a bot without a page is nobody’s to retry', async () => {
     const a = await made();
-    // Scope guard has the face the draft was given.
+    // The draft was given Scope guard's face, before Scope guard joined.
+    const text = (await a.handlers['bot:get'](P)).making!.draft!.text!;
+    await a.handlers['bot:draftEdit'](P, NEW_BOT, {
+      ...text,
+      blocks: { ...text.blocks!, creature: 'puffer' },
+    } as Parameters<(typeof a.handlers)['bot:draftEdit']>[2]);
     await a.handlers['bot:add'](P, 'scope-guard');
     await a.handlers['bot:addMade'](P);
     const p = page('duplicate-finder');
-    expect(p.ok && p.bot.blocks?.creature).not.toBe('puffer');
-    expect(p.ok && p.bot.blocks?.creature).toBe('angler');
+    expect(p.ok && p.bot.blocks?.creature).toBe('markup');
     await expect(a.handlers['bot:retry'](P, 12, 'never-added')).rejects.toThrow(
       BOT_REFUSALS.gone,
     );
