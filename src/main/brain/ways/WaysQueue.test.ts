@@ -1040,6 +1040,21 @@ describe('what a finished task taught', () => {
     expect(states(q)).toEqual([['way', 'open']]);
   });
 
+  it('goes to the task that was read, also when another on the item was finished meanwhile', async () => {
+    const q = new WaysQueue(file);
+    const what = { work: 'item-7', title: 'x', from: 'finish' as const };
+    await q.add(of());
+    await q.add(
+      of({ taskId: 't2', sessions: [{ agent: 'claude', id: 's2' }] }),
+    );
+    await q.stageDone('b1', { ...what, ways: [way], taskId: 't1' }, ['s1']);
+    expect(states(q)).toEqual([['way', 'open']]);
+    expect(q.taught('b1', 't2')).toBeNull();
+    await q.done('b1', 'item-7', ['s2'], 'person', null, null, 't2');
+    expect(q.taught('b1', 't2')?.found).toEqual([]);
+    expect(states(q)).toEqual([['way', 'open']]);
+  });
+
   it('has what its review taught too', async () => {
     const q = new WaysQueue(file);
     await q.add(of());

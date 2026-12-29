@@ -21,8 +21,17 @@ Release 2 of `docs/superpowers/specs/2026-12-28-first-run-story-design.md`; plan
 - A build of the Implementer has the line too, as its task is looked back at the same way. What its review taught later is added.
 - The offer of a brain is remembered in `brainOfferAnswered` (connection ids), the others in `offersAnswered`.
 
+## Checked
+
+A fresh review of the branch found cases where the line said something untrue; each has a test now: a way of a shared brain
+that acceptance alone does not let in, a brain whose work is held, a second task finished meanwhile, and a later look that
+failed. Seen in the app in dark and light with made-up projects. No look back of a real task was run for this.
+
 ## Known gaps
 
 - Tasks that were looked back at before this have no line.
+- Two tasks on one work item, the second finished before the first was looked back at: both are read as the second's, and the
+  first has no line.
+- A look back that stopped, as when the agent was signed out, is tried again when Shellie starts, not after signing in.
 - Rules for a repository come from a dream over several tasks, so they are not in a task's line. The `ⓘ` says so.
 - With several projects added at once, only the first leads to its brain; the others get the offer on Home.

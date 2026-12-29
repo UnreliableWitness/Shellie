@@ -5,6 +5,8 @@ import type { BrainJobReason } from './brainJobReason';
 export type TaughtHold =
   | BrainJobReason
   | NonNullable<BrainJob['waitsFor']>
+  /** The brain's own work is held, as its skills are too old or too new for this Shellie. */
+  | 'held'
   | null;
 
 /** What looking back at a finished task gave its project's brain. */
@@ -20,7 +22,9 @@ export type Taught = { brainId: string } & (
       facts: number;
       /** How many of both wait for a person's answer. */
       asks: number;
-      /** Ways that go in once the work is accepted. */
+      /** The agent's own ways, that go in once the work is accepted with no change asked. */
       held: number;
+      /** Ways of a shared brain, that go in then too, or once a second task shows them. */
+      waits: number;
     }
 );

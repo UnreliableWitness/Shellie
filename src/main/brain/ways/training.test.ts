@@ -83,6 +83,7 @@ function setup(
 ) {
   const queue = new WaysQueue(path.join(data, 'ways.json'));
   const jobs: BrainJob[] = [];
+  const lane = { isHeld: false };
   const events: unknown[] = [];
   const hooks = createWaysHooks({
     git,
@@ -105,6 +106,7 @@ function setup(
         if (job) job.status = 'stopped';
         return !!job;
       },
+      held: () => lane.isHeld,
     }),
     queue,
     turns: async () => [],
@@ -153,7 +155,18 @@ function setup(
     Object.assign(job, { status: 'failed', failedIn: 'agent', reason });
     hooks.afterJob(job);
   };
-  return { queue, hooks, jobs, events, actions, sessions, topOf, clock, fail };
+  return {
+    queue,
+    hooks,
+    jobs,
+    lane,
+    events,
+    actions,
+    sessions,
+    topOf,
+    clock,
+    fail,
+  };
 }
 const commits = async () =>
   Number((await git.run(brainDir, ['rev-list', '--count', 'HEAD'])).trim());
@@ -2027,6 +2040,10 @@ describe('what a task taught', () => {
     t.jobs.push({ ...job, id: 'other', status: 'paused', input: '{}' });
     expect(await now()).toEqual(stopped('limit'));
     t.jobs.pop();
+    // The brain's skills are too old or too new here: nothing of it starts.
+    t.lane.isHeld = true;
+    expect(await now()).toEqual(stopped('held'));
+    t.lane.isHeld = false;
     t.fail(job, 'not-signed-in');
     expect(await now()).toEqual(stopped('not-signed-in'));
     job.status = 'stopped';
@@ -2055,10 +2072,40 @@ describe('what a task taught', () => {
       facts: 0,
       asks: 0,
       held: 0,
+      waits: 0,
     };
     expect(await t.actions.taught(b, 't1')).toEqual(went);
     await t.actions.undo(b, t.queue.byItself('b1')[0].id);
     expect(await t.actions.taught(b, 't1')).toEqual(went);
+  });
+
+  it('keeps what it had when a later look could not be done', async () => {
+    const t = await start();
+    await t.queue.add(T);
+    await t.queue.stageDone('b1', found([way('one')]), ['s1']);
+    await t.actions.settle(itself());
+    // Opened again and finished again.
+    await t.hooks.learn({ ...T, sessions: [{ agent: 'claude', id: 's2' }] });
+    const now = () => t.actions.taught(itself(), 't1');
+    expect(await now()).toMatchObject({ state: 'looking' });
+    t.fail(t.jobs[0], 'not-signed-in');
+    expect(await now()).toMatchObject({ state: 'done', ways: 1 });
+    for (let i = 0; i < 2; i++) await t.queue.failed('b1', T.work);
+    expect(await now()).toMatchObject({ state: 'done', ways: 1 });
+  });
+
+  it('does not count a change of a page that is gone', async () => {
+    const t = await start();
+    await t.queue.add(T);
+    const change = { ...way('one'), known: 'wiki/way-gone.md' };
+    await t.queue.stageDone('b1', found([change]), ['s1']);
+    const [{ id }] = t.queue.staged('b1')[0].ways;
+    await t.actions.accept(itself(), [{ id }], [], true);
+    expect(t.queue.staged('b1')).toEqual([]);
+    expect(await t.actions.taught(itself(), 't1')).toMatchObject({
+      state: 'done',
+      ways: 0,
+    });
   });
 
   it('does not wait for what is no longer there', async () => {
@@ -2090,7 +2137,8 @@ describe('what a task taught', () => {
     expect(await t.actions.taught(shared, 't1')).toEqual({
       ...done,
       asks: 2,
-      held: 1,
+      held: 0,
+      waits: 1,
     });
     const [, asked] = t.queue.staged('b1')[0].ways;
     await t.actions.accept(shared, [], [asked.id]);
@@ -2099,7 +2147,8 @@ describe('what a task taught', () => {
       ...done,
       facts: 1,
       asks: 0,
-      held: 1,
+      held: 0,
+      waits: 1,
     });
   });
 });

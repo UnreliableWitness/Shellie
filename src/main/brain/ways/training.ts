@@ -495,8 +495,10 @@ export function createWaysActions(
       await d.queue.load();
       const brainId = b.id;
       const now = d.hooks.lookAt(brainId, taskId);
-      if (now) return { ...now, brainId };
       const found = d.queue.taught(brainId, taskId)?.found;
+      // A later look that could not be done takes nothing from what an earlier one found.
+      if (now && (now.state === 'looking' || !found?.length))
+        return { ...now, brainId };
       if (!found) return null;
       const of = (kind: string, state: string) =>
         found.filter((x) => x.kind === kind && x.state === state);
@@ -507,19 +509,20 @@ export function createWaysActions(
         here.has(x.id) ? x.id : [],
       );
       let asks = of('fact', 'open').length;
-      let held = d.queue.heldFor(brainId, taskId);
+      const held = d.queue.heldFor(brainId, taskId);
+      let waits = 0;
       if (open.length) {
         const view = await actions.view(b);
         const among = (staged: Staged[]) => {
           const ids = new Set(staged.flatMap((s) => s.ways.map((w) => w.id)));
           return open.filter((id) => ids.has(id)).length;
         };
-        const [asked, waits] = [among(view.staged), among(view.waits)];
+        const asked = among(view.staged);
+        waits = among(view.waits);
         // Shellie puts the rest in now, or lets it go.
         if (view.byItself && asked + waits < open.length)
           return { brainId, state: 'looking' };
         asks += asked;
-        held += waits;
       }
       return {
         brainId,
@@ -528,6 +531,7 @@ export function createWaysActions(
         facts: of('fact', 'in').length,
         asks,
         held,
+        waits,
       };
     },
 
@@ -930,7 +934,11 @@ export function createWaysActions(
           became,
           leftOut,
           wanted,
-          cleared.filter((id) => kept.has(id)),
+          // Not a change of a page that is no longer there: nothing of it was written.
+          cleared.filter((id) => {
+            const state = states.get(byId.get(id)?.known ?? '');
+            return kept.has(id) && state !== 'gone' && state !== 'removed';
+          }),
         );
         const clashes = cleared.flatMap((id) => {
           const w = byId.get(id);

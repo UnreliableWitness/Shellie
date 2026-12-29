@@ -134,6 +134,7 @@ describe('DoneTaskPage', () => {
         facts: 0,
         asks,
         held: 0,
+        waits: 0,
       }),
     });
     render(<DoneTaskPage task={task} />);
@@ -146,6 +147,10 @@ describe('DoneTaskPage', () => {
     expect(calls.find((c) => c.channel === 'brain:taught')?.args).toEqual([
       'a',
     ]);
+    // Another brain says nothing about this one.
+    act(() => emit('brain:changed', { brainId: 'b2' }));
+    await act(() => new Promise((r) => setTimeout(r, 300)));
+    expect(calls.filter((c) => c.channel === 'brain:taught')).toHaveLength(1);
     // Answered elsewhere: the line follows.
     asks = 0;
     act(() => emit('brain:changed', { brainId: 'b1' }));

@@ -1244,8 +1244,12 @@ describe('BrainScreen sharing', () => {
   it('opens on sharing when it was asked for, but not a brain that is shared', async () => {
     forgetShareWaiting();
     setup();
+    const at = { kind: 'brain', brainId: 'b1', focus: 'home' } as const;
+    useStore.setState({ screen: { ...at, share: true } });
     const { unmount } = render(<BrainScreen brainId="b1" share />);
     await screen.findByRole('dialog', { name: 'Share with colleagues' });
+    // Asked once: the way back to this page does not open it again.
+    expect(useStore.getState().screen).toEqual(at);
     unmount();
     setup(sharedBrain());
     render(<BrainScreen brainId="b1" share />);

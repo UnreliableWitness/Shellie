@@ -55,7 +55,7 @@ export function ConnectScreen() {
   const from = screen.kind === 'connect' ? screen.from : 'settings';
   const connectionId =
     screen.kind === 'connect' ? screen.connectionId : undefined;
-  const { brains, loaded: brainsKnown } = useActiveBrainsLoaded();
+  const { brains, loaded, failed } = useActiveBrainsLoaded();
   const steps = stepsFrom({
     settings: useStore((s) => s.settings),
     connections: connections,
@@ -170,9 +170,10 @@ export function ConnectScreen() {
     // Without a tracker there is no project to go on with.
     if (returnTo && choice !== 'none') return go(returnTo);
     // A project always gets a brain: from Settings that is the next page.
-    const without = brainsKnown
-      ? saved.find((c) => !projectBrainOf(brains, c.id, c.project))
-      : undefined;
+    const without =
+      loaded && !failed
+        ? saved.find((c) => !projectBrainOf(brains, c.id, c.project))
+        : undefined;
     if (!onboarding && without)
       go({ kind: 'brain-new', from: 'settings', connectionId: without.id });
     else leave();

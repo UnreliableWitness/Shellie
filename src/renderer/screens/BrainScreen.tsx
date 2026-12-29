@@ -306,6 +306,13 @@ export function BrainScreen({
     setShareAsked(false);
     if (!brain.sharing) setSharing(true);
   }
+  // Asked once: Back to this page does not open it again.
+  useEffect(() => {
+    const { screen, go } = useStore.getState();
+    if (!share || screen.kind !== 'brain') return;
+    const { share: _used, ...rest } = screen;
+    go(rest);
+  }, [share]);
   const shareEnded = useShareEndedUnseen(brainId);
   useEffect(() => {
     if (shareEnded) setSharing(true);

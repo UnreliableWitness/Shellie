@@ -2321,7 +2321,8 @@ export function createBrainHandlers(
     'brain:ways:settle': async (id) => {
       const b = brainOf(id);
       if (!ways || b.archived || !waysReady(b)) return 0;
-      const waiting = () => d.ways?.queue.staged(b.id).length ?? 0;
+      const waiting = () =>
+        d.ways?.queue.staged(b.id).flatMap((s) => s.ways).length ?? 0;
       await d.ways?.queue.load();
       const before = waiting();
       const done = await ways.settle(b);

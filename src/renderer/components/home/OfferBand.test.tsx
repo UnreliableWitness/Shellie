@@ -261,6 +261,19 @@ describe('OfferBand', () => {
     ).toBeInTheDocument();
   });
 
+  it('offers no brain when the brains could not be read', async () => {
+    installFakeApi({
+      'brain:list': () => {
+        throw new Error('no');
+      },
+      'dream:get': () => dreams,
+      'bot:get': () => bots,
+    });
+    render(<OfferBand snapshot={snapshot} />);
+    await act(async () => {});
+    expect(screen.queryByText(/has no brain yet/)).toBeNull();
+  });
+
   it('says nothing until it knows whether there is a brain', async () => {
     let answer: (b: BrainView[]) => void = () => undefined;
     installFakeApi({

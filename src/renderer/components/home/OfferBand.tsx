@@ -19,10 +19,10 @@ export function OfferBand({ snapshot }: { snapshot: HomeSnapshot | null }) {
   const loaded = useStore((s) => s.settings !== null);
   const brainAnswers = useStore((s) => s.settings?.brainOfferAnswered);
   const project = useStore(activeConnection);
-  const { brains, loaded: brainsKnown } = useBrainList();
+  const { brains, loaded: brainsKnown, failed } = useBrainList();
   // After an answer no next offer takes its place: that one waits for another visit.
   const [answered, setAnswered] = useState(false);
-  if (!loaded || !project || !brainsKnown || answered) return null;
+  if (!loaded || !project || !brainsKnown || failed || answered) return null;
   const hasBrain = brains.some(
     (b) => b.connectionId === project.id && b.project === project.project,
   );

@@ -131,7 +131,7 @@ const watchable = (w: WorkToLearn): Omit<Watched, 'since'> => ({
   buildId: w.buildId ?? null,
 });
 
-type Runner = Pick<BrainJobRunner, 'jobs' | 'enqueue' | 'stopJob'>;
+type Runner = Pick<BrainJobRunner, 'jobs' | 'enqueue' | 'stopJob' | 'held'>;
 
 const GONE = 'There is nothing left to learn from in this work.';
 const TOO_SHORT =
@@ -627,7 +627,7 @@ export function createWaysHooks(d: {
       if (look.length)
         await d.queue.stageDone(
           brainId,
-          { ...of, ways: look },
+          { ...of, ways: look, taskId: b.work.taskId },
           idsOf(b.work),
           watch,
           hold,
@@ -640,6 +640,7 @@ export function createWaysHooks(d: {
           workBy(b.work),
           watch,
           hold,
+          b.work.taskId,
         );
         // What there was to keep is in the brain: work that stays in the queue is only read once more. Not what is held.
         await (hold
@@ -1104,7 +1105,15 @@ export function createWaysHooks(d: {
       const mask = maskFor(d.matcher(work.repoIds));
       const bot = work.by === 'bot';
       const skip = async (why: string) => {
-        await d.queue.done(work.brainId, work.work, idsOf(work), workBy(work));
+        await d.queue.done(
+          work.brainId,
+          work.work,
+          idsOf(work),
+          workBy(work),
+          null,
+          null,
+          work.taskId,
+        );
         return { skip: why };
       };
       const turns = await d.turns(work);
@@ -1498,6 +1507,7 @@ export function createWaysHooks(d: {
         return stopped(why && NOT_THE_WORK.has(why) ? why : null);
       }
       if (live.some((j) => j.status === 'running')) return { state: 'looking' };
+      if (d.runner().held(brainId)) return stopped('held');
       // The day's limit pauses one job, and the rest wait behind it.
       if (all.some((j) => j.status === 'paused')) return stopped('limit');
       return live.every((j) => j.waitsFor)

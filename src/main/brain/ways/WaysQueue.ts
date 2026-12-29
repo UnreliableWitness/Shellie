@@ -743,7 +743,7 @@ export class WaysQueue {
 
   /**
    * These sessions of the work were read, and there is nothing to keep for a look. `watch`: a use of it was kept, or own
-   * routes of it are to be held (`own`).
+   * routes of it are to be held (`own`). `taskId`: the task that was read, as another on the item may be finished since.
    */
   done(
     brainId: string,
@@ -752,10 +752,11 @@ export class WaysQueue {
     by: WorkBy = 'person',
     watch: Watched | null = null,
     own: ToHold | null = null,
+    taskId?: string,
   ): Promise<void> {
     return this.change((f) => {
       const isIt = isWork(brainId, work, by);
-      rememberTaught(f, brainId, f.pending.find(isIt)?.taskId, []);
+      rememberTaught(f, brainId, taskId ?? f.pending.find(isIt)?.taskId, []);
       markRead(f, brainId, work, sessions, by);
       startWatch(f, watch);
       if (own) hold(f, watch, by, own);
@@ -933,19 +934,19 @@ export class WaysQueue {
 
   /**
    * Keeps the ways these sessions of a person's work showed for a person's look (the entry and each way get an id), and
-   * marks the sessions read: one write, so a quit never leaves work staged and still to be read. `watch` and `own` as in
-   * `done`.
+   * marks the sessions read: one write, so a quit never leaves work staged and still to be read. `watch`, `own` and
+   * `taskId` as in `done`.
    */
   async stageDone(
     brainId: string,
-    s: ToStage,
+    { taskId: ofTask, ...s }: ToStage & { taskId?: string },
     sessions: string[],
     watch: Watched | null = null,
     own: ToHold | null = null,
   ): Promise<void> {
     await this.change((f) => {
       const isIt = isWork(brainId, s.work, 'person');
-      const taskId = f.pending.find(isIt)?.taskId;
+      const taskId = ofTask ?? f.pending.find(isIt)?.taskId;
       markRead(f, brainId, s.work, sessions, 'person');
       startWatch(f, watch);
       if (own) hold(f, watch, 'person', own);
