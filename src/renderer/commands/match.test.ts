@@ -54,3 +54,18 @@ describe('rank', () => {
     expect(titles(rank('tm', some))).not.toContain('Theme');
   });
 });
+
+describe('a command that is being tried', () => {
+  it('is only listed when its whole title is typed', () => {
+    const c: Command = {
+      id: 'x',
+      title: 'Live view',
+      group: 'goto',
+      whole: true,
+      run: () => {},
+    };
+    for (const q of ['', 'l', 'live', 'live vie', 'view', 'live view x'])
+      expect(rank(q, [c])).toEqual([]);
+    expect(rank(' Live View ', [c])).toEqual([c]);
+  });
+});

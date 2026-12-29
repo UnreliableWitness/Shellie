@@ -1,0 +1,364 @@
+import { join } from 'node:path';
+import { personHas, type Build } from '../../shared/botBuild';
+import type { BotPr } from '../../shared/botTracker';
+import {
+  LIVE,
+  type LiveBranch,
+  type LiveFacts,
+  type LivePull,
+  type LiveRepo,
+  type LiveWho,
+} from '../../shared/liveView';
+import { plural } from '../../shared/text';
+import type { Repo, Task } from '../../shared/types';
+import { activeWorkspaces } from '../../shared/workspaces';
+import { mapLimit } from '../async';
+import { MADE_BY } from '../bots/implement/pullBody';
+import type { GitClient } from '../services/GitClient';
+import type { BuildsPart, PullsPart, ReposPart } from '../trackers/Tracker';
+import { readBranch, readLines } from './branches';
+import { isBotName, readChanges, readCode, readTags } from './readCode';
+import { linesOf } from './marks';
+
+const DAY = 86_400;
+/** How long what the tracker said is kept. */
+const KEEP_MS = 5 * 60_000;
+/** Tasks of people are looked at less often than the one a bot builds in. */
+const SLOW_MS = 12_000;
+/** More worktrees than this at once would be a crowd nobody can read, and a git for each. */
+const BRANCHES = 24;
+
+type Place = {
+  id: string;
+  /** The project's name in the tracker. */
+  project: string;
+  repos: Repo[];
+};
+export type LiveDeps = {
+  git: Pick<GitClient, 'run' | 'resolveBase' | 'defaultBaseRef'>;
+  place: (connectionId: string) => Place;
+  tracker: (connectionId: string) => {
+    pulls: Pick<PullsPart, 'open' | 'closed'>;
+    builds: Pick<BuildsPart, 'failedBuilds'>;
+    repos: Pick<ReposPart, 'whoAmI'>;
+  };
+  tasks: (connectionId: string) => Task[];
+  builds: (connectionId: string) => Promise<Build[]>;
+  now: () => number;
+};
+
+type Tracked = Pick<LiveFacts, 'failed'> & {
+  pulls: (Omit<LivePull, 'repoId'> & { repo: string; commit: string | null })[];
+  missing: string[];
+  readAt: number;
+};
+type Kept = { commits: string; repos: LiveRepo[]; missing: string[] };
+
+const seconds = (iso: string) => Math.round(Date.parse(iso) / 1000);
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+export function createLive(d: LiveDeps) {
+  const code = new Map<string, Kept>();
+  const tracked = new Map<string, Tracked>();
+  const running = new Map<string, Promise<LiveFacts>>();
+  const branches = new Map<string, { at: number; branch: LiveBranch | null }>();
+
+  /** The default branch's commit; null when the repository has none, or its folder is gone. */
+  const tipOf = async (repo: Repo): Promise<string | null> => {
+    const at = (ref: string) =>
+      d.git
+        .run(
+          repo.path,
+          ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`],
+          { expected: ['no'] },
+        )
+        .then((o) => o.trim() || null)
+        .catch(() => null);
+    return (
+      (await at(repo.baseBranch)) ??
+      (await d.git.defaultBaseRef(repo.path).then(at, () => null))
+    );
+  };
+
+  const readCodeOf = async (place: Place, now: number): Promise<Kept> => {
+    const missing: string[] = [];
+    const tips = await mapLimit(place.repos, 4, async (repo) => ({
+      repo,
+      commit: await tipOf(repo),
+    }));
+    const there = tips.flatMap((t) =>
+      t.commit ? [{ repo: t.repo, commit: t.commit }] : [],
+    );
+    for (const t of tips)
+      if (!t.commit) missing.push(`${t.repo.name} could not be read.`);
+    // The day is in it: five days back is another moment tomorrow.
+    const commits = JSON.stringify([
+      Math.floor(now / DAY),
+      there.map((t) => [t.repo.id, t.commit]),
+      missing,
+    ]);
+    const kept = code.get(place.id);
+    if (kept?.commits === commits) return kept;
+
+    const newest = await mapLimit(there, 4, async (t) => ({
+      ...t,
+      at: Number(
+        await d.git
+          .run(t.repo.path, ['log', '-1', '--format=%ct', t.commit])
+          .catch(() => '0'),
+      ),
+    }));
+    const shown = newest.toSorted((a, b) => b.at - a.at).slice(0, LIVE.repos);
+    if (shown.length < newest.length)
+      missing.push(
+        `It shows the ${shown.length} repositories that changed last, of ${newest.length}.`,
+      );
+    const room = { files: LIVE.files as number, lines: LIVE.lines as number };
+    let left = 0;
+    const repos: LiveRepo[] = [];
+    // One after the other: they share the room, and a large one is work enough at a time.
+    for (const { repo, commit } of shown) {
+      try {
+        const own = await readCode(d.git, repo.path, commit, room);
+        room.files -= own.files.length;
+        room.lines -= own.marks.length / 4;
+        left += own.left;
+        const [changes, tags] = await Promise.all([
+          readChanges(d.git, repo.path, commit, {
+            since: now - LIVE.weeks * 7 * DAY,
+            filesSince: now - LIVE.days * DAY,
+            files: own.files,
+          }),
+          readTags(d.git, repo.path, now - LIVE.days * DAY),
+        ]);
+        repos.push({
+          id: repo.id,
+          name: repo.name,
+          commit,
+          files: own.files,
+          marks: own.marks,
+          changes,
+          tags,
+        });
+      } catch {
+        missing.push(`${repo.name} could not be read.`);
+      }
+    }
+    if (left > 0)
+      missing.push(
+        `${plural(left, 'file')} did not fit: too large, or too many.`,
+      );
+    const fresh = { commits, repos, missing };
+    code.set(place.id, fresh);
+    return fresh;
+  };
+
+  const readTracked = async (
+    place: Place,
+    now: number,
+    fresh: boolean,
+  ): Promise<Tracked> => {
+    const kept = tracked.get(place.id);
+    if (!fresh && kept && (now - kept.readAt) * 1000 < KEEP_MS) return kept;
+    const since = new Date((now - LIVE.days * DAY) * 1000).toISOString();
+    let problem = false;
+    const or = async <T>(ask: () => Promise<T>, none: T): Promise<T> => {
+      try {
+        return await ask();
+      } catch {
+        problem = true;
+        return none;
+      }
+    };
+    let t: ReturnType<LiveDeps['tracker']> | null = null;
+    try {
+      t = d.tracker(place.id);
+    } catch {
+      problem = true;
+    }
+    const [open, closed, builds, me] = t
+      ? await Promise.all([
+          or(() => t.pulls.open(place.project), []),
+          or(() => t.pulls.closed(place.project, since), []),
+          or(() => t.builds.failedBuilds(place.project, since), []),
+          or(() => t.repos.whoAmI(), { user: '', uniqueName: null }),
+        ])
+      : [[], [], [], { user: '', uniqueName: null }];
+    const whoOf = (p: BotPr): LiveWho =>
+      isBotName(p.author) || p.description.includes(MADE_BY)
+        ? 'bots'
+        : p.author !== '' &&
+            (same(p.author, me.user) || same(p.author, me.uniqueName ?? ''))
+          ? 'you'
+          : 'colleagues';
+    const read: Tracked = {
+      pulls: [...open, ...closed].map((p) => ({
+        repo: p.repo,
+        id: p.id,
+        title: p.title,
+        who: whoOf(p),
+        opened: seconds(p.createdAt),
+        ended: p.closedAt ? seconds(p.closedAt) : null,
+        merged: p.merged !== undefined,
+        commit: p.merged?.commit ?? null,
+      })),
+      failed: builds
+        .map((b) => ({ at: seconds(b.finishedAt), name: b.pipeline }))
+        .toSorted((a, b) => a.at - b.at),
+      missing: problem
+        ? ['Not everything of pull requests and checks could be read.']
+        : [],
+      readAt: now,
+    };
+    tracked.set(place.id, read);
+    return read;
+  };
+
+  const facts = async (
+    connectionId: string,
+    fresh: boolean,
+  ): Promise<LiveFacts> => {
+    const place = d.place(connectionId);
+    const now = Math.round(d.now() / 1000);
+    const [own, t] = await Promise.all([
+      readCodeOf(place, now),
+      readTracked(place, now, fresh),
+    ]);
+    const pulls = t.pulls.flatMap(({ repo, commit: _commit, ...p }) => {
+      const at = own.repos.find((r) => same(r.name, repo));
+      return at ? [{ ...p, repoId: at.id }] : [];
+    });
+    return {
+      stamp: JSON.stringify([own.commits, t.readAt]),
+      project: place.project,
+      readAt: now,
+      repos: own.repos.map((r) => ({
+        ...r,
+        // A pull request knows better whose a change is: its merge carries the name of who pressed the button.
+        changes: r.changes.map((c) => {
+          const pull = t.pulls.find(
+            (p) =>
+              same(p.repo, r.name) &&
+              (p.id === c.pull || p.commit?.startsWith(c.id) === true),
+          );
+          return pull ? { ...c, who: pull.who, pull: pull.id } : c;
+        }),
+      })),
+      pulls,
+      failed: t.failed,
+      missing: [...own.missing, ...t.missing],
+    };
+  };
+
+  return {
+    facts: (connectionId: string, fresh = false): Promise<LiveFacts> => {
+      const going = running.get(connectionId);
+      if (going) return going;
+      const read = facts(connectionId, fresh).finally(() =>
+        running.delete(connectionId),
+      );
+      running.set(connectionId, read);
+      return read;
+    },
+
+    branches: async (connectionId: string): Promise<LiveBranch[]> => {
+      const { repos } = d.place(connectionId);
+      const builds = await d.builds(connectionId);
+      const now = d.now();
+      const all = d.tasks(connectionId).flatMap((task) => {
+        const build = builds.findLast((b) => b.taskId === task.id);
+        const isBot =
+          build !== undefined &&
+          build.state !== 'taken-over' &&
+          build.state !== 'let-go';
+        const building =
+          isBot && build.state === 'running' && !personHas(build);
+        return activeWorkspaces(task).map((w) => ({
+          key: `${task.id}:${w.id}`,
+          task,
+          w,
+          isBot,
+          building,
+          waiting:
+            (isBot && build.state === 'ready') ||
+            (w.pullRequest?.status === 'active' && !w.pullRequest.isDraft),
+        }));
+      });
+      const keys = new Set(all.map((x) => x.key));
+      for (const key of branches.keys())
+        if (key.startsWith(`${connectionId}/`) && !keys.has(key.split('/')[1]!))
+          branches.delete(key);
+      const read = await mapLimit(
+        all
+          .toSorted((a, b) => Number(b.building) - Number(a.building))
+          .slice(0, BRANCHES),
+        4,
+        async (x): Promise<LiveBranch | null> => {
+          const at = `${connectionId}/${x.key}`;
+          const kept = branches.get(at);
+          if (
+            kept &&
+            !x.building &&
+            !kept.branch?.building &&
+            now - kept.at < SLOW_MS
+          )
+            return kept.branch && { ...kept.branch, waiting: x.waiting };
+          const own = await readBranch(d.git, {
+            worktree: x.w.worktreePath,
+            baseRef: x.w.baseRef,
+            baseSha: x.w.baseSha,
+            pages: x.building,
+          });
+          const branch: LiveBranch | null =
+            own && repos.some((r) => r.id === x.w.repoId)
+              ? {
+                  key: x.key,
+                  taskId: x.task.id,
+                  repoId: x.w.repoId,
+                  title: x.task.name,
+                  who: x.isBot ? 'bot' : 'you',
+                  waiting: x.waiting,
+                  building: x.building,
+                  ...own,
+                }
+              : null;
+          branches.set(at, { at: now, branch });
+          return branch;
+        },
+      );
+      return read.filter(
+        (b) => b !== null && b.files.length > 0,
+      ) as LiveBranch[];
+    },
+
+    /** The lines of one file as the view has it; null for one it does not show. */
+    text: async (
+      connectionId: string,
+      repoId: string,
+      path: string,
+      branch: string | null = null,
+    ): Promise<string[] | null> => {
+      if (branch !== null) {
+        const [taskId, home] = branch.split(':');
+        const shown = branches.get(`${connectionId}/${branch}`)?.branch;
+        const task = d.tasks(connectionId).find((t) => t.id === taskId);
+        const w = task && activeWorkspaces(task).find((x) => x.id === home);
+        // Only a file the view was told of: the window names no other.
+        return w && shown?.files.some((f) => f.path === path)
+          ? readLines(join(w.worktreePath, path))
+          : null;
+      }
+      const repo = code.get(connectionId)?.repos.find((r) => r.id === repoId);
+      const at = d.place(connectionId).repos.find((r) => r.id === repoId);
+      if (!repo || !at || !repo.files.some(([p]) => p === path)) return null;
+      return linesOf(
+        await d.git.run(at.path, [
+          'cat-file',
+          'blob',
+          `${repo.commit}:${path}`,
+        ]),
+      );
+    },
+  };
+}
+export type Live = ReturnType<typeof createLive>;

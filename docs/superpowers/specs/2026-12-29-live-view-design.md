@@ -50,7 +50,7 @@ last screen like any other.
   a person, amber once its pull request waits. Only shown at "Now", as nobody recorded where a branch stood before.
 - **A bot that builds** has up to three pages above its place in the code: the files it changed last. A line appears when
   it is there in the worktree, at most a few seconds after the bot wrote it. "Follow the bot" flies there.
-- **Time:** it opens at Now. The bar goes back five days; Play plays them in about two minutes, quiet hours faster.
+- **Time:** it opens at Now. The bar goes back five days; Play plays them in two minutes at most, quiet hours faster.
 
 ## How it works
 

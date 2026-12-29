@@ -25,6 +25,7 @@ const named = (q: string, words: string[] = []) =>
 
 /** A keyword comes after every title that holds the query, and before scattered letters. */
 const scoreOf = (q: string, c: Command): number | null => {
+  if (c.whole) return q === c.title.toLowerCase() ? 0 : null;
   const s = score(q, c.title.toLowerCase());
   const whole = s !== null && s < 1000;
   if (c.onlyAsked && q.length < 2) return null;
@@ -41,8 +42,8 @@ const scoreOf = (q: string, c: Command): number | null => {
 export function rank(query: string, commands: Command[]): Command[] {
   const q = query.trim().toLowerCase();
   if (!q)
-    return commands.some((c) => c.onlyAsked)
-      ? commands.filter((c) => !c.onlyAsked)
+    return commands.some((c) => c.onlyAsked || c.whole)
+      ? commands.filter((c) => !c.onlyAsked && !c.whole)
       : commands;
   return commands
     .map((command, i) => ({ command, i, s: scoreOf(q, command) }))

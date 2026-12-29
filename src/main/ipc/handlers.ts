@@ -249,6 +249,7 @@ import type { RecordLookup } from '../ledger/LedgerService';
 import { workItemsCsv, type WorkItemTask } from '../ledger/workItemsCsv';
 import { buildLine, tookKey, type LineHere, type LineRead } from '../line/line';
 import { LINE_KEEP_MS, readLine } from '../line/readLine';
+import { createLive } from '../live/live';
 import { readUse } from '../brain/ways/store';
 import { projectBrainOf } from '../../shared/brain';
 import { botItemKey } from '../../shared/botTracker';
@@ -2228,6 +2229,27 @@ export function createHandlers(s: Services): Handlers {
   >();
   /** A read under way, by project: Home and the Overview may ask at once. */
   const linesRunning = new Map<string, Promise<LineView>>();
+  const live = createLive({
+    git: s.git,
+    place: (id) => {
+      const c = s.connections.find(id);
+      if (!c) throw new Error('This project is no longer connected.');
+      return {
+        id,
+        project: c.project,
+        repos: s.repos.list().filter((r) => r.connectionId === id),
+      };
+    },
+    tracker: (id) => s.trackers.tracker(id),
+    tasks: (id) => {
+      const repos = s.repos.list();
+      return s.store.state.tasks.filter(
+        (t) => taskConnectionId(t, repos) === id,
+      );
+    },
+    builds: async (id) => (await s.lineBots?.(id))?.builds ?? [],
+    now,
+  });
   const lineOf = async (
     connectionId: string,
     fresh: boolean,
@@ -5939,6 +5961,11 @@ export function createHandlers(s: Services): Handlers {
       linesRunning.set(connectionId, line);
       return line;
     },
+    'live:facts': (connectionId, fresh) =>
+      live.facts(connectionId, fresh === true),
+    'live:branches': (connectionId) => live.branches(connectionId),
+    'live:text': (connectionId, repoId, path, branch) =>
+      live.text(connectionId, repoId, path, branch),
     'cost:report': async (q) => {
       const report = costReport(
         (await ledger()) ?? [],

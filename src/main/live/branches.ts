@@ -1,0 +1,170 @@
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { LIVE, type LiveBranch, type LivePage } from '../../shared/liveView';
+import type { GitClient } from '../services/GitClient';
+import { lineMarks, linesOf } from './marks';
+
+type Git = Pick<GitClient, 'run' | 'resolveBase'>;
+type Changed = { path: string; ranges: [number, number][]; isNew: boolean };
+
+/** Reading must not get in the way of an agent's own git. */
+const NO_LOCKS = { env: { GIT_OPTIONAL_LOCKS: '0' } };
+/** New files a task may bring before the rest is left out: a folder nobody told git to ignore. */
+const NEW_FILES = 200;
+const CONTEXT = 3;
+
+/** The lines a patch without context adds, per file and in its order. A place where lines only went is the line there. */
+export function rangesOf(patch: string): [number, number][][] {
+  const files: [number, number][][] = [];
+  for (const line of patch.split('\n')) {
+    if (line.startsWith('diff --git ')) files.push([]);
+    const m = /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (!m) continue;
+    const count = m[2] === undefined ? 1 : Number(m[2]);
+    files
+      .at(-1)
+      ?.push(
+        count === 0
+          ? [Math.max(0, Number(m[1]) - 1), 1]
+          : [Number(m[1]) - 1, count],
+      );
+  }
+  return files;
+}
+
+/** A file as a page: all of it when that fits, else the parts that changed with a few lines around them. */
+export function pageOf(
+  file: string,
+  isNew: boolean,
+  text: readonly string[],
+  ranges: readonly [number, number][],
+): LivePage {
+  const changed = new Set<number>();
+  for (const [from, count] of ranges)
+    for (let i = from; i < from + count; i++) changed.add(i);
+  const near = (i: number) => {
+    for (let k = i - CONTEXT; k <= i + CONTEXT; k++)
+      if (changed.has(k)) return true;
+    return false;
+  };
+  const isWhole = text.length <= LIVE.pageLines;
+  const lines: LivePage['lines'] = [];
+  let last = -1;
+  for (let i = 0; i < text.length; i++) {
+    if (!isWhole && !near(i)) continue;
+    if (last >= 0 && i !== last + 1)
+      lines.push({ n: 0, text: '…', changed: false });
+    lines.push({ n: i + 1, text: text[i]!, changed: changed.has(i) });
+    last = i;
+  }
+  // The end of it is where a new file is being written.
+  return {
+    path: file,
+    isNew,
+    lines: isNew
+      ? lines.slice(-LIVE.pageLines)
+      : lines.slice(0, LIVE.pageLines),
+  };
+}
+
+/** The lines of a text file in the worktree; null for a folder, a link, a large or a binary one, or one that is gone. */
+export async function readLines(file: string): Promise<string[] | null> {
+  try {
+    const s = await fsp.lstat(file);
+    if (!s.isFile() || s.size > LIVE.fileBytes) return null;
+    const text = await fsp.readFile(file, 'utf8');
+    return text.slice(0, 8000).includes('\0') ? null : linesOf(text);
+  } catch {
+    return null;
+  }
+}
+
+/** What the worktree changed since its base, committed or not; null when it cannot be read (it is being made or removed). */
+export async function readBranch(
+  git: Git,
+  o: {
+    worktree: string;
+    baseRef: string;
+    baseSha: string | null;
+    pages: boolean;
+  },
+): Promise<Pick<LiveBranch, 'files' | 'pages'> | null> {
+  try {
+    // Not where the task began: what came in from the default branch since is not its own.
+    const base =
+      (
+        await git
+          .run(o.worktree, ['merge-base', o.baseRef, 'HEAD'])
+          .catch(() => '')
+      ).trim() || (await git.resolveBase(o.worktree, o));
+    if (!base) return null;
+    const diff = ['diff', '--no-ext-diff', '--no-renames', '--no-color'];
+    const [names, patch, untracked] = await Promise.all([
+      git.run(o.worktree, [...diff, '--name-status', '-z', base], NO_LOCKS),
+      git.run(
+        o.worktree,
+        [...diff, '--no-textconv', '-U0', base, '--'],
+        NO_LOCKS,
+      ),
+      git.run(
+        o.worktree,
+        ['ls-files', '--others', '--exclude-standard', '-z'],
+        NO_LOCKS,
+      ),
+    ]);
+    const ranges = rangesOf(patch);
+    const told = names.split('\0');
+    const files: Changed[] = [];
+    for (let i = 0; i + 1 < told.length; i += 2)
+      files.push({
+        path: told[i + 1]!,
+        isNew: told[i] === 'A',
+        ranges: told[i] === 'D' ? [] : (ranges[i / 2] ?? []),
+      });
+    for (const p of untracked.split('\0').filter(Boolean).slice(0, NEW_FILES)) {
+      const lines = await readLines(path.join(o.worktree, p));
+      if (lines)
+        files.push({ path: p, isNew: true, ranges: [[0, lines.length]] });
+    }
+    return {
+      files: await Promise.all(
+        files.map(async (f, i) => {
+          const lines =
+            i < LIVE.lifted && f.ranges.length > 0
+              ? await readLines(path.join(o.worktree, f.path))
+              : null;
+          return {
+            path: f.path,
+            changed: f.ranges,
+            marks: lines && lineMarks(lines),
+          };
+        }),
+      ),
+      pages: o.pages ? await newest(o.worktree, files) : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** The files that were written last, as pages, in the order of their names so they keep their places. */
+async function newest(worktree: string, files: Changed[]): Promise<LivePage[]> {
+  const seen = await Promise.all(
+    files
+      .filter((f) => f.ranges.length > 0)
+      .map(async (f) => ({
+        f,
+        at: await fsp
+          .lstat(path.join(worktree, f.path))
+          .then((s) => s.mtimeMs)
+          .catch(() => 0),
+      })),
+  );
+  const pages: LivePage[] = [];
+  for (const { f } of seen.toSorted((a, b) => b.at - a.at)) {
+    if (pages.length === LIVE.pages) break;
+    const lines = await readLines(path.join(worktree, f.path));
+    if (lines?.length) pages.push(pageOf(f.path, f.isNew, lines, f.ranges));
+  }
+  return pages.toSorted((a, b) => (a.path < b.path ? -1 : 1));
+}

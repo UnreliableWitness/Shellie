@@ -38,6 +38,8 @@ export type Command = {
   keywords?: string[];
   /** Only listed when the query names it, so that the list stays short. */
   onlyAsked?: boolean;
+  /** Only listed when its whole title is typed: a page that is being tried, for who was told of it. */
+  whole?: boolean;
   /** A quiet word at the right of the row, such as "3 files". */
   note?: string;
   /** `accent` for a note that says something waits for the user. */

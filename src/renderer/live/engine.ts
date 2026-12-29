@@ -1,0 +1,1656 @@
+import type { LiveBranch } from '../../shared/liveView';
+import { Camera, clamp, mix, smooth, TAN, type Spot } from './camera';
+import {
+  DRAWN_ON,
+  gearOf,
+  MIPS,
+  STRIPS,
+  TEXTURE_USE,
+  USE,
+  type Gear,
+} from './gear';
+import { CHAR, sheetFor, type Rect, type Sheet } from './layout';
+import { ROW, writeRows } from './letters';
+import { drawLid, LID_WIDTH, lidHeight } from './lids';
+import { Births, lineMarksOf } from './births';
+import type {
+  Moment,
+  Scene,
+  SceneEvent,
+  SceneSheet,
+  Stream,
+  Tone,
+} from './scene';
+import { along, routes, type Way } from './ways';
+
+export type LiveTold = {
+  status: string;
+  tone: Tone;
+  /** What the middle of the canvas shows, from close by. */
+  where: string;
+  /** The moment shown, in seconds since 1970; null at Now. */
+  at: number | null;
+  /** From 0 to 1, for the bar. */
+  part: number;
+  playing: boolean;
+  /** A bot writes on this computer now, and can be followed. */
+  canFollow: boolean;
+  following: boolean;
+};
+export type LiveHandlers = {
+  told: (t: LiveTold) => void;
+  /** `branch`: the file as it is there (`LiveBranch.key`), not on the default branch. */
+  text: (
+    repoId: string,
+    path: string,
+    branch: string | null,
+  ) => Promise<string[] | null>;
+  /** The graphics card stopped; nothing is drawn any more. */
+  lost: () => void;
+};
+
+/** A computer that cannot draw it. */
+export class NoWebGpu extends Error {}
+
+type Color = readonly [number, number, number];
+const RED: Color = [0.96, 0.28, 0.33];
+const GREEN: Color = [0.42, 0.82, 0.4];
+const AMBER: Color = [0.95, 0.74, 0.28];
+const BLUE: Color = [0.38, 0.7, 1];
+const PALE: Color = [0.74, 0.83, 0.92];
+const COLORS = { pale: PALE, blue: BLUE, red: RED, green: GREEN };
+const TEXT = '#f4f2ee';
+const QUIET = '#9aa3ad';
+const css = (c: Color, a = 1) =>
+  `rgba(${c.map((v) => Math.round(v * 255)).join()},${a})`;
+
+/** Room for what comes and goes: the branches' files and a bot's pages. */
+const MOVING_SHEETS = 400;
+const MOVING_LINES = 150_000;
+/** Rows of letters on the card: the tiles', the pages', and the files somebody is close to. */
+const TEXT_ROWS = 40_000;
+const SHEET = 16;
+/** How fast a pulse goes, in the view's own measure a second, and how long its tail is. */
+const SPEED = 230;
+const TAIL = 34;
+/** How long something counts as just happened, in seconds. */
+const FRESH = 2.4;
+/** What a change leaves on its files, in hours. */
+const GLOW_HOURS = 30;
+const GLOW = { none: 0, bot: 1, branch: 2, waits: 3, changed: 10, lit: 0.99 };
+/** From here on lines are thinner than a pixel, and some stand for all. */
+const FAR = 620;
+const PAGE: [number, number] = [64, 84];
+const PAGE_ROWS = 110;
+
+type Moving = Sheet & {
+  key: string;
+  branch: LiveBranch;
+  path: string;
+  page: number | null;
+  under: number | null;
+  y: number;
+  lines: number;
+  from: number;
+  text: number;
+};
+type Lid = {
+  key: string;
+  rect: Rect;
+  canvas: HTMLCanvasElement;
+  texture: GPUTexture;
+  uniform: GPUBuffer;
+  group: GPUBindGroup;
+  isBlock: boolean;
+  alpha: number;
+  y: number;
+};
+type Pulse = { from: number; way: Way; color: Color; bad: boolean };
+
+const PAGE_LIFT = 44;
+const isMoving = (s: SceneSheet | Moving): s is Moving => 'branch' in s;
+const clock = () => performance.now();
+const sumOf = (bytes: Uint8Array) =>
+  bytes.reduce((n, b) => (n * 31 + b) >>> 0, bytes.length);
+
+export class LiveEngine {
+  private readonly camera = new Camera();
+  private readonly abort = new AbortController();
+  private readonly births = new Births();
+  private scene: Scene | null = null;
+  private branches: LiveBranch[] = [];
+  private moving: Moving[] = [];
+  private lids: Lid[] = [];
+  private pulses: Pulse[] = [];
+  private tracks: Way[] = [];
+  /** By sheet: when it changed (playing time, recorded time). Only of sheets that ever do. */
+  private changed = new Map<number, [wall: number, real: number][]>();
+  private walls = new Map<string, number[]>();
+  private sheetData = new Float32Array(0);
+  private sheetCount = 0;
+  private lineCount = 0;
+  private movingAt = 0;
+  private movingLines = 0;
+  private buffers: GPUBuffer[] = [];
+  private group: GPUBindGroup | null = null;
+  private sheetBuffer!: GPUBuffer;
+  private lineBuffer!: GPUBuffer;
+  private textBuffer!: GPUBuffer;
+  private readonly textData = new Uint8Array(ROW);
+  /** Rows of the pool: the fixed ones first, then files, begun anew when it is full. */
+  private textFixed = 0;
+  private textNext = 0;
+  private readonly textOf = new Map<number, number>();
+  private asking = new Set<number | string>();
+  /** Of files on a branch, by the file and its marks: another text has other marks. */
+  private readonly movingText = new Map<string, number>();
+  private readonly strips = new Float32Array(STRIPS * 12);
+  private stripCount = 0;
+  private readonly labels: [number, number, number, number][] = [];
+  private color: GPUTexture | null = null;
+  private depth: GPUTexture | null = null;
+  /** The moment shown, in playing time. */
+  private wall = 0;
+  private atNow = true;
+  private playing = false;
+  private following = false;
+  private fly: {
+    from: Spot;
+    to: Spot;
+    at: number;
+    ms: number;
+    done: () => void;
+  } | null = null;
+  private awakeUntil = 0;
+  private frame = 0;
+  private last = clock();
+  private lidAt = 0;
+  private toldAt = 0;
+  private told = '';
+  private isGone = false;
+
+  private constructor(
+    private readonly device: GPUDevice,
+    private readonly canvas: HTMLCanvasElement,
+    private readonly over: HTMLCanvasElement,
+    private readonly context: GPUCanvasContext,
+    private readonly format: GPUTextureFormat,
+    private readonly gear: Gear,
+    private readonly on: LiveHandlers,
+    private readonly o: { calm: boolean; font: string },
+  ) {
+    this.listen();
+    this.size();
+    this.wake();
+  }
+
+  static async create(
+    canvas: HTMLCanvasElement,
+    over: HTMLCanvasElement,
+    on: LiveHandlers,
+    o: { calm: boolean; font: string; codeFont: string },
+  ): Promise<LiveEngine> {
+    const adapter = await navigator.gpu?.requestAdapter({
+      powerPreference: 'high-performance',
+    });
+    const context = canvas.getContext('webgpu') as GPUCanvasContext | null;
+    if (!adapter || !context) throw new NoWebGpu();
+    const device = await adapter.requestDevice();
+    const format = navigator.gpu.getPreferredCanvasFormat();
+    context.configure({ device, format, alphaMode: 'opaque' });
+    const engine = new LiveEngine(
+      device,
+      canvas,
+      over,
+      context,
+      format,
+      gearOf(device, format, o.codeFont),
+      on,
+      o,
+    );
+    void device.lost.then((why) => {
+      if (why.reason !== 'destroyed' && !engine.isGone) on.lost();
+    });
+    return engine;
+  }
+
+  /** A new reading of the project. The camera stays, and at Now what came since is played. */
+  setScene(scene: Scene): void {
+    const before = this.scene;
+    const was = before && before.start + before.clock.toReal(this.wall);
+    this.scene = scene;
+    this.clearScene();
+    const c = this.camera;
+    c.bounds = {
+      x: [scene.x[0] - 40, scene.x[1] + 40],
+      z: [scene.z[0] - 60, scene.z[1] + 60],
+    };
+    this.build(scene);
+    this.size();
+    if (!before) Object.assign(c, this.home());
+    const at =
+      was === null ? scene.span : clamp(was - scene.start, 0, scene.span);
+    this.wall = scene.clock.toWall(at);
+    if (this.atNow && !this.o.calm && scene.clock.length - this.wall < 20)
+      this.playing = true;
+    else if (this.atNow) this.wall = scene.clock.length;
+    this.setBranches(this.branches);
+  }
+
+  setBranches(branches: LiveBranch[]): void {
+    this.branches = branches;
+    if (!this.scene) return;
+    this.placeMoving(this.scene);
+    this.lidAt = 0;
+    this.wake();
+  }
+
+  /** To a moment, from 0 to 1; 1 is Now. */
+  seek(part: number): void {
+    const s = this.scene;
+    if (!s) return;
+    this.playing = false;
+    this.wall = clamp(part, 0, 1) * s.clock.length;
+    this.atNow = part >= 1;
+    this.lidAt = 0;
+    this.wake();
+  }
+
+  play(on: boolean): void {
+    if (!this.scene) return;
+    this.following = false;
+    if (on && this.wall >= this.scene.clock.length - 0.05) this.wall = 0;
+    this.atNow = !on && this.wall >= this.scene.clock.length;
+    this.playing = on;
+    this.wake();
+  }
+
+  showAll(): void {
+    this.stop();
+    void this.flyTo(this.home(), 2200);
+  }
+
+  /** Flies to the pages of the bot that writes and stays with its last line, until somebody moves. */
+  async follow(): Promise<void> {
+    this.stop();
+    this.seek(1);
+    const pages = this.moving.filter((m) => m.page !== null);
+    if (!pages.length) return;
+    this.following = true;
+    const [x0, z0] = pages[0]!.rect;
+    const end = pages.at(-1)!.rect;
+    const wide = end[0] + end[2] - x0;
+    await this.flyTo(
+      {
+        x: x0 + wide / 2,
+        z: z0 + PAGE[1] * 0.44,
+        d:
+          Math.max(
+            this.camera.toFit(wide * 1.08),
+            (PAGE[1] * 1.5) / (2 * TAN),
+          ) + 64,
+      },
+      3000,
+    );
+  }
+
+  /** For checks: a place to look from, and the time a frame takes. */
+  look(to: Partial<Spot>): void {
+    this.stop();
+    Object.assign(this.camera, to);
+    this.wake();
+  }
+  get spot(): Spot {
+    return { x: this.camera.x, z: this.camera.z, d: this.camera.d };
+  }
+
+  dispose(): void {
+    if (this.isGone) return;
+    this.isGone = true;
+    cancelAnimationFrame(this.frame);
+    this.abort.abort();
+    this.watch.disconnect();
+    this.fly?.done();
+    this.device.destroy();
+  }
+
+  // --- what it is made of ---
+
+  private buffer(data: ArrayBufferView, usage: number): GPUBuffer {
+    const size = Math.max(16, Math.ceil(data.byteLength / 4) * 4);
+    const b = this.device.createBuffer({
+      size,
+      usage: usage | USE.written,
+    });
+    this.device.queue.writeBuffer(b, 0, data as BufferSource);
+    this.buffers.push(b);
+    return b;
+  }
+
+  private clearScene(): void {
+    for (const b of this.buffers) b.destroy();
+    for (const l of this.lids) {
+      l.texture.destroy();
+      l.uniform.destroy();
+    }
+    this.buffers = [];
+    this.lids = [];
+    this.pulses = [];
+    this.changed.clear();
+    this.walls.clear();
+    this.textOf.clear();
+    this.movingText.clear();
+    this.asking = new Set();
+  }
+
+  private build(scene: Scene): void {
+    const fixed = scene.sheets.length;
+    this.movingAt = fixed;
+    const folders = scene.blocks.flatMap((b) => b.folders);
+    this.sheetCount = fixed + MOVING_SHEETS + folders.length + 2;
+    this.sheetData = new Float32Array(this.sheetCount * SHEET);
+    this.lineCount = scene.marks.length / 4;
+    const lines = new Uint32Array((this.lineCount + MOVING_LINES) * 2);
+    const tiles = scene.sheets.filter((s) => s.text);
+    this.textFixed = tiles.reduce((n, t) => n + t.lines, 0) + 3 * PAGE_ROWS;
+    this.textNext = this.textFixed;
+    const text = new Uint8Array((this.textFixed + TEXT_ROWS) * ROW);
+    let row = 3 * PAGE_ROWS;
+    scene.sheets.forEach((s, i) => {
+      for (let n = 0; n < s.lines; n++) {
+        const at = (s.from + n) * 4;
+        const m = scene.marks;
+        lines[(s.from + n) * 2] =
+          m[at]! | (m[at + 1]! << 8) | (m[at + 2]! << 16);
+        lines[(s.from + n) * 2 + 1] = ((i << 18) | n) >>> 0;
+      }
+      if (s.text) {
+        writeRows(text, row, s.text, false);
+        this.textOf.set(i, row);
+        row += s.lines;
+      }
+      this.putSheet(i, s, {
+        y: 3 + s.lift,
+        glow: 0,
+        text: this.textOf.get(i) ?? -1,
+      });
+    });
+    const plate = (i: number, [x, z, w, h]: Rect, y: number, deep: number) =>
+      this.sheetData.set(
+        [
+          x,
+          z,
+          w,
+          h,
+          0,
+          0,
+          0,
+          0,
+          y,
+          0,
+          -1,
+          0,
+          deep,
+          y - (deep ? 0.8 : 5),
+          deep,
+          1,
+        ],
+        i * SHEET,
+      );
+    let i = fixed + MOVING_SHEETS;
+    for (const f of folders) plate(i++, f.rect, f.depth * 0.8, f.depth);
+    plate(i++, scene.below, 0.8, 1);
+    const [first, end] = [scene.blocks[0]?.rect, scene.blocks.at(-1)?.rect];
+    if (first && end)
+      plate(
+        i,
+        [
+          first[0] - 22,
+          first[1] - 46,
+          end[0] + end[2] - first[0] + 44,
+          scene.z[1] - first[1] + 68,
+        ],
+        0,
+        0,
+      );
+    this.sheetBuffer = this.buffer(this.sheetData, USE.storage);
+    this.lineBuffer = this.buffer(lines, USE.storage);
+    this.textBuffer = this.buffer(text, USE.storage);
+    this.group = this.device.createBindGroup({
+      layout: this.gear.main,
+      entries: [
+        { binding: 0, resource: { buffer: this.gear.uniform } },
+        { binding: 1, resource: { buffer: this.sheetBuffer } },
+        { binding: 2, resource: { buffer: this.lineBuffer } },
+        { binding: 3, resource: { buffer: this.textBuffer } },
+        { binding: 4, resource: this.gear.atlas },
+        { binding: 5, resource: this.gear.sampler },
+      ],
+    });
+
+    for (const b of scene.blocks)
+      this.lids.push(this.newLid(b.key, b.rect, true));
+    for (const c of scene.cards)
+      this.lids.push(this.newLid(c.key, c.rect, false));
+    this.gatherPulses(scene);
+  }
+
+  private putSheet(
+    i: number,
+    s: Sheet,
+    o: { y: number; glow: number; text: number; floats?: boolean },
+  ): void {
+    const [x, z, w, h] = s.rect;
+    this.sheetData.set(
+      [
+        x,
+        z,
+        w,
+        h,
+        s.margin,
+        s.pitch,
+        s.column,
+        s.rows,
+        o.y,
+        0,
+        o.text,
+        o.glow,
+        0,
+        o.floats ? o.y - 0.7 : Math.min(1.2, o.y),
+        0,
+        0,
+      ],
+      i * SHEET,
+    );
+  }
+
+  private newLid(key: string, rect: Rect, isBlock: boolean): Lid {
+    const canvas = document.createElement('canvas');
+    canvas.width = LID_WIDTH;
+    canvas.height = lidHeight(rect);
+    const texture = this.device.createTexture({
+      size: [canvas.width, canvas.height],
+      format: 'rgba8unorm',
+      mipLevelCount: MIPS,
+      usage: TEXTURE_USE,
+    });
+    const uniform = this.device.createBuffer({
+      size: 32,
+      usage: USE.uniform | USE.written,
+    });
+    const group = this.device.createBindGroup({
+      layout: this.gear.lid,
+      entries: [
+        { binding: 0, resource: { buffer: uniform } },
+        { binding: 1, resource: texture.createView() },
+      ],
+    });
+    return {
+      key,
+      rect,
+      canvas,
+      texture,
+      uniform,
+      group,
+      isBlock,
+      alpha: 1,
+      y: 13,
+    };
+  }
+
+  private gatherPulses(scene: Scene): void {
+    const way = routes(scene);
+    const tracks = new Map<string, Way>();
+    for (const s of scene.streams) {
+      const walls = s.events.map((e) => scene.clock.toWall(e.t));
+      this.walls.set(s.id, walls);
+      if (!s.to) continue;
+      s.events.forEach((e, k) => {
+        const tile = e.tile === null ? null : scene.sheets[e.tile]!.rect;
+        const w = way(s.from, s.to, tile);
+        if (!w) return;
+        const wall = walls[k]!;
+        // It arrives at the moment it happened.
+        this.pulses.push({
+          from: wall - w.length / SPEED,
+          way: w,
+          color: COLORS[s.color],
+          bad: s.color === 'red',
+        });
+        for (const i of e.tile === null ? e.sheets : [...e.sheets, e.tile]) {
+          const list = this.changed.get(i) ?? [];
+          this.changed.set(i, list);
+          list.push([wall, e.t]);
+        }
+      });
+      const track = way(s.from, s.to, null);
+      if (track && !tracks.has(s.id)) tracks.set(s.id, track);
+    }
+    for (const list of this.changed.values()) list.sort((a, b) => a[0] - b[0]);
+    scene.sheets.forEach((s, i) => {
+      if (s.kind === 'tile' && !this.changed.has(i)) this.changed.set(i, []);
+    });
+    this.pulses.sort((a, b) => a.from - b.from);
+    this.tracks = [...tracks.values()];
+  }
+
+  /** The open branches: their files above the ones of the default branch, and the pages of a bot that writes. */
+  private placeMoving(scene: Scene): void {
+    const list: Moving[] = [];
+    const lines = new Uint32Array(MOVING_LINES * 2);
+    let used = 0;
+    const above = new Map<number, number>();
+    const add = (
+      m: Omit<Moving, 'from'>,
+      marks: Uint8Array,
+      kindOf: (n: number) => number,
+      bornOf: (n: number) => number,
+    ) => {
+      const n = marks.length / 4;
+      if (list.length >= MOVING_SHEETS || used + n > MOVING_LINES) return;
+      const at = this.movingAt + list.length;
+      for (let k = 0; k < n; k++) {
+        lines[(used + k) * 2] =
+          (marks[k * 4]! |
+            (marks[k * 4 + 1]! << 8) |
+            ((kindOf(k) || marks[k * 4 + 2]!) << 16) |
+            (bornOf(k) << 24)) >>>
+          0;
+        lines[(used + k) * 2 + 1] = ((at << 18) | k) >>> 0;
+      }
+      list.push({ ...m, from: used, lines: n });
+      used += n;
+    };
+    const colorOf = (b: LiveBranch) =>
+      b.waiting ? 7 : b.who === 'bot' ? 5 : 8;
+    const none = new Uint8Array(0);
+    for (const b of this.branches)
+      for (const f of b.files) {
+        const under =
+          scene.fileAt.get(`${b.repoId}/${f.path}`) ??
+          this.neighbour(scene, b.repoId, f.path);
+        if (under === null) continue;
+        const base = scene.sheets[under]!;
+        const k = above.get(under) ?? 0;
+        above.set(under, k + 1);
+        const [x, z, w, h] = base.rect;
+        const changed = new Set<number>();
+        for (const [from, count] of f.changed)
+          for (let i = from; i < from + count; i++) changed.add(i);
+        const marks = f.marks ?? none;
+        const key = `${b.key}/${f.path}/${sumOf(marks)}`;
+        const y = 3 + base.lift + 9 + k * 5;
+        add(
+          {
+            ...sheetFor([x + w * 0.16, z, w, h], marks.length / 4, {
+              lift: y,
+            }),
+            key,
+            branch: b,
+            path: f.path,
+            page: null,
+            under,
+            y,
+            lines: 0,
+            text: this.movingText.get(key) ?? -1,
+          },
+          marks,
+          (n) => (changed.has(n) ? colorOf(b) : 0),
+          () => 0,
+        );
+      }
+    const writer = this.branches.find((b) => b.building && b.pages.length > 0);
+    if (writer) {
+      const under = writer.pages
+        .map(
+          (p) =>
+            scene.fileAt.get(`${writer.repoId}/${p.path}`) ??
+            this.neighbour(scene, writer.repoId, p.path),
+        )
+        .find((u) => u !== null);
+      const base = under === undefined ? null : scene.sheets[under!]!;
+      const block = scene.blocks.find((b) => b.key === base?.block);
+      if (base && block) {
+        const [bx, bz, bw, bh] = block.rect;
+        const step = PAGE[0] + 5;
+        const wide = writer.pages.length * step - 5;
+        const x0 = clamp(
+          base.rect[0] + base.rect[2] / 2 - wide / 2,
+          bx + 8,
+          Math.max(bx + 8, bx + bw - wide - 8),
+        );
+        const z0 = clamp(
+          base.rect[1] - PAGE[1] * 0.35,
+          bz + 18,
+          Math.max(bz + 18, bz + bh - PAGE[1] - 6),
+        );
+        const text = new Uint8Array(PAGE_ROWS * ROW);
+        writer.pages.forEach((p, k) => {
+          const own = p.lines.slice(-PAGE_ROWS);
+          text.fill(0);
+          writeRows(
+            text,
+            0,
+            own.map((l) => l.text),
+            true,
+          );
+          this.device.queue.writeBuffer(
+            this.textBuffer,
+            k * PAGE_ROWS * ROW,
+            text,
+          );
+          const born = this.births.of(`${writer.key}/${p.path}`, own);
+          const rect: Rect = [x0 + k * step, z0, ...PAGE];
+          add(
+            {
+              // The height of a line stays while the page grows.
+              ...sheetFor(rect, PAGE_ROWS, { width: 88, biggest: 2, lift: 0 }),
+              rows: PAGE_ROWS,
+              key: `${writer.key}#${p.path}`,
+              branch: writer,
+              path: p.path,
+              page: k,
+              under: under!,
+              y: 3 + base.lift + PAGE_LIFT,
+              lines: 0,
+              text: k * PAGE_ROWS,
+            },
+            lineMarksOf(own),
+            (n) => (own[n]!.changed ? 5 : 0),
+            (n) => born[n]!,
+          );
+        });
+        this.births.keep(writer.pages.map((p) => `${writer.key}/${p.path}`));
+      }
+    }
+    if (!writer) this.births.keep([]);
+    this.moving = list;
+    this.movingLines = used;
+    this.device.queue.writeBuffer(
+      this.lineBuffer,
+      this.lineCount * 8,
+      lines,
+      0,
+      used * 2,
+    );
+    for (let k = 0; k < MOVING_SHEETS; k++)
+      this.sheetData.fill(
+        0,
+        (this.movingAt + k) * SHEET,
+        (this.movingAt + k + 1) * SHEET,
+      );
+    if (this.following && !list.some((m) => m.page !== null))
+      this.following = false;
+  }
+
+  /** For a new file: a file in its folder, or in the nearest folder above that is there. */
+  private neighbour(scene: Scene, repoId: string, path: string): number | null {
+    let folder = path;
+    while (folder.includes('/')) {
+      folder = folder.slice(0, folder.lastIndexOf('/'));
+      const at = scene.sheets.findIndex(
+        (s) =>
+          s.kind === 'file' &&
+          s.repoId === repoId &&
+          s.path.startsWith(`${folder}/`),
+      );
+      if (at >= 0) return at;
+    }
+    const at = scene.sheets.findIndex(
+      (s) => s.kind === 'file' && s.repoId === repoId,
+    );
+    return at < 0 ? null : at;
+  }
+
+  // --- the moment ---
+
+  private upTo(s: Stream): number {
+    const walls = this.walls.get(s.id) ?? [];
+    let [a, b] = [0, walls.length];
+    while (a < b) {
+      const m = (a + b) >> 1;
+      if (walls[m]! <= this.wall + 1e-6) a = m + 1;
+      else b = m;
+    }
+    return a;
+  }
+
+  private moment(scene: Scene): Moment {
+    const last = (of: (s: Stream) => boolean, within: number) => {
+      let best: SceneEvent | null = null;
+      let at = -1;
+      for (const s of scene.streams) {
+        if (!of(s)) continue;
+        const n = this.upTo(s);
+        const wall = n > 0 ? this.walls.get(s.id)![n - 1]! : -1;
+        if (n > 0 && wall > at && this.wall - wall < within) {
+          best = s.events[n - 1]!;
+          at = wall;
+        }
+      }
+      return best;
+    };
+    return {
+      count: (of) =>
+        scene.streams.reduce((n, s) => n + (of(s) ? this.upTo(s) : 0), 0),
+      last: (of) => last(of, Infinity),
+      fresh: (of) => (this.playing ? last(of, FRESH) : null),
+      branches: this.atNow && !this.playing ? this.branches : null,
+    };
+  }
+
+  private get showsBranches(): boolean {
+    return this.atNow;
+  }
+
+  // --- moving about ---
+
+  private readonly watch = new ResizeObserver(() => {
+    this.size();
+    this.wake();
+  });
+
+  private size(): void {
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    if (!w || !h) return;
+    const c = this.camera;
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    c.w = w;
+    c.h = h;
+    for (const el of [this.canvas, this.over]) {
+      el.width = Math.round(w * dpr);
+      el.height = Math.round(h * dpr);
+    }
+    this.color?.destroy();
+    this.depth?.destroy();
+    const o = {
+      size: [this.canvas.width, this.canvas.height],
+      sampleCount: 4,
+      usage: DRAWN_ON,
+    };
+    this.color = this.device.createTexture({ ...o, format: this.format });
+    this.depth = this.device.createTexture({ ...o, format: 'depth32float' });
+    const s = this.scene;
+    if (!s) return;
+    const was = c.whole;
+    const extent = Math.max(s.x[1] - s.x[0], (s.z[1] - s.z[0]) * 1.75) * 0.92;
+    c.whole =
+      w > h
+        ? extent * Math.max(1.16, (0.98 * h) / w + 0.55)
+        : extent * Math.min(3.9, (1.6 * h) / w + 0.5);
+    if (c.d === was) Object.assign(c, this.home());
+  }
+
+  private home(): Spot {
+    const s = this.scene;
+    if (!s) return { x: 0, z: 0, d: this.camera.whole };
+    return {
+      x: (s.x[0] + s.x[1]) / 2,
+      z: (s.z[0] + s.z[1]) / 2 + (this.camera.h > this.camera.w ? 25 : 0),
+      d: this.camera.whole,
+    };
+  }
+
+  private flyTo(to: Spot, ms: number): Promise<void> {
+    this.fly?.done();
+    this.fly = null;
+    if (this.o.calm) {
+      Object.assign(this.camera, to);
+      this.wake();
+      return Promise.resolve();
+    }
+    this.wake(ms + 1000);
+    return new Promise((done) => {
+      this.fly = { from: this.spot, to, at: clock(), ms, done };
+    });
+  }
+
+  private stop(): void {
+    this.following = false;
+    this.fly?.done();
+    this.fly = null;
+    this.wake();
+  }
+
+  private listen(): void {
+    const { signal } = this.abort;
+    const el = this.canvas;
+    const down = new Map<number, [number, number]>();
+    let tapped = 0;
+    let moved = 0;
+    const at = (e: PointerEvent | WheelEvent): [number, number] => {
+      const r = el.getBoundingClientRect();
+      return [e.clientX - r.left, e.clientY - r.top];
+    };
+    el.addEventListener(
+      'pointerdown',
+      (e) => {
+        el.setPointerCapture(e.pointerId);
+        down.set(e.pointerId, at(e));
+        moved = 0;
+        this.stop();
+      },
+      { signal },
+    );
+    el.addEventListener(
+      'pointermove',
+      (e) => {
+        const old = down.get(e.pointerId);
+        if (!old) return;
+        const now = at(e);
+        if (down.size === 1) {
+          moved += Math.hypot(now[0] - old[0], now[1] - old[1]);
+          this.camera.pan(old, now);
+          down.set(e.pointerId, now);
+        } else if (down.size === 2) {
+          moved = 99;
+          const middle = () => {
+            const [a, b] = [...down.values()] as [
+              [number, number],
+              [number, number],
+            ];
+            return {
+              at: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as [number, number],
+              wide: Math.hypot(a[0] - b[0], a[1] - b[1]),
+            };
+          };
+          const before = middle();
+          down.set(e.pointerId, now);
+          const after = middle();
+          if (before.wide > 4 && after.wide > 4)
+            this.camera.zoomAt(before.wide / after.wide, ...after.at);
+          this.camera.pan(before.at, after.at);
+        }
+        this.wake();
+      },
+      { signal },
+    );
+    const up = (e: PointerEvent) => {
+      down.delete(e.pointerId);
+      if (e.type !== 'pointerup' || moved >= 8) return;
+      const now = clock();
+      if (now - tapped < 320) {
+        const g = this.camera.ground(...at(e));
+        if (g)
+          void this.flyTo(
+            { x: g[0], z: g[1], d: Math.max(6, this.camera.d * 0.32) },
+            800,
+          );
+        tapped = 0;
+      } else tapped = now;
+    };
+    el.addEventListener('pointerup', up, { signal });
+    el.addEventListener('pointercancel', up, { signal });
+    el.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        this.stop();
+        const by = clamp(e.deltaY, -120, 120) * (e.ctrlKey ? 0.012 : 0.0022);
+        this.camera.zoomAt(Math.exp(by), ...at(e));
+      },
+      { signal, passive: false },
+    );
+    el.addEventListener('keydown', (e) => this.key(e), { signal });
+    this.watch.observe(el);
+  }
+
+  private key(e: KeyboardEvent): void {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const c = this.camera;
+    const step = c.d * 0.12;
+    const by: Record<string, () => void> = {
+      ArrowLeft: () => (c.x -= step),
+      ArrowRight: () => (c.x += step),
+      ArrowUp: () => (c.z -= step),
+      ArrowDown: () => (c.z += step),
+      '+': () => c.zoomAt(0.8, c.w / 2, c.h / 2),
+      '=': () => c.zoomAt(0.8, c.w / 2, c.h / 2),
+      '-': () => c.zoomAt(1.25, c.w / 2, c.h / 2),
+      '0': () => this.showAll(),
+    };
+    const act = by[e.key];
+    if (!act) return;
+    e.preventDefault();
+    this.stop();
+    act();
+    c.keepInside();
+  }
+
+  /** The sheet under a point, the highest first. */
+  private sheetUnder(x: number, z: number): SceneSheet | Moving | null {
+    const hit = (s: Sheet) =>
+      x >= s.rect[0] &&
+      x < s.rect[0] + s.rect[2] &&
+      z >= s.rect[1] &&
+      z < s.rect[1] + s.rect[3];
+    if (this.showsBranches) {
+      const top = this.moving.filter(hit).toSorted((a, b) => b.y - a.y)[0];
+      if (top) return top;
+    }
+    return this.scene?.sheets.find(hit) ?? null;
+  }
+
+  // --- drawing ---
+
+  /** It draws while something moves, and rests otherwise. */
+  private wake(ms = 1500): void {
+    this.awakeUntil = Math.max(this.awakeUntil, clock() + ms);
+    if (!this.frame && !this.isGone) {
+      this.last = clock();
+      this.frame = requestAnimationFrame(this.tick);
+    }
+  }
+
+  /** `frame` stays set while it draws: a `wake` from in there would else start a second loop, and each of those two more. */
+  private readonly tick = (now: number): void => {
+    if (this.isGone) return;
+    const dt = clamp((now - this.last) / 1000, 0, 0.1);
+    this.last = now;
+    this.step(now, dt);
+    if (this.scene && this.color && this.depth && this.group)
+      this.draw(this.scene, now, dt);
+    if (
+      this.playing ||
+      this.fly ||
+      this.following ||
+      this.asking.size > 0 ||
+      this.births.areFresh ||
+      now < this.awakeUntil
+    )
+      this.frame = requestAnimationFrame(this.tick);
+    else this.frame = 0;
+  };
+
+  private step(now: number, dt: number): void {
+    const c = this.camera;
+    if (this.fly) {
+      const { from, to, at, ms, done } = this.fly;
+      const t = clamp((now - at) / ms, 0, 1);
+      const k = t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2;
+      c.d = from.d * (to.d / from.d) ** k;
+      const g =
+        Math.abs(to.d - from.d) < Math.min(from.d, to.d) * 0.2
+          ? k
+          : clamp((from.d - c.d) / (from.d - to.d), 0, 1);
+      c.x = mix(from.x, to.x, g);
+      c.z = mix(from.z, to.z, g);
+      if (t >= 1) {
+        this.fly = null;
+        done();
+      }
+    } else if (this.following) {
+      const at = this.caret();
+      if (at) {
+        const k = this.o.calm ? 1 : 1 - Math.exp(-dt * 2.8);
+        const wide = at.pitch * CHAR;
+        c.x += (at.x + wide * 38 - c.x) * k;
+        c.z += (at.z - c.z) * k;
+        c.d += (c.toFit(wide * 100) - c.d) * k;
+      }
+    }
+    if (this.playing && this.scene) {
+      this.wall += dt;
+      if (this.wall >= this.scene.clock.length) {
+        this.wall = this.scene.clock.length;
+        this.playing = false;
+        this.atNow = true;
+        this.lidAt = 0;
+      }
+    }
+  }
+
+  /** Where the bot is: the last line that landed, or the last changed one. */
+  private caret(): {
+    x: number;
+    z: number;
+    y: number;
+    pitch: number;
+    w: number;
+  } | null {
+    if (!this.showsBranches) return null;
+    const pages = this.moving.filter((m) => m.page !== null);
+    const at = this.births.last(pages.map((p) => `${p.branch.key}/${p.path}`));
+    const page = pages[at?.page ?? pages.length - 1];
+    if (!page) return null;
+    const line =
+      at?.line ??
+      page.branch.pages[page.page!]!.lines.findLastIndex((l) => l.changed);
+    return {
+      x: page.rect[0] + page.margin,
+      z: page.rect[1] + page.margin + (Math.max(0, line) + 0.5) * page.pitch,
+      y: page.y,
+      pitch: page.pitch,
+      w: page.rect[2] - page.margin * 2,
+    };
+  }
+
+  private placeSheets(scene: Scene): void {
+    const real = scene.clock.toReal(this.wall);
+    for (const [i, events] of this.changed) {
+      const s = scene.sheets[i]!;
+      let last: [number, number] | null = null;
+      for (const e of events)
+        if (e[0] <= this.wall + 1e-6) last = e;
+        else break;
+      const now = last ? Math.exp(-(this.wall - last[0]) * 1.4) : 0;
+      let y = 3 + s.lift;
+      let glow = 0;
+      if (s.kind === 'tile') {
+        glow = GLOW.changed + (s.old ? 0.42 : last ? 0.72 + now * 0.27 : 0);
+        // Not there yet at this moment.
+        y = s.old || last ? y + now * 9 : -900;
+      } else if (last) {
+        const hours = (real - last[1]) / 3600;
+        glow =
+          GLOW.changed +
+          Math.max(now * 0.95, 0.45 * clamp(1 - hours / GLOW_HOURS, 0, 1));
+      }
+      this.putSheet(i, y < -99 ? { ...s, rect: [1e6, 0, 1, 1] } : s, {
+        y,
+        glow: Math.min(glow, GLOW.changed + GLOW.lit),
+        text: this.textOf.get(i) ?? -1,
+      });
+    }
+    this.moving.forEach((m, k) =>
+      this.putSheet(
+        this.movingAt + k,
+        this.showsBranches ? m : { ...m, rect: [1e6, 0, 1, 1] },
+        {
+          y: m.y,
+          floats: true,
+          text: m.text,
+          glow: m.branch.waiting
+            ? GLOW.waits
+            : m.branch.who === 'bot'
+              ? GLOW.bot
+              : GLOW.branch,
+        },
+      ),
+    );
+    // The folders and the ground never move.
+    this.device.queue.writeBuffer(
+      this.sheetBuffer,
+      0,
+      this.sheetData as Float32Array<ArrayBuffer>,
+      0,
+      (this.movingAt + MOVING_SHEETS) * SHEET,
+    );
+  }
+
+  /** Which lines are on the canvas, in runs: neighbours on a sheet, and mostly sheets too, are neighbours in the list. */
+  private linesInView(scene: Scene): [from: number, count: number][] {
+    const c = this.camera;
+    const runs: [number, number][] = [];
+    const wide = Math.max(1, c.w / c.h);
+    // From the eye to the lowest code, with some room for how it tilts.
+    const half = (c.d + c.y) * TAN * 1.4;
+    for (let i = 0; i < this.movingAt; i++) {
+      const s = scene.sheets[i]!;
+      const [x, z, w, h] = s.rect;
+      // Straight down only what lies around the point it looks at can be on the canvas, whatever is behind the eye.
+      if (
+        c.d < 60 &&
+        (Math.abs(x + w / 2 - c.x) > w / 2 + half * wide ||
+          Math.abs(z + h / 2 - c.z) > h / 2 + half)
+      )
+        continue;
+      const q = c.project(x + w / 2, 3 + s.lift, z + h / 2);
+      // Half its diagonal, and some for how high it lies.
+      const reach = q ? c.pixels(q[2], Math.hypot(w, h) / 2 + 2) * 1.3 : 0;
+      if (
+        q &&
+        (q[0] < -reach ||
+          q[0] > c.w + reach ||
+          q[1] < -reach ||
+          q[1] > c.h + reach)
+      )
+        continue;
+      const last = runs.at(-1);
+      // A short gap is cheaper drawn than skipped.
+      if (last && s.from - (last[0] + last[1]) < 400)
+        last[1] = s.from + s.lines - last[0];
+      else runs.push([s.from, s.lines]);
+    }
+    return runs;
+  }
+
+  /** Letters of the files that are close enough to read. */
+  private readNear(scene: Scene): void {
+    const c = this.camera;
+    if (c.d > 260 || this.asking.size >= 4) return;
+    const reach = c.d * 0.75 * Math.max(1, c.w / c.h);
+    const isNear = ({ rect: [x, z, w, h], pitch }: Sheet) =>
+      x <= c.x + reach &&
+      x + w >= c.x - reach &&
+      z <= c.z + reach &&
+      z + h >= c.z - reach &&
+      c.pixels(c.d, pitch) >= 3;
+    if (this.showsBranches)
+      for (const m of this.moving) {
+        if (m.page !== null || m.lines === 0 || !isNear(m)) continue;
+        if (this.movingText.has(m.key) || this.asking.has(m.key)) continue;
+        this.askText(m.key, m.branch.repoId, m.path, m.branch.key, (lines) => {
+          const row = this.takeText(lines, m.lines);
+          this.movingText.set(m.key, row);
+          for (const now of this.moving) if (now.key === m.key) now.text = row;
+        });
+      }
+    for (let i = 0; i < this.movingAt && this.asking.size < 4; i++) {
+      const s = scene.sheets[i]!;
+      if (s.kind !== 'file' || this.textOf.has(i) || this.asking.has(i))
+        continue;
+      if (isNear(s))
+        this.askText(i, s.repoId, s.path, null, (lines) => {
+          const row = this.takeText(lines, s.lines);
+          this.textOf.set(i, row);
+          this.sheetData[i * SHEET + 10] = row;
+        });
+    }
+  }
+
+  private askText(
+    key: number | string,
+    repoId: string,
+    path: string,
+    branch: string | null,
+    take: (lines: string[]) => void,
+  ): void {
+    const { asking } = this;
+    asking.add(key);
+    void this.on
+      .text(repoId, path, branch)
+      .catch(() => null)
+      .then((lines) => {
+        // Another reading of the project came meanwhile.
+        if (this.isGone || asking !== this.asking) return;
+        asking.delete(key);
+        take(lines ?? []);
+        this.wake();
+      });
+  }
+
+  /** The row the lines got; -1 for a file that is too long for the pool: it stays bars. */
+  private takeText(lines: string[], room: number): number {
+    if (room > TEXT_ROWS || lines.length === 0) return -1;
+    if (this.textNext + room > this.textFixed + TEXT_ROWS) {
+      this.textNext = this.textFixed;
+      const { sheets } = this.scene!;
+      for (const i of this.textOf.keys())
+        if (sheets[i]!.kind === 'file') {
+          this.textOf.delete(i);
+          this.sheetData[i * SHEET + 10] = -1;
+        }
+      this.movingText.clear();
+      for (const m of this.moving) if (m.page === null) m.text = -1;
+    }
+    const row = this.textNext;
+    const rows = new Uint8Array(room * ROW);
+    writeRows(rows, 0, lines.slice(0, room), true);
+    this.device.queue.writeBuffer(this.textBuffer, row * ROW, rows);
+    this.textNext += room;
+    return row;
+  }
+
+  private strip(
+    a: readonly [number, number],
+    b: readonly [number, number],
+    o: {
+      y: number;
+      wide: number;
+      /** In pixels, at least and at most (0: no limit). */
+      px: number;
+      cap?: number;
+      color: Color;
+      a: number;
+    },
+  ): void {
+    if (this.stripCount >= STRIPS) return;
+    const [r, g, bl] = o.color;
+    this.strips.set(
+      [
+        ...a,
+        ...b,
+        o.y,
+        o.wide,
+        o.px,
+        o.cap ?? 0,
+        r * o.a,
+        g * o.a,
+        bl * o.a,
+        o.a,
+      ],
+      this.stripCount++ * 12,
+    );
+  }
+
+  private layStrips(now: number): void {
+    this.stripCount = 0;
+    for (const t of this.tracks)
+      for (let k = 1; k < t.points.length; k++) {
+        const [a, b] = [t.points[k - 1]!, t.points[k]!];
+        this.strip(a, b, {
+          y: 1.1,
+          wide: 10,
+          px: 0,
+          cap: 26,
+          color: [0.13, 0.145, 0.165],
+          a: 0.9,
+        });
+        this.strip(a, b, {
+          y: 1.2,
+          wide: 0.9,
+          px: 1,
+          color: [0.36, 0.44, 0.52],
+          a: 0.6,
+        });
+      }
+    const pieces = this.camera.d < 500 ? 14 : 7;
+    for (const [k, p] of this.pulses.entries()) {
+      if (p.from > this.wall) break;
+      const head = (this.wall - p.from) * SPEED;
+      if (head > p.way.length + TAIL) continue;
+      const off = (((k * 37) % 17) / 17 - 0.5) * 4.4;
+      for (let q = 0; q < pieces; q++) {
+        const [s0, s1] = [
+          head - (TAIL * q) / pieces,
+          head - (TAIL * (q + 1)) / pieces,
+        ];
+        if (s0 <= 0 || s1 >= p.way.length) continue;
+        const [a, b] = [along(p.way, s0), along(p.way, s1)];
+        const flat = Math.abs(a[0] - b[0]) > Math.abs(a[1] - b[1]);
+        const [ox, oz] = flat ? [0, off] : [off, 0];
+        this.strip([b[0] + ox, b[1] + oz], [a[0] + ox, a[1] + oz], {
+          y: 5.6,
+          wide: p.bad ? 5.4 : 3.6,
+          px: p.bad ? 3.9 : 2.9,
+          cap: 6,
+          color: p.color,
+          a: (1 - q / pieces) ** 1.5,
+        });
+      }
+    }
+    const at = this.caret();
+    if (at) {
+      this.strip(
+        [at.x - at.pitch, at.z - at.pitch / 2],
+        [at.x - at.pitch, at.z + at.pitch / 2],
+        {
+          y: at.y + 0.05,
+          wide: at.pitch * 0.3,
+          px: 2.4,
+          color: GREEN,
+          a: this.o.calm ? 1 : 0.6 + 0.4 * Math.sin(now / 140),
+        },
+      );
+      this.strip([at.x, at.z], [at.x + at.w, at.z], {
+        y: at.y + 0.02,
+        wide: at.pitch,
+        px: 0,
+        color: GREEN,
+        a: 0.1,
+      });
+    }
+  }
+
+  private draw(scene: Scene, now: number, dt: number): void {
+    const c = this.camera;
+    const { queue } = this.device;
+    const under = c.d < 260 ? this.sheetUnder(c.x, c.z) : null;
+    const height = under
+      ? (isMoving(under) ? under.y : 3 + under.lift) * smooth(260, 80, c.d)
+      : 0;
+    // A tenth of a second or so, however many frames that is; it goes on until it is there.
+    const rise = (height - c.y) * (this.o.calm ? 1 : 1 - Math.exp(-dt * 9));
+    // Never from under the page it looks at: the lines around would lie across the whole canvas.
+    c.y = Math.max(c.y + rise, height - c.d * 0.5);
+    if (Math.abs(height - c.y) > c.d * 0.002) this.wake(200);
+    c.update();
+    this.placeSheets(scene);
+    this.readNear(scene);
+
+    const moment = this.moment(scene);
+    const isLidTime = now - this.lidAt > 200;
+    if (isLidTime) this.lidAt = now;
+    for (const l of this.lids) {
+      const [x, z, w, h] = l.rect;
+      const q = c.project(x + w / 2, 6, z + h / 2);
+      const wide = q ? c.pixels(q[2], Math.max(w, h)) : 1e4;
+      l.alpha = l.isBlock
+        ? 1 - smooth(0.5, 0.8, wide / Math.max(Math.min(c.w, c.h), 520))
+        : 1;
+      l.y = mix(13, 24, 1 - l.alpha);
+      const isBad =
+        l.key === 'failed' && moment.fresh((s) => s.to === 'failed') !== null;
+      if (isLidTime && l.alpha > 0.02) {
+        drawLid(l.canvas, scene.lid(l.key, moment), {
+          name: l.isBlock
+            ? null
+            : scene.cards.find((k) => k.key === l.key)!.name,
+          isBad,
+          font: this.o.font,
+        });
+        this.upload(l.canvas, l.texture);
+      }
+      queue.writeBuffer(
+        l.uniform,
+        0,
+        new Float32Array([x, z, w, h, l.y, l.alpha * 0.9, isBad ? 1 : 0, 0]),
+      );
+    }
+    this.layStrips(now);
+    queue.writeBuffer(
+      this.gear.strips,
+      0,
+      this.strips,
+      0,
+      this.stripCount * 12,
+    );
+    const stride = c.d > FAR ? Math.min(6, Math.ceil(c.d / FAR)) : 1;
+    const u = new Float32Array(32);
+    u.set(c.matrix);
+    u.set(
+      [
+        ...c.eye,
+        (2 * TAN) / this.canvas.height,
+        this.births.tick(now),
+        stride,
+        0,
+        c.d,
+        c.x,
+        c.y,
+        c.z,
+        this.lineCount,
+      ],
+      16,
+    );
+    queue.writeBuffer(this.gear.uniform, 0, u);
+
+    const encoder = this.device.createCommandEncoder();
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [
+        {
+          view: this.color!.createView(),
+          resolveTarget: this.context.getCurrentTexture().createView(),
+          loadOp: 'clear',
+          storeOp: 'discard',
+          clearValue: { r: 0.026, g: 0.026, b: 0.029, a: 1 },
+        },
+      ],
+      depthStencilAttachment: {
+        view: this.depth!.createView(),
+        depthLoadOp: 'clear',
+        depthStoreOp: 'discard',
+        depthClearValue: 0,
+      },
+    });
+    pass.setBindGroup(0, this.group!);
+    pass.setPipeline(this.gear.boxes);
+    pass.draw(30, this.sheetCount);
+    pass.setPipeline(this.gear.lines);
+    if (stride > 1) pass.draw(6, Math.ceil(this.lineCount / stride));
+    else
+      for (const [from, count] of this.linesInView(scene))
+        pass.draw(6, count, 0, from);
+    pass.draw(6, this.movingLines, 0, this.lineCount);
+    pass.setPipeline(this.gear.ways);
+    pass.setVertexBuffer(0, this.gear.strips);
+    pass.draw(6, this.stripCount);
+    pass.setPipeline(this.gear.lids);
+    for (const l of this.lids) {
+      if (l.alpha <= 0.01) continue;
+      pass.setBindGroup(1, l.group);
+      pass.draw(6);
+    }
+    pass.end();
+    queue.submit([encoder.finish()]);
+    this.write(scene);
+    if (now - this.toldAt > 120) {
+      this.toldAt = now;
+      this.tell(scene, moment);
+    }
+  }
+
+  private upload(from: HTMLCanvasElement, to: GPUTexture): void {
+    let source = from;
+    this.device.queue.copyExternalImageToTexture({ source }, { texture: to }, [
+      from.width,
+      from.height,
+    ]);
+    for (let m = 1; m < MIPS; m++) {
+      const c = this.gear.small[m - 1]!;
+      c.width = from.width >> m;
+      c.height = from.height >> m;
+      const g = c.getContext('2d')!;
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(source, 0, 0, c.width, c.height);
+      source = c;
+      this.device.queue.copyExternalImageToTexture(
+        { source },
+        { texture: to, mipLevel: m },
+        [c.width, c.height],
+      );
+    }
+  }
+
+  // --- names ---
+
+  private put(
+    g: CanvasRenderingContext2D,
+    text: string,
+    x: number,
+    y: number,
+    size: number,
+    o: { a?: number; color?: string; weight?: number } = {},
+  ): void {
+    const { a = 1, color = TEXT, weight = 500 } = o;
+    if (a <= 0.02) return;
+    const { w, h } = this.camera;
+    g.font = `${weight} ${size}px ${this.o.font}`;
+    const wide = g.measureText(text).width;
+    const box: [number, number, number, number] = [
+      x - wide / 2 - 5,
+      y - size / 2 - 3,
+      x + wide / 2 + 5,
+      y + size / 2 + 3,
+    ];
+    if (
+      box[0] < 4 ||
+      box[2] > w - 4 ||
+      box[1] < 4 ||
+      box[3] > h - 4 ||
+      this.labels.some(
+        (l) => box[0] < l[2] && box[2] > l[0] && box[1] < l[3] && box[3] > l[1],
+      )
+    )
+      return;
+    this.labels.push(box);
+    g.globalAlpha = a;
+    g.lineJoin = 'round';
+    g.lineWidth = 4;
+    g.strokeStyle = 'rgba(10,10,11,0.88)';
+    g.strokeText(text, x - wide / 2, y + size * 0.34);
+    g.fillStyle = color;
+    g.fillText(text, x - wide / 2, y + size * 0.34);
+    g.globalAlpha = 1;
+  }
+
+  private write(scene: Scene): void {
+    const g = this.over.getContext('2d');
+    if (!g) return;
+    const c = this.camera;
+    const k = this.over.width / c.w;
+    g.setTransform(k, 0, 0, k, 0, 0);
+    g.clearRect(0, 0, c.w, c.h);
+    this.labels.length = 0;
+    const isNear = c.d < 420;
+    const pages = this.showsBranches
+      ? this.moving.filter((m) => m.page !== null)
+      : [];
+    const first = pages[0];
+    if (first) {
+      const color = css(first.branch.waiting ? AMBER : GREEN);
+      const end = pages.at(-1)!;
+      const q = c.project(
+        (first.rect[0] + end.rect[0] + end.rect[2]) / 2,
+        first.y,
+        first.rect[1],
+      );
+      if (q)
+        this.put(
+          g,
+          isNear ? `A bot, writing for: ${first.branch.title}` : 'A bot writes',
+          q[0],
+          q[1] - (isNear ? 30 : 12),
+          isNear ? 15 : 14,
+          { color },
+        );
+      if (isNear)
+        for (const p of pages) {
+          const top = c.project(p.rect[0] + p.rect[2] / 2, p.y, p.rect[1]);
+          if (top && c.pixels(top[2], p.rect[2]) > 120)
+            this.put(
+              g,
+              p.path.split('/').at(-1)! +
+                (p.branch.pages[p.page!]!.isNew ? ', new file' : ''),
+              top[0],
+              top[1] - 9,
+              13,
+              { color, weight: 400 },
+            );
+        }
+    }
+    if (this.showsBranches) {
+      const named = new Set<string>();
+      for (const m of this.moving) {
+        if (m.page !== null) continue;
+        const isFirst = !named.has(m.branch.key);
+        named.add(m.branch.key);
+        if ((!isFirst && !isNear) || (first && m.branch === first.branch))
+          continue;
+        const q = c.project(m.rect[0] + m.rect[2] / 2, m.y, m.rect[1]);
+        if (q)
+          this.put(
+            g,
+            isNear
+              ? `${m.path.split('/').at(-1)}, on a branch`
+              : m.branch.title,
+            q[0],
+            q[1] - 10,
+            13,
+            {
+              color: css(
+                m.branch.waiting
+                  ? AMBER
+                  : m.branch.who === 'bot'
+                    ? GREEN
+                    : BLUE,
+              ),
+            },
+          );
+      }
+    }
+    for (const b of scene.blocks) {
+      const lid = this.lids.find((l) => l.key === b.key)!;
+      const [x, z, w] = b.rect;
+      const q = c.project(x + w / 2, lid.y, z);
+      if (!q) continue;
+      const wide = c.pixels(q[2], w);
+      this.put(g, b.name, q[0], q[1] - 16, clamp(wide * 0.085, 14, 22), {
+        a: 1 - smooth(0.75, 1.3, wide / Math.max(c.w, c.h)),
+      });
+    }
+    const [bx, bz, bw, bh] = scene.below;
+    if (c.d > 330) {
+      const q = c.project(bx + bw / 2, 1, bz + bh);
+      if (q) this.put(g, scene.belowName, q[0], q[1] + 18, 15);
+    }
+    for (const n of scene.weekNames) {
+      const q = c.project(bx, 1, bz + n.z);
+      if (q && c.pixels(q[2], 27) > 17)
+        this.put(g, n.text, q[0] - 30, q[1], 12, { color: QUIET, weight: 400 });
+    }
+    /** Under the pages of a bot nothing is named: it would show through. */
+    const isVeiled = ([x, z, w, h]: Rect) =>
+      first !== undefined &&
+      x + w / 2 > first.rect[0] - 30 &&
+      x + w / 2 < pages.at(-1)!.rect[0] + PAGE[0] + 30 &&
+      z + h > first.rect[1] - 20 &&
+      z < first.rect[1] + PAGE[1] + 30;
+    if (c.d < 560)
+      for (const b of scene.blocks) {
+        const lid = this.lids.find((l) => l.key === b.key)!;
+        const list = b.folders.flatMap((f) => {
+          if (f.depth < 2 || isVeiled(f.rect)) return [];
+          const [x, z, w, h] = f.rect;
+          const q = c.project(x + w / 2, 12, z + h / 2);
+          if (!q) return [];
+          const small = c.pixels(q[2], Math.min(w, h));
+          return small > 46 && small < Math.min(c.w, c.h) * 0.5
+            ? [{ f, q, small }]
+            : [];
+        });
+        for (const { f, q, small } of list
+          .toSorted((a, z) => z.small - a.small)
+          .slice(0, 24))
+          this.put(g, f.name, q[0], q[1], clamp(small / 9, 13, 24), {
+            a: 0.95 * smooth(46, 70, small) * (1 - lid.alpha),
+            weight: 400,
+          });
+      }
+    if (c.d < 150)
+      for (const s of scene.sheets) {
+        const [x, z, w] = s.rect;
+        if (
+          s.kind === 'tile' ||
+          Math.abs(x + w / 2 - c.x) > c.d ||
+          Math.abs(z - c.z) > c.d ||
+          isVeiled(s.rect)
+        )
+          continue;
+        const q = c.project(x + w / 2, 3 + s.lift, z);
+        // Once its lines can be read the name is in the heading, not over them.
+        if (q && c.pixels(q[2], w) > 90 && c.pixels(q[2], s.pitch) < 7)
+          this.put(g, s.label.split('/').at(-1)!, q[0], q[1] - 6, 13, {
+            a: 0.9,
+            color: '#c9ced4',
+          });
+      }
+  }
+
+  private tell(scene: Scene, moment: Moment): void {
+    const c = this.camera;
+    const s = scene.status(moment);
+    const sheet = c.d < 190 ? this.sheetUnder(c.x, c.z) : null;
+    let where = '';
+    if (sheet && isMoving(sheet))
+      where = `${sheet.path}, as it is on the branch of: ${sheet.branch.title}`;
+    else if (sheet) {
+      const file = sheet;
+      where = file.kind === 'tile' ? file.label : file.path;
+    } else if (c.d < 520) {
+      const b = scene.blocks.find(
+        ({ rect: [x, z, w, h] }) =>
+          c.x >= x && c.x < x + w && c.z >= z && c.z < z + h,
+      );
+      where = b?.name ?? '';
+    }
+    const told: LiveTold = {
+      status: s.text,
+      tone: s.tone,
+      where,
+      at:
+        this.atNow && !this.playing
+          ? null
+          : scene.start + scene.clock.toReal(this.wall),
+      part: this.wall / scene.clock.length,
+      playing: this.playing,
+      canFollow: this.moving.some((m) => m.page !== null),
+      following: this.following,
+    };
+    const text = JSON.stringify(told);
+    if (text === this.told) return;
+    this.told = text;
+    this.on.told(told);
+  }
+}

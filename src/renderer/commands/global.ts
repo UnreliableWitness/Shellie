@@ -168,7 +168,18 @@ export function globalCommands(s: Store): Command[] {
     );
   return [
     place('goto.home'),
-    ...(connection ? [projectHome('palette')] : []),
+    ...(connection
+      ? [
+          projectHome('palette'),
+          {
+            id: 'goto.live',
+            title: 'Live view',
+            group: 'goto' as const,
+            whole: true,
+            run: () => s.go({ kind: 'live' }),
+          },
+        ]
+      : []),
     {
       ...place('goto.sprint'),
       // A GitHub project whose board has no sprints: the page lists its open issues.

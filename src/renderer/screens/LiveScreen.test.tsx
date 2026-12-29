@@ -1,0 +1,205 @@
+import { act, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { LiveBranch, LiveFacts } from '../../shared/liveView';
+import type { LiveTold } from '../live/engine';
+import type { Connection } from '../../shared/types';
+import { useStore } from '../store';
+import { type FakeHandlers, installFakeApi } from '../test-helpers/fakeApi';
+import { LiveScreen } from './LiveScreen';
+
+/** Drawing needs a graphics card, which a test has none of: this one only keeps what it was asked. */
+const drawn = vi.hoisted(() => ({
+  fails: null as Error | null,
+  asked: [] as string[],
+  branches: [] as unknown[],
+  on: null as null | { told: (t: unknown) => void; lost: () => void },
+}));
+vi.mock('../live/engine', () => {
+  class NoWebGpu extends Error {}
+  const say =
+    (what: string) =>
+    (...args: unknown[]) =>
+      void drawn.asked.push([what, ...args].join(' '));
+  return {
+    NoWebGpu,
+    LiveEngine: {
+      create: async (_a: unknown, _b: unknown, on: typeof drawn.on) => {
+        if (drawn.fails?.message === 'no gpu') throw new NoWebGpu();
+        if (drawn.fails) throw drawn.fails;
+        drawn.on = on;
+        return {
+          setScene: () => say('scene')(),
+          setBranches: (b: unknown) => drawn.branches.push(b),
+          follow: say('follow'),
+          showAll: say('all'),
+          play: say('play'),
+          seek: say('seek'),
+          dispose: say('dispose'),
+        };
+      },
+    },
+  };
+});
+vi.mock('../live/scene', () => ({ sceneOf: (f: unknown) => f }));
+
+const project = { id: 'c1', name: 'uw', project: 'Shop' } as Connection;
+const facts = (over: Partial<LiveFacts> = {}) =>
+  ({ stamp: '1', missing: [], ...over }) as LiveFacts;
+const told: LiveTold = {
+  status: '2 open branches.',
+  tone: 'plain',
+  where: '',
+  at: null,
+  part: 1,
+  playing: false,
+  canFollow: false,
+  following: false,
+};
+const open = (over: FakeHandlers = {}) => {
+  const { calls } = installFakeApi({
+    'live:facts': async () => facts(),
+    'live:branches': async () => [] as LiveBranch[],
+    ...over,
+  });
+  return {
+    ...render(<LiveScreen />),
+    count: (channel: string) =>
+      calls.filter((c) => c.channel === channel).length,
+  };
+};
+const shown = async (over: Partial<LiveTold> = {}) => {
+  await waitFor(() => expect(drawn.asked).toContain('scene'));
+  act(() => drawn.on!.told({ ...told, ...over }));
+};
+const hide = (isHidden: boolean) => {
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(isHidden);
+  document.dispatchEvent(new Event('visibilitychange'));
+};
+
+beforeEach(() => {
+  Object.assign(drawn, { fails: null, asked: [], branches: [], on: null });
+  useStore.setState({ connections: [project], connectionId: 'c1' });
+  window.matchMedia ??= (() => ({ matches: false })) as never;
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe('LiveScreen', () => {
+  it('says what it does until the project is read, then what happens', async () => {
+    open();
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Reading the project…',
+    );
+    await shown();
+    expect(screen.getByText('2 open branches.')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('asks for a project when there is none', () => {
+    useStore.setState({ connections: [], connectionId: null });
+    open();
+    expect(
+      screen.getByText('Add a project to see it live.'),
+    ).toBeInTheDocument();
+  });
+
+  it('says so when the computer cannot draw it, and asks for nothing', async () => {
+    drawn.fails = new Error('no gpu');
+    const { count } = open();
+    expect(await screen.findByText(/has no WebGPU/)).toBeInTheDocument();
+    expect(count('live:facts')).toBe(0);
+  });
+
+  it('names a problem of the first reading', async () => {
+    open({
+      'live:facts': async () => {
+        throw new Error('The repository is gone.');
+      },
+    });
+    expect(
+      await screen.findByText(/could not start\. The repository is gone\./),
+    ).toBeInTheDocument();
+  });
+
+  it('says what it could not get, behind the question mark', async () => {
+    open({
+      'live:facts': async () => facts({ missing: ['No pull requests.'] }),
+    });
+    await shown();
+    await userEvent.click(
+      screen.getByRole('button', { name: /What is on it/ }),
+    );
+    expect(await screen.findByText('No pull requests.')).toBeInTheDocument();
+  });
+
+  it('offers to follow only while a bot is building', async () => {
+    open();
+    await shown();
+    expect(screen.queryByRole('button', { name: 'Follow the bot' })).toBeNull();
+    act(() => drawn.on!.told({ ...told, canFollow: true }));
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Follow the bot' }),
+    );
+    expect(drawn.asked).toContain('follow');
+  });
+
+  it('plays, pauses and goes back to now', async () => {
+    open();
+    await shown();
+    expect(screen.getByRole('button', { name: 'Now' })).toBeDisabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Play 5 days' }));
+    act(() => drawn.on!.told({ ...told, playing: true, at: 1_700_000_000 }));
+    await userEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Now' }));
+    expect(drawn.asked).toEqual(
+      expect.arrayContaining(['play true', 'play false', 'seek 1']),
+    );
+  });
+
+  it('asks nothing while the window is hidden or after leaving', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { count, unmount } = open();
+    await shown();
+    await vi.advanceTimersByTimeAsync(3100);
+    const seen = count('live:branches');
+    expect(seen).toBeGreaterThan(1);
+    hide(true);
+    await vi.advanceTimersByTimeAsync(3100);
+    const still = count('live:branches');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(count('live:branches')).toBe(still);
+    hide(false);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(count('live:branches')).toBe(still + 1);
+    unmount();
+    expect(drawn.asked).toContain('dispose');
+    await vi.advanceTimersByTimeAsync(70_000);
+    expect(count('live:branches')).toBe(still + 1);
+    expect(count('live:facts')).toBe(2);
+  });
+
+  it('draws again only when the project changed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let stamp = '1';
+    const { count } = open({ 'live:facts': async () => facts({ stamp }) });
+    await shown();
+    await vi.advanceTimersByTimeAsync(60_100);
+    expect(count('live:facts')).toBe(2);
+    expect(drawn.asked.filter((a) => a === 'scene')).toHaveLength(1);
+    stamp = '2';
+    await vi.advanceTimersByTimeAsync(60_100);
+    expect(drawn.asked.filter((a) => a === 'scene')).toHaveLength(2);
+  });
+
+  it('says so when the graphics card stops', async () => {
+    open();
+    await shown();
+    act(() => drawn.on!.lost());
+    expect(
+      screen.getByText(/graphics card stopped drawing/),
+    ).toBeInTheDocument();
+  });
+});
