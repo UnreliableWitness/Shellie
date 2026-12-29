@@ -174,13 +174,27 @@ function Rhythm({ project, view, card, audit }: Of & { audit: Audit }) {
     pauseLines(view, card).length === 0 &&
     view.running?.botId !== card.bot.id;
   const first = audit.round === 1 ? firstRoundWords(audit) : null;
+  const next = goes && (
+    <span className="muted">Next: {nextWords(audit.nextAt, now)}</span>
+  );
   return (
     <>
+      {/* The choice below does not hold yet: beside "Every week", "Next: tomorrow" looks like a mistake. */}
+      {first !== null && (
+        <p className="audit-rhythm">
+          <span>
+            <strong>First round: one part a day</strong>, {first}.
+          </span>
+          {next}
+        </p>
+      )}
       <div className="audit-rhythm">
         <span>
-          {runsHere(view, card)
-            ? 'Runs on this computer'
-            : 'Set to run on this computer'}
+          {first !== null
+            ? 'After that, on this computer'
+            : runsHere(view, card)
+              ? 'Runs on this computer'
+              : 'Set to run on this computer'}
         </span>
         <select
           className="field"
@@ -194,15 +208,8 @@ function Rhythm({ project, view, card, audit }: Of & { audit: Audit }) {
             </option>
           ))}
         </select>
-        {goes && (
-          <span className="muted">Next: {nextWords(audit.nextAt, now)}</span>
-        )}
+        {first === null && next}
       </div>
-      {first !== null && (
-        <p className="muted small">
-          The first time round it does one part a day: {first}.
-        </p>
-      )}
       <Refused why={error} />
     </>
   );

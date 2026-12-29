@@ -238,6 +238,16 @@ const left = (n: number) =>
   Array.from({ length: n }, (_, i) => auditPart(i + 1, { look: undefined }));
 
 describe('how often it looks', () => {
+  it('has the date with the round it is for, not beside a choice that does not hold yet', async () => {
+    show(auditOf({ round: 1 }));
+    const f = await found();
+    const line = f.getByText(/one part a day/).closest('p');
+    expect(line).toHaveTextContent(/First round: one part a day, .*Next: /);
+    const choice = f.getByRole('combobox', { name: 'How often it looks' });
+    expect(choice.parentElement).toHaveTextContent(/^After that/);
+    expect(choice.parentElement).not.toHaveTextContent('Next:');
+  });
+
   it('is chosen, and a refusal is shown', async () => {
     let no = false;
     const { sent } = show(auditOf(), {
@@ -266,8 +276,10 @@ describe('how often it looks', () => {
 
   it('says how many days the first round still takes, and only then', async () => {
     const { next } = show(auditOf({ round: 1, looked: 0, parts: left(3) }));
-    const says = (days: string) =>
-      `The first time round it does one part a day: ${days}.`;
+    // Part of it is bold, so its text is over more than one element.
+    const says = (days: string) => (_: string, el: Element | null) =>
+      el?.tagName === 'SPAN' &&
+      el.textContent === `First round: one part a day, ${days}.`;
     expect(await screen.findByText(says('about 3 days'))).toBeVisible();
     // Not to do: looked at, left out, missing, failed. What was passed over in another round is.
     const done = [
@@ -283,12 +295,10 @@ describe('how often it looks', () => {
     next(round(1));
     expect(await screen.findByText(says('one more day'))).toBeVisible();
     next(round(0));
-    await waitFor(() =>
-      expect(screen.queryByText(/The first time round/)).toBeNull(),
-    );
+    await waitFor(() => expect(screen.queryByText(/First round/)).toBeNull());
     next(auditOf({ round: 2, parts: left(3) }));
     await screen.findByText(/Looked at 1 of 3 parts/);
-    expect(screen.queryByText(/The first time round/)).toBeNull();
+    expect(screen.queryByText(/First round/)).toBeNull();
   });
 
   it('keeps a second choice made while the first is being saved', async () => {
