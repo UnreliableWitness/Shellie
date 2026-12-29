@@ -68,7 +68,7 @@ export function HomeScreen() {
   return (
     <div className="page home">
       <PageHeader
-        title="Home"
+        title="My work"
         after={
           snapshot && (
             <span className="muted small home-updated">
@@ -127,7 +127,7 @@ export function HomeScreen() {
         {/* What I work on, wide; what it costs and where to go, narrow. Under 1000 px the side goes under. */}
         {failed && snapshot && (
           <Stale
-            what="Home"
+            what="My work"
             at={new Date(snapshot.builtAt)}
             onRetry={refresh}
             busy={refreshing}

@@ -73,7 +73,7 @@ export function AboutCategory() {
         id="user-about-get-started"
         category="About"
         title="Get started"
-        description="Shows the Get started page and its band on Home again."
+        description="Shows the Get started page and its band on My work again."
         keywords={['onboarding', 'setup']}
       >
         <button

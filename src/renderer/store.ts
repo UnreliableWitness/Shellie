@@ -175,6 +175,7 @@ export type BotQuestion = 'starts' | 'reads' | 'writes';
 
 /** Every screen is a full page next to the nav; `task` shows the selected task. */
 export type Screen =
+  /** My work: what needs the person and their tasks, across every project. The code calls it Home, its name until 2026-12-29. */
   | { kind: 'home' }
   /** First run: the setup steps. */
   | { kind: 'get-started' }
@@ -238,7 +239,7 @@ export type Screen =
       /** The id of a field or band on that tab to bring in view. */
       at?: string;
     }
-  /** The active project's Overview: what goes on in it. What the project is stands in its brain. */
+  /** The active project's Home (the Overview until 2026-12-29): what goes on in it. What the project is stands in its brain. */
   | {
       kind: 'project';
       /** The stage of its line that is chosen when it opens. */
@@ -699,7 +700,7 @@ export const useStore = create<Store>((set, get) => ({
   setConnectionId: (connectionId) => set({ connectionId }),
   switchProject: (connectionId) => {
     set({ connectionId });
-    if (!FOLLOWS_PROJECT.has(get().screen.kind)) get().go({ kind: 'home' });
+    if (!FOLLOWS_PROJECT.has(get().screen.kind)) get().go({ kind: 'project' });
   },
   setSprint: (connectionId, sprint) =>
     set((s) => ({
@@ -1292,7 +1293,8 @@ type ConnectionState = Pick<
 
 /**
  * The pages that show the active project, or no project at all: a switch of project leaves them on screen. Any
- * other page (a task, a brain, a dream result, a form) belongs to the project left behind, so a switch goes Home.
+ * other page (a task, a brain, a dream result, a form) belongs to the project left behind, so a switch goes to
+ * the other project's Home.
  */
 const FOLLOWS_PROJECT: ReadonlySet<Screen['kind']> = new Set([
   'home',

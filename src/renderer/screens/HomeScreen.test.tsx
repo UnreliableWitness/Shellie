@@ -132,7 +132,9 @@ describe('Home page', () => {
   it('shows the cached snapshot without waiting for a rebuild', async () => {
     const { calls } = installFakeApi({ 'home:get': () => snapshot() });
     render(<Shell />);
-    expect(await screen.findByRole('heading', { name: 'Home' })).toBeTruthy();
+    expect(
+      await screen.findByRole('heading', { name: 'My work' }),
+    ).toBeTruthy();
     expect(
       screen.getByRole('button', { name: 'uw: Shellie, connected' }),
     ).toBeTruthy();
@@ -179,10 +181,12 @@ describe('Home page', () => {
       'home:refresh': () => Promise.reject(new Error('x')),
     });
     render(<Shell />);
-    expect(await screen.findByText(/^Showing Home as of/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/^Showing My work as of/),
+    ).toBeInTheDocument();
     act(() => emit('home:updated', snapshot()));
     await waitFor(() =>
-      expect(screen.queryByText(/^Showing Home as of/)).toBeNull(),
+      expect(screen.queryByText(/^Showing My work as of/)).toBeNull(),
     );
   });
 
@@ -195,7 +199,7 @@ describe('Home page', () => {
     render(<Shell />);
     expect(
       await screen.findByText(
-        /^Showing Home as of \d\d:\d\d\. It could not be read again\.$/,
+        /^Showing My work as of \d\d:\d\d\. It could not be read again\.$/,
       ),
     ).toBeInTheDocument();
     expect(useStore.getState().notices).toEqual([]);
@@ -245,7 +249,7 @@ describe('Home page', () => {
   it('takes the snapshot from home:updated', async () => {
     const { emit } = installFakeApi({ 'home:get': () => snapshot() });
     render(<Shell />);
-    await screen.findByRole('heading', { name: 'Home' });
+    await screen.findByRole('heading', { name: 'My work' });
     act(() =>
       emit(
         'home:updated',
@@ -321,7 +325,7 @@ describe('Home page', () => {
   it('rebuilds when a connection is added', async () => {
     const { calls, emit } = installFakeApi({ 'home:get': () => snapshot() });
     render(<Shell />);
-    await screen.findByRole('heading', { name: 'Home' });
+    await screen.findByRole('heading', { name: 'My work' });
     act(() =>
       emit('connections:changed', [connection, { ...connection, id: 'c2' }]),
     );
@@ -333,7 +337,7 @@ describe('Home page', () => {
   it('does not rebuild when only a connection status changes', async () => {
     const { calls, emit } = installFakeApi({ 'home:get': () => snapshot() });
     render(<Shell />);
-    await screen.findByRole('heading', { name: 'Home' });
+    await screen.findByRole('heading', { name: 'My work' });
     act(() =>
       emit('connections:changed', [{ ...connection, status: 'unauthorized' }]),
     );
@@ -392,7 +396,7 @@ describe('Home page', () => {
         }) as never,
     });
     render(<Shell />);
-    await screen.findByRole('heading', { name: 'Home' });
+    await screen.findByRole('heading', { name: 'My work' });
     expect(screen.queryByRole('region', { name: 'Get started' })).toBeNull();
     act(() => answers.forEach((answer) => answer([])));
     expect(
@@ -438,13 +442,13 @@ describe('Home page', () => {
     expect(screen.queryByRole('region', { name: 'Get started' })).toBeNull();
   });
 
-  it('the nav goes Home, and Home lists the places the nav does not', async () => {
+  it('the nav goes to My work, which lists the places the nav does not', async () => {
     installFakeApi({
       'brain:list': () => [listedBrain({ connectionId: 'c1' })],
     });
     useStore.setState({ screen: { kind: 'settings' } });
     render(<Shell />);
-    await userEvent.click(screen.getByRole('button', { name: 'Home' }));
+    await userEvent.click(screen.getByRole('button', { name: 'My work' }));
     expect(useStore.getState().screen.kind).toBe('home');
     const places = await screen.findByRole('navigation', { name: 'Places' });
     expect(
@@ -461,7 +465,7 @@ describe('Home page', () => {
       'Acme',
       'Dreams',
       'Bots',
-      'Overview',
+      'Home',
       'Secrets',
       'Settings',
     ]);

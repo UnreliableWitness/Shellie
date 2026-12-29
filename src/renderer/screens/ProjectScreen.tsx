@@ -22,7 +22,7 @@ const host = (url: string): string => {
 };
 
 /**
- * The active project's Overview: its line of work, sprint, brains, bots and repositories at a glance, with the ways there. It defines
+ * The active project's Home (the Overview until 2026-12-29): its line of work, sprint, brains, bots and repositories at a glance, with the ways there. It defines
  * nothing: what the project is stands in its brain, what is different on this computer in Settings.
  */
 export function ProjectScreen({ stage }: { stage?: LineStage }) {
@@ -36,7 +36,7 @@ export function ProjectScreen({ stage }: { stage?: LineStage }) {
   if (!connection)
     return (
       <div className="page project">
-        <PageHeader title="Overview" />
+        <PageHeader title="Home" />
         <div className="project-empty">
           <p>Add a project in Settings</p>
           <button
@@ -55,7 +55,7 @@ export function ProjectScreen({ stage }: { stage?: LineStage }) {
   return (
     <div className="page project">
       <PageHeader
-        title="Overview"
+        title="Home"
         after={
           <span className={`small project-status is-${health}`}>
             {connection.project} · {connection.name} ·{' '}

@@ -120,7 +120,9 @@ describe('SetupScreen', () => {
     installFakeApi({ 'tasks:setupState': () => state });
     render(<SetupScreen taskId="gone" />);
     expect(screen.getByText('This task no longer exists.')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Back to Home' }));
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Back to My work' }),
+    );
     expect(useStore.getState().screen).toEqual({ kind: 'home' });
   });
 
@@ -147,7 +149,7 @@ describe('SetupScreen', () => {
     installFakeApi({ 'tasks:setupState': () => state });
     render(<SetupScreen taskId="t1" />);
     expect(
-      await screen.findByRole('button', { name: 'Back to Home' }),
+      await screen.findByRole('button', { name: 'Back to My work' }),
     ).toBeInTheDocument();
   });
 

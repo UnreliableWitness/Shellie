@@ -1,6 +1,7 @@
 import { fireEvent, render } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useContributeCommands } from '../commands/registry';
+import type { Connection } from '../../shared/types';
 import type { Command } from '../commands/types';
 import { useStore } from '../store';
 import { useShortcuts } from './useShortcuts';
@@ -112,7 +113,6 @@ describe('useShortcuts', () => {
   });
 
   it.each([
-    ['KeyH', 'home'],
     ['KeyS', 'sprint'],
     ['KeyW', 'week'],
     ['KeyN', 'new-task'],
@@ -125,6 +125,20 @@ describe('useShortcuts', () => {
     useStore.setState({ screen: { kind: 'settings' } });
     expect(press(code)).toBe(false);
     expect(useStore.getState().screen).toEqual({ kind: 'settings' });
+  });
+
+  it('goes to the project’s Home on Mod+Shift+H, and to My work without a project', () => {
+    useStore.setState({
+      screen: { kind: 'settings' },
+      connections: [{ id: 'c1', project: 'Rome' } as Connection],
+      connectionId: 'c1',
+    });
+    render(<Host />);
+    press('KeyH', true);
+    expect(useStore.getState().screen).toEqual({ kind: 'project' });
+    useStore.setState({ connections: [], connectionId: null });
+    press('KeyH', true);
+    expect(useStore.getState().screen).toEqual({ kind: 'home' });
   });
 
   it("lets a task's command win from a place with the same key", () => {

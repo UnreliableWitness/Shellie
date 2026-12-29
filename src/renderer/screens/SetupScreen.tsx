@@ -180,7 +180,7 @@ export function SetupScreen({ taskId }: { taskId: string }) {
               className="btn"
               onClick={() => go({ kind: 'home' })}
             >
-              Back to Home
+              Back to My work
             </button>
           </Empty>
         </div>
@@ -239,7 +239,7 @@ export function SetupScreen({ taskId }: { taskId: string }) {
           {!reopening && <BeforeYouStart taskId={task.id} />}
           <div className="actions" style={{ justifyContent: 'flex-start' }}>
             <button type="button" className="btn" onClick={back}>
-              Back to Home
+              Back to My work
             </button>
             {task.status === 'setup-failed' && (
               <button

@@ -13,6 +13,7 @@ import {
   Delete16Regular,
   Document16Regular,
   Home20Regular,
+  TaskListSquareLtr20Regular,
   Open16Regular,
   ChatSparkle20Regular,
   WeatherMoon20Regular,
@@ -761,7 +762,7 @@ export function TaskNav() {
         };
   usePlaceCommands(brains, toRead);
   const { rows } = useNeeds();
-  // Home shows the whole list beside the nav: saying it twice in one window helps nobody.
+  // My work shows the whole list beside the nav: saying it twice in one window helps nobody.
   const onHome = useStore((s) => s.screen.kind === 'home');
   const needs = navNeeds(onHome ? [] : rows);
   const follow = useNeedAct();
@@ -810,14 +811,26 @@ export function TaskNav() {
         )}
       </button>
       <NavItem
-        icon={<Home20Regular aria-hidden="true" />}
-        label="Home"
+        icon={<TaskListSquareLtr20Regular aria-hidden="true" />}
+        label="My work"
         rail={rail}
         current={screen.kind === 'home'}
         onClick={() => go({ kind: 'home' })}
       />
-      {/* One project needs no switcher; Home and the palette go to its page. */}
+      {/* One project needs no switcher. From here to the tasks, every line is of the active project. */}
       {connections.length > 1 && <ProjectTile rail={rail} />}
+      {connection && (
+        <NavItem
+          icon={<Home20Regular aria-hidden="true" />}
+          label="Home"
+          rail={rail}
+          current={screen.kind === 'project'}
+          onClick={() => {
+            go({ kind: 'project' });
+            track('project.open', { from: 'nav' });
+          }}
+        />
+      )}
       <NavItem
         icon={<ArrowSprint20Regular aria-hidden="true" />}
         // A GitHub project whose board has no sprints: its page lists the open issues.
@@ -897,7 +910,7 @@ export function TaskNav() {
             <div className="nav-section">Needs you</div>
           )}
           <div className="nav-foryou-lines">
-            {/* The first of Home's list, but for what the nav says elsewhere; the rest is one line to Home. */}
+            {/* The first of My work's list, but for what the nav says elsewhere; the rest is one line to there. */}
             {needs.shown.map((r) => (
               <NavItem
                 key={r.key}

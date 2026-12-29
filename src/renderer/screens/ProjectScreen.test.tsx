@@ -272,7 +272,7 @@ const fake = (over: FakeHandlers = {}) =>
 
 const band = (name: string) => screen.findByRole('region', { name });
 
-describe('Overview', () => {
+describe('The project’s Home', () => {
   it('opens at the stage pressed on Home once: not for another project, nor on the way back', async () => {
     fake();
     useStore.setState({ screen: { kind: 'project', stage: 'merged' } });
@@ -290,7 +290,7 @@ describe('Overview', () => {
     const a = fake();
     render(<Shell />);
     expect(
-      await screen.findByRole('heading', { level: 1, name: 'Overview' }),
+      await screen.findByRole('heading', { level: 1, name: 'Home' }),
     ).toBeInTheDocument();
     expect(
       screen.getByText('Shellie · uw · dev.azure.com · Connected as D'),
@@ -531,7 +531,7 @@ describe('Overview', () => {
     render(<Shell />);
     const title = await screen.findByRole('heading', {
       level: 1,
-      name: 'Overview',
+      name: 'Home',
     });
     const head = title.closest('header') as HTMLElement;
     await userEvent.click(
