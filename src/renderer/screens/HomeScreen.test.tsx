@@ -99,12 +99,20 @@ describe('Home page', () => {
       readAt: '2026-12-29T00:00:00Z',
     };
     useStore.setState({ settings: done });
+    let built: (s: HomeSnapshot) => void = () => undefined;
     const { calls } = installFakeApi({
-      'home:get': () => snapshot(),
+      // What was kept from last time is rebuilt first: the row asks after that.
+      'home:get': () => snapshot({ builtAt: '2026-01-01T00:00:00Z' }),
+      'home:refresh': () => new Promise<HomeSnapshot>((r) => (built = r)),
       'settings:get': () => done,
       'line:get': () => line,
     });
     const { unmount } = render(<Shell />);
+    await screen.findByRole('region', { name: 'My tasks' });
+    await act(async () => {});
+    expect(calls.some((c) => c.channel === 'home:refresh')).toBe(true);
+    expect(calls.some((c) => c.channel === 'line:get')).toBe(false);
+    await act(async () => built(snapshot()));
     const row = await screen.findByRole('button', { name: '1 merged' });
     expect(
       row.compareDocumentPosition(

@@ -1644,7 +1644,12 @@ describe('handlers: usage', () => {
       now - 3_600_000,
       now,
     ]);
-    const first = await hx.h['line:get'](c.id);
+    // Home and the Overview may ask at once: that is one read.
+    const [first, same] = await Promise.all([
+      hx.h['line:get'](c.id),
+      hx.h['line:get'](c.id),
+    ]);
+    expect(same).toBe(first);
     expect(first.items[0].took).toMatchObject({ agentSeconds: 3600 });
     await hx.services.time.addAgent(t.id, 'claude-code', [
       now - 7_200_000,

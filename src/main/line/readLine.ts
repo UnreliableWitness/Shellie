@@ -12,8 +12,8 @@ export const LINE_KEEP_MS = 5 * 60_000;
 const FIRST = { 'to-size': 20, sized: 100, merged: 50 } as const;
 
 /**
- * What the tracker says of the project's work: four reads, and one per type of the items with a size. Only asked while
- * the Overview is open. A read that fails leaves its stage to what this computer knows.
+ * What the tracker says of the project's work: four reads, and one per type of the items with a size. Only asked
+ * for Home's row and the Overview. A read that fails leaves its stage to what this computer knows.
  */
 export async function readLine(
   t: {

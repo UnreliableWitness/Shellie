@@ -52,6 +52,7 @@ describe('the line on Home', () => {
     render(<LineRow ready />);
     await screen.findByRole('button', { name: '2+ to size' });
     expect(row()).toHaveAccessibleName('Webshop, from item to merged');
+    expect(row()).not.toHaveTextContent('could be read');
     expect(counts()).toEqual([
       '2+ to size',
       '0 sized',
@@ -86,6 +87,8 @@ describe('the line on Home', () => {
     render(<LineRow ready />);
     await screen.findByRole('button', { name: '3 merged' });
     expect(counts()).toEqual(['0 being built', '0 in review', '3 merged']);
+    // A zero may be what could not be read.
+    expect(row()).toHaveTextContent('Not everything could be read');
   });
 
   it('keeps its place while it is read, and goes when there is nothing on it', async () => {

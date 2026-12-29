@@ -20,4 +20,5 @@ stage. A press on a stage opens the Overview with that stage chosen. A project w
 ## Known gaps
 
 - A project with nothing on its line has the row for a moment, until that is known.
+- When part of the tracker could not be read the row says so, as a zero may then be wrong.
 - The counts follow the next time Home is opened, not while it stays open.

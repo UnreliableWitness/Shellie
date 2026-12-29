@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import type { LineStage } from '../../shared/line';
 import { PageHeader } from '../components/ui';
 import { statusText } from '../connectionStatus';
@@ -27,6 +28,10 @@ const host = (url: string): string => {
 export function ProjectScreen({ stage }: { stage?: LineStage }) {
   const connection = useStore(activeConnection);
   const go = useStore((s) => s.go);
+  // Chosen once, when the page opens: not again for another project, nor on the way back.
+  useEffect(() => {
+    if (stage) go({ kind: 'project' });
+  }, [stage, go]);
   const { snapshot } = useHome();
   if (!connection)
     return (

@@ -72,6 +72,11 @@ const show = (over: Partial<LineView> = {}, stage?: LineStage) => {
 afterEach(() => useStore.setState({ screen: { kind: 'home' } }));
 
 describe('LineBand', () => {
+  it('has nothing chosen when the project does not have that stage', async () => {
+    show({ stages: ['building', 'review', 'merged'] }, 'sized');
+    expect(await screen.findByText('#9 Wrong VAT')).toBeInTheDocument();
+  });
+
   it('opens at the stage that was pressed on Home', async () => {
     show({}, 'merged');
     const merged = await screen.findByRole('button', { name: /Merged/ });

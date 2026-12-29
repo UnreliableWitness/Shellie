@@ -56,6 +56,11 @@ function Counts({
               {value.more.includes(s) ? '+' : ''} {LINE_STAGE[s].toLowerCase()}
             </button>
           ))}
+          {value.problem && (
+            <span className="muted" title={value.problem}>
+              Not everything could be read
+            </span>
+          )}
         </span>
       ) : (
         <span className="muted">Loading…</span>

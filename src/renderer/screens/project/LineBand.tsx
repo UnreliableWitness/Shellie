@@ -158,7 +158,7 @@ export function LineBand({
   stage?: LineStage | null;
 }) {
   const id = connection.id;
-  const [stage, setStage] = useState<LineStage | null>(first);
+  const [chosen, setStage] = useState<LineStage | null>(first);
   const [all, setAll] = useState(false);
   const { rows: needs } = useNeeds();
   // A task that starts, ends or gets its pull request moves on the line.
@@ -194,6 +194,8 @@ export function LineBand({
         )}
       </Band>
     );
+  // A project without a Triage bot has no first two.
+  const stage = chosen && value.stages.includes(chosen) ? chosen : null;
   const of = (s: LineStage) => value.items.filter((i) => i.stage === s);
   // What goes on now; when nothing does, what was merged last.
   const now = value.items.filter(
