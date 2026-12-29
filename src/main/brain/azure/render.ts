@@ -300,6 +300,28 @@ function section(title: string, items: string[]): string | null {
   return [`## ${title}`, '', ...sorted.map((i) => `- ${esc(i)}`)].join('\n');
 }
 
+function trafficPart(
+  t: {
+    services: { name: string; file: string }[];
+    old: AzureProblem | 'off' | null;
+  },
+  at: string,
+): string {
+  return [
+    '## Traffic',
+    t.old === null
+      ? 'Measured by Application Insights, read with the rest.'
+      : t.old === 'off'
+        ? 'Not read any more: this is how it was.'
+        : `These figures are of an earlier read. On ${utcDay(at)} the log gave no answer: ${problemWords(t.old)}.`,
+    t.services.length
+      ? t.services
+          .map((s) => `- [${esc(s.name).replace(/[[\]]/g, '')}](${s.file})`)
+          .join('\n')
+      : 'No service was logged.',
+  ].join('\n\n');
+}
+
 /**
  * `previousReadOn` is the 'yyyy-mm-dd HH:mm UTC' text `parseOverview` gave for the overview being replaced; it is
  * written below the "Not refreshed" line when the read failed as a whole.
@@ -310,6 +332,12 @@ export function renderOverview(o: {
   resources: { res: AzResource; file: string }[];
   result: AzureEnvironmentResult;
   previousReadOn?: string | null;
+  /** The services of its traffic; absent when it has none and is not read. */
+  traffic?: {
+    services: { name: string; file: string }[];
+    /** Why the figures are of an earlier read, or `off`; null when they are of this one. */
+    old: AzureProblem | 'off' | null;
+  };
 }): string {
   const env = o.environment;
   const head = [`# Azure: ${esc(env.name)}`];
@@ -351,6 +379,7 @@ export function renderOverview(o: {
     when.join('\n'),
     info.join('\n\n'),
     resources.join('\n'),
+    ...(o.traffic ? [trafficPart(o.traffic, o.at)] : []),
     section("Not readable with the reader's rights", o.result.notReadable),
     section('Failed on the last read', o.result.failed),
     section('Only a general read', o.result.genericOnly),

@@ -1,5 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { azureReady, type BrainView } from '../../../shared/brain';
+import {
+  azureReady,
+  runningReady,
+  type BrainView,
+} from '../../../shared/brain';
 import {
   AZ_INSTALL_URL,
   AZURE_DIR,
@@ -17,12 +21,15 @@ import {
   type AzureReadResult,
   type AzureStatus,
 } from '../../../shared/brainAzure';
+import { isProduction } from '../../../shared/botLook';
 import { errorMessage } from '../../../shared/errors';
+import { readsTraffic, withTraffic } from '../../../shared/running';
 import { plural } from '../../../shared/text';
 import { api } from '../../api';
 import { shortDay } from '../../components/brain/recent';
 import { isMember } from '../../components/brain/SharingControls';
 import { ManualWay } from '../../components/setup/ManualWay';
+import { HelpTip } from '../../components/ui';
 import { Failed } from '../../components/ui/LoadState';
 import { useStore } from '../../store';
 import { track } from '../../telemetry';
@@ -38,7 +45,13 @@ const BAD_CONFIG =
 const NOTE =
   'Read-only. Secrets are kept by name only. Every environment is shared with the brain.';
 
-type Action = 'azure-save' | 'azure-remove' | 'azure-read' | 'azure-stop';
+type Action =
+  | 'azure-traffic-on'
+  | 'azure-traffic-off'
+  | 'azure-save'
+  | 'azure-remove'
+  | 'azure-read'
+  | 'azure-stop';
 const trackAzure = (action: Action) => track('settings.brain', { action });
 
 /** Why an environment was not refreshed, as a sentence; never the problem's code. */
@@ -159,6 +172,107 @@ function AzStep({
   );
 }
 
+/** How the last read of an environment's traffic went, in a sentence. */
+const trafficWords = (r: AzureEnvironmentResult['traffic']): string =>
+  !r
+    ? 'Read with the next read.'
+    : r.logs === 0
+      ? 'There is no Application Insights in these resource groups.'
+      : r.notRefreshed
+        ? `Its traffic was not read: ${problemWords(r.notRefreshed)}.`
+        : `${plural(r.services, 'service')} seen.`;
+
+/** Whether the traffic of an environment is read, and the switch for it. Production is asked about once more. */
+function TrafficSwitch({
+  env,
+  result,
+  skillsReady,
+  readOnly,
+  busy,
+  onChange,
+}: {
+  env: AzureEnvironment;
+  result: AzureEnvironmentResult | null;
+  /** The brain's skills know what a service is. */
+  skillsReady: boolean;
+  readOnly: boolean;
+  busy: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  const [asking, setAsking] = useState(false);
+  const on = readsTraffic(env);
+  if (readOnly && !on) return null;
+  if (!skillsReady)
+    return (
+      <span className="small muted">
+        Update this brain&apos;s skills to read its traffic.
+      </span>
+    );
+  return (
+    <div className="brain-azure-traffic">
+      <label className="row small">
+        {!readOnly && (
+          <input
+            type="checkbox"
+            role="switch"
+            aria-label={`Read the traffic of ${env.name}`}
+            checked={on || asking}
+            disabled={busy}
+            onChange={(e) => {
+              if (e.target.checked && isProduction(env)) setAsking(true);
+              else {
+                setAsking(false);
+                if (e.target.checked !== on) onChange(e.target.checked);
+              }
+            }}
+          />
+        )}
+        Read its traffic
+      </label>
+      <HelpTip label="Read its traffic">
+        <p>
+          Shellie asks Application Insights which services run, what they call,
+          how often, how long it takes and what fails. That goes into the brain.
+        </p>
+        <p>
+          It looks back 30 days, and the figures are of the last 7. No AI reads
+          along, and no texts, addresses with values in them or people are asked
+          for.
+        </p>
+      </HelpTip>
+      {on && !asking && (
+        <span className="small muted">{trafficWords(result?.traffic)}</span>
+      )}
+      {asking && (
+        <div className="conn-confirm brain-azure-confirm" role="group">
+          <span>
+            This looks like production. Shellie only reads names and figures,
+            and everyone with this brain can see them. Read it?
+          </span>
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={busy}
+            onClick={() => {
+              setAsking(false);
+              onChange(true);
+            }}
+          >
+            Yes, read it
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => setAsking(false)}
+          >
+            No
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** One environment in the list: what it reads, and how its last read went. */
 function EnvironmentRow({
   env,
@@ -166,6 +280,8 @@ function EnvironmentRow({
   at,
   readOnly,
   busy,
+  runningSkills,
+  onTraffic,
   onRemove,
   onOpen,
 }: {
@@ -174,6 +290,8 @@ function EnvironmentRow({
   at: string | null;
   readOnly: boolean;
   busy: boolean;
+  runningSkills: boolean;
+  onTraffic: (on: boolean) => void;
   onRemove: () => void;
   /** Opens the environment's overview in the brain's Read view; null when it has never been read (no overview). */
   onOpen: (() => void) | null;
@@ -194,6 +312,14 @@ function EnvironmentRow({
               ? `${plural(result.resources, 'resource')}, read on ${shortDay(at)}`
               : 'Not read yet'}
         </span>
+        <TrafficSwitch
+          env={env}
+          result={result}
+          skillsReady={runningSkills}
+          readOnly={readOnly}
+          busy={busy}
+          onChange={onTraffic}
+        />
       </div>
       {onOpen && (
         <button
@@ -623,7 +749,11 @@ export function BrainAzureSection({
       </section>
     );
 
-  const save = async (config: AzureConfig, removedSlug: string | null) => {
+  const save = async (
+    config: AzureConfig,
+    removedSlug: string | null,
+    action: Action = removedSlug ? 'azure-remove' : 'azure-save',
+  ) => {
     if (busy) return;
     const checked = AzureConfigSchema.safeParse(config);
     if (!checked.success) {
@@ -637,8 +767,9 @@ export function BrainAzureSection({
     setError(null);
     try {
       setStatus(await api().invoke('brain:azure:save', brainId, config));
-      trackAzure(removedSlug ? 'azure-remove' : 'azure-save');
-      setAdding(false);
+      trackAzure(action);
+      // A switch leaves an open form as it is.
+      if (!action.startsWith('azure-traffic')) setAdding(false);
       setRemoved(removedSlug);
     } catch (e) {
       setError({
@@ -693,6 +824,18 @@ export function BrainAzureSection({
                 at={last?.at ?? null}
                 readOnly={readOnly}
                 busy={busy || busyReading}
+                runningSkills={runningReady(brain)}
+                onTraffic={(on) =>
+                  void save(
+                    {
+                      environments: environments.map((e, j) =>
+                        j === i ? withTraffic(e, on) : e,
+                      ),
+                    },
+                    null,
+                    on ? 'azure-traffic-on' : 'azure-traffic-off',
+                  )
+                }
                 onOpen={
                   result || status.overviews.includes(slug)
                     ? () =>

@@ -362,6 +362,8 @@ type BrainChannels =
   | 'brain:lessons:answer'
   | 'brain:azure:overviews'
   | 'brain:azure:choices'
+  | 'brain:services:list'
+  | 'brain:services:answer'
   | 'brain:azure:save'
   | 'brain:azure:read'
   | 'brain:azure:stop'
@@ -2413,6 +2415,8 @@ export function createBrainHandlers(
       changed(id);
     },
     'brain:azure:overviews': (id) => azure().overviews(id),
+    'brain:services:list': (id) => azure().services(id),
+    'brain:services:answer': (id, answers) => azure().answer(id, answers),
     'brain:azure:choices': (id, subscriptionId) =>
       azure().choices(id, subscriptionId),
     'brain:azure:save': (id, config) => azure().save(id, config),

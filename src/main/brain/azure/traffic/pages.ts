@@ -1,5 +1,6 @@
 import { stringify } from 'yaml';
 import { AZURE_DIR } from '../../../../shared/brainAzure';
+import { NOT_OURS } from '../../../../shared/running';
 import { andList } from '../../../../shared/text';
 import {
   isRunningPagePath,
@@ -27,7 +28,7 @@ export type RunningEnvironment = {
 
 /** Where a service's code is, as a person said: a repository's page, `not-ours`, or null while nobody said. */
 export type CodeAnswer = string | null;
-export const NOT_OURS = 'not-ours';
+export { NOT_OURS };
 
 /** What a person said of a service, from its page. */
 export function answerOf(page: string | null | undefined): CodeAnswer {

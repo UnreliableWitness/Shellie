@@ -2585,6 +2585,7 @@ async function boot(): Promise<void> {
         broadcast('brain:azure:progress', { id, progress }),
       event: (name, props) => telemetry.event(name, props),
       runs: brainRuns,
+      fetcher: (url, init) => fetch(url, init),
     });
     remoteCache = new RemoteCache(gitRemoteUrl(git));
     const registeredRemoteUrl = remoteCache.remoteUrl;

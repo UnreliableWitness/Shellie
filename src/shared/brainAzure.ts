@@ -37,6 +37,11 @@ export const AzureEnvironmentSchema = z.object({
   subscriptionId: z.string().refine(isSubscriptionId),
   subscriptionName: z.string().default(''),
   resourceGroups: z.array(z.string().refine(isResourceGroup)).min(1),
+  /**
+   * A person said yes to reading its traffic: the place that yes was for (`readsTraffic` compares it). A Shellie from
+   * before 2026-12-29 leaves it out when it saves, which turns it off.
+   */
+  traffic: z.string().optional(),
 });
 export type AzureEnvironment = z.infer<typeof AzureEnvironmentSchema>;
 
@@ -101,6 +106,14 @@ export const AzureEnvironmentResultSchema = z.object({
   notReadable: z.array(z.string()),
   /** Resource types that only got the generic read. */
   genericOnly: z.array(z.string()),
+  /** Its traffic, when it is read: how many logs and services, and why it was not refreshed. */
+  traffic: z
+    .object({
+      logs: z.number(),
+      services: z.number(),
+      notRefreshed: AzureProblemSchema.nullable(),
+    })
+    .optional(),
 });
 export type AzureEnvironmentResult = z.infer<
   typeof AzureEnvironmentResultSchema

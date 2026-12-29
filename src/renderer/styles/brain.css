@@ -4567,6 +4567,16 @@ button.brain-reads-row:hover {
   gap: 2px;
   overflow-wrap: anywhere;
 }
+.brain-azure-traffic {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+.brain-azure-services .field {
+  flex: 0 1 240px;
+  min-width: 0;
+}
 .brain-azure-confirm {
   flex-wrap: wrap;
   padding: 6px 10px;
@@ -4922,6 +4932,11 @@ button.brain-reads-row:hover {
   margin: 0;
   padding-top: 0;
   border-top: 0;
+}
+.brain-sources-detail .brain-azure-services {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
 }
 .brain-sources-band {
   display: flex;

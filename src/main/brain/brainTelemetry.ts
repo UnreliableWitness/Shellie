@@ -73,6 +73,9 @@ export function azureReadProps(
     environments: r.environments.length,
     resources: sum((e) => e.resources),
     changed: sum((e) => e.changed + e.added + e.removed),
+    trafficOn: sum((e) => (e.traffic ? 1 : 0)),
+    trafficFailed: sum((e) => (e.traffic?.notRefreshed ? 1 : 0)),
+    services: sum((e) => e.traffic?.services ?? 0),
     ms,
     by,
   };
