@@ -138,7 +138,6 @@ export class LiveEngine {
   private sheetBuffer!: GPUBuffer;
   private lineBuffer!: GPUBuffer;
   private textBuffer!: GPUBuffer;
-  private readonly textData = new Uint8Array(ROW);
   /** Rows of the pool: the fixed ones first, then files, begun anew when it is full. */
   private textFixed = 0;
   private textNext = 0;
