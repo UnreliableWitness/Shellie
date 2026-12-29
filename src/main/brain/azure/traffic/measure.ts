@@ -463,6 +463,9 @@ export function measure(o: {
           kind: systemKind(null, c.host, c.what),
         } as Target),
       );
+      // Nor was a database that its list did not have yet: that was its server.
+      const server = c.database ? systemOf(c.host, c.what, '') : null;
+      if (server) from.renamed.push(targetKey(server));
       add(to, true);
       continue;
     }

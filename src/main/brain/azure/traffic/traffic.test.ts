@@ -720,6 +720,29 @@ describe('a system’s name', () => {
   });
 });
 
+it('takes a server’s calls for its database once Azure lists that, and leaves no quiet server', () => {
+  const server = resource('sql-a', 'Microsoft.Sql/servers', [
+    'sql-a.database.windows.net',
+  ]);
+  const calls = [
+    callRow('shop', 'sql-a.database.windows.net', { database: 'orders' }),
+  ];
+  const first = settled({ calls }, { resources: [server] });
+  expect(first[0].calls.map((c) => c.to.name)).toEqual(['sql-a']);
+  const next = settled(
+    { calls },
+    {
+      resources: [
+        server,
+        resource('sql-a/orders', 'Microsoft.Sql/servers/databases'),
+      ],
+      known: first,
+      at: later(1),
+    },
+  );
+  expect(next[0].calls.map((c) => c.to.name)).toEqual(['orders']);
+});
+
 describe('addresses of customers', () => {
   const hosts = (n: number) =>
     Array.from({ length: n }, (_, i) =>

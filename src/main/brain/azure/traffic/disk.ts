@@ -54,8 +54,7 @@ const names = async (dir: string): Promise<string[]> =>
 const textOf = (file: string) => ifThere(fs.readFile(file, 'utf8'));
 
 /**
- * The services in an environment's `traffic` folder, by file name. A file that is none of ours is left out; one of ours
- * that is held, or that a newer Shellie wrote, fails the whole: without it its service would read as gone. The path of a
+ * The services in an environment's `traffic` folder, by file name. One that is held, or that a newer Shellie wrote, fails the whole: without it its service would read as gone. The path of a
  * damaged one goes in `broken`: a next read writes it again.
  */
 export async function readTrafficDir(
@@ -69,8 +68,8 @@ export async function readTrafficDir(
     const text = await textOf(path.join(dir, name));
     const s = text === null ? null : parseTraffic(text);
     if (s) out.set(name, s);
-    else if (text !== null && isTraffic(text)) {
-      if (!isBroken(text)) throw new Error(NEWER);
+    else if (text !== null) {
+      if (isTraffic(text) && !isBroken(text)) throw new Error(NEWER);
       broken.push(`${AZURE_DIR}/${slug}/${TRAFFIC_DIR}/${name}`);
     }
   }

@@ -331,6 +331,18 @@ describe('a read with traffic', () => {
     },
   );
 
+  it('keeps the page and the answer of a file that was cut off or is empty', async () => {
+    await read();
+    await writeRunningPages(brain, config, day, new Map([[SHOP, REPO]]));
+    const page = text(SHOP);
+    const file = 'sources/azure/dev/traffic/shop.md';
+    for (const left of [text(file).slice(0, 60), '']) {
+      writeFileSync(at(file), left);
+      await writeRunningPages(brain, config, day, new Map([[FILES, NOT_OURS]]));
+      expect(text(SHOP)).toBe(page);
+    }
+  });
+
   it('writes a damaged file again, and keeps its page and the answer until then', async () => {
     await read();
     await writeRunningPages(brain, config, day, new Map([[SHOP, REPO]]));
