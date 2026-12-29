@@ -15,7 +15,8 @@ import { PageHeader, StepStrip } from '../components/ui';
 import { projectBrainOf } from '../../shared/brain';
 import type { Connection } from '../../shared/types';
 import { useActiveBrainsLoaded } from '../hooks/useBrains';
-import { nextStep, stepsFrom } from '../onboardingState';
+import { stepsNow, useOnboardingSteps } from '../hooks/useOnboardingSteps';
+import { nextStep } from '../onboardingState';
 import { useStore } from '../store';
 import { track } from '../telemetry';
 
@@ -56,13 +57,7 @@ export function ConnectScreen() {
   const connectionId =
     screen.kind === 'connect' ? screen.connectionId : undefined;
   const { brains, loaded, failed } = useActiveBrainsLoaded();
-  const steps = stepsFrom({
-    settings: useStore((s) => s.settings),
-    connections: connections,
-    repos: useStore((s) => s.repos),
-    brains,
-    tasks: useStore((s) => s.tasks),
-  });
+  const { steps, fetching } = useOnboardingSteps();
   const onboarding = from === 'get-started';
   const returnTo = screen.kind === 'connect' ? screen.returnTo : undefined;
   const existing = connectionId
@@ -148,7 +143,7 @@ export function ConnectScreen() {
 
   const leave = () =>
     onboarding
-      ? go(nextStep(stepsFrom({ ...useStore.getState(), brains }), 'connect'))
+      ? go(nextStep(stepsNow({ fetching }), 'connect'))
       : go({ kind: 'settings', section: 'ado' });
 
   const goBack = () => {

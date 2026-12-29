@@ -1,7 +1,7 @@
 import { CodingAgents } from '../components/agents/CodingAgents';
 import { PageHeader, StepStrip } from '../components/ui';
-import { useActiveBrains } from '../hooks/useBrains';
-import { nextStep, stepsFrom } from '../onboardingState';
+import { stepsNow, useOnboardingSteps } from '../hooks/useOnboardingSteps';
+import { nextStep } from '../onboardingState';
 import { useStore } from '../store';
 import { track } from '../telemetry';
 
@@ -9,14 +9,7 @@ import { track } from '../telemetry';
 export function AgentsScreen() {
   const go = useStore((s) => s.go);
   const back = useStore((s) => s.back);
-  const brains = useActiveBrains();
-  const steps = stepsFrom({
-    settings: useStore((s) => s.settings),
-    connections: useStore((s) => s.connections),
-    repos: useStore((s) => s.repos),
-    brains,
-    tasks: useStore((s) => s.tasks),
-  });
+  const { steps, fetching } = useOnboardingSteps();
 
   const goBack = () => {
     track('onboarding.step', { step: 'agents', outcome: 'back' });
@@ -26,7 +19,7 @@ export function AgentsScreen() {
   const proceed = () => {
     track('onboarding.step', { step: 'agents', outcome: 'continued' });
     // Agents counts as done even if the list's first save has not landed yet.
-    go(nextStep(stepsFrom({ ...useStore.getState(), brains }), 'agents'));
+    go(nextStep(stepsNow({ fetching }), 'agents'));
   };
 
   return (

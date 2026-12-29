@@ -3,7 +3,8 @@ import type { Brain } from '../../shared/brain';
 import { PageHeader, StepStrip } from '../components/ui';
 import { useActiveBrainsLoaded } from '../hooks/useBrains';
 import { useTeamBrainSearch } from '../hooks/useTeamBrains';
-import { nextStep, stepsFrom } from '../onboardingState';
+import { stepsNow, useOnboardingSteps } from '../hooks/useOnboardingSteps';
+import { nextStep } from '../onboardingState';
 import { useStore } from '../store';
 import { track } from '../telemetry';
 import { BrainStart } from '../components/brain/BrainStart';
@@ -47,13 +48,7 @@ export function BrainNewScreen({
   const back = useStore((s) => s.back);
   const connections = useStore((s) => s.connections);
   const { brains, loaded } = useActiveBrainsLoaded();
-  const steps = stepsFrom({
-    settings: useStore((s) => s.settings),
-    connections,
-    repos: useStore((s) => s.repos),
-    brains,
-    tasks: useStore((s) => s.tasks),
-  });
+  const { steps, fetching } = useOnboardingSteps();
   const [connectionId, setConnectionId] = useState<string | null>(
     firstConnectionId ?? null,
   );
@@ -72,7 +67,7 @@ export function BrainNewScreen({
   const goOn = (made: readonly Brain[] = brains) =>
     go(
       nextStep(
-        stepsFrom({ ...useStore.getState(), brains: made }),
+        stepsNow({ brains: made, fetching }),
         'brain',
         made[0]?.connectionId,
       ),
