@@ -480,6 +480,8 @@ export type Store = {
   setConnectionId(id: string | null): void;
   /** Make another project the active one, staying on the page when it follows the project. */
   switchProject(id: string): void;
+  /** The screen last seen in each project, for the way back to it; until Shellie closes. */
+  lastScreens: Record<string, LastScreen>;
   notify(
     level: Notice['level'],
     message: string,
@@ -663,6 +665,7 @@ export const useStore = create<Store>((set, get) => ({
     const current = get().screen;
     if (screen.kind !== current.kind) trackScreen(screen.kind);
     set({
+      ...leaving(get()),
       screen,
       previous:
         current.kind === screen.kind || TRANSIENT.has(current.kind)
@@ -677,12 +680,15 @@ export const useStore = create<Store>((set, get) => ({
     const gone =
       previous?.kind === 'task' && !tasks.some((t) => t.id === selectedTaskId);
     set({
+      ...leaving(get()),
       screen: previous && !gone ? previous : { kind: 'home' },
       previous: null,
     });
   },
   select: (selectedTaskId) =>
     set({
+      // On a task's page this already leaves it for the other one.
+      ...leaving(get()),
       selectedTaskId,
       ...(selectedTaskId === get().discardTaskId
         ? {}
@@ -698,9 +704,19 @@ export const useStore = create<Store>((set, get) => ({
   setRepos: (repos) => set({ repos }),
   setConnections: (connections) => set({ connections }),
   setConnectionId: (connectionId) => set({ connectionId }),
+  lastScreens: {},
   switchProject: (connectionId) => {
-    set({ connectionId });
-    if (!FOLLOWS_PROJECT.has(get().screen.kind)) get().go({ kind: 'project' });
+    const { screen } = get();
+    const same = activeConnection(get())?.id === connectionId;
+    set({ ...leaving(get()), connectionId });
+    if (same && screen.kind !== 'home') return;
+    const last = get().lastScreens[connectionId];
+    if (last?.screen.kind === 'task') {
+      if (get().tasks.some((t) => t.id === last.taskId))
+        return get().openTask(last.taskId!);
+    } else if (last) return get().go(last.screen);
+    if (last || !FOLLOWS_PROJECT.has(screen.kind))
+      get().go({ kind: 'project' });
   },
   setSprint: (connectionId, sprint) =>
     set((s) => ({
@@ -1291,13 +1307,56 @@ type ConnectionState = Pick<
   'connections' | 'connectionId' | 'repos' | 'tasks' | 'selectedTaskId'
 > & { screen?: Screen };
 
+/** A project's screen to come back to; `taskId`: the task, for the task page. */
+type LastScreen = { screen: Screen; taskId?: string };
+
 /**
- * The pages that show the active project, or no project at all: a switch of project leaves them on screen. Any
- * other page (a task, a brain, a dream result, a form) belongs to the project left behind, so a switch goes to
- * the other project's Home.
+ * What to come back to for a page that is left, without what was asked of it once (a cursor in a box, a page to open);
+ * null for a page that is of no project (My work, first run) and for a form.
+ */
+function lastOf(s: Store): LastScreen | null {
+  const { screen } = s;
+  const taskId = taskOnScreen(s);
+  if (taskId) return { screen: { kind: 'task' }, taskId };
+  switch (screen.kind) {
+    case 'brain':
+      return { screen: { kind: 'brain', brainId: screen.brainId } };
+    case 'cost':
+      return {
+        screen: { kind: 'cost', ...(screen.tab ? { tab: screen.tab } : {}) },
+      };
+    case 'bots':
+    case 'project':
+      return { screen: { kind: screen.kind } };
+    case 'sprint':
+    case 'week':
+    case 'dreams':
+    case 'dream':
+    case 'bot':
+    case 'bot-run':
+    case 'bot-team':
+    case 'settings':
+    case 'secrets':
+      return { screen };
+    default:
+      return null;
+  }
+}
+
+/** The page on screen, written down as the last one of its project: part of every step away from it. */
+function leaving(s: Store): Pick<Store, 'lastScreens'> | null {
+  const last = lastOf(s);
+  const project = last && activeConnection(s)?.id;
+  return project
+    ? { lastScreens: { ...s.lastScreens, [project]: last } }
+    : null;
+}
+
+/**
+ * The pages every project has: the first switch to a project leaves them on screen, as there is no last screen to go to
+ * yet. From any other page (My work, a task, a brain, a form) it goes to the project's Home.
  */
 const FOLLOWS_PROJECT: ReadonlySet<Screen['kind']> = new Set([
-  'home',
   'sprint',
   'week',
   'cost',
