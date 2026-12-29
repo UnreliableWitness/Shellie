@@ -66,6 +66,9 @@ import {
 import { NEWER_SHELLIE } from '../../shared/brainShare';
 import { SHARED_FACTS_MESSAGE } from './brainCommits';
 import { createBrainAzure, type BrainAzureDeps } from './azure/service';
+import { writeRunningPages } from './azure/traffic/disk';
+import { renderTraffic } from './azure/traffic/files';
+import { withTraffic } from '../../shared/running';
 import type { AzureReadResult } from '../../shared/brainAzure';
 import { RunLog } from './runLog';
 import { onBrainGitIdle } from './gitMutex';
@@ -1900,6 +1903,67 @@ describe('brain handlers', () => {
       ).rejects.toThrow('not an Azure subscription id');
       await expect(ha['brain:azure:choices'](v.id, '--help')).rejects.toThrow();
       expect(azCalls).toEqual([]);
+    });
+
+    it('keeps what a person said of a service on its page, in one commit of its own', async () => {
+      const ha = azure(vi.fn());
+      const v = await h['brain:create'](NEW);
+      const dir = brains.get(v.id)!.path;
+      const REPO = 'wiki/shellie-repo-shop.md';
+      await fs.writeFile(
+        path.join(dir, REPO),
+        '---\ntitle: shop\ntype: shellieRepository\naddress: https://github.com/acme/shop\n---\n\n# shop\n',
+      );
+      const figures = path.join(dir, 'sources/azure/dev/traffic');
+      await fs.mkdir(figures, { recursive: true });
+      await fs.writeFile(
+        path.join(figures, 'shop.md'),
+        renderTraffic(
+          {
+            service: 'shop',
+            logged: 'shop',
+            file: null,
+            hosts: [],
+            routes: [],
+            otherRoutes: 0,
+            calls: [],
+            otherSystems: 0,
+          },
+          'dev',
+        ),
+      );
+      await writeRunningPages(dir, { environments: [] }, '2026-12-29');
+      const view = await ha['brain:services:list'](v.id);
+      expect(view.services).toMatchObject([
+        { name: 'shop', suggestion: REPO, answer: null },
+      ]);
+      const { page } = view.services[0];
+      await expect(
+        ha['brain:services:answer'](v.id, { [page]: 'wiki/nope.md' }),
+      ).rejects.toThrow('not in this brain any more');
+      const after = await ha['brain:services:answer'](v.id, { [page]: REPO });
+      expect(after.services[0].answer).toBe(REPO);
+      expect(
+        (await git.run(dir, ['log', '-1', '--name-only', '--format=%s']))
+          .split('\n')
+          .filter(Boolean),
+      ).toEqual(['Brain: repositories of the services', page]);
+      expect(events).toContainEqual([
+        'brain.services.answered',
+        { services: 1 },
+      ]);
+    });
+
+    it('does not keep a yes to traffic on skills that know no services', async () => {
+      const ha = azure(vi.fn());
+      const v = await h['brain:create'](NEW);
+      await brains.patch(v.id, { templatesVersion: 32 });
+      await expect(
+        ha['brain:azure:save'](v.id, {
+          environments: [withTraffic(env, true)],
+        }),
+      ).rejects.toThrow("Update this brain's skills");
+      await ha['brain:azure:save'](v.id, { environments: [env] });
     });
 
     it('a stop during the config read is not lost, and the daily read leaves the brain alone for an hour', async () => {

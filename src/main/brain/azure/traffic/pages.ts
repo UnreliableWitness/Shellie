@@ -57,7 +57,7 @@ const codeLines = (
     ? 'Not ours: a person said so.'
     : answer
       ? `Its code is in ${link(repositories.get(answer) ?? answer, beside(answer))}: a person said so.`
-      : "Not known. A person can say it in the brain's Azure settings.";
+      : "Not known. A person can say it on the brain's Sources page, under Azure.";
 
 /** A page as text, or the page that is there when only its day would change. */
 function page(
@@ -231,9 +231,10 @@ export function runningPages(o: {
     const p = systemPaths.get(key)!;
     const by = new Map<string, string>();
     const here = o.environments.flatMap((env) => {
-      const users = [...env.services.values()].filter((s) =>
+      const found = [...env.services].filter(([, s]) =>
         s.calls.some((c) => pathOf(c.to) === p),
       );
+      const users = found.map(([, s]) => s);
       for (const s of users)
         by.set(servicePaths.get(s.service.toLowerCase())!, s.service);
       const file = users
@@ -242,7 +243,9 @@ export function runningPages(o: {
           pathOf(c.to) === p && c.to.is === 'system' ? c.to.file : null,
         )
         .find((f) => f);
-      return users.length ? [{ env, users, file: file ?? null }] : [];
+      return users.length
+        ? [{ env, users, file: file ?? null, figures: found.map(([f]) => f) }]
+        : [];
     });
     const words = systemWords(kind);
     const summary = `${words[0].toUpperCase()}${words.slice(1)}, used by ${andList([...by.values()].sort())}.`;
@@ -252,9 +255,10 @@ export function runningPages(o: {
         title: name,
         summary,
         type: SYSTEM_TYPE,
-        sources: here.flatMap(({ env, file }) =>
-          file ? [`${folder(env)}/${file}`] : [],
-        ),
+        sources: here.flatMap(({ env, file, figures }) => [
+          ...(file ? [`${folder(env)}/${file}`] : []),
+          ...figures.map((f) => `${folder(env)}/${TRAFFIC_DIR}/${f}`),
+        ]),
       },
       [
         `# ${esc(name)}`,

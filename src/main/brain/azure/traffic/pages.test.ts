@@ -123,9 +123,12 @@ A service that runs in production and test. It calls files. It uses orders.
 
 ## Code
 
-Not known. A person can say it in the brain's Azure settings.
+Not known. A person can say it on the brain's Sources page, under Azure.
 `);
     expect(writes.get(ORDERS)).toContain('A database, used by shop.');
+    expect(writes.get(ORDERS)).toContain(
+      'sources:\n  - sources/azure/production/databases-orders.md\n  - sources/azure/production/traffic/shop.md\n',
+    );
   });
 
   it('fits the brain’s own structure, with every relation there', () => {
