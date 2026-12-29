@@ -14,7 +14,9 @@ describe('kindWords', () => {
   });
 
   it('the legend names every kind a star can have, each once', () => {
-    const stars = BRAIN_PAGE_TYPES.filter((t) => !t.startsWith('shellie'));
+    const stars = BRAIN_PAGE_TYPES.filter(
+      (t) => t !== 'shellieProject' && t !== 'shellieRepository',
+    );
     expect([...LEGEND_KINDS].sort()).toEqual([...stars].sort());
   });
 });

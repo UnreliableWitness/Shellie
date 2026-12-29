@@ -9,11 +9,12 @@ import {
   proposeGaveUp,
   type OntologyRecord,
 } from '../../../shared/brainOntology';
-import { isShelliePage, isShelliePagePath } from '../../../shared/shelliePages';
+import { isShelliePage, isShellieOwnPath } from '../../../shared/shelliePages';
 import { isWayPage } from '../../../shared/ways';
 import { readWayPages } from '../ways/store';
 import type { GitClient } from '../../services/GitClient';
 import {
+  AZURE_MESSAGE,
   LINK_ANSWERED_MESSAGE,
   LINK_REMOVED_MESSAGE,
   LINKS_ASKED_MESSAGE,
@@ -22,6 +23,7 @@ import {
   LINKS_TAKEN_BACK_MESSAGE,
   ONTOLOGY_PREFIX,
   PROJECT_PAGES_MESSAGE,
+  SERVICES_ANSWERED_MESSAGE,
   SQUASH_MESSAGE,
   TIDY_TAKEN_BACK_MESSAGE,
   WAY_ADDED_MESSAGE,
@@ -132,6 +134,8 @@ async function taggablePages(dir: string): Promise<string[]> {
  * of working.
  */
 const NOT_A_JOB: ReadonlySet<string> = new Set([
+  AZURE_MESSAGE,
+  SERVICES_ANSWERED_MESSAGE,
   SQUASH_MESSAGE,
   TIDY_TAKEN_BACK_MESSAGE,
   PROJECT_PAGES_MESSAGE,
@@ -386,7 +390,7 @@ export function createOntologyPass(d: {
     // nearer.
     const ways = new Set((await readWayPages(b.path)).map((w) => w.page));
     const pages = (await wikiPages(b.path)).filter(
-      (p) => !isShelliePagePath(p) && !ways.has(p),
+      (p) => !isShellieOwnPath(p) && !ways.has(p),
     ).length;
     if (pages < FIRST_AT) return false;
     return shouldPropose({

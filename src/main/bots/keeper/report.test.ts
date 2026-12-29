@@ -107,7 +107,7 @@ describe('what the keeper hands back, checked', () => {
           { ...world, page: (p) => (p === page ? text : null) },
         ) as { failed: string }
       ).failed;
-    const words = "one of Shellie's project or repository pages";
+    const words = "one of Shellie's own pages";
     expect(shellie('wiki/shellie-repo-api.md', repo)).toBe(words);
     expect(shellie('wiki/component-api.md', repo)).toBe(words);
     // A new page that would say it is one.

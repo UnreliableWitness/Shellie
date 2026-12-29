@@ -6,6 +6,7 @@ import { sightingFile, useFile, type Sighting } from '../../shared/ways';
 import { GitClient } from '../services/GitClient';
 import { commitJobOutput, OUTSIDE_EDIT_MESSAGE } from './brainHandlers';
 import {
+  isShellieTarget,
   putBackSuggestions,
   refuseShellieEdits,
   shellieEditOf,
@@ -69,6 +70,33 @@ describe('shellieKindOf', () => {
     expect(shellieKindOf(ordinary('Billing'))).toBeNull();
     expect(shellieKindOf('no front matter')).toBeNull();
     expect(shellieKindOf(null)).toBeNull();
+  });
+});
+
+describe('what runs', () => {
+  const service = `---\ntitle: shop\nsummary: Runs in dev.\ntype: shellieService\ncode: not-known\n---\nshop runs.\n`;
+
+  it('is refused to a job, by the type of the page', async () => {
+    await write('wiki/shellie-service-shop.md', service);
+    await commitAll('Brain: Azure read');
+    await write(
+      'wiki/shellie-service-shop.md',
+      service.replace('not-known', 'not-ours'),
+    );
+    await expect(refuseShellieEdits(git, dir)).rejects.toThrow(
+      'The job changed the page of a service, which only Shellie writes; nothing it wrote was kept.',
+    );
+    expect(await read('wiki/shellie-service-shop.md')).toBe(service);
+  });
+
+  it('is no target of a dream or a bot, by its path or its type', () => {
+    expect(isShellieTarget('wiki/shellie-service-shop.md')).toBe(true);
+    expect(isShellieTarget('wiki/shellie-system-orders-db.md')).toBe(true);
+    expect(isShellieTarget('wiki/other.md', service)).toBe(true);
+    // A brain's own page about a service.
+    expect(isShellieTarget('wiki/service-shop.md', ordinary('Shop'))).toBe(
+      false,
+    );
   });
 });
 

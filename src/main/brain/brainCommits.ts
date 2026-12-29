@@ -25,6 +25,8 @@ export const LEAVE_MESSAGE = 'Brain: left';
 export const AZURE_MESSAGE = 'Brain: Azure read';
 /** The environments a brain reads from Azure were chosen or changed (`brain/azure.json`). */
 export const AZURE_CONFIG_MESSAGE = 'Brain: Azure environments';
+/** A person said which repositories the running services come from. */
+export const SERVICES_ANSWERED_MESSAGE = 'Brain: repositories of the services';
 /** The subject prefix of a commit Shellie makes when the owner adds a dream's proposals to the brain. */
 export const DREAM_PREFIX = 'Brain: dream: ';
 export const SQUASH_MESSAGE = 'Brain: changes since the last send';

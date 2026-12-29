@@ -132,9 +132,9 @@ export function checkKeeperReport(
   if (!why || why.length > KEEPER_LIMITS.why)
     return { failed: 'no short reason' };
   const now = world.page(page);
-  // Shellie's project and repository pages are a person's, in the Project view: a keeper never proposes for one.
+  // Shellie's own pages are written by a person or Shellie: a keeper never proposes for one.
   if (isShellieTarget(page, now, before === '' ? after : null))
-    return { failed: "one of Shellie's project or repository pages" };
+    return { failed: "one of Shellie's own pages" };
   // A way of working tells every agent how to work: a person or Shellie writes it, never a bot from what it read.
   const then =
     before === '' ? after : (now?.replace(before, () => after) ?? null);

@@ -355,6 +355,33 @@ describe('pageSummaryOrEmpty', () => {
 });
 
 describe("renderIndex with Shellie's own pages", () => {
+  it('lists what runs under a heading of its own: the services first, then the systems they use', () => {
+    const pages = [
+      page(
+        'shellie-system-orders-db.md',
+        'title: orders-db\nsummary: A database.\ntype: shellieSystem',
+      ),
+      page(
+        'shellie-service-shop.md',
+        'title: shop\nsummary: Runs in dev.\ntype: shellieService',
+      ),
+      page('subject-billing.md', 'title: Billing\nsummary: Money.'),
+    ];
+    expect(renderIndex('T', [], pages)).toBe(
+      [
+        '# T',
+        '',
+        '- [Billing](wiki/subject-billing.md): Money.',
+        '',
+        '## What runs (measured by Application Insights, not written by anyone)',
+        '',
+        '- [shop](wiki/shellie-service-shop.md): Runs in dev.',
+        '- [orders-db](wiki/shellie-system-orders-db.md): A database.',
+        '',
+      ].join('\n'),
+    );
+  });
+
   it('lists the project and repository pages, by their type, under their own heading and nowhere else', () => {
     const pages = [
       page(

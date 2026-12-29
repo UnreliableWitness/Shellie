@@ -9,6 +9,8 @@ const TYPE_LABELS: Record<BrainPageType, string> = {
   account: 'Account',
   scope: 'Scope',
   component: 'Components',
+  shellieService: 'Services',
+  shellieSystem: 'Systems they use',
   glossary: 'Glossary',
   decision: 'Decisions',
   meeting: 'Meetings',

@@ -344,6 +344,11 @@ export const REVIEW_TEMPLATES = 25;
 /** Whether the brain's skills learn ways from a review and look at all ways once a week (templates v25 or later). */
 export const reviewReady = (brain: Pick<Brain, 'templatesVersion'>) =>
   brain.templatesVersion >= REVIEW_TEMPLATES;
+/** The skills version that ships `ontology/shellie-running.yaml` and says how to read what runs (v33). */
+export const RUNNING_TEMPLATES = 33;
+/** Whether the brain has pages for what runs (templates v33 or later): reading an environment's traffic needs it. */
+export const runningReady = (brain: Pick<Brain, 'templatesVersion'>) =>
+  brain.templatesVersion >= RUNNING_TEMPLATES;
 /** The skills version from which work that was given ways always leaves a use, with what it cost (v26). */
 export const SIGNALS_TEMPLATES = 26;
 /** Whether the brain keeps what was given and what the work cost (templates v26 or later). */
@@ -882,7 +887,7 @@ export function projectBrainOf<
 
 /** What Shellie answers when anything but a person in the Project view would change one of Shellie's pages. */
 export const SHELLIE_PAGES_REFUSAL =
-  "Shellie's project and repository pages are changed in the Project view.";
+  "This page is Shellie's own. The project and its repositories are changed in the Project view; the services come from Azure.";
 
 /** What Shellie answers when a bot or a dream would change or add the page of a way of working. */
 export const WAYS_REFUSAL =
@@ -896,6 +901,8 @@ export const BRAIN_PAGE_TYPES = [
   'account',
   'scope',
   'component',
+  'shellieService',
+  'shellieSystem',
   'glossary',
   'decision',
   'meeting',

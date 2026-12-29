@@ -552,7 +552,7 @@ describe('addToBrain', () => {
         { id: 'p2', title: 'API', file, text: 'Changed by a dream\n' },
       ]);
       await expect(addToBrain(deps(), r, 'Portal')).rejects.toThrow(
-        "Shellie's project and repository pages are changed in the Project view.",
+        "This page is Shellie's own.",
       );
       expect(git(brainDir, 'rev-parse', 'HEAD').trim()).toBe(head);
       expect(status()).toBe('');

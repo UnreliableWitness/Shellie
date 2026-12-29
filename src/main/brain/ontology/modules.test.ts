@@ -463,6 +463,7 @@ describe("Shellie's modules", () => {
       'core',
       'shellie-project',
       'shellie-ways',
+      'shellie-running',
     ]);
     expect(ontology.types.shellieRepository.module).toBe('shellie-project');
   });
@@ -508,6 +509,7 @@ describe("Shellie's modules", () => {
       'core',
       'shellie-project',
       'shellie-ways',
+      'shellie-running',
       'acme',
     ]);
     expect(ontology.types.shellieRepository.module).toBe('shellie-project');
