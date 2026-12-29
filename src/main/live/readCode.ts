@@ -42,7 +42,18 @@ export async function readCode(
   const files: Code['files'] = [];
   const parts: Uint8Array[] = [];
   let lines = 0;
+  /** A file did not fit in what was left. */
+  let isTight = false;
   for (let i = 0; i < all.length;) {
+    // Full: the rest is only counted. A few lines of room are not worth reading it all for.
+    if (
+      files.length >= room.files ||
+      lines >= room.lines ||
+      (isTight && room.lines - lines < LIVE.lines / 50)
+    ) {
+      left += all.length - i;
+      break;
+    }
     const batch: typeof all = [];
     for (let size = 0; i < all.length && size < BATCH; i++) {
       batch.push(all[i]!);
@@ -69,6 +80,7 @@ export async function readCode(
         lines + own.length > room.lines
       ) {
         left++;
+        isTight ||= own.length <= LIVE.fileLines;
         continue;
       }
       files.push([f.path, own.length]);

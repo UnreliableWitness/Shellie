@@ -131,3 +131,46 @@ describe('the camera', () => {
     expect(after[1]).toBeCloseTo(before[1], 2);
   });
 });
+
+describe('from where all of it is seen', () => {
+  const rects: [number, number, number, number][] = [
+    [-600, -200, 400, 300],
+    [900, 100, 300, 120],
+    [-100, 200, 500, 260],
+  ];
+  it.each([
+    [1440, 860],
+    [1000, 900],
+    [390, 780],
+    [2400, 700],
+  ])('has every corner between heading and controls at %i by %i', (w, h) => {
+    const c = new Camera();
+    Object.assign(c, { w, h });
+    Object.assign(c, c.toSee(rects));
+    c.update();
+    const seen = rects.flatMap(([x, z, a, b]) => [
+      c.project(x, 0, z)!,
+      c.project(x + a, 0, z + b)!,
+      c.project(x, 0, z + b)!,
+      c.project(x + a, 0, z)!,
+    ]);
+    for (const [x, y] of seen) {
+      expect(x).toBeGreaterThan(10);
+      expect(x).toBeLessThan(w - 10);
+      expect(y).toBeGreaterThan(70);
+      expect(y).toBeLessThan(h - 60);
+    }
+    // And no farther than that takes.
+    const wide =
+      Math.max(...seen.map((q) => q[0])) - Math.min(...seen.map((q) => q[0]));
+    const high =
+      Math.max(...seen.map((q) => q[1])) - Math.min(...seen.map((q) => q[1]));
+    expect(Math.max(wide / (w - 72), high / (h - 192))).toBeGreaterThan(0.9);
+  });
+
+  it('is somewhere for a project with nothing in it', () => {
+    const c = new Camera();
+    Object.assign(c, { w: 800, h: 600 });
+    expect(Number.isFinite(c.toSee([[0, 0, 0, 0]]).d)).toBe(true);
+  });
+});

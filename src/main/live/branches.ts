@@ -12,6 +12,23 @@ const NO_LOCKS = { env: { GIT_OPTIONAL_LOCKS: '0' } };
 /** New files a task may bring before the rest is left out: a folder nobody told git to ignore. */
 const NEW_FILES = 200;
 const CONTEXT = 3;
+/** Of a page that shows a part: the lines above the one that was written last. */
+const ABOVE = 80;
+
+/** Per file of a page: its lines when it was last read, and where they changed since the time before. */
+export type Seen = Map<string, { lines: string[]; at: number | null }>;
+
+/** The last line that is not as it was; null when all are. */
+export function lastEdit(
+  was: readonly string[],
+  is: readonly string[],
+): number | null {
+  let end = 0;
+  const short = Math.min(was.length, is.length);
+  while (end < short && was.at(-1 - end) === is.at(-1 - end)) end++;
+  if (end === short && was.length === is.length) return null;
+  return Math.max(0, is.length - end - 1);
+}
 
 /** The lines a patch without context adds, per file and in its order. A place where lines only went is the line there. */
 export function rangesOf(patch: string): [number, number][][] {
@@ -32,12 +49,16 @@ export function rangesOf(patch: string): [number, number][][] {
   return files;
 }
 
-/** A file as a page: all of it when that fits, else the parts that changed with a few lines around them. */
+/**
+ * A file as a page: all of it when that fits, else the parts that changed with a few lines around them, near `at`, the
+ * line that was written last.
+ */
 export function pageOf(
   file: string,
   isNew: boolean,
   text: readonly string[],
   ranges: readonly [number, number][],
+  at: number | null = null,
 ): LivePage {
   const changed = new Set<number>();
   for (const [from, count] of ranges)
@@ -57,14 +78,17 @@ export function pageOf(
     lines.push({ n: i + 1, text: text[i]!, changed: changed.has(i) });
     last = i;
   }
-  // The end of it is where a new file is being written.
-  return {
-    path: file,
-    isNew,
-    lines: isNew
-      ? lines.slice(-LIVE.pageLines)
-      : lines.slice(0, LIVE.pageLines),
-  };
+  // Not known yet: a new file is written at its end.
+  const focus =
+    at === null ? (isNew ? lines.length : 0) : lines.findIndex((l) => l.n > at);
+  const from = Math.max(
+    0,
+    Math.min(
+      (focus < 0 ? lines.length : focus) - ABOVE,
+      lines.length - LIVE.pageLines,
+    ),
+  );
+  return { path: file, isNew, lines: lines.slice(from, from + LIVE.pageLines) };
 }
 
 /** The lines of a text file in the worktree; null for a folder, a link, a large or a binary one, or one that is gone. */
@@ -86,7 +110,8 @@ export async function readBranch(
     worktree: string;
     baseRef: string;
     baseSha: string | null;
-    pages: boolean;
+    /** What the pages showed before; null for a branch without pages. */
+    pages: Seen | null;
   },
 ): Promise<Pick<LiveBranch, 'files' | 'pages'> | null> {
   try {
@@ -140,7 +165,7 @@ export async function readBranch(
           };
         }),
       ),
-      pages: o.pages ? await newest(o.worktree, files) : [],
+      pages: o.pages ? await newest(o.worktree, files, o.pages) : [],
     };
   } catch {
     return null;
@@ -148,7 +173,11 @@ export async function readBranch(
 }
 
 /** The files that were written last, as pages, in the order of their names so they keep their places. */
-async function newest(worktree: string, files: Changed[]): Promise<LivePage[]> {
+async function newest(
+  worktree: string,
+  files: Changed[],
+  before: Seen,
+): Promise<LivePage[]> {
   const seen = await Promise.all(
     files
       .filter((f) => f.ranges.length > 0)
@@ -164,7 +193,11 @@ async function newest(worktree: string, files: Changed[]): Promise<LivePage[]> {
   for (const { f } of seen.toSorted((a, b) => b.at - a.at)) {
     if (pages.length === LIVE.pages) break;
     const lines = await readLines(path.join(worktree, f.path));
-    if (lines?.length) pages.push(pageOf(f.path, f.isNew, lines, f.ranges));
+    if (!lines?.length) continue;
+    const was = before.get(f.path);
+    const at = (was && lastEdit(was.lines, lines)) ?? was?.at ?? null;
+    before.set(f.path, { lines, at });
+    pages.push(pageOf(f.path, f.isNew, lines, f.ranges, at));
   }
   return pages.toSorted((a, b) => (a.path < b.path ? -1 : 1));
 }

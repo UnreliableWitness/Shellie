@@ -11,7 +11,10 @@ export function linesOf(text: string): string[] {
   return all;
 }
 
-/** Per line four bytes: how far it is indented, how long it is, what it is, and nothing. A tab counts for four. */
+/**
+ * Per line four bytes: how far it is indented, how long it is, what it is, and a sum of its text, to
+ * see that it changed. A tab counts for four.
+ */
 export function lineMarks(lines: readonly string[]): Uint8Array {
   const out = new Uint8Array(lines.length * 4);
   let inComment = false;
@@ -38,6 +41,10 @@ export function lineMarks(lines: readonly string[]): Uint8Array {
         ? 0
         : Math.max(1, Math.min(100, indent + text.length) - indent);
     out[i * 4 + 2] = kind;
+    let sum = 0;
+    for (let k = 0; k < text.length; k++)
+      sum = (sum * 31 + text.charCodeAt(k)) | 0;
+    out[i * 4 + 3] = sum ^ (sum >> 8) ^ (sum >> 16);
   });
   return out;
 }

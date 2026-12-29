@@ -80,6 +80,8 @@ const GLOW_HOURS = 30;
 const GLOW = { none: 0, bot: 1, branch: 2, waits: 3, changed: 10, lit: 0.99 };
 /** From here on lines are thinner than a pixel, and some stand for all. */
 const FAR = 620;
+/** At least this long at one page of a bot. */
+const STAY_MS = 5000;
 const PAGE: [number, number] = [64, 84];
 const PAGE_ROWS = 110;
 
@@ -142,6 +144,10 @@ export class LiveEngine {
   private textNext = 0;
   private readonly textOf = new Map<number, number>();
   private asking = new Set<number | string>();
+  private said = '';
+  /** The page the bot was last seen writing on. */
+  private page = { key: '', since: 0 };
+  private readonly neighbours = new Map<string, number | null>();
   /** Of files on a branch, by the file and its marks: another text has other marks. */
   private readonly movingText = new Map<string, number>();
   private readonly strips = new Float32Array(STRIPS * 12);
@@ -234,11 +240,22 @@ export class LiveEngine {
     if (this.atNow && !this.o.calm && scene.clock.length - this.wall < 20)
       this.playing = true;
     else if (this.atNow) this.wall = scene.clock.length;
-    this.setBranches(this.branches);
+    this.neighbours.clear();
+    this.showBranches();
   }
 
   setBranches(branches: LiveBranch[]): void {
+    // Asked every few seconds, and mostly the same: then it goes on resting.
+    const said = JSON.stringify(branches, (_k, v) =>
+      v instanceof Uint8Array ? sumOf(v) : v,
+    );
+    if (said === this.said) return;
+    this.said = said;
     this.branches = branches;
+    this.showBranches();
+  }
+
+  private showBranches(): void {
     if (!this.scene) return;
     this.placeMoving(this.scene);
     this.lidAt = 0;
@@ -546,8 +563,9 @@ export class LiveEngine {
       kindOf: (n: number) => number,
       bornOf: (n: number) => number,
     ) => {
-      const n = marks.length / 4;
-      if (list.length >= MOVING_SHEETS || used + n > MOVING_LINES) return;
+      if (list.length >= MOVING_SHEETS) return;
+      // Without room for its lines it is an empty sheet.
+      const n = used + marks.length / 4 > MOVING_LINES ? 0 : marks.length / 4;
       const at = this.movingAt + list.length;
       for (let k = 0; k < n; k++) {
         lines[(used + k) * 2] =
@@ -564,41 +582,7 @@ export class LiveEngine {
     const colorOf = (b: LiveBranch) =>
       b.waiting ? 7 : b.who === 'bot' ? 5 : 8;
     const none = new Uint8Array(0);
-    for (const b of this.branches)
-      for (const f of b.files) {
-        const under =
-          scene.fileAt.get(`${b.repoId}/${f.path}`) ??
-          this.neighbour(scene, b.repoId, f.path);
-        if (under === null) continue;
-        const base = scene.sheets[under]!;
-        const k = above.get(under) ?? 0;
-        above.set(under, k + 1);
-        const [x, z, w, h] = base.rect;
-        const changed = new Set<number>();
-        for (const [from, count] of f.changed)
-          for (let i = from; i < from + count; i++) changed.add(i);
-        const marks = f.marks ?? none;
-        const key = `${b.key}/${f.path}/${sumOf(marks)}`;
-        const y = 3 + base.lift + 9 + k * 5;
-        add(
-          {
-            ...sheetFor([x + w * 0.16, z, w, h], marks.length / 4, {
-              lift: y,
-            }),
-            key,
-            branch: b,
-            path: f.path,
-            page: null,
-            under,
-            y,
-            lines: 0,
-            text: this.movingText.get(key) ?? -1,
-          },
-          marks,
-          (n) => (changed.has(n) ? colorOf(b) : 0),
-          () => 0,
-        );
-      }
+    // First, so that it is there however much is on the branches.
     const writer = this.branches.find((b) => b.building && b.pages.length > 0);
     if (writer) {
       const under = writer.pages
@@ -664,6 +648,46 @@ export class LiveEngine {
       }
     }
     if (!writer) this.births.keep([]);
+    // Every branch gets its share: one with a thousand files does not push the others out.
+    const share = Math.max(
+      8,
+      Math.floor((MOVING_SHEETS - list.length) / this.branches.length),
+    );
+    for (const b of this.branches)
+      for (const f of b.files.slice(0, share)) {
+        const under =
+          scene.fileAt.get(`${b.repoId}/${f.path}`) ??
+          this.neighbour(scene, b.repoId, f.path);
+        if (under === null) continue;
+        const base = scene.sheets[under]!;
+        const k = above.get(under) ?? 0;
+        above.set(under, k + 1);
+        const [x, z, w, h] = base.rect;
+        const changed = new Set<number>();
+        for (const [from, count] of f.changed)
+          for (let i = from; i < from + count; i++) changed.add(i);
+        const marks = f.marks ?? none;
+        const key = `${b.key}/${f.path}/${sumOf(marks)}`;
+        const y = 3 + base.lift + 9 + k * 5;
+        add(
+          {
+            ...sheetFor([x + w * 0.16, z, w, h], marks.length / 4, {
+              lift: y,
+            }),
+            key,
+            branch: b,
+            path: f.path,
+            page: null,
+            under,
+            y,
+            lines: 0,
+            text: this.movingText.get(key) ?? -1,
+          },
+          marks,
+          (n) => (changed.has(n) ? colorOf(b) : 0),
+          () => 0,
+        );
+      }
     this.moving = list;
     this.movingLines = used;
     this.device.queue.writeBuffer(
@@ -685,6 +709,19 @@ export class LiveEngine {
 
   /** For a new file: a file in its folder, or in the nearest folder above that is there. */
   private neighbour(scene: Scene, repoId: string, path: string): number | null {
+    const key = `${repoId}/${path.slice(0, path.lastIndexOf('/') + 1)}`;
+    const kept = this.neighbours.get(key);
+    if (kept !== undefined) return kept;
+    const found = this.findNeighbour(scene, repoId, path);
+    this.neighbours.set(key, found);
+    return found;
+  }
+
+  private findNeighbour(
+    scene: Scene,
+    repoId: string,
+    path: string,
+  ): number | null {
     let folder = path;
     while (folder.includes('/')) {
       folder = folder.slice(0, folder.lastIndexOf('/'));
@@ -773,22 +810,20 @@ export class LiveEngine {
     const s = this.scene;
     if (!s) return;
     const was = c.whole;
-    const extent = Math.max(s.x[1] - s.x[0], (s.z[1] - s.z[0]) * 1.75) * 0.92;
-    c.whole =
-      w > h
-        ? extent * Math.max(1.16, (0.98 * h) / w + 0.55)
-        : extent * Math.min(3.9, (1.6 * h) / w + 0.5);
+    this.all = c.toSee([
+      ...s.blocks.map((b) => b.rect),
+      ...s.cards.map((k) => k.rect),
+      s.below,
+    ]);
+    c.whole = this.all.d;
     if (c.d === was) Object.assign(c, this.home());
   }
 
+  /** From where all of it is seen. */
+  private all: Spot = { x: 0, z: 0, d: 2000 };
+
   private home(): Spot {
-    const s = this.scene;
-    if (!s) return { x: 0, z: 0, d: this.camera.whole };
-    return {
-      x: (s.x[0] + s.x[1]) / 2,
-      z: (s.z[0] + s.z[1]) / 2 + (this.camera.h > this.camera.w ? 25 : 0),
-      d: this.camera.whole,
-    };
+    return this.all;
   }
 
   private flyTo(to: Spot, ms: number): Promise<void> {
@@ -1010,9 +1045,16 @@ export class LiveEngine {
   } | null {
     if (!this.showsBranches) return null;
     const pages = this.moving.filter((m) => m.page !== null);
-    const at = this.births.last(pages.map((p) => `${p.branch.key}/${p.path}`));
-    const page = pages[at?.page ?? pages.length - 1];
+    const keyOf = (p: Moving) => `${p.branch.key}/${p.path}`;
+    let at = this.births.last(pages.map(keyOf));
+    let page = pages[at?.page ?? pages.length - 1];
     if (!page) return null;
+    // Two files written at once: it stays at one for a while, or whoever follows sees neither.
+    const stay = pages.find((p) => keyOf(p) === this.page.key);
+    if (stay && stay !== page && clock() - this.page.since < STAY_MS) {
+      page = stay;
+      at = this.births.last([keyOf(stay)]);
+    } else if (stay !== page) this.page = { key: keyOf(page), since: clock() };
     const line =
       at?.line ??
       page.branch.pages[page.page!]!.lines.findLastIndex((l) => l.changed);
@@ -1126,26 +1168,64 @@ export class LiveEngine {
       z <= c.z + reach &&
       z + h >= c.z - reach &&
       c.pixels(c.d, pitch) >= 3;
+    // The nearest first, and no more than half of the pool: whatever is in it, after making room once all of it fits.
+    const wanted: { far: number; lines: number; ask: (() => void) | null }[] =
+      [];
+    const want = (s: Sheet & { lines: number }, ask: (() => void) | null) => {
+      const [x, z, w, h] = s.rect;
+      wanted.push({
+        far: Math.hypot(
+          Math.max(x - c.x, 0, c.x - x - w),
+          Math.max(z - c.z, 0, c.z - z - h),
+        ),
+        lines: s.lines,
+        ask,
+      });
+    };
     if (this.showsBranches)
       for (const m of this.moving) {
         if (m.page !== null || m.lines === 0 || !isNear(m)) continue;
-        if (this.movingText.has(m.key) || this.asking.has(m.key)) continue;
-        this.askText(m.key, m.branch.repoId, m.path, m.branch.key, (lines) => {
-          const row = this.takeText(lines, m.lines);
-          this.movingText.set(m.key, row);
-          for (const now of this.moving) if (now.key === m.key) now.text = row;
-        });
+        const { key } = m;
+        want(
+          m,
+          this.movingText.has(key) || this.asking.has(key)
+            ? null
+            : () =>
+                this.askText(
+                  key,
+                  m.branch.repoId,
+                  m.path,
+                  m.branch.key,
+                  (lines) => {
+                    const row = this.takeText(lines, m.lines);
+                    this.movingText.set(key, row);
+                    for (const now of this.moving)
+                      if (now.key === key) now.text = row;
+                  },
+                ),
+        );
       }
-    for (let i = 0; i < this.movingAt && this.asking.size < 4; i++) {
+    for (let i = 0; i < this.movingAt; i++) {
       const s = scene.sheets[i]!;
-      if (s.kind !== 'file' || this.textOf.has(i) || this.asking.has(i))
-        continue;
-      if (isNear(s))
-        this.askText(i, s.repoId, s.path, null, (lines) => {
-          const row = this.takeText(lines, s.lines);
-          this.textOf.set(i, row);
-          this.sheetData[i * SHEET + 10] = row;
-        });
+      if (s.kind !== 'file' || !isNear(s)) continue;
+      want(
+        s,
+        this.textOf.has(i) || this.asking.has(i)
+          ? null
+          : () =>
+              this.askText(i, s.repoId, s.path, null, (lines) => {
+                const row = this.takeText(lines, s.lines);
+                this.textOf.set(i, row);
+                this.sheetData[i * SHEET + 10] = row;
+              }),
+      );
+    }
+    let sum = 0;
+    for (const { lines, ask } of wanted.toSorted((a, b) => a.far - b.far)) {
+      sum += lines;
+      if (this.asking.size >= 4 || (sum > TEXT_ROWS / 2 && sum !== lines))
+        break;
+      ask?.();
     }
   }
 

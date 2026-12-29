@@ -16,7 +16,7 @@ import { mapLimit } from '../async';
 import { MADE_BY } from '../bots/implement/pullBody';
 import type { GitClient } from '../services/GitClient';
 import type { BuildsPart, PullsPart, ReposPart } from '../trackers/Tracker';
-import { readBranch, readLines } from './branches';
+import { readBranch, readLines, type Seen } from './branches';
 import { isBotName, readChanges, readCode, readTags } from './readCode';
 import { linesOf } from './marks';
 
@@ -37,6 +37,8 @@ type Place = {
 export type LiveDeps = {
   git: Pick<GitClient, 'run' | 'resolveBase' | 'defaultBaseRef'>;
   place: (connectionId: string) => Place;
+  /** What the tracker calls a repository: a clone's folder may have another name. Null when its remote does not tell. */
+  trackerName: (repo: Repo) => Promise<string | null>;
   tracker: (connectionId: string) => {
     pulls: Pick<PullsPart, 'open' | 'closed'>;
     builds: Pick<BuildsPart, 'failedBuilds'>;
@@ -52,7 +54,13 @@ type Tracked = Pick<LiveFacts, 'failed'> & {
   missing: string[];
   readAt: number;
 };
-type Kept = { commits: string; repos: LiveRepo[]; missing: string[] };
+type Kept = {
+  commits: string;
+  repos: LiveRepo[];
+  /** By repository: its name in the tracker. */
+  names: Map<string, string>;
+  missing: string[];
+};
 
 const seconds = (iso: string) => Math.round(Date.parse(iso) / 1000);
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
@@ -61,7 +69,10 @@ export function createLive(d: LiveDeps) {
   const code = new Map<string, Kept>();
   const tracked = new Map<string, Tracked>();
   const running = new Map<string, Promise<LiveFacts>>();
-  const branches = new Map<string, { at: number; branch: LiveBranch | null }>();
+  const branches = new Map<
+    string,
+    { at: number; branch: LiveBranch | null; seen: Seen }
+  >();
 
   /** The default branch's commit; null when the repository has none, or its folder is gone. */
   const tipOf = async (repo: Repo): Promise<string | null> => {
@@ -74,7 +85,9 @@ export function createLive(d: LiveDeps) {
         )
         .then((o) => o.trim() || null)
         .catch(() => null);
+    // As last fetched: nobody pulls the local branch when all work is in worktrees.
     return (
+      (await at(`refs/remotes/origin/${repo.baseBranch}`)) ??
       (await at(repo.baseBranch)) ??
       (await d.git.defaultBaseRef(repo.path).then(at, () => null))
     );
@@ -116,6 +129,7 @@ export function createLive(d: LiveDeps) {
     const room = { files: LIVE.files as number, lines: LIVE.lines as number };
     let left = 0;
     const repos: LiveRepo[] = [];
+    const names = new Map<string, string>();
     // One after the other: they share the room, and a large one is work enough at a time.
     for (const { repo, commit } of shown) {
       try {
@@ -131,6 +145,10 @@ export function createLive(d: LiveDeps) {
           }),
           readTags(d.git, repo.path, now - LIVE.days * DAY),
         ]);
+        names.set(
+          repo.id,
+          (await d.trackerName(repo).catch(() => null)) ?? repo.name,
+        );
         repos.push({
           id: repo.id,
           name: repo.name,
@@ -148,7 +166,7 @@ export function createLive(d: LiveDeps) {
       missing.push(
         `${plural(left, 'file')} did not fit: too large, or too many.`,
       );
-    const fresh = { commits, repos, missing };
+    const fresh = { commits, repos, names, missing };
     code.set(place.id, fresh);
     return fresh;
   };
@@ -225,7 +243,7 @@ export function createLive(d: LiveDeps) {
       readTracked(place, now, fresh),
     ]);
     const pulls = t.pulls.flatMap(({ repo, commit: _commit, ...p }) => {
-      const at = own.repos.find((r) => same(r.name, repo));
+      const at = own.repos.find((r) => same(own.names.get(r.id)!, repo));
       return at ? [{ ...p, repoId: at.id }] : [];
     });
     return {
@@ -238,7 +256,7 @@ export function createLive(d: LiveDeps) {
         changes: r.changes.map((c) => {
           const pull = t.pulls.find(
             (p) =>
-              same(p.repo, r.name) &&
+              same(p.repo, own.names.get(r.id)!) &&
               (p.id === c.pull || p.commit?.startsWith(c.id) === true),
           );
           return pull ? { ...c, who: pull.who, pull: pull.id } : c;
@@ -265,7 +283,8 @@ export function createLive(d: LiveDeps) {
       const { repos } = d.place(connectionId);
       const builds = await d.builds(connectionId);
       const now = d.now();
-      const all = d.tasks(connectionId).flatMap((task) => {
+      const open = d.tasks(connectionId).filter((t) => t.status !== 'done');
+      const all = open.flatMap((task) => {
         const build = builds.findLast((b) => b.taskId === task.id);
         const isBot =
           build !== undefined &&
@@ -289,8 +308,14 @@ export function createLive(d: LiveDeps) {
         if (key.startsWith(`${connectionId}/`) && !keys.has(key.split('/')[1]!))
           branches.delete(key);
       const read = await mapLimit(
+        // The newest task is the last of the list.
         all
-          .toSorted((a, b) => Number(b.building) - Number(a.building))
+          .toReversed()
+          .toSorted(
+            (a, b) =>
+              Number(b.building) - Number(a.building) ||
+              Number(b.waiting) - Number(a.waiting),
+          )
           .slice(0, BRANCHES),
         4,
         async (x): Promise<LiveBranch | null> => {
@@ -303,11 +328,12 @@ export function createLive(d: LiveDeps) {
             now - kept.at < SLOW_MS
           )
             return kept.branch && { ...kept.branch, waiting: x.waiting };
+          const seen: Seen = kept?.seen ?? new Map();
           const own = await readBranch(d.git, {
             worktree: x.w.worktreePath,
             baseRef: x.w.baseRef,
             baseSha: x.w.baseSha,
-            pages: x.building,
+            pages: x.building ? seen : null,
           });
           const branch: LiveBranch | null =
             own && repos.some((r) => r.id === x.w.repoId)
@@ -322,7 +348,7 @@ export function createLive(d: LiveDeps) {
                   ...own,
                 }
               : null;
-          branches.set(at, { at: now, branch });
+          branches.set(at, { at: now, branch, seen });
           return branch;
         },
       );

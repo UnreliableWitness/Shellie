@@ -28,6 +28,10 @@ describe('lineMarks', () => {
     ]);
   });
 
+  it('is another for another text of the same shape', () => {
+    expect(lineMarks(['a = 10;'])).not.toEqual(lineMarks(['a = 20;']));
+  });
+
   it('keeps a very long or very deep line inside a byte and the page', () => {
     expect(marks('a'.repeat(5000))[0]).toEqual([0, 100, 0]);
     const [indent, length] = marks(`${' '.repeat(300)}a`)[0]!;

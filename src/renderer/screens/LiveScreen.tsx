@@ -80,6 +80,12 @@ function LiveProject({ id, name }: { id: string; name: string }) {
   useEffect(() => {
     let isOver = false;
     const ends: (() => void)[] = [];
+    const end = () => {
+      isOver = true;
+      engine.current = null;
+      for (const e of ends.splice(0)) e();
+    };
+    let isNow = true;
     const start = async () => {
       const [{ LiveEngine, NoWebGpu }, { sceneOf }] = await Promise.all([
         import('../live/engine'),
@@ -93,10 +99,16 @@ function LiveProject({ id, name }: { id: string; name: string }) {
           canvas.current,
           over.current,
           {
-            told: setTold,
+            told: (t) => {
+              isNow = t.at === null;
+              setTold(t);
+            },
             text: (repoId, path, branch) =>
               api().invoke('live:text', id, repoId, path, branch),
-            lost: () => setState('lost'),
+            lost: () => {
+              setState('lost');
+              end();
+            },
           },
           {
             calm: matchMedia('(prefers-reduced-motion: reduce)').matches,
@@ -120,8 +132,8 @@ function LiveProject({ id, name }: { id: string; name: string }) {
       const take = (facts: LiveFacts) => {
         setMissing(facts.missing);
         if (facts.stamp === stamp) return;
-        stamp = facts.stamp;
         made.setScene(sceneOf(facts));
+        stamp = facts.stamp;
         setState('shown');
       };
       ends.push(
@@ -134,6 +146,8 @@ function LiveProject({ id, name }: { id: string; name: string }) {
           }
         }),
         every(BRANCHES_MS, async () => {
+          // They are only shown at Now.
+          if (!isNow) return;
           const branches = await api().invoke('live:branches', id);
           if (!isOver) made.setBranches(branches);
         }),
@@ -142,11 +156,7 @@ function LiveProject({ id, name }: { id: string; name: string }) {
     void start().catch((e) => {
       if (!isOver) setState({ failed: errorMessage(e) });
     });
-    return () => {
-      isOver = true;
-      engine.current = null;
-      for (const end of ends) end();
-    };
+    return end;
   }, [id]);
 
   const act = useCallback(
@@ -176,7 +186,8 @@ function LiveProject({ id, name }: { id: string; name: string }) {
             </p>
             <p>
               A pulse is a pull request opened, a change merged, a check that
-              failed or a tag. The trackers only tell of checks that failed.
+              failed or a tag. Of failed checks the tracker only gives the
+              newest of each pipeline and branch, and none that passed.
             </p>
             <p>
               What floats above is on a branch: green of a bot, blue of a

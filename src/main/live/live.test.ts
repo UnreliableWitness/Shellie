@@ -14,9 +14,9 @@ import {
   makeRepo,
 } from '../test-helpers/gitRepo';
 import { testTask } from '../test-helpers/task';
-import { pageOf, rangesOf } from './branches';
+import { lastEdit, pageOf, rangesOf } from './branches';
 import { createLive, type LiveDeps } from './live';
-import { pullIn } from './readCode';
+import { pullIn, readCode } from './readCode';
 
 const client = new GitClient();
 const repoAt = (dir: string, over: Partial<Repo> = {}): Repo =>
@@ -53,6 +53,7 @@ beforeEach(() => {
   deps = {
     git: client,
     place: () => ({ id: 'c1', project: 'Shop', repos: [repoAt(dir)] }),
+    trackerName: async () => null,
     tracker: () => ({
       pulls: { open: async () => [], closed: async () => [] },
       builds: { failedBuilds: async () => [] },
@@ -155,6 +156,39 @@ describe('live facts', () => {
     run.mockRestore();
   });
 
+  it('shows the default branch as last fetched, not a local one nobody pulled', async () => {
+    const clone = path.join(path.dirname(dir), 'clone');
+    git(path.dirname(dir), 'clone', '-q', dir, clone);
+    commitFile(dir, 'later.ts', 'x\n');
+    git(clone, 'fetch', '-q');
+    deps.place = () => ({ id: 'c1', project: 'Shop', repos: [repoAt(clone)] });
+    const f = await createLive(deps).facts('c1');
+    expect(f.repos[0]!.files.map(([p]) => p)).toContain('later.ts');
+  });
+
+  it('knows the pull requests of a clone in a folder with another name', async () => {
+    deps.trackerName = async () => 'Webshop';
+    const tracker = deps.tracker('c1');
+    deps.tracker = () => ({
+      ...tracker,
+      pulls: {
+        open: async () => [aPr({ repo: 'webshop' })],
+        closed: async () => [],
+      },
+    });
+    const f = await createLive(deps).facts('c1');
+    expect(f.pulls).toHaveLength(1);
+  });
+
+  it('reads nothing of a repository there is no room for', async () => {
+    commitFile(dir, 'a.ts', 'a\n');
+    const run = vi.spyOn(client, 'run');
+    const code = await readCode(client, dir, 'HEAD', { files: 0, lines: 9 });
+    expect(code).toMatchObject({ files: [], left: 2 });
+    expect(run.mock.calls.some((c) => c[1][0] === 'cat-file')).toBe(false);
+    run.mockRestore();
+  });
+
   it('gives the text of a file it shows and of no other', async () => {
     const live = createLive(deps);
     expect(await live.text('c1', 'r1', 'README.md')).toBeNull();
@@ -205,6 +239,22 @@ describe('live branches', () => {
     ]);
   });
 
+  it('leaves out finished tasks, however many there are', async () => {
+    const t = task();
+    deps.tasks = () => [
+      ...Array.from({ length: 30 }, (_, i) =>
+        testTask({
+          id: `d${i}`,
+          status: 'done',
+          worktreePath: path.join(dir, 'gone'),
+        }),
+      ),
+      t,
+    ];
+    const all = await createLive(deps).branches('c1');
+    expect(all.map((b) => b.taskId)).toEqual([t.id]);
+  });
+
   it('shows no pages of a person, and skips a worktree that is gone', async () => {
     const t = task();
     deps.tasks = () => [
@@ -242,5 +292,26 @@ describe('the words of git', () => {
     expect(p.lines.filter((l) => l.changed).map((l) => l.n)).toEqual([11, 301]);
     expect(p.lines.filter((l) => l.n === 0)).toHaveLength(1);
     expect(p.lines).toHaveLength(15);
+  });
+});
+
+describe('where a bot writes in a long file', () => {
+  const file = (over: Record<number, string> = {}) =>
+    Array.from({ length: 1000 }, (_, i) => over[i] ?? `line ${i}`);
+
+  it('is the last line that is not as it was', () => {
+    expect(lastEdit(file(), file())).toBeNull();
+    expect(lastEdit(file(), file({ 700: 'x', 20: 'y' }))).toBe(700);
+    expect(lastEdit(['a'], ['a', 'b', 'c'])).toBe(2);
+    expect(lastEdit(['a', 'b', 'c'], ['a'])).toBe(0);
+    expect(lastEdit([], ['a'])).toBe(0);
+  });
+
+  it('is on the page, however much changed above it', () => {
+    const page = pageOf('a.ts', false, file(), [[0, 1000]], 700);
+    expect(page.lines).toHaveLength(LIVE.pageLines);
+    expect(page.lines.map((l) => l.n)).toContain(701);
+    const end = pageOf('a.ts', false, file(), [[0, 1000]], 999);
+    expect(end.lines.at(-1)!.n).toBe(1000);
   });
 });

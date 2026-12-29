@@ -126,6 +126,44 @@ export class Camera {
     this.keepInside();
   }
 
+  /** From where all these rectangles are on the canvas, between its heading and its controls. The camera itself stays. */
+  toSee(rects: readonly (readonly [number, number, number, number])[]): Spot {
+    const try_ = new Camera();
+    try_.w = this.w;
+    try_.h = this.h;
+    const corners = rects.flatMap(([x, z, w, h]) =>
+      [x, x + w].flatMap((a) => [z, z + h].map((b) => [a, b] as const)),
+    );
+    const ends = (at: number[]) => [Math.min(...at), Math.max(...at)] as const;
+    const [left, right] = ends(corners.map((c) => c[0]));
+    const [far, near] = ends(corners.map((c) => c[1]));
+    try_.x = (left + right) / 2;
+    try_.z = (far + near) / 2;
+    try_.d = Math.max(right - left, near - far, 1) * 2;
+    const [side, top, foot] = [36, 104, 88];
+    const wide = Math.max(this.w - 2 * side, this.w * 0.5);
+    const high = Math.max(this.h - top - foot, this.h * 0.5);
+    // It turns as it comes nearer, so it goes there in steps.
+    for (let i = 0; i < 24; i++) {
+      try_.update();
+      const seen = corners.flatMap(([x, z]) => try_.project(x, 0, z) ?? []);
+      if (seen.length < corners.length * 3) {
+        try_.d *= 1.5;
+        continue;
+      }
+      const [l, r] = ends(seen.filter((_v, k) => k % 3 === 0));
+      const [t, b] = ends(seen.filter((_v, k) => k % 3 === 1));
+      const mid = try_.ground((l + r) / 2, (t + b) / 2);
+      const aim = try_.ground(this.w / 2, top + high / 2);
+      if (mid && aim) {
+        try_.x += mid[0] - aim[0];
+        try_.z += mid[1] - aim[1];
+      }
+      try_.d *= Math.max((r - l) / wide, (b - t) / high);
+    }
+    return { x: try_.x, z: try_.z, d: try_.d };
+  }
+
   /** From how far a width fills the canvas. */
   toFit(width: number): number {
     return width / (2 * TAN * Math.min(this.w / this.h, 1.7));

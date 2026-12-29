@@ -194,12 +194,29 @@ describe('LiveScreen', () => {
     expect(drawn.asked.filter((a) => a === 'scene')).toHaveLength(2);
   });
 
-  it('says so when the graphics card stops', async () => {
-    open();
+  it('asks for branches only at Now', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { count } = open();
+    await shown({ at: 1_700_000_000 });
+    const before = count('live:branches');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(count('live:branches')).toBe(before);
+    act(() => drawn.on!.told(told));
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(count('live:branches')).toBe(before + 1);
+  });
+
+  it('says so when the graphics card stops, and lets go of it', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { count } = open();
     await shown();
     act(() => drawn.on!.lost());
     expect(
       screen.getByText(/graphics card stopped drawing/),
     ).toBeInTheDocument();
+    expect(drawn.asked).toContain('dispose');
+    const before = count('live:facts');
+    await vi.advanceTimersByTimeAsync(130_000);
+    expect(count('live:facts')).toBe(before);
   });
 });

@@ -250,6 +250,7 @@ import { workItemsCsv, type WorkItemTask } from '../ledger/workItemsCsv';
 import { buildLine, tookKey, type LineHere, type LineRead } from '../line/line';
 import { LINE_KEEP_MS, readLine } from '../line/readLine';
 import { createLive } from '../live/live';
+import { remoteRepoName } from '../bots/startBots';
 import { readUse } from '../brain/ways/store';
 import { projectBrainOf } from '../../shared/brain';
 import { botItemKey } from '../../shared/botTracker';
@@ -2240,6 +2241,8 @@ export function createHandlers(s: Services): Handlers {
         repos: s.repos.list().filter((r) => r.connectionId === id),
       };
     },
+    trackerName: async (repo) =>
+      remoteRepoName((await s.git.remoteUrl(repo.path, 'origin')) ?? ''),
     tracker: (id) => s.trackers.tracker(id),
     tasks: (id) => {
       const repos = s.repos.list();
