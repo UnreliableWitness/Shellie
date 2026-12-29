@@ -1923,7 +1923,7 @@ describe('brain handlers', () => {
             service: 'shop',
             logged: 'shop',
             file: null,
-            hosts: [],
+            answered: [],
             routes: [],
             otherRoutes: 0,
             calls: [],

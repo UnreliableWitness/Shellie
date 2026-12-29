@@ -32,7 +32,7 @@ const service = (name: string, o: Partial<ServiceTraffic> = {}) => ({
   service: name,
   logged: name,
   file: null,
-  hosts: [],
+  answered: [],
   routes: [],
   otherRoutes: 0,
   calls: [],
@@ -212,6 +212,41 @@ Not known. A person can say it on the brain's Sources page, under Azure.
     expect(two.writes.get('wiki/shellie-service-shop-api-2.md')).toContain(
       'title: Shop.Api',
     );
+  });
+
+  it('gives a database and a cache with one name a page each, the same ones every time', () => {
+    const cache: Call = {
+      to: { is: 'system', name: 'contoso', kind: 'cache', file: null },
+      ...part,
+    };
+    const one = make([
+      env('dev', [service('shop', { calls: [toDatabase('contoso')] })]),
+    ]).writes;
+    const DB = 'wiki/shellie-system-contoso.md';
+    const CACHE = 'wiki/shellie-system-contoso-2.md';
+    const two = make(
+      [
+        env('dev', [
+          service('shop', { calls: [cache, toDatabase('contoso')] }),
+        ]),
+      ],
+      { existing: one },
+    );
+    expect(two.removes).toEqual([]);
+    expect(two.writes.get(DB)).toContain('title: contoso (database)');
+    expect(two.writes.get(CACHE)).toContain('title: contoso (cache)');
+    const back = make([env('dev', [service('shop', { calls: [cache] })])], {
+      existing: new Map([...one, ...two.writes]),
+    });
+    expect(back.removes).toEqual([DB]);
+    expect(back.writes.get(CACHE)).toContain('title: contoso\n');
+  });
+
+  it('leaves a person’s page with such a name alone', () => {
+    const { writes, removes } = make(both, { foreign: [SHOP] });
+    expect(writes.has(SHOP)).toBe(false);
+    expect(writes.has('wiki/shellie-service-shop-2.md')).toBe(true);
+    expect(removes).toEqual([]);
   });
 
   it('says when an environment is not read any more, and names a called service that is gone without a link', () => {

@@ -35,13 +35,12 @@ const keepFails = (old: number | undefined, now: number) => {
 
 /**
  * A route, call or service as it is now: with its figures while it is seen, and with the day it was last seen once it
- * is not. `cut`: it is not in an answer that was cut, so nothing is known of it.
+ * is not. `since`: the day for what is not in the answer; none when that says nothing.
  */
 function settlePart(
   old: Part | undefined,
   c: Counted | undefined,
-  at: string,
-  cut: boolean,
+  since: string | undefined,
 ): Part | null {
   if (c && c.lately > 0)
     return {
@@ -53,7 +52,7 @@ function settlePart(
       fails: keepFails(old?.fails, (c.failedLately / c.lately) * 100),
     };
   if (!c && !old) return null;
-  const quiet = quietSince(old?.quiet, c?.seen, at, cut);
+  const quiet = quietSince(old?.quiet, c?.seen, since);
   return {
     perDay: old?.perDay ?? oneDigit((c?.times ?? 0) / DAYS),
     ms: old?.ms ?? null,
@@ -62,15 +61,13 @@ function settlePart(
   };
 }
 
-/** The day something was last seen: as logged, as known, or else just before the days that were read. */
+/** The day something was last seen: as logged, as known, or else `since`. */
 function quietSince(
   known: string | undefined,
   seen: string | undefined,
-  at: string,
-  cut: boolean,
+  since: string | undefined,
 ): string | undefined {
-  if (seen) return dayOf(seen);
-  return known ?? (cut ? undefined : dayOf(Date.parse(at) - DAYS * DAY_MS));
+  return seen ? dayOf(seen) : (known ?? since);
 }
 const isGone = (quiet: string | undefined, at: string, days: number) =>
   quiet !== undefined && Date.parse(at) - Date.parse(quiet) > days * DAY_MS;
@@ -82,7 +79,7 @@ function settleRoutes(
   old: readonly Route[],
   s: Measured['services'][number] | undefined,
   at: string,
-  cut: boolean,
+  since: string | undefined,
 ): Route[] {
   // Known names go through today's rules again: a place that turned out to hold values, or a rule that became stricter.
   const names = [...(s?.routes.map((r) => r.name) ?? [])];
@@ -104,7 +101,7 @@ function settleRoutes(
   );
   return [...new Set([...known.keys(), ...seen.keys()])]
     .flatMap((name): Route[] => {
-      const p = settlePart(known.get(name), seen.get(name), at, cut);
+      const p = settlePart(known.get(name), seen.get(name), since);
       return p && !isGone(p.quiet, at, GONE_DAYS.route) ? [{ name, ...p }] : [];
     })
     .sort((a, b) => byUse(a, b) || byName(a.name, b.name));
@@ -114,9 +111,21 @@ function settleCalls(
   old: readonly Call[],
   s: Measured['services'][number] | undefined,
   at: string,
-  cut: boolean,
+  since: string | undefined,
+  folded: ReadonlySet<string>,
 ): Call[] {
-  const known = new Map(old.map((c) => [targetKey(c.to), c]));
+  // Addresses that go as one now: what was named of them goes, also when it was named first.
+  const known = new Map(
+    old
+      .filter(
+        ({ to }) =>
+          to.is === 'service' ||
+          to.file !== null ||
+          to.name.startsWith('*.') ||
+          !folded.has(to.name.split('.').slice(1).join('.')),
+      )
+      .map((c) => [targetKey(c.to), c]),
+  );
   const seen = new Map(
     (s?.calls ?? [])
       .filter((c) => c.named || known.has(targetKey(c.to)))
@@ -124,7 +133,7 @@ function settleCalls(
   );
   return [...new Set([...known.keys(), ...seen.keys()])]
     .flatMap((key): Call[] => {
-      const p = settlePart(known.get(key), seen.get(key), at, cut);
+      const p = settlePart(known.get(key), seen.get(key), since);
       const to = seen.get(key)?.to ?? known.get(key)!.to;
       return p && !isGone(p.quiet, at, GONE_DAYS.call) ? [{ to, ...p }] : [];
     })
@@ -133,30 +142,39 @@ function settleCalls(
 
 /**
  * What the brain keeps of an environment after a read: what was known, brought up to date with what was measured.
- * `files` are the resource files the environment has now. Pure: the same again gives the same.
+ * `files` are the resource files the environment has now, `before` the day of the read before this one. Pure: the same again gives the same.
  */
 export function settle(o: {
   known: readonly ServiceTraffic[];
   measured: Measured;
   files: ReadonlySet<string>;
   at: string;
+  before?: string | null;
 }): ServiceTraffic[] {
   const { at, measured } = o;
   const known = new Map(o.known.map((k) => [k.logged, k]));
   const seen = new Map(measured.services.map((s) => [s.logged, s]));
+  // What was seen at the read before and is in no answer now went quiet after it; an older day would not be true.
+  const first = dayOf(Date.parse(at) - DAYS * DAY_MS);
+  const since = measured.cut
+    ? undefined
+    : o.before && o.before > first
+      ? o.before
+      : first;
+  const folded = new Set(measured.folded);
   const recently = dayOf(Date.parse(at) - RECENT_DAYS * DAY_MS);
   return [...new Set([...known.keys(), ...seen.keys()])]
     .flatMap((logged): ServiceTraffic[] => {
       const k = known.get(logged);
       const s = seen.get(logged);
-      const last = quietSince(k?.quiet, s?.seen, at, measured.cut);
+      const last = quietSince(k?.quiet, s?.seen, since);
       const quiet = s && dayOf(s.seen) >= recently ? undefined : last;
       const kept = k?.file && o.files.has(k.file) ? k.file : null;
       if (isGone(quiet, at, GONE_DAYS.service)) return [];
       // It is quiet, and what it ran in is not in Azure any more.
       if (quiet && k?.file && !kept && !s?.file) return [];
-      const routes = settleRoutes(k?.routes ?? [], s, at, measured.cut);
-      const calls = settleCalls(k?.calls ?? [], s, at, measured.cut);
+      const routes = settleRoutes(k?.routes ?? [], s, at, since);
+      const calls = settleCalls(k?.calls ?? [], s, at, since, folded);
       const named = new Set(routes.map((r) => r.name));
       const called = new Set(calls.map((c) => targetKey(c.to)));
       return [
@@ -164,7 +182,7 @@ export function settle(o: {
           service: s?.service ?? k!.service,
           logged,
           file: s?.file ?? kept,
-          hosts: s?.hosts ?? k?.hosts ?? [],
+          answered: s?.answered ?? k?.answered ?? [],
           ...(quiet && { quiet }),
           routes,
           otherRoutes: s

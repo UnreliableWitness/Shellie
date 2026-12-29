@@ -8,7 +8,7 @@ import type {
   Target,
 } from './model';
 import { targetKey } from './model';
-import { hostOf, runsCode, systemKind, type KnownResource } from './resources';
+import { runsCode, systemKind, type KnownResource } from './resources';
 import { cleanRoute, foldRoutes, ID } from './routes';
 
 /** How often, and on how many days, before something is named that could be one person's or a scanner's. */
@@ -60,6 +60,14 @@ function add(a: Counted | undefined, b: Counted): Counted {
   };
 }
 
+/** A part of what was counted. */
+const partOf = (c: Counted, share: number): Counted => ({
+  ...c,
+  times: c.times * share,
+  lately: c.lately * share,
+  failedLately: c.failedLately * share,
+});
+
 const counted = (r: {
   times: number;
   lately: number;
@@ -89,19 +97,29 @@ function outsideName(host: string): string | null {
 
 /** More addresses than this under one name are customers or places of theirs: `*.example.com` is what is named. */
 const MANY_UNDER = 20;
-function underOne(hosts: ReadonlySet<string>): Map<string, string> {
+const parentOf = (h: string) => h.split('.').slice(1).join('.');
+/** The names under which addresses go as one: today's, and those from before, however few came this time. */
+function parentsOf(
+  hosts: ReadonlySet<string>,
+  known: readonly ServiceTraffic[],
+): Set<string> {
   const under = new Map<string, number>();
-  const parent = (h: string) => h.split('.').slice(1).join('.');
-  for (const h of hosts) under.set(parent(h), (under.get(parent(h)) ?? 0) + 1);
-  return new Map(
-    [...hosts].map((h) => [
-      h,
-      parent(h).includes('.') && (under.get(parent(h)) ?? 0) > MANY_UNDER
-        ? `*.${parent(h)}`
-        : h,
-    ]),
-  );
+  for (const h of hosts)
+    under.set(parentOf(h), (under.get(parentOf(h)) ?? 0) + 1);
+  return new Set([
+    ...[...under]
+      .filter(([p, n]) => p.includes('.') && n > MANY_UNDER)
+      .map(([p]) => p),
+    ...known
+      .flatMap((k) => k.calls)
+      .flatMap(({ to }) =>
+        to.name.startsWith('*.') ? [to.name.slice(2)] : [],
+      ),
+  ]);
 }
+
+/** From this many calls with their request on, a service that is not among those who answered does not any more. */
+const ENOUGH_PAIRS = 50;
 
 /** The one thing in a list, or null when there is none or more than one: a guess is not a fact. */
 const only = <T>(list: readonly T[]): T | null =>
@@ -159,7 +177,7 @@ export function measure(o: {
       service: named(logged),
       logged,
       file: null,
-      hosts: [...(o.known.find((k) => k.logged === logged)?.hosts ?? [])],
+      answered: [],
       seen,
       routes: [],
       otherRoutes: 0,
@@ -181,44 +199,102 @@ export function measure(o: {
   const isQueue = (host: string, what: string) =>
     systemKind(resourceAt(host), host, what) === 'queue' ||
     /service ?bus|event ?hub|queue|kafka|rabbit/i.test(what);
-  const pairs = rows('pairs').flatMap((p) => {
+  type Who = Map<MeasuredService, number>;
+  const links = new Map<MeasuredService, Map<string, Who>>();
+  const cutShort = o.answers.some((a) => a.cut);
+  for (const s of services.values()) links.set(s, new Map());
+  for (const p of rows('pairs')) {
     const from = services.get(nameOf(p.app));
     const to = services.get(nameOf(p.other));
-    return from && to && from !== to
-      ? [{ from, to, host: p.host, queue: isQueue(p.host, p.what) }]
-      : [];
-  });
-  const answersOn = new Map<string, Set<MeasuredService>>();
-  for (const p of pairs)
-    if (!p.queue && p.host)
-      answersOn.set(p.host, (answersOn.get(p.host) ?? new Set()).add(p.to));
-  for (const [host, who] of answersOn) {
-    const s = only([...who]);
-    if (s && hostOf(host) && !s.hosts.includes(host) && outsideName(host))
-      s.hosts.push(host);
+    if (!from || !to || from === to || !p.host) continue;
+    const mine = links.get(from)!;
+    const who: Who = mine.get(p.host) ?? new Map();
+    mine.set(p.host, who.set(to, (who.get(to) ?? 0) + p.times));
   }
+  // What was learnt before stays, for as long as the address is called: only two days are looked at, and a log keeps a
+  // part. Unless so many answers were seen that this one would be among them.
+  const called = new Map<string, Set<string>>();
+  for (const c of rows('calls'))
+    called.set(
+      nameOf(c.app),
+      (called.get(nameOf(c.app)) ?? new Set()).add(c.host),
+    );
+  for (const k of o.known) {
+    const from = services.get(k.logged);
+    if (!from) continue;
+    const mine = links.get(from)!;
+    for (const { host, by } of k.answered) {
+      if (!called.get(k.logged)?.has(host)) continue;
+      const who: Who = mine.get(host) ?? new Map();
+      const times = [...who.values()].reduce((a, b) => a + b, 0);
+      if (times >= ENOUGH_PAIRS && !cutShort) continue;
+      for (const name of by) {
+        const to = services.get(name);
+        if (to && !who.has(to)) who.set(to, 0);
+      }
+      if (who.size) mine.set(host, who);
+    }
+  }
+  /** An address that may be written: a resource's own, which is in its file too, or one that is nobody's. */
+  const mayKeep = (host: string) =>
+    resourceAt(host) !== null ||
+    byHost.has(host) ||
+    (cleanLine(host) === host &&
+      !cleanRoute(`/${host.split('.').join('/')}`)?.includes(ID));
+  for (const [s, mine] of links)
+    s.answered = [...mine]
+      .filter(([host]) => mayKeep(host))
+      .map(([host, who]) => ({
+        host,
+        by: [...who.keys()].map((w) => w.logged).sort(),
+      }))
+      .sort((a, b) => (a.host < b.host ? -1 : 1));
+  const queues = new Set(
+    rows('calls').flatMap((c) => (isQueue(c.host, c.what) ? [c.host] : [])),
+  );
+  /** Who answers on an address, whoever calls it: null when that is not one service. */
+  const answerer = (host: string) =>
+    queues.has(host)
+      ? null
+      : only([
+          ...new Set(
+            [...links.values()].flatMap((m) => [
+              ...(m.get(host)?.keys() ?? []),
+            ]),
+          ),
+        ]);
 
-  // Where each runs: the resource with its name, else the one whose address it answered on.
+  // Where each runs: the resource with its name, else the one whose address it answers on, else what was known.
+  const code = o.resources.filter((r) => runsCode(r.type));
   for (const s of services.values()) {
-    const code = o.resources.filter((r) => runsCode(r.type));
+    const was = o.known.find((k) => k.logged === s.logged)?.file;
     s.file =
       only(code.filter((r) => same(r.name, s.logged)))?.file ??
-      only([
-        ...new Set(
-          s.hosts.flatMap((h) => {
-            const r = byHost.get(h);
-            return r && runsCode(r.type) ? [r.file] : [];
-          }),
+      only(
+        code.filter((r) =>
+          r.hosts.some((h) => byHost.get(h) && answerer(h) === s),
         ),
-      ]) ??
+      )?.file ??
+      code.find((r) => r.file === was)?.file ??
       null;
-    s.hosts = s.hosts.filter((h) => !byHost.has(h)).sort();
   }
   const runsIn = (file: string) =>
     only([...services.values()].filter((s) => s.file === file));
-  const byLearnt = (host: string) =>
-    only([...services.values()].filter((s) => s.hosts.includes(host)));
 
+  /** What a resource is called: as short as it can be while no other of its kind here has that name. */
+  const kindOf = (r: KnownResource) => systemKind(r, '', '');
+  const resourceName = (r: KnownResource): string => {
+    const alike = o.resources.filter((x) => kindOf(x) === kindOf(r));
+    const ways: ((x: KnownResource) => string)[] = [
+      (x) => plainName(x.name.split('/').at(-1) ?? x.name, o.environment),
+      (x) => plainName(x.name, o.environment),
+      (x) => x.name,
+    ];
+    const way = ways.find(
+      (w) => alike.filter((x) => same(w(x), w(r))).length === 1,
+    );
+    return way ? way(r) : r.file.replace(/\.md$/, '');
+  };
   const systemOf = (
     host: string,
     what: string,
@@ -236,22 +312,23 @@ export function measure(o: {
     if (!r && !host.includes('.')) return null;
     return {
       is: 'system',
-      name: r
-        ? plainName(r.name.split('/').at(-1) ?? r.name, o.environment)
-        : host,
+      name: r ? resourceName(r) : host,
       kind: systemKind(r, host, what),
       file: r?.file ?? null,
     };
   };
 
   // The calls.
-  const outside = underOne(
+  const folded = parentsOf(
     new Set(
       rows('calls')
         .map((c) => c.host)
         .filter((h) => h.includes('.') && !resourceAt(h)),
     ),
+    o.known,
   );
+  /** Which system each address of a queue is, by who sends to it. */
+  const sentTo = new Map<MeasuredService, Map<string, Target>>();
   const calls = new Map<
     MeasuredService,
     Map<string, Counted & { to: Target; sure: boolean }>
@@ -267,65 +344,85 @@ export function measure(o: {
     const key = targetKey(to);
     mine.set(key, { ...add(mine.get(key), c), to, sure });
   };
+  /**
+   * Services behind one address share its calls: as the answers say when enough were seen, else as they did before, else
+   * evenly.
+   */
+  const shares = (from: MeasuredService, who: Who) => {
+    const times = [...who.values()].reduce((a, b) => a + b, 0);
+    const was = new Map(
+      o.known
+        .find((k) => k.logged === from.logged)
+        ?.calls.flatMap((c) =>
+          c.to.is === 'service' ? [[c.to.name, c.perDay] as const] : [],
+        ),
+    );
+    const before = [...who.keys()].map((s) => was.get(s.service) ?? 0);
+    const weight = (s: MeasuredService): number =>
+      times < ENOUGH_PAIRS && before.every((n) => n > 0)
+        ? was.get(s.service)!
+        : [...who.values()].every((n) => n > 0)
+          ? who.get(s)!
+          : 1;
+    const all = [...who.keys()].reduce((n, s) => n + weight(s), 0);
+    return (s: MeasuredService) => weight(s) / all;
+  };
   for (const c of rows('calls')) {
     const from = services.get(nameOf(c.app));
     if (!from || !c.host || NOT_A_SYSTEM.test(c.host)) continue;
     if (/^[\d.]+$|^\[/.test(c.host)) continue;
-    const answered = [
-      ...new Set(
-        pairs
-          .filter((p) => p.from === from && p.host === c.host && !p.queue)
-          .map((p) => p.to),
-      ),
-    ];
     const resource = resourceAt(c.host);
+    const queue = isQueue(c.host, c.what);
+    const who = queue ? undefined : links.get(from)!.get(c.host);
+    if (who?.size) {
+      const share = shares(from, who);
+      for (const [s] of who)
+        addCall(
+          from,
+          { is: 'service', name: s.service },
+          partOf(counted(c), share(s)),
+          true,
+        );
+      continue;
+    }
     const other =
-      answered.length > 0
-        ? answered
-        : [
-            byLearnt(c.host) ??
-              (resource && runsCode(resource.type)
-                ? runsIn(resource.file)
-                : null),
-          ].filter((s) => s !== null);
-    if (other.length > 0) {
-      for (const s of other)
-        if (s !== from)
-          addCall(from, { is: 'service', name: s.service }, counted(c), true);
+      (queue ? null : answerer(c.host)) ??
+      (resource && runsCode(resource.type) ? runsIn(resource.file) : null);
+    if (other) {
+      if (other !== from)
+        addCall(from, { is: 'service', name: other.service }, counted(c), true);
       continue;
     }
     const to = systemOf(c.host, c.what, c.database);
     if (!to) continue;
+    const add = (t: Target, sure: boolean) => {
+      addCall(from, t, counted(c), sure);
+      if (queue)
+        sentTo.set(from, (sentTo.get(from) ?? new Map()).set(c.host, t));
+    };
     if (resource) {
-      addCall(from, to, counted(c), true);
+      add(to, true);
       continue;
     }
     // An address nobody here owns: only by a name that is nobody's.
-    const name = outside.get(c.host) ?? c.host;
+    const name = folded.has(parentOf(c.host))
+      ? `*.${parentOf(c.host)}`
+      : c.host;
     const safe = name.startsWith('*.')
       ? outsideName(name.slice(2)) && name
       : outsideName(name);
     // Counted under a name that is not written.
-    addCall(
-      from,
-      { ...to, name: safe || `${ID} ${c.host}` },
-      counted(c),
-      false,
-    );
+    add({ ...to, name: safe || `${ID} ${c.host}` }, false);
   }
-  // Who took a message from a queue uses the queue too.
-  for (const p of pairs) {
-    if (!p.queue) continue;
-    const sent = [...(calls.get(p.from)?.values() ?? [])].find(
-      (c) =>
-        c.to.is === 'system' && c.to.name === systemOf(p.host, '', '')?.name,
-    );
-    if (
-      sent &&
-      ![...(calls.get(p.to)?.keys() ?? [])].includes(targetKey(sent.to))
-    )
-      addCall(p.to, sent.to, { ...sent, ms: null, failedLately: 0 }, sent.sure);
-  }
+  // Who takes messages from a queue uses the queue too. Its own calls to it say more, when there are any.
+  const own = new Map([...calls].map(([s, m]) => [s, new Set(m.keys())]));
+  for (const [from, sent] of sentTo)
+    for (const [host, target] of sent) {
+      const c = calls.get(from)!.get(targetKey(target))!;
+      for (const s of links.get(from)!.get(host)?.keys() ?? [])
+        if (!own.get(s)?.has(targetKey(target)))
+          addCall(s, target, { ...c, ms: null, failedLately: 0 }, c.sure);
+    }
   for (const [s, mine] of calls)
     s.calls = [...mine.values()].map(({ sure, ...c }) => ({
       ...c,
@@ -364,6 +461,7 @@ export function measure(o: {
   }
   return {
     services: [...services.values()],
-    cut: o.answers.some((a) => a.cut),
+    folded: [...folded],
+    cut: cutShort,
   };
 }

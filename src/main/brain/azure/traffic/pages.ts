@@ -13,7 +13,12 @@ import {
 import { splitFrontmatter, str } from '../../pages';
 import { esc } from '../render';
 import { ownNames, systemWords, TRAFFIC_DIR } from './files';
-import type { ServiceTraffic, SystemKind, Target } from './model';
+import {
+  SYSTEM_KINDS,
+  type ServiceTraffic,
+  type SystemKind,
+  type Target,
+} from './model';
 
 /** An environment with the services in its files. */
 export type RunningEnvironment = {
@@ -39,6 +44,12 @@ export function answerOf(page: string | null | undefined): CodeAnswer {
   return data.code === 'known' && repo && REPOSITORY_PAGE_PATH.test(repo)
     ? repo
     : null;
+}
+
+/** Whether a page is one of what runs, and not a person's own with such a name. */
+export function isRunningPage(text: string): boolean {
+  const type = splitFrontmatter(text).data?.type;
+  return type === SERVICE_TYPE || type === SYSTEM_TYPE;
 }
 
 const CODE = '## Code';
@@ -80,6 +91,22 @@ function page(
 }
 
 type System = { name: string; kind: SystemKind };
+const kindWords = (kind: SystemKind) => {
+  const words = systemWords(kind);
+  return `${words[0].toUpperCase()}${words.slice(1)}`;
+};
+const systemKey = (s: System) => `${s.kind} ${s.name.toLowerCase()}`;
+/** The key of the system a page is of: its summary says the kind, and its title too when another has its name. */
+function systemKeyOf(page: string): string | null {
+  const { data } = splitFrontmatter(page);
+  const [title, summary] = [str(data?.title), str(data?.summary)];
+  const kind = SYSTEM_KINDS.find((k) =>
+    summary?.startsWith(`${kindWords(k)}, used by `),
+  );
+  return title && kind
+    ? systemKey({ name: title.replace(` (${kind})`, ''), kind })
+    : null;
+}
 
 /**
  * The pages of what runs, from every environment's files: one per service and one per system, for all environments
@@ -90,6 +117,8 @@ type System = { name: string; kind: SystemKind };
 export function runningPages(o: {
   environments: readonly RunningEnvironment[];
   existing: ReadonlyMap<string, string>;
+  /** Pages of a person that have such a name: left alone. */
+  foreign?: readonly string[];
   repositories: ReadonlyMap<string, string>;
   answers?: ReadonlyMap<string, CodeAnswer>;
   today: string;
@@ -101,20 +130,24 @@ export function runningPages(o: {
       const key = s.service.toLowerCase();
       if (!services.has(key)) services.set(key, s.service);
       for (const { to } of s.calls)
-        if (to.is === 'system' && !systems.has(to.name.toLowerCase()))
-          systems.set(to.name.toLowerCase(), to);
+        if (to.is === 'system' && !systems.has(systemKey(to)))
+          systems.set(systemKey(to), to);
     }
 
   // Each keeps the page it has: other pages point at it.
-  const paths = (prefix: string, names: ReadonlyMap<string, string>) => {
+  const paths = (
+    prefix: string,
+    names: ReadonlyMap<string, string>,
+    keyOf: (page: string) => string | null,
+  ) => {
     const taken = new Map<string, string>();
+    const own = (p: string) => p.slice(prefix.length, -'.md'.length);
+    for (const p of o.foreign ?? [])
+      if (p.startsWith(prefix)) taken.set(`? ${p}`, own(p));
     for (const [p, text] of o.existing) {
-      const title = str(splitFrontmatter(text).data?.title)?.toLowerCase();
-      if (p.startsWith(prefix) && isRunningPagePath(p))
-        taken.set(
-          title && !taken.has(title) ? title : `? ${p}`,
-          p.slice(prefix.length, -'.md'.length),
-        );
+      if (!p.startsWith(prefix) || !isRunningPagePath(p)) continue;
+      const key = keyOf(text);
+      taken.set(key && !taken.has(key) ? key : `? ${p}`, own(p));
     }
     return new Map(
       [
@@ -122,17 +155,32 @@ export function runningPages(o: {
           [...names].map(([key, name]) => ({ key, name })),
           taken,
         ),
-      ].map(([key, own]) => [key, `${prefix}${own}.md`]),
+      ].map(([key, name]) => [key, `${prefix}${name}.md`]),
     );
   };
-  const servicePaths = paths(SERVICE_PAGE_PREFIX, services);
+  const servicePaths = paths(
+    SERVICE_PAGE_PREFIX,
+    services,
+    (page) => str(splitFrontmatter(page).data?.title)?.toLowerCase() ?? null,
+  );
   const systemPaths = paths(
     SYSTEM_PAGE_PREFIX,
     new Map([...systems].map(([key, s]) => [key, s.name])),
+    systemKeyOf,
   );
+  /** A system's name, with its kind when another has the same. */
+  const titleOf = (s: System) =>
+    [...systems.values()].filter(
+      (x) => x.name.toLowerCase() === s.name.toLowerCase(),
+    ).length > 1
+      ? `${s.name} (${s.kind})`
+      : s.name;
+  const nameOf = (t: Target) => (t.is === 'service' ? t.name : titleOf(t));
   /** The page of what is called; none for a service that is not in the brain any more. */
   const pathOf = (t: Target) =>
-    (t.is === 'service' ? servicePaths : systemPaths).get(t.name.toLowerCase());
+    t.is === 'service'
+      ? servicePaths.get(t.name.toLowerCase())
+      : systemPaths.get(systemKey(t));
 
   const pages = new Map<string, string>();
   const put = (
@@ -176,7 +224,7 @@ export function runningPages(o: {
       ...new Set(here.filter((h) => !h.s.quiet).map((h) => h.env.name)),
     ];
     const names = (list: [string, Target][]) =>
-      andList(list.map(([, t]) => t.name));
+      andList(list.map(([, t]) => nameOf(t)));
     const summary = [
       running.length
         ? `A service that runs in ${andList(running)}.`
@@ -211,7 +259,9 @@ export function runningPages(o: {
               : `- Logs as ${esc(s.logged)}; where it runs is not known`,
             ...s.calls.map((c) => {
               const at = pathOf(c.to);
-              const called = at ? link(c.to.name, beside(at)) : esc(c.to.name);
+              const called = at
+                ? link(nameOf(c.to), beside(at))
+                : esc(nameOf(c.to));
               const what =
                 c.to.is === 'service'
                   ? `Calls ${called}`
@@ -227,7 +277,8 @@ export function runningPages(o: {
     );
   }
 
-  for (const [key, { name, kind }] of systems) {
+  for (const [key, system] of systems) {
+    const name = titleOf(system);
     const p = systemPaths.get(key)!;
     const by = new Map<string, string>();
     const here = o.environments.flatMap((env) => {
@@ -247,8 +298,7 @@ export function runningPages(o: {
         ? [{ env, users, file: file ?? null, figures: found.map(([f]) => f) }]
         : [];
     });
-    const words = systemWords(kind);
-    const summary = `${words[0].toUpperCase()}${words.slice(1)}, used by ${andList([...by.values()].sort())}.`;
+    const summary = `${kindWords(system.kind)}, used by ${andList([...by.values()].sort())}.`;
     put(
       p,
       {

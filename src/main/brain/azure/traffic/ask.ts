@@ -112,7 +112,7 @@ const FIGURES = [
   'seen = max(timestamp)',
 ].join(', ');
 /** Only the name of the computer that was called: never the path, what stands behind it, or who signed in. */
-const HOST = String.raw`host = extract(@"^([^/|,:?\s]+)", 1, replace_regex(tolower(target), @"^[a-z]+:(//)?([a-z])", @"\2"))`;
+const HOST = String.raw`host = extract(@"^([^/|,:?\s]+)", 1, replace_regex(replace_regex(tolower(target), @"^[a-z]+:(//)?([a-z])", @"\2"), @"^[^/|,?\s]*@", ""))`;
 /** What is of one person or order goes out in Azure already; `cleanRoute` does the rest. */
 const NAME = String.raw`extend name = replace_regex(name, @"[?#;].*$", "") | extend name = replace_regex(name, @"[^/\s]*(@|%40)[^/\s]*", ":id") | extend name = replace_regex(name, @"[0-9]{3,}", ":id")`;
 
@@ -167,6 +167,7 @@ const PairRow = z.object({
   other: z.string().min(1),
   host: text,
   what: text,
+  times: number,
 });
 export type RouteRow = z.infer<typeof RouteRow>;
 export type CallRow = z.infer<typeof CallRow>;
@@ -203,15 +204,17 @@ export async function askTraffic(read: LogReader): Promise<Answers> {
     const services = rowsOf(s, ServiceRow);
     const routes = rowsOf(r, RouteRow);
     const calls = rowsOf(c, CallRow);
+    const pairs = rowsOf(p, PairRow);
     return {
       services,
       routes,
       calls,
-      pairs: rowsOf(p, PairRow),
+      pairs,
       cut:
         services.length >= MOST.services ||
         routes.length >= MOST.routes ||
-        calls.length >= MOST.calls,
+        calls.length >= MOST.calls ||
+        pairs.length >= MOST.pairs,
     };
   } catch {
     // Not zod's words: they hold what the log answered.

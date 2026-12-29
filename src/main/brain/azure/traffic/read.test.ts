@@ -1,4 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AzureConfig } from '../../../../shared/brainAzure';
@@ -279,6 +285,54 @@ describe('a read with traffic', () => {
     expect(status()).not.toBe('');
     expect((await read()).committed).toBe(true);
     expect(status()).toBe('');
+  });
+
+  it.each([
+    ['held', (p: string) => chmodSync(p, 0o000)],
+    [
+      'of a newer Shellie',
+      (p: string) =>
+        writeFileSync(
+          p,
+          readFileSync(p, 'utf8').replaceAll('"database"', '"star chart"'),
+        ),
+    ],
+  ])(
+    'keeps the pages and the answers when a file of figures is %s',
+    async (why, spoil) => {
+      // Root and Windows read a file whatever its mode is.
+      if (
+        why === 'held' &&
+        (process.platform === 'win32' || process.getuid?.() === 0)
+      )
+        return;
+      await read();
+      await writeRunningPages(brain, config, day, new Map([[SHOP, REPO]]));
+      const page = text(SHOP);
+      const file = at('sources/azure/dev/traffic/shop.md');
+      spoil(file);
+      day = '2026-12-29';
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const r = await read();
+      errors.mockRestore();
+      // Git cannot read a held file either: then the whole read says so.
+      expect(r.ok).toBe(why !== 'held');
+      expect(r.environments[0].traffic?.notRefreshed).toBe('failed');
+      expect(text(SHOP)).toBe(page);
+      expect(existsSync(file)).toBe(true);
+      await expect(
+        writeRunningPages(brain, config, day, new Map([[FILES, NOT_OURS]])),
+      ).rejects.toThrow('Try again');
+      expect(text(SHOP)).toBe(page);
+      chmodSync(file, 0o644);
+    },
+  );
+
+  it('never takes or removes a person’s own page with such a name', async () => {
+    writeFileSync(at('wiki/shellie-service-notes.md'), '# My notes\n');
+    await read();
+    expect(text('wiki/shellie-service-notes.md')).toBe('# My notes\n');
+    expect(status()).toBe('?? wiki/shellie-service-notes.md');
   });
 
   it('suggests a repository, takes an answer, and keeps it through the next read', async () => {

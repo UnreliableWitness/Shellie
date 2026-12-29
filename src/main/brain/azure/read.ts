@@ -44,6 +44,8 @@ import {
 
 import { readTrafficDir, writeRunningPages } from './traffic/disk';
 import { parseTraffic, TRAFFIC_DIR } from './traffic/files';
+import type { ServiceTraffic } from './traffic/model';
+import { isRunningPage } from './traffic/pages';
 import { readTraffic } from './traffic/read';
 
 export { AZURE_DIR };
@@ -260,8 +262,8 @@ async function writeAndCommit(
 
 /** An uncommitted change a read made and could not commit: an overview, or a resource file (on disk or as committed). */
 async function leftByARead(d: Deps, rel: string): Promise<boolean> {
-  if (isRunningPagePath(rel)) return true;
-  if (!isAzureFile(rel)) return false;
+  const running = isRunningPagePath(rel);
+  if (!running && !isAzureFile(rel)) return false;
   if (path.posix.basename(rel) === OVERVIEW) return true;
   if (!rel.endsWith('.md')) return false;
   const onDisk = await fs
@@ -270,6 +272,7 @@ async function leftByARead(d: Deps, rel: string): Promise<boolean> {
   const text =
     onDisk ??
     (await d.git.run(d.brainDir, ['show', `HEAD:${rel}`]).catch(() => null));
+  if (running) return text !== null && isRunningPage(text);
   return (
     text !== null &&
     (isResourceFile(text) !== null || parseTraffic(text) !== null)
@@ -522,7 +525,9 @@ async function readEnvironment(
   }
   const services =
     read?.services ??
-    (await readTrafficDir(d.brainDir, environmentSlug(env.name)));
+    (await readTrafficDir(d.brainDir, environmentSlug(env.name)).catch(
+      () => new Map<string, ServiceTraffic>(),
+    ));
   const traffic =
     read?.logs || services.size
       ? {

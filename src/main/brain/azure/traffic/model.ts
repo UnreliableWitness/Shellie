@@ -44,9 +44,9 @@ const TargetSchema = z.discriminatedUnion('is', [
   }),
 ]);
 export type Target = z.infer<typeof TargetSchema>;
-/** One key per target: a service and a system may have one name. */
+/** One key per target: a service, a database and a cache may have one name. */
 export const targetKey = (t: Target): string =>
-  `${t.is} ${t.name.toLowerCase()}`;
+  `${t.is}${t.is === 'system' ? ` ${t.kind}` : ''} ${t.name.toLowerCase()}`;
 
 const RouteSchema = PartSchema.extend({ name: z.string().min(1) });
 export type Route = z.infer<typeof RouteSchema>;
@@ -60,8 +60,13 @@ export const ServiceTrafficSchema = z.object({
   logged: z.string().min(1),
   /** The file of the resource it runs in, in the environment's folder; null when that is not known. */
   file: z.string().nullable(),
-  /** Addresses that it answered on, seen in calls: Azure does not list each one as its resource's. */
-  hosts: z.array(z.string()).default([]),
+  /**
+   * Who answered on the addresses it calls, by the name they log under, as a call and its request once showed. Not every
+   * read sees that again, and without it a service would read as an outside system on such a day.
+   */
+  answered: z
+    .array(z.object({ host: z.string(), by: z.array(z.string()).min(1) }))
+    .default([]),
   quiet: Day.optional(),
   routes: z.array(RouteSchema),
   /** How many routes were asked that are not named, about. */
@@ -91,7 +96,7 @@ export type MeasuredService = {
   service: string;
   logged: string;
   file: string | null;
-  hosts: string[];
+  answered: { host: string; by: string[] }[];
   seen: string;
   /** Routes that are only counted: they never answered, or nothing safe can be made of their name. */
   otherRoutes: number;
@@ -101,6 +106,8 @@ export type MeasuredService = {
 };
 export type Measured = {
   services: MeasuredService[];
+  /** Names under which many outside addresses go as one, `*.example.com`: also what was named before goes under them. */
+  folded: string[];
   /** An answer was cut: what is not in it may still be there. */
   cut: boolean;
 };

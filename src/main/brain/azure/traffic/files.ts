@@ -124,6 +124,10 @@ export function renderTraffic(s: ServiceTraffic, environment: string): string {
   ].join('\n')}\n`;
 }
 
+/** Whether a file is one that `renderTraffic` writes, also one whose data this Shellie cannot read. */
+export const isTraffic = (text: string): boolean =>
+  /^---\r?\nservice: /.test(text) && /^## Data\s*$/m.test(text);
+
 /** The data in a service's file; null for a file that is none, or that somebody broke. */
 export function parseTraffic(text: string): ServiceTraffic | null {
   const lines = text.split(/\r?\n/);

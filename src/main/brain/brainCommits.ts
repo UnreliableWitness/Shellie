@@ -271,6 +271,8 @@ const PERSON_FREE: ReadonlySet<string> = new Set([
   // Read from Azure, and the choice of what to read: no person's text in either.
   AZURE_MESSAGE,
   AZURE_CONFIG_MESSAGE,
+  // Which repository a service comes from: a choice from a list, merged by its page's own rule.
+  SERVICES_ANSWERED_MESSAGE,
   // Where ways were seen and used: Shellie's own record, no page.
   WAYS_LEARNED_MESSAGE,
   WAYS_USED_MESSAGE,

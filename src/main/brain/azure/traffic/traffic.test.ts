@@ -90,6 +90,7 @@ const settled = (
     resources?: KnownResource[];
     known?: ServiceTraffic[];
     at?: string;
+    before?: string;
   } = {},
 ) =>
   settle({
@@ -97,6 +98,7 @@ const settled = (
     measured: measured(a, o.resources, o.known),
     files: new Set((o.resources ?? []).map((r) => r.file)),
     at: o.at ?? AT,
+    before: o.before,
   });
 const later = (days: number) =>
   new Date(Date.parse(AT) + days * 86_400_000).toISOString();
@@ -264,6 +266,7 @@ describe('what calls what', () => {
           other: 'files',
           host: 'files.example.com',
           what: 'HTTP',
+          times: 100,
         },
       ],
     });
@@ -279,6 +282,7 @@ describe('what calls what', () => {
           other: 'files',
           host: 'files.example.com',
           what: 'HTTP',
+          times: 100,
         },
       ],
     };
@@ -360,6 +364,7 @@ describe('what calls what', () => {
           other: 'mailer',
           host: 'ns.servicebus.windows.net',
           what: 'Azure Service Bus',
+          times: 100,
         },
       ],
     });
@@ -406,6 +411,188 @@ describe('what calls what', () => {
     const text = renderTraffic(s, 'dev');
     for (const gone of ['once.example', 'c12345', 'customera'])
       expect(text).not.toContain(gone);
+  });
+});
+
+describe('a read that sees less than the one before', () => {
+  const pair = (
+    app: string,
+    other: string,
+    host: string,
+    o: { what?: string; times?: number } = {},
+  ) => ({ app, other, host, what: 'HTTP', times: 100, ...o });
+  const calls = (s: ServiceTraffic) =>
+    s.calls.map((c) => [c.to.is, c.to.name, c.quiet ?? null]);
+  const of = (all: ServiceTraffic[], logged: string) =>
+    all.find((s) => s.logged === logged)!;
+
+  it('keeps a web app’s service, that logs under another name, when no pair is seen', () => {
+    const resources = [
+      resource('app-shop-dev', 'Microsoft.Web/sites', [
+        'app-shop-dev.azurewebsites.net',
+      ]),
+    ];
+    const rows = {
+      calls: [callRow('Web', 'app-shop-dev.azurewebsites.net')],
+      routes: [routeRow('Shop.Api', 'GET /cart')],
+    };
+    const first = settled(
+      {
+        ...rows,
+        pairs: [pair('Web', 'Shop.Api', 'app-shop-dev.azurewebsites.net')],
+      },
+      { resources },
+    );
+    expect(of(first, 'Shop.Api').file).toBe('sites-app-shop-dev.md');
+    const next = settled(rows, { resources, known: first, at: later(1) });
+    expect(next).toEqual(first);
+  });
+
+  it('keeps the service behind a short name', () => {
+    const rows = {
+      calls: [callRow('Web', 'orders-svc')],
+      routes: [routeRow('orders', 'GET /a')],
+    };
+    const first = settled({
+      ...rows,
+      pairs: [pair('Web', 'orders', 'orders-svc')],
+    });
+    expect(calls(of(first, 'Web'))).toEqual([['service', 'orders', null]]);
+    expect(settled(rows, { known: first, at: later(1) })).toEqual(first);
+  });
+
+  it('keeps both services behind one address, each with its share', () => {
+    const rows = {
+      calls: [callRow('Web', 'api.example.com')],
+      routes: [routeRow('orders', 'GET /a'), routeRow('users', 'GET /b')],
+    };
+    const first = settled({
+      ...rows,
+      pairs: [
+        pair('Web', 'orders', 'api.example.com', { times: 300 }),
+        pair('Web', 'users', 'api.example.com', { times: 100 }),
+      ],
+    });
+    expect(of(first, 'Web').calls.map((c) => [c.to.name, c.perDay])).toEqual([
+      ['orders', 800],
+      ['users', 300],
+    ]);
+    expect(settled(rows, { known: first, at: later(1) })).toEqual(first);
+    // A few answers of one of them say nothing of the other; many do.
+    const few = settled(
+      {
+        ...rows,
+        pairs: [pair('Web', 'users', 'api.example.com', { times: 4 })],
+      },
+      { known: first, at: later(1) },
+    );
+    expect(few).toEqual(first);
+    const moved = settled(
+      { ...rows, pairs: [pair('Web', 'users', 'api.example.com')] },
+      { known: first, at: later(1), before: '2026-12-29' },
+    );
+    expect(calls(of(moved, 'Web'))).toEqual([
+      ['service', 'users', null],
+      ['service', 'orders', '2026-12-29'],
+    ]);
+  });
+
+  it('keeps who takes messages from a queue', () => {
+    const host = 'ns.servicebus.windows.net';
+    const rows = {
+      calls: [callRow('Web', host, { what: 'Azure Service Bus' })],
+      routes: [routeRow('mailer', 'mail process')],
+    };
+    const first = settled({
+      ...rows,
+      pairs: [pair('Web', 'mailer', host, { what: 'Azure Service Bus' })],
+    });
+    expect(calls(of(first, 'mailer'))).toEqual([['system', host, null]]);
+    expect(settled(rows, { known: first, at: later(1) })).toEqual(first);
+  });
+
+  it('dates what is in no answer any more after the read that still saw it', () => {
+    const first = settled({ routes: [routeRow('shop', 'GET /cart')] });
+    const [s] = settled(
+      { services: [], routes: [] },
+      { known: first, at: later(1), before: '2026-12-29' },
+    );
+    expect([s.quiet, s.routes[0].quiet]).toEqual(['2026-12-29', '2026-12-29']);
+  });
+
+  it('takes a full list of pairs for a cut answer', async () => {
+    const full = (await askTraffic(async (q) => ({
+      tables: [
+        q === QUESTIONS.pairs
+          ? {
+              columns: ['app', 'other', 'host', 'what', 'times'].map(
+                (name) => ({
+                  name,
+                }),
+              ),
+              rows: Array.from({ length: 500 }, () => ['a', 'b', 'h', 'x', 1]),
+            }
+          : { columns: [], rows: [] },
+      ],
+    }))) as Answers;
+    expect(full.cut).toBe(true);
+  });
+});
+
+describe('systems with one name', () => {
+  it('are kept apart: a database and a cache, and two databases on two servers', () => {
+    const sql = (s: string) => `${s}.database.windows.net`;
+    const resources = [
+      resource('contoso-dev', 'Microsoft.Sql/servers', [sql('contoso-dev')]),
+      resource('contoso-dev', 'Microsoft.Cache/redis', [
+        'contoso-dev.redis.cache.windows.net',
+      ]),
+      resource('a', 'Microsoft.Sql/servers', [sql('a')]),
+      resource('a/orders', 'Microsoft.Sql/servers/databases'),
+      resource('b', 'Microsoft.Sql/servers', [sql('b')]),
+      resource('b/orders', 'Microsoft.Sql/servers/databases'),
+    ];
+    const rows = [
+      callRow('shop', sql('contoso-dev')),
+      callRow('shop', 'contoso-dev.redis.cache.windows.net'),
+      callRow('shop', sql('a'), { database: 'orders' }),
+      callRow('shop', sql('b'), { database: 'orders' }),
+    ];
+    const names = (calls: CallRow[]) =>
+      settled({ calls }, { resources })[0]
+        .calls.map((c) =>
+          c.to.is === 'system' ? `${c.to.name}, ${c.to.kind}` : '',
+        )
+        .sort();
+    expect(names(rows)).toEqual([
+      'a/orders, database',
+      'b/orders, database',
+      'contoso, cache',
+      'contoso, database',
+    ]);
+    expect(names(rows.toReversed())).toEqual(names(rows));
+  });
+});
+
+describe('addresses of customers', () => {
+  const hosts = (n: number) =>
+    Array.from({ length: n }, (_, i) =>
+      callRow('shop', `tenant${'abcdefghijklmnopqrstuvwxy'[i]}.example.com`),
+    );
+  const names = (s: ServiceTraffic) => s.calls.map((c) => c.to.name);
+
+  it('stay together when few of them call the next time', () => {
+    const first = settled({ calls: hosts(21) });
+    expect(names(first[0])).toEqual(['*.example.com']);
+    const next = settled({ calls: hosts(3) }, { known: first, at: later(1) });
+    expect(names(next[0])).toEqual(['*.example.com']);
+  });
+
+  it('go from the brain once they turn out to be many', () => {
+    const first = settled({ calls: hosts(3) });
+    expect(names(first[0])).toHaveLength(3);
+    const next = settled({ calls: hosts(21) }, { known: first, at: later(1) });
+    expect(names(next[0])).toEqual(['*.example.com']);
   });
 });
 
@@ -544,7 +731,7 @@ describe('settle', () => {
     expect(
       settle({
         known,
-        measured: { services: [], cut: true },
+        measured: { services: [], folded: [], cut: true },
         files: new Set(),
         at: later(1),
       }),

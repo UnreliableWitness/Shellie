@@ -35,8 +35,10 @@ function cleanPlace(raw: string): string {
     return ID;
   }
   if (!WORD.test(word) || word.length > LONGEST) return ID;
-  const digits = word.replace(/\D/g, '').length;
-  if (digits >= 3 || /^\d+$/.test(word)) return ID;
+  // `v2` and `v1.0` say which version of an api it is; `oauth2` is a word. Any other number is one case: `inv-12`, `a7`.
+  const pieces = word.replace(/^v\d{1,2}(?:\.\d{1,2})*(?![a-z\d])/i, '');
+  if (pieces.replace(/\D/g, '').length >= 2) return ID;
+  if (/(?<![a-z\d])[a-z]?\d(?![a-z\d])/i.test(pieces)) return ID;
   if (word.split(/[-_.~]/).some(isCode)) return ID;
   return isSecretValue(word) || cleanLine(word) !== word ? ID : word;
 }

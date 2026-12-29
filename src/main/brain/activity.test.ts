@@ -7,6 +7,7 @@ import { GitClient } from '../services/GitClient';
 import { brainActivity, forgetBrainActivity } from './activity';
 import {
   AZURE_MESSAGE,
+  SERVICES_ANSWERED_MESSAGE,
   DECISION_KEPT_MESSAGE,
   INDEX_MESSAGE,
   JOIN_MESSAGE,
@@ -267,6 +268,16 @@ describe('brainActivity', () => {
   describe('an Azure read', () => {
     const overview = (at: string) =>
       `# Azure: Prod\n\nRead on ${at}\n\n## Resources\n\nNo resources.\n`;
+
+    it('says that a person said which repositories services come from', async () => {
+      await commit(SERVICES_ANSWERED_MESSAGE, {
+        'wiki/shellie-service-shop.md': '# shop',
+      });
+      const [entry] = await brainActivity(git, dir, { installId: 'me' });
+      expect(activityText(entry)).toContain(
+        'said which repositories services come from',
+      );
+    });
 
     it('is its own kind, with what changed in plain words from its commit body', async () => {
       await commit(`${AZURE_MESSAGE}\n\nProd: 1 new resource`, {

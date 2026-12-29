@@ -14,6 +14,7 @@ import type { GitClient } from '../services/GitClient';
 import { keptAtHead } from './atHead';
 import {
   AZURE_MESSAGE,
+  SERVICES_ANSWERED_MESSAGE,
   BOT_COMMIT_PREFIX,
   BOT_KEEPER_MESSAGE,
   keeperAnswerSubject,
@@ -105,6 +106,7 @@ function kindOf(subject: string, pages: boolean, sources: boolean): Kinded {
     [OUTSIDE_EDIT_MESSAGE]: 'edited',
     [SQUASH_MESSAGE]: 'changed',
     [AZURE_MESSAGE]: 'azure',
+    [SERVICES_ANSWERED_MESSAGE]: 'servicesAnswered',
     [PROJECT_PAGES_MESSAGE]: 'projectDescribed',
     [WAYS_LEARNED_MESSAGE]: 'waysLearned',
     [WAYS_USED_MESSAGE]: 'waysUsed',

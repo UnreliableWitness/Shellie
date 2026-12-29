@@ -1,10 +1,15 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import {
+  AZURE_DIR,
+  AZURE_OVERVIEW,
   environmentSlug,
   type AzureEnvironment,
   type AzureProblem,
 } from '../../../../shared/brainAzure';
 import { readsTraffic } from '../../../../shared/running';
 import type { AzResource } from '../az';
+import { parseOverview } from '../render';
 import { askTraffic, LogFailed, openLog, type LogDeps } from './ask';
 import { readTrafficDir } from './disk';
 import { ownNames, renderTraffic, TRAFFIC_DIR } from './files';
@@ -30,6 +35,18 @@ export type TrafficRead = {
 
 const isLog = (r: AzResource) =>
   r.type.toLowerCase() === 'microsoft.insights/components';
+
+/** The day the environment was read before this, as its overview says; null when it was not. */
+const lastReadDay = async (folder: string): Promise<string | null> => {
+  const text = await fs
+    .readFile(path.join(folder, AZURE_OVERVIEW), 'utf8')
+    .catch(() => null);
+  return (
+    /^\d{4}-\d{2}-\d{2}/.exec(
+      (text !== null && parseOverview(text)?.readOn) || '',
+    )?.[0] ?? null
+  );
+};
 
 const MAX_LINES = 6;
 
@@ -91,16 +108,27 @@ export async function readTraffic(
   at: string,
 ): Promise<TrafficRead | null> {
   if (!readsTraffic(env)) return null;
-  const known = await readTrafficDir(d.brainDir, environmentSlug(env.name));
   const logs = listed.filter(isLog);
   const out: TrafficRead = {
     logs: logs.length,
     problem: null,
-    services: known,
+    services: new Map(),
     writes: new Map(),
     removes: [],
     lines: [],
   };
+  const folder = path.join(d.brainDir, AZURE_DIR, environmentSlug(env.name));
+  let known: Map<string, ServiceTraffic>;
+  let lastRead: string | null;
+  try {
+    known = await readTrafficDir(d.brainDir, environmentSlug(env.name));
+    lastRead = await lastReadDay(folder);
+  } catch {
+    // What is known cannot be read now (a file is held): what would be written over it is not known to be right.
+    out.problem = 'failed';
+    return out;
+  }
+  out.services = known;
   if (!logs.length) return out;
   let after: ServiceTraffic[];
   const before = [...known.values()];
@@ -122,6 +150,7 @@ export async function readTraffic(
       }),
       files: new Set(resources.map((r) => r.file)),
       at,
+      before: lastRead,
     });
   } catch (e) {
     if (d.signal?.aborted) throw e;

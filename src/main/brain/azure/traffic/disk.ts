@@ -20,10 +20,11 @@ import {
 import { readPages } from '../../pages';
 import { absPath } from '../../paths';
 import { parseOverview } from '../render';
-import { parseTraffic, TRAFFIC_DIR } from './files';
+import { isTraffic, parseTraffic, TRAFFIC_DIR } from './files';
 import type { ServiceTraffic } from './model';
 import {
   answerOf,
+  isRunningPage,
   runningPages,
   type CodeAnswer,
   type RunningEnvironment,
@@ -33,14 +34,27 @@ import { suggestRepository } from './suggest';
 
 /** What runs, as it is in a brain's folder. */
 
-const names = (dir: string): Promise<string[]> =>
-  fs.readdir(dir).then(
-    (list) => list.filter((n) => n.endsWith('.md')).sort(),
-    () => [],
-  );
-const textOf = (file: string) => fs.readFile(file, 'utf8').catch(() => null);
+/** Null for what is not there. Anything else, such as a file that is held, is no reason to take it for gone. */
+const ifThere = async <T>(read: Promise<T>): Promise<T | null> => {
+  try {
+    return await read;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw new Error(UNREADABLE);
+  }
+};
+const UNREADABLE =
+  'What the brain knows of the services could not be read. Try again in a moment.';
+const names = async (dir: string): Promise<string[]> =>
+  ((await ifThere(fs.readdir(dir))) ?? [])
+    .filter((n) => n.endsWith('.md'))
+    .sort();
+const textOf = (file: string) => ifThere(fs.readFile(file, 'utf8'));
 
-/** The services in an environment's `traffic` folder, by file name. A file that is none of ours is left out. */
+/**
+ * The services in an environment's `traffic` folder, by file name. A file that is none of ours is left out; one of ours
+ * that cannot be read, or that a newer Shellie wrote, fails the whole: without it its service would read as gone.
+ */
 export async function readTrafficDir(
   brainDir: string,
   slug: string,
@@ -51,6 +65,7 @@ export async function readTrafficDir(
     const text = await textOf(path.join(dir, name));
     const s = text === null ? null : parseTraffic(text);
     if (s) out.set(name, s);
+    else if (text !== null && isTraffic(text)) throw new Error(UNREADABLE);
   }
   return out;
 }
@@ -61,10 +76,11 @@ async function environmentsOf(
   config: AzureConfig,
 ): Promise<RunningEnvironment[]> {
   const root = path.join(brainDir, AZURE_DIR);
-  const slugs = await fs
-    .readdir(root, { withFileTypes: true })
-    .then((l) => l.filter((e) => e.isDirectory()).map((e) => e.name))
-    .catch(() => []);
+  const slugs = (
+    (await ifThere(fs.readdir(root, { withFileTypes: true }))) ?? []
+  )
+    .filter((e) => e.isDirectory())
+    .map((e) => e.name);
   const order = config.environments.map((e) => environmentSlug(e.name));
   const at = (slug: string) =>
     order.includes(slug) ? order.indexOf(slug) : order.length;
@@ -90,17 +106,22 @@ type OnDisk = {
   environments: RunningEnvironment[];
   /** The pages of what runs, by path. */
   existing: Map<string, string>;
+  /** Pages with such a name that a person made: never written or removed. */
+  foreign: string[];
   repositories: { page: string; name: string; title: string }[];
 };
 
 async function load(brainDir: string, config: AzureConfig): Promise<OnDisk> {
   const existing = new Map<string, string>();
+  const foreign: string[] = [];
   for (const name of await names(absPath(brainDir, 'wiki'))) {
     const p = `wiki/${name}`;
     const text = isRunningPagePath(p)
       ? await textOf(absPath(brainDir, p))
       : null;
-    if (text !== null) existing.set(p, text);
+    if (text === null) continue;
+    if (isRunningPage(text)) existing.set(p, text);
+    else foreign.push(p);
   }
   const repositories = (await readPages(brainDir))
     .filter((p) => REPOSITORY_PAGE_PATH.test(p.path))
@@ -117,6 +138,7 @@ async function load(brainDir: string, config: AzureConfig): Promise<OnDisk> {
   return {
     environments: await environmentsOf(brainDir, config),
     existing,
+    foreign,
     repositories,
   };
 }
@@ -137,11 +159,15 @@ export async function writeRunningPages(
     () => false,
   );
   if (!hasWiki) return [];
-  const { environments, existing, repositories } = await load(brainDir, config);
+  const { environments, existing, foreign, repositories } = await load(
+    brainDir,
+    config,
+  );
   if (!environments.length && !existing.size) return [];
   const { writes, removes } = runningPages({
     environments,
     existing,
+    foreign,
     repositories: new Map(repositories.map((r) => [r.page, r.title])),
     answers,
     today,
