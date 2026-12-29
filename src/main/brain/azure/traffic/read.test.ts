@@ -114,7 +114,7 @@ describe('a read with traffic', () => {
                   ...figures(seen),
                 ]),
               )
-            : table(['app', 'other', 'host', 'what', 'times'], []);
+            : table(['app', 'other', 'host', 'what', 'times', 'logged'], []);
     return new Response(JSON.stringify(body), { status: world.status });
   }) as unknown as typeof fetch;
 
@@ -319,14 +319,31 @@ describe('a read with traffic', () => {
       expect(r.ok).toBe(why !== 'held');
       expect(r.environments[0].traffic?.notRefreshed).toBe('failed');
       expect(text(SHOP)).toBe(page);
+      expect(text('sources/azure/dev/overview.md')).toContain(
+        '- [shop](traffic/shop.md)',
+      );
       expect(existsSync(file)).toBe(true);
       await expect(
         writeRunningPages(brain, config, day, new Map([[FILES, NOT_OURS]])),
-      ).rejects.toThrow('Try again');
+      ).rejects.toThrow(why === 'held' ? 'Try again' : 'Update Shellie');
       expect(text(SHOP)).toBe(page);
       chmodSync(file, 0o644);
     },
   );
+
+  it('writes a damaged file again, and keeps its page and the answer until then', async () => {
+    await read();
+    await writeRunningPages(brain, config, day, new Map([[SHOP, REPO]]));
+    const page = text(SHOP);
+    const file = 'sources/azure/dev/traffic/shop.md';
+    writeFileSync(at(file), text(file).replace('"calls": [', '<<<<<<< "calls'));
+    await writeRunningPages(brain, config, day, new Map([[FILES, NOT_OURS]]));
+    expect(text(SHOP)).toBe(page);
+    expect(text(FILES)).toContain('code: not-ours');
+    await read();
+    expect(text(file)).not.toContain('<<<<<<<');
+    expect(text(SHOP)).toContain(`runsRepository: ${REPO}`);
+  });
 
   it('never takes or removes a person’s own page with such a name', async () => {
     writeFileSync(at('wiki/shellie-service-notes.md'), '# My notes\n');

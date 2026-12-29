@@ -39,12 +39,13 @@ import {
   parseOverview,
   parseResourceFile,
   renderOverview,
+  trafficPartOf,
+  type TrafficPart,
   renderResource,
 } from './render';
 
 import { readTrafficDir, writeRunningPages } from './traffic/disk';
 import { parseTraffic, TRAFFIC_DIR } from './traffic/files';
-import type { ServiceTraffic } from './traffic/model';
 import { isRunningPage } from './traffic/pages';
 import { readTraffic } from './traffic/read';
 
@@ -523,21 +524,27 @@ async function readEnvironment(
       notRefreshed: read.problem,
     };
   }
-  const services =
-    read?.services ??
-    (await readTrafficDir(d.brainDir, environmentSlug(env.name)).catch(
-      () => new Map<string, ServiceTraffic>(),
-    ));
-  const traffic =
-    read?.logs || services.size
-      ? {
-          services: [...services].map(([file, s]) => ({
-            name: s.service,
-            file: `${TRAFFIC_DIR}/${file}`,
-          })),
-          old: read?.logs ? read.problem : ('off' as const),
-        }
-      : undefined;
+  const services = read?.unreadable
+    ? null
+    : (read?.services ??
+      (await readTrafficDir(d.brainDir, environmentSlug(env.name)).catch(
+        () => null,
+      )));
+  // Figures that cannot be read now are still there: what the overview says of them stays.
+  const traffic: TrafficPart | string | undefined =
+    services === null
+      ? await fs
+          .readFile(path.join(d.brainDir, rel, OVERVIEW), 'utf8')
+          .then(trafficPartOf, () => undefined)
+      : read?.logs || services.size
+        ? {
+            services: [...services].map(([file, s]) => ({
+              name: s.service,
+              file: `${TRAFFIC_DIR}/${file}`,
+            })),
+            old: read?.logs ? read.problem : ('off' as const),
+          }
+        : undefined;
 
   result.resources = total;
   result.failed.sort();

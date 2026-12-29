@@ -83,7 +83,8 @@ const measured = (
   resources: KnownResource[] = [],
   known: ServiceTraffic[] = [],
   environment = 'dev',
-) => measure({ environment, answers: [answers(a)], resources, known });
+  at = AT,
+) => measure({ environment, answers: [answers(a)], resources, known, at });
 const settled = (
   a: Partial<Answers>,
   o: {
@@ -95,7 +96,7 @@ const settled = (
 ) =>
   settle({
     known: o.known ?? [],
-    measured: measured(a, o.resources, o.known),
+    measured: measured(a, o.resources, o.known, 'dev', o.at),
     files: new Set((o.resources ?? []).map((r) => r.file)),
     at: o.at ?? AT,
     before: o.before,
@@ -267,6 +268,7 @@ describe('what calls what', () => {
           host: 'files.example.com',
           what: 'HTTP',
           times: 100,
+          logged: 100,
         },
       ],
     });
@@ -283,6 +285,7 @@ describe('what calls what', () => {
           host: 'files.example.com',
           what: 'HTTP',
           times: 100,
+          logged: 100,
         },
       ],
     };
@@ -365,6 +368,7 @@ describe('what calls what', () => {
           host: 'ns.servicebus.windows.net',
           what: 'Azure Service Bus',
           times: 100,
+          logged: 100,
         },
       ],
     });
@@ -419,8 +423,16 @@ describe('a read that sees less than the one before', () => {
     app: string,
     other: string,
     host: string,
-    o: { what?: string; times?: number } = {},
-  ) => ({ app, other, host, what: 'HTTP', times: 100, ...o });
+    o: { what?: string; times?: number; logged?: number } = {},
+  ) => ({
+    app,
+    other,
+    host,
+    what: 'HTTP',
+    times: 100,
+    logged: o.times ?? 100,
+    ...o,
+  });
   const calls = (s: ServiceTraffic) =>
     s.calls.map((c) => [c.to.is, c.to.name, c.quiet ?? null]);
   const of = (all: ServiceTraffic[], logged: string) =>
@@ -520,17 +532,130 @@ describe('a read that sees less than the one before', () => {
     expect([s.quiet, s.routes[0].quiet]).toEqual(['2026-12-29', '2026-12-29']);
   });
 
+  it('does not take one logged call that stands for many for many', () => {
+    const rows = {
+      calls: [callRow('Web', 'api.example.com')],
+      routes: [routeRow('orders', 'GET /a'), routeRow('users', 'GET /b')],
+    };
+    const first = settled({
+      ...rows,
+      pairs: [
+        pair('Web', 'orders', 'api.example.com'),
+        pair('Web', 'users', 'api.example.com'),
+      ],
+    });
+    const next = settled(
+      {
+        ...rows,
+        pairs: [
+          pair('Web', 'users', 'api.example.com', { times: 100, logged: 1 }),
+        ],
+      },
+      { known: first, at: later(1) },
+    );
+    expect(next).toEqual(first);
+  });
+
+  it('lets a service go that has not answered for a month while another did, with few calls too', () => {
+    const rows = {
+      calls: [callRow('Web', 'api.example.com')],
+      routes: [routeRow('old', 'GET /a'), routeRow('new', 'GET /b')],
+    };
+    let known = settled({
+      ...rows,
+      pairs: [pair('Web', 'old', 'api.example.com', { times: 9 })],
+    });
+    const texts = new Set<string>();
+    for (let day = 1; day <= 40; day++) {
+      known = settled(
+        {
+          ...rows,
+          pairs: [pair('Web', 'new', 'api.example.com', { times: 9 })],
+        },
+        { known, at: later(day), before: later(day - 1).slice(0, 10) },
+      );
+      texts.add(JSON.stringify(known));
+    }
+    expect(
+      of(known, 'Web')
+        .calls.filter((c) => !c.quiet)
+        .map((c) => c.to.name),
+    ).toEqual(['new']);
+    // And not another file each day.
+    expect(texts.size).toBeLessThan(8);
+  });
+
+  it('takes what turned out to be a service for that service, and leaves no quiet system behind', () => {
+    const resources = [
+      resource('app-shop-dev', 'Microsoft.Web/sites', [
+        'app-shop-dev.azurewebsites.net',
+      ]),
+    ];
+    const rows = {
+      calls: [
+        callRow('Web', 'app-shop-dev.azurewebsites.net'),
+        callRow('Web', 'pay.example.com'),
+      ],
+      routes: [routeRow('Shop.Api', 'GET /cart'), routeRow('pay', 'GET /x')],
+    };
+    const first = settled(rows, { resources });
+    expect(of(first, 'Web').calls.map((c) => c.to.is)).toEqual([
+      'system',
+      'system',
+    ]);
+    const next = settled(
+      {
+        ...rows,
+        pairs: [
+          pair('Web', 'Shop.Api', 'app-shop-dev.azurewebsites.net'),
+          pair('Web', 'pay', 'pay.example.com'),
+        ],
+      },
+      { resources, known: first, at: later(1) },
+    );
+    expect(calls(of(next, 'Web')).sort()).toEqual([
+      ['service', 'Shop.Api', null],
+      ['service', 'pay', null],
+    ]);
+  });
+
+  it('remembers who answers on a name with a small number in it', () => {
+    const rows = {
+      calls: [
+        callRow('Web', 'orders-v2'),
+        callRow('Web', 's3.eu-west-1.amazonaws.com'),
+      ],
+      routes: [routeRow('orders', 'GET /a')],
+    };
+    const first = settled({
+      ...rows,
+      pairs: [pair('Web', 'orders', 'orders-v2')],
+    });
+    expect(calls(of(first, 'Web')).sort()).toEqual([
+      ['service', 'orders', null],
+      ['system', 's3.eu-west-1.amazonaws.com', null],
+    ]);
+    expect(settled(rows, { known: first, at: later(1) })).toEqual(first);
+  });
+
   it('takes a full list of pairs for a cut answer', async () => {
     const full = (await askTraffic(async (q) => ({
       tables: [
         q === QUESTIONS.pairs
           ? {
-              columns: ['app', 'other', 'host', 'what', 'times'].map(
+              columns: ['app', 'other', 'host', 'what', 'times', 'logged'].map(
                 (name) => ({
                   name,
                 }),
               ),
-              rows: Array.from({ length: 500 }, () => ['a', 'b', 'h', 'x', 1]),
+              rows: Array.from({ length: 500 }, () => [
+                'a',
+                'b',
+                'h',
+                'x',
+                1,
+                1,
+              ]),
             }
           : { columns: [], rows: [] },
       ],
@@ -571,6 +696,27 @@ describe('systems with one name', () => {
       'contoso, database',
     ]);
     expect(names(rows.toReversed())).toEqual(names(rows));
+  });
+});
+
+describe('a system’s name', () => {
+  it('stays when another gets the same later', () => {
+    const sql = (n: string) => [
+      resource(n, 'Microsoft.Sql/servers', [`${n}.database.windows.net`]),
+      resource(`${n}/orders`, 'Microsoft.Sql/servers/databases'),
+    ];
+    const call = (n: string) =>
+      callRow('shop', `${n}.database.windows.net`, { database: 'orders' });
+    const first = settled({ calls: [call('a')] }, { resources: sql('a') });
+    expect(first[0].calls.map((c) => c.to.name)).toEqual(['orders']);
+    const next = settled(
+      { calls: [call('b'), call('a')] },
+      { resources: [...sql('b'), ...sql('a')], known: first, at: later(1) },
+    );
+    expect(next[0].calls.map((c) => [c.to.name, c.quiet]).sort()).toEqual([
+      ['b/orders', undefined],
+      ['orders', undefined],
+    ]);
   });
 });
 

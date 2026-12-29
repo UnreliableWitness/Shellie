@@ -20,7 +20,7 @@ import {
 import { readPages } from '../../pages';
 import { absPath } from '../../paths';
 import { parseOverview } from '../render';
-import { isTraffic, parseTraffic, TRAFFIC_DIR } from './files';
+import { isBroken, isTraffic, parseTraffic, TRAFFIC_DIR } from './files';
 import type { ServiceTraffic } from './model';
 import {
   answerOf,
@@ -45,6 +45,8 @@ const ifThere = async <T>(read: Promise<T>): Promise<T | null> => {
 };
 const UNREADABLE =
   'What the brain knows of the services could not be read. Try again in a moment.';
+const NEWER =
+  'What the brain knows of the services was written by a newer Shellie. Update Shellie on this computer.';
 const names = async (dir: string): Promise<string[]> =>
   ((await ifThere(fs.readdir(dir))) ?? [])
     .filter((n) => n.endsWith('.md'))
@@ -53,11 +55,13 @@ const textOf = (file: string) => ifThere(fs.readFile(file, 'utf8'));
 
 /**
  * The services in an environment's `traffic` folder, by file name. A file that is none of ours is left out; one of ours
- * that cannot be read, or that a newer Shellie wrote, fails the whole: without it its service would read as gone.
+ * that is held, or that a newer Shellie wrote, fails the whole: without it its service would read as gone. The path of a
+ * damaged one goes in `broken`: a next read writes it again.
  */
 export async function readTrafficDir(
   brainDir: string,
   slug: string,
+  broken: string[] = [],
 ): Promise<Map<string, ServiceTraffic>> {
   const dir = path.join(brainDir, AZURE_DIR, slug, TRAFFIC_DIR);
   const out = new Map<string, ServiceTraffic>();
@@ -65,7 +69,10 @@ export async function readTrafficDir(
     const text = await textOf(path.join(dir, name));
     const s = text === null ? null : parseTraffic(text);
     if (s) out.set(name, s);
-    else if (text !== null && isTraffic(text)) throw new Error(UNREADABLE);
+    else if (text !== null && isTraffic(text)) {
+      if (!isBroken(text)) throw new Error(NEWER);
+      broken.push(`${AZURE_DIR}/${slug}/${TRAFFIC_DIR}/${name}`);
+    }
   }
   return out;
 }
@@ -74,6 +81,7 @@ export async function readTrafficDir(
 async function environmentsOf(
   brainDir: string,
   config: AzureConfig,
+  broken: string[],
 ): Promise<RunningEnvironment[]> {
   const root = path.join(brainDir, AZURE_DIR);
   const slugs = (
@@ -86,7 +94,7 @@ async function environmentsOf(
     order.includes(slug) ? order.indexOf(slug) : order.length;
   const out: RunningEnvironment[] = [];
   for (const slug of slugs.sort((a, b) => at(a) - at(b) || (a < b ? -1 : 1))) {
-    const services = await readTrafficDir(brainDir, slug);
+    const services = await readTrafficDir(brainDir, slug, broken);
     if (!services.size) continue;
     const env = config.environments[at(slug)];
     const overview = env
@@ -108,6 +116,8 @@ type OnDisk = {
   existing: Map<string, string>;
   /** Pages with such a name that a person made: never written or removed. */
   foreign: string[];
+  /** Damaged files of figures: the pages made of them stay as they are. */
+  broken: string[];
   repositories: { page: string; name: string; title: string }[];
 };
 
@@ -135,8 +145,10 @@ async function load(brainDir: string, config: AzureConfig): Promise<OnDisk> {
           (typeof address === 'string' ? addressName(address) : null) ?? title,
       };
     });
+  const broken: string[] = [];
   return {
-    environments: await environmentsOf(brainDir, config),
+    environments: await environmentsOf(brainDir, config, broken),
+    broken,
     existing,
     foreign,
     repositories,
@@ -159,7 +171,7 @@ export async function writeRunningPages(
     () => false,
   );
   if (!hasWiki) return [];
-  const { environments, existing, foreign, repositories } = await load(
+  const { environments, existing, foreign, broken, repositories } = await load(
     brainDir,
     config,
   );
@@ -168,6 +180,7 @@ export async function writeRunningPages(
     environments,
     existing,
     foreign,
+    broken,
     repositories: new Map(repositories.map((r) => [r.page, r.title])),
     answers,
     today,

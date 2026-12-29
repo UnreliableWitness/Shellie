@@ -124,7 +124,7 @@ export const QUESTIONS = {
   services: `union (requests | ${FROM} | project timestamp, itemCount, cloud_RoleName), (dependencies | ${FROM} | project timestamp, itemCount, cloud_RoleName) | summarize times = sum(itemCount), seen = max(timestamp) by app = cloud_RoleName | top ${MOST.services} by times`,
   routes: `requests | ${FROM} | ${NAME} | summarize ${FIGURES}, absent = sumif(itemCount, tostring(resultCode) == "404") by app = cloud_RoleName, name | top ${MOST.routes} by times`,
   calls: `dependencies | ${FROM} | where isnotempty(target) and type !startswith "InProc" | extend ${HOST}, database = iff(type has "SQL", trim(@"\\s", extract(@"\\|([^|]+)$", 1, target)), "") | summarize ${FIGURES} by app = cloud_RoleName, host, database, what = type | top ${MOST.calls} by times`,
-  pairs: `dependencies | where timestamp > ago(${PAIR_DAYS}d) and isnotempty(cloud_RoleName) and isnotempty(id) | extend ${HOST} | project id, operation_Id, app = cloud_RoleName, host, itemCount, what = type | join kind=inner (requests | where timestamp > ago(${PAIR_DAYS}d) and isnotempty(cloud_RoleName) | project operation_ParentId, operation_Id, other = cloud_RoleName) on $left.id == $right.operation_ParentId, operation_Id | where app != other | summarize times = sum(itemCount) by app, other, host, what | top ${MOST.pairs} by times`,
+  pairs: `dependencies | where timestamp > ago(${PAIR_DAYS}d) and isnotempty(cloud_RoleName) and isnotempty(id) | extend ${HOST} | project id, operation_Id, app = cloud_RoleName, host, itemCount, what = type | join kind=inner (requests | where timestamp > ago(${PAIR_DAYS}d) and isnotempty(cloud_RoleName) | project operation_ParentId, operation_Id, other = cloud_RoleName) on $left.id == $right.operation_ParentId, operation_Id | where app != other | summarize times = sum(itemCount), logged = count() by app, other, host, what | top ${MOST.pairs} by times`,
 } as const;
 
 const number = z
@@ -168,6 +168,8 @@ const PairRow = z.object({
   host: text,
   what: text,
   times: number,
+  /** How many were really logged: with sampling one stands for many. */
+  logged: number,
 });
 export type RouteRow = z.infer<typeof RouteRow>;
 export type CallRow = z.infer<typeof CallRow>;

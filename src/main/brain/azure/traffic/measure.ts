@@ -9,7 +9,7 @@ import type {
 } from './model';
 import { targetKey } from './model';
 import { runsCode, systemKind, type KnownResource } from './resources';
-import { cleanRoute, foldRoutes, ID } from './routes';
+import { cleanRoute, foldRoutes, ID, isOneCase } from './routes';
 
 /** How often, and on how many days, before something is named that could be one person's or a scanner's. */
 export const NAMED = { times: 20, days: 3 };
@@ -88,12 +88,12 @@ const counted = (r: {
 const NOT_A_SYSTEM =
   /(?:^|\.)(?:applicationinsights\.(?:azure|microsoft)\.com|livediagnostics\.monitor\.azure\.com|monitor\.azure\.com|dc\.services\.visualstudio\.com|localhost)$/;
 
-/** An outside address that may be named; null when a part of it is somebody's or of one case. */
-function outsideName(host: string): string | null {
-  const parts = host.split('.');
-  if (parts.length < 2 || cleanLine(host) !== host) return null;
-  return cleanRoute(`/${parts.join('/')}`)?.includes(ID) ? null : host;
-}
+/** Whether an address may be written: no part of it is somebody's or of one case. */
+const isAnybodys = (host: string): boolean =>
+  cleanLine(host) === host && !host.split('.').some(isOneCase);
+/** An outside address that may be named, or null. */
+const outsideName = (host: string): string | null =>
+  host.includes('.') && isAnybodys(host) ? host : null;
 
 /** More addresses than this under one name are customers or places of theirs: `*.example.com` is what is named. */
 const MANY_UNDER = 20;
@@ -118,8 +118,14 @@ function parentsOf(
   ]);
 }
 
-/** From this many calls with their request on, a service that is not among those who answered does not any more. */
+/** From this many logged calls with their request on, a service that is not among those who answered does not any more. */
 const ENOUGH_PAIRS = 50;
+/** With fewer, it is let go when it was not seen to answer for this long while another was. */
+const LINK_DAYS = 30;
+/** A day is written again only once it is this old: a file does not change every day for it. */
+const LINK_AGAIN = 14;
+const daysOld = (day: string, at: string) =>
+  (Date.parse(at) - Date.parse(day)) / 86_400_000;
 
 /** The one thing in a list, or null when there is none or more than one: a guess is not a fact. */
 const only = <T>(list: readonly T[]): T | null =>
@@ -136,6 +142,8 @@ export function measure(o: {
   answers: readonly Answers[];
   resources: readonly KnownResource[];
   known: readonly ServiceTraffic[];
+  /** When this read is, ISO. */
+  at: string;
 }): Measured {
   const rows = <K extends 'services' | 'routes' | 'calls' | 'pairs'>(k: K) =>
     o.answers.flatMap((a) => a[k] as Answers[K][number][]);
@@ -178,6 +186,7 @@ export function measure(o: {
       logged,
       file: null,
       answered: [],
+      renamed: [],
       seen,
       routes: [],
       otherRoutes: 0,
@@ -199,7 +208,13 @@ export function measure(o: {
   const isQueue = (host: string, what: string) =>
     systemKind(resourceAt(host), host, what) === 'queue' ||
     /service ?bus|event ?hub|queue|kafka|rabbit/i.test(what);
-  type Who = Map<MeasuredService, number>;
+  /** Who answers on an address: how many calls that is, how many were logged of it, and since when it was not seen. */
+  type Who = Map<
+    MeasuredService,
+    { times: number; logged: number; on: string | undefined }
+  >;
+  const sumOf = (who: Who, k: 'times' | 'logged') =>
+    [...who.values()].reduce((n, w) => n + w[k], 0);
   const links = new Map<MeasuredService, Map<string, Who>>();
   const cutShort = o.answers.some((a) => a.cut);
   for (const s of services.values()) links.set(s, new Map());
@@ -209,7 +224,13 @@ export function measure(o: {
     if (!from || !to || from === to || !p.host) continue;
     const mine = links.get(from)!;
     const who: Who = mine.get(p.host) ?? new Map();
-    mine.set(p.host, who.set(to, (who.get(to) ?? 0) + p.times));
+    const w = who.get(to);
+    who.set(to, {
+      times: (w?.times ?? 0) + p.times,
+      logged: (w?.logged ?? 0) + p.logged,
+      on: undefined,
+    });
+    mine.set(p.host, who);
   }
   // What was learnt before stays, for as long as the address is called: only two days are looked at, and a log keeps a
   // part. Unless so many answers were seen that this one would be among them.
@@ -226,27 +247,37 @@ export function measure(o: {
     for (const { host, by } of k.answered) {
       if (!called.get(k.logged)?.has(host)) continue;
       const who: Who = mine.get(host) ?? new Map();
-      const times = [...who.values()].reduce((a, b) => a + b, 0);
-      if (times >= ENOUGH_PAIRS && !cutShort) continue;
-      for (const name of by) {
+      const logged = sumOf(who, 'logged');
+      for (const { service: name, on } of by) {
         const to = services.get(name);
-        if (to && !who.has(to)) who.set(to, 0);
+        if (!to) continue;
+        const now = who.get(to);
+        if (now) {
+          // Seen again: the day it has does, until it is old.
+          if (on && daysOld(on, o.at) < LINK_AGAIN) now.on = on;
+          continue;
+        }
+        if (logged >= ENOUGH_PAIRS && !cutShort) continue;
+        if (logged > 0 && on && daysOld(on, o.at) > LINK_DAYS) continue;
+        who.set(to, { times: 0, logged: 0, on: on ?? o.at.slice(0, 10) });
       }
       if (who.size) mine.set(host, who);
     }
   }
   /** An address that may be written: a resource's own, which is in its file too, or one that is nobody's. */
   const mayKeep = (host: string) =>
-    resourceAt(host) !== null ||
-    byHost.has(host) ||
-    (cleanLine(host) === host &&
-      !cleanRoute(`/${host.split('.').join('/')}`)?.includes(ID));
+    resourceAt(host) !== null || byHost.has(host) || isAnybodys(host);
   for (const [s, mine] of links)
     s.answered = [...mine]
       .filter(([host]) => mayKeep(host))
       .map(([host, who]) => ({
         host,
-        by: [...who.keys()].map((w) => w.logged).sort(),
+        by: [...who]
+          .map(([w, { on }]) => ({
+            service: w.logged,
+            ...(who.size > 1 && { on: on ?? o.at.slice(0, 10) }),
+          }))
+          .sort((a, b) => (a.service < b.service ? -1 : 1)),
       }))
       .sort((a, b) => (a.host < b.host ? -1 : 1));
   const queues = new Set(
@@ -283,7 +314,22 @@ export function measure(o: {
 
   /** What a resource is called: as short as it can be while no other of its kind here has that name. */
   const kindOf = (r: KnownResource) => systemKind(r, '', '');
+  /** What each was called before, by its file: a page and what points at it hang on that name. */
+  const had = new Map(
+    o.known
+      .flatMap((k) => k.calls)
+      .flatMap(({ to }) =>
+        to.is === 'system' && to.file ? [[to.file, to] as const] : [],
+      ),
+  );
   const resourceName = (r: KnownResource): string => {
+    const before = had.get(r.file);
+    if (before && before.kind === kindOf(r)) return before.name;
+    const taken = new Set(
+      [...had.values()]
+        .filter((t) => t.kind === kindOf(r))
+        .map((t) => t.name.toLowerCase()),
+    );
     const alike = o.resources.filter((x) => kindOf(x) === kindOf(r));
     const ways: ((x: KnownResource) => string)[] = [
       (x) => plainName(x.name.split('/').at(-1) ?? x.name, o.environment),
@@ -291,7 +337,9 @@ export function measure(o: {
       (x) => x.name,
     ];
     const way = ways.find(
-      (w) => alike.filter((x) => same(w(x), w(r))).length === 1,
+      (w) =>
+        !taken.has(w(r).toLowerCase()) &&
+        alike.filter((x) => same(w(x), w(r))).length === 1,
     );
     return way ? way(r) : r.file.replace(/\.md$/, '');
   };
@@ -349,7 +397,6 @@ export function measure(o: {
    * evenly.
    */
   const shares = (from: MeasuredService, who: Who) => {
-    const times = [...who.values()].reduce((a, b) => a + b, 0);
     const was = new Map(
       o.known
         .find((k) => k.logged === from.logged)
@@ -359,13 +406,18 @@ export function measure(o: {
     );
     const before = [...who.keys()].map((s) => was.get(s.service) ?? 0);
     const weight = (s: MeasuredService): number =>
-      times < ENOUGH_PAIRS && before.every((n) => n > 0)
+      sumOf(who, 'logged') < ENOUGH_PAIRS && before.every((n) => n > 0)
         ? was.get(s.service)!
-        : [...who.values()].every((n) => n > 0)
-          ? who.get(s)!
+        : [...who.values()].every((w) => w.times > 0)
+          ? who.get(s)!.times
           : 1;
     const all = [...who.keys()].reduce((n, s) => n + weight(s), 0);
     return (s: MeasuredService) => weight(s) / all;
+  };
+  /** What these calls are called while nobody knows a service behind them. */
+  const wasSystem = (from: MeasuredService, c: Answers['calls'][number]) => {
+    const t = systemOf(c.host, c.what, c.database);
+    if (t) from.renamed.push(targetKey(t));
   };
   for (const c of rows('calls')) {
     const from = services.get(nameOf(c.app));
@@ -375,6 +427,7 @@ export function measure(o: {
     const queue = isQueue(c.host, c.what);
     const who = queue ? undefined : links.get(from)!.get(c.host);
     if (who?.size) {
+      wasSystem(from, c);
       const share = shares(from, who);
       for (const [s] of who)
         addCall(
@@ -389,6 +442,7 @@ export function measure(o: {
       (queue ? null : answerer(c.host)) ??
       (resource && runsCode(resource.type) ? runsIn(resource.file) : null);
     if (other) {
+      wasSystem(from, c);
       if (other !== from)
         addCall(from, { is: 'service', name: other.service }, counted(c), true);
       continue;
@@ -401,6 +455,14 @@ export function measure(o: {
         sentTo.set(from, (sentTo.get(from) ?? new Map()).set(c.host, t));
     };
     if (resource) {
+      // Before Azure's list had it, it was called by its address.
+      from.renamed.push(
+        targetKey({
+          ...to,
+          name: c.host,
+          kind: systemKind(null, c.host, c.what),
+        } as Target),
+      );
       add(to, true);
       continue;
     }
@@ -423,6 +485,10 @@ export function measure(o: {
         if (!own.get(s)?.has(targetKey(target)))
           addCall(s, target, { ...c, ms: null, failedLately: 0 }, c.sure);
     }
+  for (const s of services.values()) {
+    const now = calls.get(s);
+    s.renamed = [...new Set(s.renamed)].filter((k) => !now?.has(k));
+  }
   for (const [s, mine] of calls)
     s.calls = [...mine.values()].map(({ sure, ...c }) => ({
       ...c,

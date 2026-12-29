@@ -65,7 +65,20 @@ export const ServiceTrafficSchema = z.object({
    * read sees that again, and without it a service would read as an outside system on such a day.
    */
   answered: z
-    .array(z.object({ host: z.string(), by: z.array(z.string()).min(1) }))
+    .array(
+      z.object({
+        host: z.string(),
+        by: z
+          .array(
+            z.object({
+              service: z.string(),
+              /** When it was last seen to answer, about: only there while more than one does. */
+              on: Day.optional(),
+            }),
+          )
+          .min(1),
+      }),
+    )
     .default([]),
   quiet: Day.optional(),
   routes: z.array(RouteSchema),
@@ -96,7 +109,9 @@ export type MeasuredService = {
   service: string;
   logged: string;
   file: string | null;
-  answered: { host: string; by: string[] }[];
+  answered: ServiceTraffic['answered'];
+  /** Keys of systems that are called something else now, or turned out to be a service: the same calls, not quiet ones. */
+  renamed: string[];
   seen: string;
   /** Routes that are only counted: they never answered, or nothing safe can be made of their name. */
   otherRoutes: number;

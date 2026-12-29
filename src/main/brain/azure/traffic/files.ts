@@ -128,6 +128,15 @@ export function renderTraffic(s: ServiceTraffic, environment: string): string {
 export const isTraffic = (text: string): boolean =>
   /^---\r?\nservice: /.test(text) && /^## Data\s*$/m.test(text);
 
+/**
+ * Whether the data in a file is no data at all, by a hand edit or a clash: it can be written again. Data that reads but
+ * does not fit is a newer Shellie's, and is left alone.
+ */
+export function isBroken(text: string): boolean {
+  const lines = text.split(/\r?\n/);
+  return parseJsonBlock(lines.slice(lines.lastIndexOf(DATA) + 1)) === null;
+}
+
 /** The data in a service's file; null for a file that is none, or that somebody broke. */
 export function parseTraffic(text: string): ServiceTraffic | null {
   const lines = text.split(/\r?\n/);

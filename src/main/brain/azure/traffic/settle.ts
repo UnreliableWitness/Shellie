@@ -114,15 +114,17 @@ function settleCalls(
   since: string | undefined,
   folded: ReadonlySet<string>,
 ): Call[] {
+  const renamed = new Set(s?.renamed);
   // Addresses that go as one now: what was named of them goes, also when it was named first.
   const known = new Map(
     old
       .filter(
         ({ to }) =>
-          to.is === 'service' ||
-          to.file !== null ||
-          to.name.startsWith('*.') ||
-          !folded.has(to.name.split('.').slice(1).join('.')),
+          !renamed.has(targetKey(to)) &&
+          (to.is === 'service' ||
+            to.file !== null ||
+            to.name.startsWith('*.') ||
+            !folded.has(to.name.split('.').slice(1).join('.'))),
       )
       .map((c) => [targetKey(c.to), c]),
   );

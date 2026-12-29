@@ -119,6 +119,8 @@ export function runningPages(o: {
   existing: ReadonlyMap<string, string>;
   /** Pages of a person that have such a name: left alone. */
   foreign?: readonly string[];
+  /** Damaged files of figures: a page made of one stays. */
+  broken?: readonly string[];
   repositories: ReadonlyMap<string, string>;
   answers?: ReadonlyMap<string, CodeAnswer>;
   today: string;
@@ -334,7 +336,13 @@ export function runningPages(o: {
     writes: new Map(
       [...pages].filter(([p, text]) => o.existing.get(p) !== text),
     ),
-    removes: [...o.existing.keys()].filter((p) => !pages.has(p)).sort(),
+    removes: [...o.existing]
+      .filter(
+        ([p, text]) =>
+          !pages.has(p) && !o.broken?.some((file) => text.includes(file)),
+      )
+      .map(([p]) => p)
+      .sort(),
   };
 }
 

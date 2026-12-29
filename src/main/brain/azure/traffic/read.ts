@@ -25,6 +25,8 @@ export type TrafficRead = {
   logs: number;
   /** Why nothing was read, and nothing changed; null when it was. */
   problem: AzureProblem | null;
+  /** What is known could not be read either. */
+  unreadable?: true;
   /** The services after it, by file name in the `traffic` folder. */
   services: Map<string, ServiceTraffic>;
   /** Files of the `traffic` folder to write, and to remove. */
@@ -126,6 +128,7 @@ export async function readTraffic(
   } catch {
     // What is known cannot be read now (a file is held): what would be written over it is not known to be right.
     out.problem = 'failed';
+    out.unreadable = true;
     return out;
   }
   out.services = known;
@@ -147,6 +150,7 @@ export async function readTraffic(
         answers,
         resources,
         known: before,
+        at,
       }),
       files: new Set(resources.map((r) => r.file)),
       at,

@@ -300,13 +300,19 @@ function section(title: string, items: string[]): string | null {
   return [`## ${title}`, '', ...sorted.map((i) => `- ${esc(i)}`)].join('\n');
 }
 
-function trafficPart(
-  t: {
-    services: { name: string; file: string }[];
-    old: AzureProblem | 'off' | null;
-  },
-  at: string,
-): string {
+export type TrafficPart = {
+  services: { name: string; file: string }[];
+  /** Why the figures are of an earlier read, or `off`; null when they are of this one. */
+  old: AzureProblem | 'off' | null;
+};
+
+/** What an overview says of the traffic, as it stands there. */
+export const trafficPartOf = (overview: string): string | undefined =>
+  /^## Traffic\n[\s\S]*?(?=\n+## |\s*$(?![\s\S]))/m.exec(
+    overview.replaceAll('\r\n', '\n'),
+  )?.[0];
+
+function trafficPart(t: TrafficPart, at: string): string {
   return [
     '## Traffic',
     t.old === null
@@ -332,12 +338,8 @@ export function renderOverview(o: {
   resources: { res: AzResource; file: string }[];
   result: AzureEnvironmentResult;
   previousReadOn?: string | null;
-  /** The services of its traffic; absent when it has none and is not read. */
-  traffic?: {
-    services: { name: string; file: string }[];
-    /** Why the figures are of an earlier read, or `off`; null when they are of this one. */
-    old: AzureProblem | 'off' | null;
-  };
+  /** The services of its traffic, or that part as it was; absent when it has none and is not read. */
+  traffic?: TrafficPart | string;
 }): string {
   const env = o.environment;
   const head = [`# Azure: ${esc(env.name)}`];
@@ -379,7 +381,11 @@ export function renderOverview(o: {
     when.join('\n'),
     info.join('\n\n'),
     resources.join('\n'),
-    ...(o.traffic ? [trafficPart(o.traffic, o.at)] : []),
+    ...(typeof o.traffic === 'string'
+      ? [o.traffic]
+      : o.traffic
+        ? [trafficPart(o.traffic, o.at)]
+        : []),
     section("Not readable with the reader's rights", o.result.notReadable),
     section('Failed on the last read', o.result.failed),
     section('Only a general read', o.result.genericOnly),

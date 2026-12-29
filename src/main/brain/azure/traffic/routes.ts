@@ -25,6 +25,15 @@ const WORD = /^[\w.~$*!,()-]+$/;
 const isCode = (w: string) =>
   /^[0-9a-f]{6,}$/i.test(w) && /\d/.test(w) && /[a-f]/i.test(w);
 
+/** Whether a part of a computer's name is of one customer or case. `s3`, `eu-west-1` and `orders-v2` are none. */
+export const isOneCase = (part: string): boolean =>
+  part.replace(/\D/g, '').length >= 3 ||
+  /^\d+$/.test(part) ||
+  part.length > LONGEST ||
+  part.split(/[-_]/).some(isCode) ||
+  isSecretValue(part) ||
+  cleanLine(part) !== part;
+
 /** One place of a route: itself, or `:id` when it can be somebody's or of one case. */
 function cleanPlace(raw: string): string {
   if (raw === '' || OPEN.test(raw)) return raw;
