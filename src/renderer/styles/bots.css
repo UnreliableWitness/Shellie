@@ -27,15 +27,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
-  background: var(--accent-bg);
 }
 .bot-avatar img {
   display: block;
   object-fit: contain;
-}
-.bot-avatar.is-dim {
-  background: var(--bg-selected);
 }
 .bot-avatar.is-dim img {
   filter: grayscale(1);
@@ -449,21 +444,6 @@
   padding: 12px 14px 14px 58px;
 }
 
-/* A creature on a soft ground, where one is chosen. */
-.bot-face {
-  flex: none;
-  align-self: flex-start;
-  display: flex;
-  border-radius: 50%;
-  background: radial-gradient(
-    circle at 50% 40%,
-    color-mix(in srgb, var(--series-1) 26%, transparent),
-    color-mix(in srgb, var(--series-1) 6%, transparent) 72%
-  );
-}
-.bot-face .bot-avatar {
-  background: none;
-}
 .bot-pulse {
   flex: none;
   width: 7px;

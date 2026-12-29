@@ -769,9 +769,11 @@ describe('changing a bot that exists', () => {
     render(<BotEditScreen botId="scope-guard" />);
     const faces = await question('Its face');
     // Triage's face is taken, its own is on.
-    expect(faces.getByRole('radio', { name: 'octopus, taken' })).toBeDisabled();
-    expect(faces.getByRole('radio', { name: 'puffer' })).toBeChecked();
-    await userEvent.click(faces.getByRole('radio', { name: 'jelly' }));
+    expect(
+      faces.getByRole('radio', { name: 'Decision tree, taken' }),
+    ).toBeDisabled();
+    expect(faces.getByRole('radio', { name: 'Braces' })).toBeChecked();
+    await userEvent.click(faces.getByRole('radio', { name: 'Terminal' }));
     await waitFor(() =>
       expect(callsOf(api.calls, 'bot:draftEdit').at(-1)?.[1]).toMatchObject({
         blocks: { creature: 'jelly' },

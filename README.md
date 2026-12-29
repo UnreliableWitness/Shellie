@@ -107,12 +107,12 @@ A brain is a plain git folder of Markdown. It is yours, on your machine, and rea
 
 <table>
 <tr>
-<td align="center" width="16%"><img src="assets/bots/octopus.png" width="84" alt="" /><br /><b>Triage</b><br /><sub>sizes each new work item and says what is missing</sub></td>
-<td align="center" width="16%"><img src="assets/bots/crab.png" width="84" alt="" /><br /><b>PR reviewer</b><br /><sub>points at the lines a person should look at</sub></td>
-<td align="center" width="16%"><img src="assets/bots/shrimp.png" width="84" alt="" /><br /><b>CI fixer</b><br /><sub>fixes a failed build and waits for your push</sub></td>
-<td align="center" width="16%"><img src="assets/bots/snail.png" width="84" alt="" /><br /><b>Brain keeper</b><br /><sub>proposes what the brain should learn from closed work</sub></td>
-<td align="center" width="16%"><img src="assets/bots/puffer.png" width="84" alt="" /><br /><b>Scope guard</b><br /><sub>says when a request falls outside the project</sub></td>
-<td align="center" width="16%"><img src="assets/bots/seahorse.png" width="84" alt="" /><br /><b>Wiki keeper</b><br /><sub>corrects the page a merge made untrue</sub></td>
+<td align="center" width="16%"><img src="assets/bots/octopus.svg" width="84" alt="" /><br /><b>Triage</b><br /><sub>sizes each new work item and says what is missing</sub></td>
+<td align="center" width="16%"><img src="assets/bots/crab.svg" width="84" alt="" /><br /><b>PR reviewer</b><br /><sub>points at the lines a person should look at</sub></td>
+<td align="center" width="16%"><img src="assets/bots/shrimp.svg" width="84" alt="" /><br /><b>CI fixer</b><br /><sub>fixes a failed build and waits for your push</sub></td>
+<td align="center" width="16%"><img src="assets/bots/snail.svg" width="84" alt="" /><br /><b>Brain keeper</b><br /><sub>proposes what the brain should learn from closed work</sub></td>
+<td align="center" width="16%"><img src="assets/bots/puffer.svg" width="84" alt="" /><br /><b>Scope guard</b><br /><sub>says when a request falls outside the project</sub></td>
+<td align="center" width="16%"><img src="assets/bots/seahorse.svg" width="84" alt="" /><br /><b>Wiki keeper</b><br /><sub>corrects the page a merge made untrue</sub></td>
 </tr>
 </table>
 

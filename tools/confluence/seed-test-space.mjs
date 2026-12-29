@@ -144,12 +144,9 @@ if (!attached.results.length) {
   const form = new FormData();
   form.append(
     'file',
-    new Blob(
-      [readFileSync(new URL('../../assets/bots/angler.png', import.meta.url))],
-      {
-        type: 'image/png',
-      },
-    ),
+    new Blob([readFileSync(new URL('./angler.png', import.meta.url))], {
+      type: 'image/png',
+    }),
     'angler one.png',
   );
   await api(`/rest/api/content/${pictures}/child/attachment`, {

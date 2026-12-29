@@ -114,8 +114,9 @@ Report only what you can point at in the code and can say how it would go wrong.
 Finding nothing is a fine answer.`;
 
 /**
- * The bots' faces: a little worker from the sea per kind of bot, drawn once (`assets/ART.md`). A kind names one; the ones
- * no kind uses yet wait for theirs.
+ * The bots' faces: a symbol of the job per kind of bot (`assets/ART.md`). The first eight keep the names of the sea
+ * creatures they were until 2026-12-29: a bot's page in the brain says them, and a colleague's older Shellie reads that
+ * page too. The rest are for bots people make, which have no job of their own to show.
  */
 export const BOT_CREATURES = [
   'octopus',
@@ -126,8 +127,34 @@ export const BOT_CREATURES = [
   'shrimp',
   'crab',
   'seahorse',
+  'markup',
+  'lambda',
+  'binary',
+  'loop',
 ] as const;
 export type BotCreature = (typeof BOT_CREATURES)[number];
+/** What a face shows, in words for the screen: the names above are only for the page. */
+export const FACE_NAMES: Record<BotCreature, string> = {
+  octopus: 'Decision tree',
+  puffer: 'Braces',
+  angler: 'Shield',
+  jelly: 'Terminal',
+  snail: 'Knowledge graph',
+  shrimp: 'Bug',
+  crab: 'Pull request',
+  seahorse: 'Page',
+  markup: 'Code tag',
+  lambda: 'Lambda',
+  binary: 'Zero and one',
+  loop: 'Loop',
+};
+/** The faces that say no job: a bot someone makes gets one of these first. */
+const PLAIN_FACES: readonly BotCreature[] = [
+  'markup',
+  'lambda',
+  'binary',
+  'loop',
+];
 
 /**
  * The kinds of bot this Shellie knows. The kind, never the page, fixes when a bot runs, what it may read and what it
@@ -141,7 +168,7 @@ export const BOT_KINDS: Record<
     reads: readonly BotRead[];
     writes: readonly BotWrite[];
     defaultJob: string;
-    /** The sea creature that is this kind's face (`assets/bots/<name>.png`). */
+    /** This kind's face (`assets/bots/<name>.svg`). */
     creature: BotCreature;
   }
 > = {
@@ -151,7 +178,6 @@ export const BOT_KINDS: Record<
     reads: ['brain', 'repos', 'work-items'],
     writes: ['comment', 'tags'],
     defaultJob: TRIAGE_JOB,
-    // Many arms, a tag in each.
     creature: 'octopus',
   },
   keeper: {
@@ -160,7 +186,6 @@ export const BOT_KINDS: Record<
     reads: ['brain', 'repos', 'work-items', 'pull-requests'],
     writes: ['proposal', 'question', 'tags'],
     defaultJob: KEEPER_JOB,
-    // Slow and careful, and it leaves a trail.
     creature: 'snail',
   },
   implementer: {
@@ -177,7 +202,6 @@ export const BOT_KINDS: Record<
     reads: ['brain', 'repos'],
     writes: ['finding'],
     defaultJob: AUDITOR_JOB,
-    // A light of its own, for what hides in the dark.
     creature: 'angler',
   },
 };
@@ -251,7 +275,9 @@ export function starterBlocks(used: readonly BotCreature[]): BotBlocks {
     reads: ['work-items'],
     writes: ['comment'],
     tags: [],
-    creature: BOT_CREATURES.find((c) => !used.includes(c)) ?? BOT_CREATURES[0],
+    creature:
+      [...PLAIN_FACES, ...BOT_CREATURES].find((c) => !used.includes(c)) ??
+      PLAIN_FACES[0],
   };
 }
 
@@ -753,7 +779,6 @@ export const READY_BOTS: readonly {
       reads: ['brain', 'work-items'],
       writes: ['comment', 'tags'],
       tags: ['scope-in', 'scope-out', 'scope-unclear'],
-      // It swells up when something does not fit.
       creature: 'puffer',
     },
     does: 'Reads each new work item against what the brain says the project is and is not, and says whether it fits.',
@@ -768,7 +793,6 @@ export const READY_BOTS: readonly {
       reads: ['build-log', 'repos', 'brain'],
       writes: ['fix'],
       tags: [],
-      // Small, and it cleans up after the others.
       creature: 'shrimp',
     },
     does: 'Reads why a build failed and the code it failed on, and makes a fix that waits for you to push or discard.',
@@ -783,7 +807,6 @@ export const READY_BOTS: readonly {
       reads: ['pull-requests', 'repos', 'brain', 'work-items'],
       writes: ['pr-comment'],
       tags: [],
-      // It picks a change over, piece by piece.
       creature: 'crab',
     },
     does: 'Reads each pull request and the code around its change, and leaves a summary and comments on the lines a person should look at.',
@@ -798,7 +821,6 @@ export const READY_BOTS: readonly {
       reads: ['pull-requests', 'wiki', 'repos', 'brain'],
       writes: ['wiki'],
       tags: [],
-      // It keeps still by the page it holds on to.
       creature: 'seahorse',
     },
     does: 'Reads each merged pull request against the project’s wiki, and changes the one page that is no longer true.',

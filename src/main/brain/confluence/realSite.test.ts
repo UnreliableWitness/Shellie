@@ -89,7 +89,7 @@ describe.skipIf(!SITE || !EMAIL || !TOKEN)('a real Confluence site', () => {
     const [picture] = await fs.readdir(path.join(wiki, '.attachments'));
     expect(
       (await fs.readFile(path.join(wiki, '.attachments', picture))).equals(
-        await fs.readFile('assets/bots/angler.png'),
+        await fs.readFile('tools/confluence/angler.png'),
       ),
     ).toBe(true);
 

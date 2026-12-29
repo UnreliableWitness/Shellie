@@ -27,8 +27,8 @@ const mac = {
 };
 const SIZES = [16, 24, 32, 48, 64, 128, 256, 512, 1024];
 
-// Each SVG draws its platform's whole icon: Windows the clam alone, filling the square, macOS the clam on Apple's
-// grid (a tile of 824 of 1024, centred). 16-32 px use the -small drawings, with fewer facets and the clam larger.
+// Each SVG draws its platform's whole icon: the shebang on a tile, on Windows filling the square, on macOS on Apple's
+// grid (824 of 1024, centred). 16-32 px use the -small drawings, larger and with thicker strokes.
 const render = (set, size) =>
   Buffer.from(
     new Resvg(size <= 32 ? set.small : set.big, {

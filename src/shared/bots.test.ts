@@ -8,6 +8,7 @@ import {
   keptBots,
   withoutBot,
   BOT_CREATURES,
+  FACE_NAMES,
   BOT_KINDS,
   readyBot,
   BotReportSchema,
@@ -299,14 +300,15 @@ describe('a report', () => {
 });
 
 describe('the crew', () => {
-  it('every creature has its picture, and every kind names one', async () => {
+  it('every face has its picture and a name, and every kind names one', async () => {
     const fs = await import('node:fs');
     const path = await import('node:path');
     for (const c of BOT_CREATURES)
       expect(
-        fs.existsSync(path.join(__dirname, '../../assets/bots', `${c}.png`)),
+        fs.existsSync(path.join(__dirname, '../../assets/bots', `${c}.svg`)),
         c,
       ).toBe(true);
+    expect(new Set(Object.values(FACE_NAMES)).size).toBe(BOT_CREATURES.length);
     for (const k of Object.values(BOT_KINDS))
       expect(BOT_CREATURES).toContain(k.creature);
     expect(BOT_KINDS.triage.creature).toBe('octopus');
@@ -631,8 +633,12 @@ describe('a bot that is being made', () => {
       reads: ['work-items'],
       writes: ['comment'],
       tags: [],
-      creature: 'angler',
+      creature: 'markup',
     });
+    // Every face that says no job is in use: then one of a job no bot here does.
+    expect(
+      starterBlocks(['markup', 'lambda', 'binary', 'loop', 'octopus']).creature,
+    ).toBe('puffer');
   });
 });
 
