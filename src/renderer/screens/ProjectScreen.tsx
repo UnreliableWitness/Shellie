@@ -1,3 +1,4 @@
+import type { LineStage } from '../../shared/line';
 import { PageHeader } from '../components/ui';
 import { statusText } from '../connectionStatus';
 import { useHome } from '../hooks/useHome';
@@ -23,7 +24,7 @@ const host = (url: string): string => {
  * The active project's Overview: its line of work, sprint, brains, bots and repositories at a glance, with the ways there. It defines
  * nothing: what the project is stands in its brain, what is different on this computer in Settings.
  */
-export function ProjectScreen() {
+export function ProjectScreen({ stage }: { stage?: LineStage }) {
   const connection = useStore(activeConnection);
   const go = useStore((s) => s.go);
   const { snapshot } = useHome();
@@ -80,7 +81,7 @@ export function ProjectScreen() {
       />
       <div className="home-bands">
         <ProjectFacts connection={connection} />
-        <LineBand key={id} connection={connection} />
+        <LineBand key={id} connection={connection} stage={stage} />
         {/* The work, wide; what the project knows and runs on, narrow. Under 1000 px one column. */}
         <div className="project-cols">
           <div className="project-col">

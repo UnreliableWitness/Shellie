@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { LineItem, LineView } from '../../../shared/line';
+import type { LineItem, LineStage, LineView } from '../../../shared/line';
 import type { Connection } from '../../../shared/types';
 import { useStore } from '../../store';
 import { installFakeApi } from '../../test-helpers/fakeApi';
@@ -22,7 +22,7 @@ const item = (over: Partial<LineItem>): LineItem => ({
   steps: null,
   ...over,
 });
-const show = (over: Partial<LineView> = {}) => {
+const show = (over: Partial<LineView> = {}, stage?: LineStage) => {
   const fake = installFakeApi({
     'line:get': () => ({
       stages: ['to-size', 'sized', 'building', 'review', 'merged'],
@@ -66,12 +66,20 @@ const show = (over: Partial<LineView> = {}) => {
     }),
     'shell:openExternal': () => undefined,
   });
-  render(<LineBand connection={{ id: 'c1' } as Connection} />);
+  render(<LineBand connection={{ id: 'c1' } as Connection} stage={stage} />);
   return fake;
 };
 afterEach(() => useStore.setState({ screen: { kind: 'home' } }));
 
 describe('LineBand', () => {
+  it('opens at the stage that was pressed on Home', async () => {
+    show({}, 'merged');
+    const merged = await screen.findByRole('button', { name: /Merged/ });
+    expect(merged).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+    expect(screen.getByText('#2 Old')).toBeInTheDocument();
+  });
+
   it('counts each stage, and lists what goes on with what it took and where a person stepped in', async () => {
     const fake = show();
     const band = await screen.findByRole('region', {

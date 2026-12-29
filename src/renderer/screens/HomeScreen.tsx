@@ -4,6 +4,7 @@ import { useEffect, useMemo } from 'react';
 import { SwitchedOffNotice } from '../components/dreams/SwitchedOffNotice';
 import { useDreams } from '../components/dreams/useDreams';
 import { Band } from '../components/home/Band';
+import { LineRow } from '../components/home/LineRow';
 import { NeedsYouCard } from '../components/home/NeedsYouCard';
 import {
   GetStartedBand,
@@ -131,6 +132,9 @@ export function HomeScreen() {
         )}
         <div className="home-cols">
           <div className="home-work">
+            {settingUp === false && (snapshot || !failed) && (
+              <LineRow ready={snapshot !== null} />
+            )}
             <TasksBand today={today} />
             {connections.length > 0 && <UpNextBand snapshot={snapshot} />}
             {connections.length > 0 &&

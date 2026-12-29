@@ -68,6 +68,59 @@ beforeEach(() =>
 );
 
 describe('Home page', () => {
+  it('shows the line above My tasks once the first steps are put away', async () => {
+    const done = {
+      ...defaultSettings(),
+      onboarding: {
+        ...defaultSettings().onboarding,
+        dismissedAt: '2026-12-01T00:00:00Z',
+      },
+    };
+    const line = {
+      stages: ['merged' as const],
+      items: [
+        {
+          key: 'a',
+          stage: 'merged' as const,
+          number: '#1',
+          title: 'Work',
+          by: null,
+          url: null,
+          pull: null,
+          taskId: null,
+          runIds: [],
+          at: '2026-12-20T00:00:00Z',
+          took: null,
+          steps: null,
+        },
+      ],
+      more: [],
+      problem: null,
+      readAt: '2026-12-29T00:00:00Z',
+    };
+    useStore.setState({ settings: done });
+    const { calls } = installFakeApi({
+      'home:get': () => snapshot(),
+      'settings:get': () => done,
+      'line:get': () => line,
+    });
+    const { unmount } = render(<Shell />);
+    const row = await screen.findByRole('button', { name: '1 merged' });
+    expect(
+      row.compareDocumentPosition(
+        screen.getByRole('region', { name: 'My tasks' }),
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    unmount();
+    // While there are first steps left, those come first.
+    calls.length = 0;
+    useStore.setState({ settings: defaultSettings() });
+    render(<Shell />);
+    await screen.findByRole('region', { name: 'My tasks' });
+    await act(async () => {});
+    expect(calls.some((c) => c.channel === 'line:get')).toBe(false);
+  });
+
   it('shows the cached snapshot without waiting for a rebuild', async () => {
     const { calls } = installFakeApi({ 'home:get': () => snapshot() });
     render(<Shell />);

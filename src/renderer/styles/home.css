@@ -489,6 +489,21 @@
   gap: 10px;
 }
 
+/* The project's line in one row: a stage leads to the Overview. */
+.home-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+  min-height: 20px;
+  padding: 0 16px;
+  font-size: 13px;
+}
+.home-line-stages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
 /* An offer: one feature in one line, with its button and Not now. */
 .home-offer {
   display: flex;
