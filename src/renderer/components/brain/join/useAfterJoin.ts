@@ -1,7 +1,8 @@
 import { useCallback } from 'react';
 import type { Brain } from '../../../../shared/brain';
 import { api } from '../../../api';
-import { anyFetching, nextStep, stepsFrom } from '../../../onboardingState';
+import { stepsNow } from '../../../hooks/useOnboardingSteps';
+import { anyFetching, nextStep } from '../../../onboardingState';
 import { useStore } from '../../../store';
 
 /** Whether the joined project's repositories are being fetched: they count as added, so Get started goes on past them. */
@@ -22,7 +23,7 @@ export function useAfterJoin(from?: 'get-started'): (brain: Brain) => void {
       const leave = (fetching: boolean) => {
         const after = from
           ? nextStep(
-              stepsFrom({ ...useStore.getState(), brains: [brain], fetching }),
+              stepsNow({ brains: [brain], fetching }),
               'brain',
               brain.connectionId,
             )

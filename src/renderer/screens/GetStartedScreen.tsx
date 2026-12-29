@@ -15,8 +15,8 @@ import { useSetup } from '../components/setup/useSetup';
 import type { OnboardingStep } from '../components/ui/StepStrip';
 import { useActiveBrains } from '../hooks/useBrains';
 import { joinScreenOf, useTeamBrains } from '../hooks/useTeamBrains';
-import { useFetching } from '../hooks/useFetching';
-import { ONBOARDING_ORDER, stepsFrom } from '../onboardingState';
+import { useOnboardingSteps } from '../hooks/useOnboardingSteps';
+import { ONBOARDING_ORDER } from '../onboardingState';
 import { useStore } from '../store';
 import { track } from '../telemetry';
 
@@ -145,16 +145,7 @@ export function StepCards({ band }: { band?: boolean }) {
   const connections = useStore((s) => s.connections);
   const repos = useStore((s) => s.repos);
   const brains = useActiveBrains();
-  const fetching = useFetching();
-  const tasks = useStore((s) => s.tasks);
-  const steps = stepsFrom({
-    settings,
-    connections,
-    repos,
-    brains,
-    tasks,
-    fetching,
-  });
+  const { steps, fetching } = useOnboardingSteps();
   const actions = useStepActions(brains);
   const [detected, setDetected] = useState<AgentsDetected | null>(null);
   const setup = useSetup({ run: false });

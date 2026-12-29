@@ -6,10 +6,8 @@ import { PageHeader, StepStrip, WorkItemTypeIcon } from '../components/ui';
 import { Failed, Loading } from '../components/ui/LoadState';
 import { firstTasks } from '../home/firstTask';
 import { useUpNext } from '../home/useUpNext';
-import { useActiveBrains } from '../hooks/useBrains';
-import { useFetching } from '../hooks/useFetching';
 import { useHome } from '../hooks/useHome';
-import { stepsFrom } from '../onboardingState';
+import { useOnboardingSteps } from '../hooks/useOnboardingSteps';
 import { reposForConnection, startRepoFor, useStartTask } from '../startTask';
 import { activeConnection, useStore } from '../store';
 import { track } from '../telemetry';
@@ -169,15 +167,7 @@ export function FirstTaskScreen({ connectionId }: { connectionId?: string }) {
     (s) =>
       s.connections.find((c) => c.id === connectionId) ?? activeConnection(s),
   );
-  const fetching = useFetching(connection?.id);
-  const steps = stepsFrom({
-    fetching,
-    settings: useStore((s) => s.settings),
-    connections: useStore((s) => s.connections),
-    repos: useStore((s) => s.repos),
-    brains: useActiveBrains(),
-    tasks: useStore((s) => s.tasks),
-  });
+  const { steps, fetching } = useOnboardingSteps(connection?.id);
   return (
     <div className="page">
       <StepStrip current="first-task" steps={steps} />

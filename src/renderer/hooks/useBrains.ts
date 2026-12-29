@@ -188,6 +188,10 @@ const subscribeList = (fn: () => void): (() => void) => {
 
 const listNow = (): BrainList => list.state;
 
+/** The brains of the window's list that are not archived, for code outside React; empty while nothing shows the list. */
+export const activeBrainsNow = (): BrainView[] =>
+  listNow().brains.filter((b) => !b.archived);
+
 /** How many `brain:list` calls were made so far: an answer numbered at most this was asked before now. */
 export const brainListAsks = (): number => list.asked;
 

@@ -5,8 +5,8 @@ import { SetupList } from '../components/setup/SetupList';
 import { ProjectsHere } from '../components/setup/ProjectsHere';
 import { useSetup } from '../components/setup/useSetup';
 import { PageHeader, StepStrip } from '../components/ui';
-import { useActiveBrains } from '../hooks/useBrains';
-import { nextStep, stepsFrom } from '../onboardingState';
+import { stepsNow, useOnboardingSteps } from '../hooks/useOnboardingSteps';
+import { nextStep } from '../onboardingState';
 import { useStore } from '../store';
 import { track } from '../telemetry';
 
@@ -16,14 +16,7 @@ export function ComputerScreen() {
   const go = useStore((s) => s.go);
   const back = useStore((s) => s.back);
   const notify = useStore((s) => s.notify);
-  const brains = useActiveBrains();
-  const steps = stepsFrom({
-    settings: useStore((s) => s.settings),
-    connections: useStore((s) => s.connections),
-    repos: useStore((s) => s.repos),
-    brains,
-    tasks: useStore((s) => s.tasks),
-  });
+  const { steps, fetching } = useOnboardingSteps();
   const { report, checking, again } = useSetup({ run: true });
   const [continuing, setContinuing] = useState(false);
   // One primary button on the page: Set up everything while it shows, else Continue.
@@ -51,7 +44,7 @@ export function ComputerScreen() {
     if (screen.kind === 'computer' && screen.from === 'job') return back();
     if (!onboarding) return go({ kind: 'home' });
     track('onboarding.step', { step: 'agents', outcome: 'continued' });
-    go(nextStep(stepsFrom({ ...useStore.getState(), brains }), 'agents'));
+    go(nextStep(stepsNow({ fetching }), 'agents'));
   };
 
   return (

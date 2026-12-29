@@ -12,7 +12,8 @@ import { errorMessage } from '../../shared/errors';
 import { ROLE_PHRASE } from '../components/brain/project/partWords';
 import { PageHeader, StepStrip } from '../components/ui';
 import { useActiveBrains } from '../hooks/useBrains';
-import { nextStep, stepsFrom } from '../onboardingState';
+import { stepsNow, useOnboardingSteps } from '../hooks/useOnboardingSteps';
+import { nextStep } from '../onboardingState';
 import { useStore } from '../store';
 import { track } from '../telemetry';
 
@@ -185,13 +186,7 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
   const notify = useStore((s) => s.notify);
   const from = screen.kind === 'add-repo' ? screen.from : 'settings';
   const brains = useActiveBrains();
-  const steps = stepsFrom({
-    settings: useStore((s) => s.settings),
-    connections: useStore((s) => s.connections),
-    repos: useStore((s) => s.repos),
-    brains,
-    tasks: useStore((s) => s.tasks),
-  });
+  const { steps } = useOnboardingSteps();
   const onboarding = from === 'get-started';
 
   const [folder, setFolder] = useState(initial ?? '');
@@ -337,7 +332,7 @@ export function AddRepoScreen({ folder: initial }: { folder?: string }) {
     else if (onboarding) {
       go(
         nextStep(
-          stepsFrom({ ...useStore.getState(), repos: [added], brains }),
+          stepsNow({ repos: [added] }),
           'repository',
           connectionId ?? undefined,
         ),
