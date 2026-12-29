@@ -106,17 +106,18 @@ A name that is asked often under a small, fixed set of values can still get thro
 
 ## Switching it on
 
-In the brain's Azure settings each environment gets **Read its traffic**, off at first. Production asks once more. The yes
+On the brain's Sources page, under Azure, each environment gets **Read its traffic**, off at first. Production asks once more. The yes
 is in the brain, as the environment is: on a shared brain the keeper's computer reads for everybody. Changing the
 subscription or resource groups switches it off. This is another switch than the Implementer's look at the log, which
 stays on each computer.
 
-An environment without Application Insights says so there, and nothing else changes.
+An environment without Application Insights says so there, and nothing else changes. An older Shellie that saves the environments
+switches it off, which is harmless.
 
 ## Which repository a service comes from
 
 Shellie suggests one from the project's repositories, by the name of the image or of the service. It is never taken as
-true: a person says yes or picks another, for all services in one go, in the same settings. A yes becomes the page's
+true: a person says yes or picks another, for all services in one go, in the same place. A yes becomes the page's
 `runsRepository`. **Needs you** has one line
 while services wait. "Not ours" is an answer too. The answer is kept in the brain and holds for the same service in other
 environments. Without an answer the page says "Code: not known".
