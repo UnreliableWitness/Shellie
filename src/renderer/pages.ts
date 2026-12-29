@@ -22,6 +22,7 @@ export { DreamSetupScreen } from './screens/DreamSetupScreen';
 export { DreamsScreen } from './screens/DreamsScreen';
 export { FinishScreen } from './screens/FinishScreen';
 export { FirstTaskScreen } from './screens/FirstTaskScreen';
+export { LiveScreen } from './screens/LiveScreen';
 export { NewTaskScreen } from './screens/NewTaskScreen';
 export { ProjectScreen } from './screens/ProjectScreen';
 export { SecretsImportScreen } from './screens/SecretsImportScreen';

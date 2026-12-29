@@ -80,6 +80,15 @@
   --scrim: rgba(0, 0, 0, 0.4);
   /* The scrollbar thumb (app.css); the track stays clear so a scrolling pane has no gutter stripe. */
   --scroll-thumb: rgba(255, 255, 255, 0.2);
+  /* The live view is dark in both themes: its light is what happens (engine.ts has the scene's own colours). */
+  --live-bg: #0a0a0b;
+  --live-fade: rgba(10, 10, 11, 0.94);
+  --live-clear: rgba(10, 10, 11, 0);
+  --live-text: #f4f2ee;
+  --live-muted: #b5b3b0;
+  --live-good: #8bd97c;
+  --live-wait: #f2c94c;
+  --live-bad: #ff8d95;
   /* The brain's sky (Home, Read's front page) lies on the page's own background; `--sky` is a plain colour, the scene reads it. */
   --sky: #201f1e;
   --sky-text: rgba(255, 255, 255, 0.9);
@@ -185,6 +194,15 @@
     --danger-hover: #8e1f25;
     --focus-ring: rgba(0, 0, 0, 0.3);
     --highlight-flash: rgba(0, 120, 212, 0.18);
+    /* The live view, dark here too: see the dark block. */
+    --live-bg: #0a0a0b;
+    --live-fade: rgba(10, 10, 11, 0.94);
+    --live-clear: rgba(10, 10, 11, 0);
+    --live-text: #f4f2ee;
+    --live-muted: #b5b3b0;
+    --live-good: #8bd97c;
+    --live-wait: #f2c94c;
+    --live-bad: #ff8d95;
     /* The sky on the light page: dark stars on its background. */
     --sky: #faf9f8;
     --sky-text: rgba(0, 0, 0, 0.9);

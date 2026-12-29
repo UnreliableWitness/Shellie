@@ -106,6 +106,8 @@ function Page({ pages, failed }: { pages: Pages | null; failed: boolean }) {
       return <pages.BotTeamWeekScreen />;
     case 'sprint':
       return <pages.SprintScreen />;
+    case 'live':
+      return <pages.LiveScreen />;
     case 'week':
       return <pages.WeekScreen />;
     case 'cost':

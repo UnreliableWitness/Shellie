@@ -1,5 +1,6 @@
 import type { RoomToday } from './roomToday';
 import type { LineView } from './line';
+import type { LiveBranch, LiveFacts } from './liveView';
 import type { BrainWork } from './brainWork';
 import type { LimitRow } from './limitsView';
 import type { DayLimit } from './dayLimit';
@@ -964,6 +965,26 @@ export type Channels = {
   'line:get': {
     args: [connectionId: string, fresh?: boolean];
     result: LineView;
+  };
+  /** What the live view of a project is made of. The tracker's part is kept a few minutes; `fresh` asks it again. */
+  'live:facts': {
+    args: [connectionId: string, fresh?: boolean];
+    result: LiveFacts;
+  };
+  /** What the project's open tasks changed so far; asked every few seconds while the view is on screen. */
+  'live:branches': { args: [connectionId: string]; result: LiveBranch[] };
+  /**
+   * The lines of one file of the view, as the default branch has it, or a task's worktree (`branch`, a `LiveBranch.key`);
+   * null for one it does not show.
+   */
+  'live:text': {
+    args: [
+      connectionId: string,
+      repoId: string,
+      path: string,
+      branch: string | null,
+    ];
+    result: string[] | null;
   };
   /** The Cost page's report from the ledger. */
   'cost:report': { args: [query: CostReportQuery]; result: CostReport };

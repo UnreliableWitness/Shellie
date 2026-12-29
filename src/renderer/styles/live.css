@@ -1,0 +1,94 @@
+/* The live view: a canvas that fills the page, with its words above and its controls below. */
+.live {
+  position: relative;
+  overflow: hidden;
+  background: var(--live-bg);
+  color: var(--live-text);
+  color-scheme: dark;
+}
+.live-view,
+.live-names {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.live-view {
+  touch-action: none;
+  cursor: grab;
+}
+.live-view:active {
+  cursor: grabbing;
+}
+.live-view:focus-visible {
+  outline: 2px solid var(--sky-accent);
+  outline-offset: -2px;
+}
+.live-names {
+  pointer-events: none;
+}
+.live-head {
+  position: relative;
+  padding: 16px 24px 40px;
+  background: linear-gradient(var(--live-fade) 74%, var(--live-clear));
+  pointer-events: none;
+}
+.live-head h1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 32px;
+  font-weight: 300;
+  line-height: 1.15;
+}
+.live-head h1 button {
+  color: var(--live-muted);
+  pointer-events: auto;
+}
+.live-status,
+.live-where {
+  margin: 4px 0 0;
+}
+.live-status {
+  font-weight: 600;
+}
+.live-status.is-good {
+  color: var(--live-good);
+}
+.live-status.is-wait {
+  color: var(--live-wait);
+}
+.live-status.is-bad {
+  color: var(--live-bad);
+}
+.live-status.is-dim,
+.live-where {
+  color: var(--live-muted);
+}
+.live-foot {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 32px 24px 16px;
+  background: linear-gradient(var(--live-clear), var(--live-fade) 45%);
+}
+.live-foot input {
+  flex: 1 1 200px;
+  min-width: 0;
+  margin: 0 8px;
+}
+.live-moment {
+  min-width: 9em;
+  font-variant-numeric: tabular-nums;
+}
+.live-note {
+  position: relative;
+  max-width: 34em;
+  margin: auto;
+  padding: 24px;
+  text-align: center;
+}

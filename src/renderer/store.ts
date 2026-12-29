@@ -230,6 +230,8 @@ export type Screen =
   /** What the bots did on every computer this week, from Azure DevOps. */
   | { kind: 'bot-team' }
   | { kind: 'sprint' }
+  /** The active project's live view, opened by its whole name only while it is tried (2026-12-29). */
+  | { kind: 'live' }
   /** Every task's time in one week, across projects (for timesheets). */
   | { kind: 'week' }
   /** What AI cost, and with `limits` what may be spent without a person (out of Home since 2026-11-29). */
@@ -1358,6 +1360,7 @@ function leaving(s: Store): Pick<Store, 'lastScreens'> | null {
  */
 const FOLLOWS_PROJECT: ReadonlySet<Screen['kind']> = new Set([
   'sprint',
+  'live',
   'week',
   'cost',
   'dreams',
