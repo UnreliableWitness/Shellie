@@ -64,6 +64,14 @@ const FindingSchema = z.object({
     .optional(),
   reopened: z.string().optional(),
   gone: z.object({ why: z.string(), at: z.string() }).optional(),
+  item: z
+    .object({
+      id: z.number().int(),
+      repo: z.string().nullable(),
+      url: z.string(),
+      at: z.string(),
+    })
+    .optional(),
 });
 
 const AuditSchema: z.ZodType<Audit> = z.object({

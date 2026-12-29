@@ -61,7 +61,21 @@ export type Finding = {
   /** Why it is open again. */
   reopened?: string;
   gone?: { why: string; at: string };
+  /** The work item a person made of it. The finding stays open until a look no longer sees it. */
+  item?: FindingItem;
 };
+
+/** `repo`: where a GitHub issue is, null on Azure DevOps. */
+export type FindingItem = {
+  id: number;
+  repo: string | null;
+  url: string;
+  at: string;
+};
+
+/** An open finding that waits for a person: nobody decided on it, or it opened again after they did. */
+export const isUndecided = (f: Finding): boolean =>
+  f.state === 'open' && (!f.item || f.reopened !== undefined);
 
 export type Audit = {
   format: 1;
@@ -270,6 +284,48 @@ export function mergePlan(
   });
   parts.push(...[...unseen, ...left].map(carried));
   return { ...a, round: a.round + 1, plannedAt: at, parts, numbered };
+}
+
+export const SERIOUS: Record<Finding['severity'], string> = {
+  high: 'High',
+  medium: 'Medium',
+  low: 'Low',
+};
+/** What a finding says without its title, and nothing of its history or of the brain. */
+const findingBody = (f: Finding): string =>
+  [
+    `How serious: ${SERIOUS[f.severity]}`,
+    `Where: ${f.repo}, ${f.file}:${f.line}`,
+    '',
+    `What could go wrong: ${f.wrong}`,
+    '',
+    `How to fix it: ${f.fix}`,
+  ].join('\n');
+/** A finding as a person passes it on. */
+export const findingText = (f: Finding): string =>
+  `${f.title}\n${findingBody(f)}`;
+
+/** The most both trackers take for a title. */
+export const ITEM_TITLE_MAX = 255;
+export const ITEM_TEXT_MAX = 5000;
+/** A finding as a work item, before a person changes it. */
+export const itemDraft = (f: Finding): { title: string; text: string } => ({
+  title: clipWords(oneLine(f.title), ITEM_TITLE_MAX),
+  text: `${findingBody(f)}\n\nFound by the Security auditor in Shellie.`,
+});
+
+/** Types that hold other work or are no work on code. */
+const NO_FIX =
+  /^(epic|feature|initiative|impediment|test |shared |code review|feedback )/i;
+/** The types a fix can be, and the one it is unless a person says otherwise: a bug where there is one. */
+export function fixTypes(all: string[]): { types: string[]; type: string } {
+  const fit = all.filter((t) => !NO_FIX.test(t));
+  const types = fit.length ? fit : all;
+  const type =
+    ['bug', 'issue', 'task']
+      .map((want) => types.find((t) => t.toLowerCase() === want))
+      .find((t) => t !== undefined) ?? types[0];
+  return { types, type: type ?? '' };
 }
 
 export const DECISION_TITLE_MAX = 120;

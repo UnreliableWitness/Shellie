@@ -34,6 +34,11 @@ export function azureItems(
     // Azure DevOps ids are unique in the organization, so these need no project.
     forStart: (key) => client.workItemForStart(key.id),
     details: async (key) => toItemDetails(await client.workItemDetails(key.id)),
+    create: async (place, { repo: _none, ...o }) => ({
+      id: (await client.createWorkItem(place, o)).id,
+      place,
+    }),
+    newIn: async () => null,
     update: (key, change) => client.updateWorkItem(key.id, change),
     estimate: (key) => client.workItemEstimate(key.id),
     comments: (key, ...rest) =>

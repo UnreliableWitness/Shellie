@@ -9,11 +9,6 @@ import { shortDate } from '../../../format';
 
 /** What the Security auditor's page says of its findings, its parts and its rhythm. */
 
-export const SERIOUS: Record<Finding['severity'], string> = {
-  high: 'High',
-  medium: 'Medium',
-  low: 'Low',
-};
 const RANK: Record<Finding['severity'], number> = {
   high: 0,
   medium: 1,
@@ -33,18 +28,6 @@ export const EVERY: Record<Every, string> = {
   week: 'Every week',
   month: 'Every month',
 };
-
-/** A finding as a person passes it on: what it says, and nothing of its history or of the brain. */
-export const findingText = (f: Finding): string =>
-  [
-    f.title,
-    `How serious: ${SERIOUS[f.severity]}`,
-    `Where: ${f.repo}, ${f.file}:${f.line}`,
-    '',
-    `What could go wrong: ${f.wrong}`,
-    '',
-    `How to fix it: ${f.fix}`,
-  ].join('\n');
 
 const DAY_MS = 86_400_000;
 /** Whole days of the calendar between two moments: the day the clocks change is not 24 hours long. */

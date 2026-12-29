@@ -4,6 +4,8 @@ import {
   DECISION_TITLE_MAX,
   decisionDraft,
   dueAt,
+  fixTypes,
+  itemDraft,
   emptyAudit,
   isAuditKey,
   isRoundOver,
@@ -575,5 +577,38 @@ describe('the decision a person can keep in the brain', () => {
     );
     expect(title.length).toBeLessThanOrEqual(DECISION_TITLE_MAX);
     expect(title).toMatch(/^Security: One word .* is on purpose$/);
+  });
+});
+
+describe('a finding as a work item', () => {
+  it('takes the project’s bug, else its issue or task, and leaves out what is no fix', () => {
+    expect(fixTypes(['Epic', 'Issue', 'Task'])).toEqual({
+      types: ['Issue', 'Task'],
+      type: 'Issue',
+    });
+    expect(fixTypes(['Task', 'Bug', 'Test Case', 'Feature']).type).toBe('Bug');
+    expect(fixTypes(['Defect'])).toEqual({ types: ['Defect'], type: 'Defect' });
+    expect(fixTypes(['Epic']).types).toEqual(['Epic']);
+  });
+
+  it('says where it is and how to fix it, and nothing of the brain', () => {
+    const { title, text } = itemDraft({
+      id: 'f',
+      title: 'Orders\nare open',
+      severity: 'high',
+      repo: 'web',
+      file: 'a.ts',
+      line: 3,
+      wrong: 'W.',
+      fix: 'F.',
+      page: 'wiki/secret-page.md',
+      state: 'open',
+      foundAt: '',
+      seenAt: '',
+    });
+    expect(title).toBe('Orders are open');
+    expect(text).toContain('Where: web, a.ts:3');
+    expect(text).toContain('How to fix it: F.');
+    expect(text).not.toContain('secret-page');
   });
 });

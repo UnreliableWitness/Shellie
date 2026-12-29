@@ -2,6 +2,7 @@ import type { Instead } from './secondModel';
 import type { LookEnvironment } from './botLook';
 import type { KindRecord } from './botRecord';
 import type { PastView } from './botPast';
+import type { StartableBot } from './botStart';
 import type { DayLimit, Used } from './dayLimit';
 import type { FixResult } from './botFix';
 import type { ImplementResult } from './botImplement';
@@ -352,6 +353,16 @@ export type AuditView =
       uncovered: Audit['uncovered'];
       findings: FindingView[];
     };
+/** What a person chooses from when they make a work item of a finding (`bot:auditItemForm`). */
+export type AuditItemForm = {
+  types: string[];
+  type: string;
+  /** Where it can be: GitHub's repositories, or one without a name. `isPublic`: null when the tracker does not say. */
+  places: { repo: string | null; isPublic: boolean | null }[];
+  repo: string | null;
+  /** The bot that can build it; null when the project has none. */
+  implementer: Pick<StartableBot, 'botId' | 'name' | 'practising'> | null;
+};
 /** `decisionStands`: the page that once called an open finding fine, while it is still in the brain. */
 export type FindingView = Finding & { decisionStands?: string };
 

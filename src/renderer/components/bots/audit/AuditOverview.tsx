@@ -1,5 +1,9 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import type { Every, Finding } from '../../../../shared/botAudit';
+import {
+  type Every,
+  type Finding,
+  isUndecided,
+} from '../../../../shared/botAudit';
 import type {
   AuditView,
   BotCard,
@@ -13,6 +17,8 @@ import { HelpTip } from '../../ui';
 import { Failed, Loading } from '../../ui/LoadState';
 import { Refused } from '../BotBits';
 import { pauseLines, runsHere } from '../botWords';
+import { useStore } from '../../../store';
+import { useStartableBots } from '../ItemBots';
 import { useBotActions } from '../useBotActions';
 import { bySerious, EVERY, firstRoundWords, nextWords } from './auditWords';
 import { BrainPageLink, FindingCard } from './FindingCard';
@@ -226,6 +232,11 @@ function Found({
   const findings = audit?.findings ?? [];
   const open = findings.filter((f) => f.state === 'open');
   const answered = findings.filter((f) => f.state !== 'open');
+  const isGithub = useStore(
+    (s) => s.connections.find((c) => c.id === project)?.provider === 'github',
+  );
+  // Asked only once there is an item to start it on.
+  const bots = useStartableBots(open.some((f) => f.item) ? project : null);
   const isOpen = (f: Finding) => open.some((o) => o.id === f.id);
   const shown = bySerious<FindingView>([
     ...open,
@@ -252,13 +263,19 @@ function Found({
         <HowFar
           {...of}
           audit={audit}
-          open={open.length}
+          open={open.filter(isUndecided).length}
+          made={open.filter((f) => !isUndecided(f)).length}
+          isGithub={isGithub}
           isEmpty={shown.length === 0}
         />
       )}
       {shown.map((f) => (
         <FindingCard
           key={f.id}
+          project={project}
+          botId={card.bot.id}
+          noun={isGithub ? 'issue' : 'work item'}
+          bot={bots.find((b) => b.kind === 'implementer') ?? null}
           brainId={brainId}
           finding={f}
           answer={answers.answers.find((a) => a.finding.id === f.id) ?? null}
@@ -288,16 +305,26 @@ function Found({
 function HowFar({
   audit,
   open,
+  made,
+  isGithub,
   isEmpty,
   ...of
-}: Of & { audit: Audit; open: number; isEmpty: boolean }) {
+}: Of & {
+  audit: Audit;
+  open: number;
+  made: number;
+  isGithub: boolean;
+  isEmpty: boolean;
+}) {
   const parts = audit.parts.filter((p) => !p.leftOut).length;
   return (
     <>
       {audit.planned && (
         <p className="audit-count">
           Looked at {audit.looked} of {plural(parts, 'part')} ·{' '}
-          {plural(open, 'open finding')}{' '}
+          {plural(open, 'open finding')}
+          {made > 0 &&
+            ` · ${made} with ${isGithub ? 'an issue' : 'a work item'}`}{' '}
           <HelpTip label="Parts and findings">
             <p>
               <strong>Parts</strong> are those of the plan below. Looked at
@@ -309,6 +336,11 @@ function HowFar({
               <strong>Open findings</strong> wait for your answer. A second read
               could not prove them wrong. Those you said are fine and those that
               are gone are under Answered.
+            </p>
+            <p>
+              <strong>With {isGithub ? 'an issue' : 'a work item'}</strong> are
+              those you made one of. They stay in the list until the bot looks
+              at the part again and no longer sees them.
             </p>
             <p>
               All of it is kept on this computer only. Your colleagues do not

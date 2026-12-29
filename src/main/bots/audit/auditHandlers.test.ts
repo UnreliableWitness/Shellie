@@ -52,10 +52,26 @@ function computer(installId: string, user: string) {
   const pressed: string[] = [];
   const tried: string[] = [];
   const asked: Parameters<AskCall>[0][] = [];
+  /** The tracker, as far as making an item goes. */
+  const tracker = {
+    made: [] as [string, Record<string, unknown>][],
+    isPublic: false as boolean | null,
+    repos: null as string[] | null,
+    onCreate: async () => undefined as unknown,
+  };
   /** The run that goes on, if any. */
   const live = { run: null as ReturnType<Bots['running']> };
   const bots = {
     audits,
+    startable: async () => [
+      {
+        botId: 'implementer',
+        name: 'Implementer',
+        kind: 'implementer',
+        practising: false,
+        why: null,
+      },
+    ],
     status: () => ({ wait: 'nothing-new', broken: [] }),
     running: () => live.run,
     secondHold: () => null,
@@ -100,7 +116,25 @@ function computer(installId: string, user: string) {
             user,
           } as Connection)
         : null,
-    tracker: () => ({ items: {}, marks: {} }) as never,
+    tracker: () =>
+      ({
+        items: {
+          types: async () =>
+            ['Epic', 'Issue', 'Task', 'Test Case'].map((name) => ({ name })),
+          newIn: async () => tracker.repos,
+          create: async (place: string, o: Record<string, unknown>) => {
+            await tracker.onCreate();
+            tracker.made.push([place, o]);
+            return { id: 40 + tracker.made.length, place: o.repo ?? place };
+          },
+          link: (k: { place: string; id: number }) =>
+            `https://tracker/${k.place}/${k.id}`,
+        },
+        marks: {},
+        repos: { isPublic: async () => tracker.isPublic },
+      }) as never,
+    repos: () =>
+      [{ id: 'r1', name: 'web', path: '/code/web', connectionId: P }] as never,
     brainOf: () =>
       brain ? { id: 'b1', name: 'Fenix', dir: brain, shared: true } : null,
     usage: () => ({ day: DAY, tokens: 0, eur: 0 }),
@@ -117,6 +151,7 @@ function computer(installId: string, user: string) {
     audits,
     file: path.join(root, P, 'audit.json'),
     live,
+    tracker,
     pressed,
     tried,
     asked,
@@ -790,5 +825,150 @@ describe('it works on no item', () => {
     await robin.h['bot:ask'](P, ID, 'Shorter', null);
     await expect.poll(() => robin.asked.length).toBe(1);
     expect(JSON.stringify(robin.asked)).not.toContain('Zebrafish');
+  });
+});
+
+describe('Make work item', () => {
+  const said = { title: ' Orders are open ', text: 'Fix it.', type: 'Issue' };
+  const make = (over: Record<string, unknown> = {}, id = 'f1') =>
+    robin.h['bot:auditItem'](P, ID, id, {
+      ...said,
+      repo: null,
+      publicOk: false,
+      ...over,
+    });
+  beforeEach(() => robin.put({ parts: [part(1)], findings: [finding()] }));
+
+  it('offers the types a fix can be, and who could build it', async () => {
+    expect(await robin.h['bot:auditItemForm'](P, ID, 'f1')).toEqual({
+      types: ['Issue', 'Task'],
+      type: 'Issue',
+      places: [{ repo: null, isPublic: false }],
+      repo: null,
+      implementer: {
+        botId: 'implementer',
+        name: 'Implementer',
+        practising: false,
+      },
+    });
+  });
+
+  it('makes it with what was sent, and keeps it with the finding, which stays open', async () => {
+    expect(await make()).toEqual({
+      itemId: 41,
+      repo: null,
+      title: 'Orders are open',
+    });
+    expect(robin.tracker.made).toEqual([
+      [
+        'Shellie',
+        {
+          title: 'Orders are open',
+          text: 'Fix it.',
+          type: 'Issue',
+          repo: null,
+        },
+      ],
+    ]);
+    expect(await robin.finding()).toMatchObject({
+      state: 'open',
+      item: { id: 41, repo: null, url: 'https://tracker/Shellie/41', at: AT },
+    });
+    // It waits for nobody any more, though its part still has it.
+    expect((await robin.h['bot:get'](P)).audit).toEqual({ botId: ID, open: 0 });
+    expect(await robin.h['bot:audit'](P, ID)).toMatchObject({
+      parts: [{ open: 1 }],
+    });
+  });
+
+  it('lets one that opens again wait for the person again', async () => {
+    await make();
+    await robin.h['bot:auditFine'](P, ID, 'f1', {
+      reason: 'ok',
+      inBrain: null,
+    });
+    await robin.h['bot:auditReopen'](P, ID, 'f1');
+    expect((await robin.h['bot:get'](P)).audit?.open).toBe(1);
+    await make({ instead: 41 });
+    expect((await robin.h['bot:get'](P)).audit?.open).toBe(0);
+  });
+
+  it('makes a second one only when that is asked', async () => {
+    await make();
+    await expect(make()).rejects.toThrow('has a work item already');
+    await make({ instead: 41 });
+    expect((await robin.finding())?.item?.id).toBe(42);
+  });
+
+  it('makes one for two presses at once', async () => {
+    const both = await Promise.allSettled([make(), make()]);
+    expect(both.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected']);
+    expect(robin.tracker.made).toHaveLength(1);
+  });
+
+  it('asks once more where everyone can read it', async () => {
+    robin.tracker.isPublic = true;
+    await expect(make()).rejects.toThrow('Everyone on the internet');
+    expect(robin.tracker.made).toEqual([]);
+    await make({ publicOk: true });
+    expect(robin.tracker.made).toHaveLength(1);
+  });
+
+  it('on GitHub is in the finding’s repository, or the one chosen', async () => {
+    robin.tracker.repos = ['api', 'Web'];
+    expect(await robin.h['bot:auditItemForm'](P, ID, 'f1')).toMatchObject({
+      places: [{ repo: 'api' }, { repo: 'Web' }],
+      repo: 'Web',
+    });
+    await expect(make()).rejects.toThrow('Choose a repository');
+    await expect(make({ repo: 'other' })).rejects.toThrow(
+      'Choose a repository',
+    );
+    expect(await make({ repo: 'api' })).toMatchObject({ repo: 'api' });
+    expect((await robin.finding())?.item).toMatchObject({
+      repo: 'api',
+      url: 'https://tracker/api/41',
+    });
+  });
+
+  it('makes none of an empty or too long text, one with a secret, or a finding that is not open', async () => {
+    await expect(make({ title: ' ' })).rejects.toThrow('a title and a text');
+    await expect(make({ title: 'x'.repeat(256) })).rejects.toThrow('255');
+    await expect(make({ text: 'x'.repeat(5001) })).rejects.toThrow('5000');
+    await expect(make({ type: 'Epic' })).rejects.toThrow('type');
+    await expect(
+      make({ text: `key ghp_${'a1B2c3D4e5F6'.repeat(3)}` }),
+    ).rejects.toThrow('secret');
+    await robin.put({ findings: [finding({ state: 'fine' })] });
+    await expect(make()).rejects.toThrow('not open any more');
+    expect(robin.tracker.made).toEqual([]);
+  });
+
+  it('leaves the finding as it was when the tracker refuses', async () => {
+    robin.tracker.onCreate = async () => {
+      throw new Error('Azure DevOps says no');
+    };
+    await expect(make()).rejects.toThrow('Azure DevOps says no');
+    expect((await robin.finding())?.item).toBeUndefined();
+  });
+
+  it('says that it was made when only this computer could not keep it', async () => {
+    robin.tracker.onCreate = async () => fs.writeFileSync(robin.file, 'broken');
+    await expect(make()).rejects.toThrow(
+      'was made (https://tracker/Shellie/41), but',
+    );
+  });
+
+  it('is only for the computer that runs the bot', async () => {
+    await expect(kim.h['bot:auditItemForm'](P, ID, 'f1')).rejects.toThrow(
+      'Robin',
+    );
+    await expect(
+      kim.h['bot:auditItem'](P, ID, 'f1', {
+        ...said,
+        repo: null,
+        publicOk: true,
+      }),
+    ).rejects.toThrow('Robin');
   });
 });

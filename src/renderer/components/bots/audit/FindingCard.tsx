@@ -1,9 +1,14 @@
+import { useState } from 'react';
+import { findingText, SERIOUS } from '../../../../shared/botAudit';
+import type { StartableBot } from '../../../../shared/botStart';
 import type { FindingView } from '../../../../shared/botView';
 import { useStore } from '../../../store';
 import { pageName } from '../botNeeds';
 import { useFocusBack } from '../useFocusBack';
+import { FindingItem } from './FindingItem';
 import { FineDialog } from './FineDialog';
-import { findingText, reopenedWords, SERIOUS } from './auditWords';
+import { ItemDialog } from './ItemDialog';
+import { reopenedWords } from './auditWords';
 import type { Answer, Answers } from './useAnswers';
 
 /** A page of the brain by its name, which opens it there. */
@@ -31,6 +36,10 @@ export function BrainPageLink({
 
 /** One open finding: what it is, where, what could go wrong, how to fix it, and what a person does about it. */
 export function FindingCard({
+  project,
+  botId,
+  noun,
+  bot,
   brainId,
   finding: f,
   answer,
@@ -40,6 +49,12 @@ export function FindingCard({
   onSaved,
   onCancelled,
 }: {
+  project: string;
+  botId: string;
+  /** What the tracker calls an item: "work item" or "issue". */
+  noun: string;
+  /** The project's Implementer; null when it has none. */
+  bot: StartableBot | null;
   brainId: string | null;
   finding: FindingView;
   /** "This is fine" was pressed: it asks why. */
@@ -50,6 +65,8 @@ export function FindingCard({
   onSaved: () => void;
   onCancelled: () => void;
 }) {
+  const [isMaking, setMaking] = useState(false);
+  const make = useFocusBack(isMaking);
   const { button, takenBack } = useFocusBack(answer !== null);
   return (
     <article className="card audit-finding" aria-label={f.title}>
@@ -92,7 +109,31 @@ export function FindingCard({
           <BrainPageLink brainId={brainId} page={f.page} />
         </p>
       )}
-      {answer ? (
+      {f.item && (
+        <FindingItem
+          project={project}
+          item={f.item}
+          title={f.title}
+          noun={noun}
+          bot={bot}
+        />
+      )}
+      {isMaking ? (
+        <ItemDialog
+          project={project}
+          botId={botId}
+          finding={f}
+          noun={noun}
+          onMade={() => {
+            setMaking(false);
+            onSaved();
+          }}
+          onCancel={() => {
+            make.takenBack();
+            setMaking(false);
+          }}
+        />
+      ) : answer ? (
         <FineDialog
           answer={answer}
           answers={answers}
@@ -105,6 +146,16 @@ export function FindingCard({
         />
       ) : (
         <div className="actions">
+          <button
+            ref={make.button}
+            type="button"
+            className="btn"
+            aria-label={`Make ${f.item ? 'another ' : ''}${noun}…: ${f.title}`}
+            onClick={() => setMaking(true)}
+          >
+            Make {f.item && 'another '}
+            {noun}&hellip;
+          </button>
           <button
             ref={button}
             type="button"
