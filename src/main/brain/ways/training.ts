@@ -500,7 +500,12 @@ export function createWaysActions(
       if (!found) return null;
       const of = (kind: string, state: string) =>
         found.filter((x) => x.kind === kind && x.state === state);
-      const open = of('way', 'open').map((x) => x.id);
+      const here = new Set(
+        d.queue.staged(brainId).flatMap((s) => s.ways.map((w) => w.id)),
+      );
+      const open = of('way', 'open').flatMap((x) =>
+        here.has(x.id) ? x.id : [],
+      );
       let asks = of('fact', 'open').length;
       let held = d.queue.heldFor(brainId, taskId);
       if (open.length) {

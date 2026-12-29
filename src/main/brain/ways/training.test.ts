@@ -2061,6 +2061,21 @@ describe('what a task taught', () => {
     expect(await t.actions.taught(b, 't1')).toEqual(went);
   });
 
+  it('does not wait for what is no longer there', async () => {
+    const t = await start();
+    await t.queue.add(T);
+    await t.queue.stageDone('b1', found([way('one')]), ['s1']);
+    // As when a newer Shellie wrote what waits in a way this one cannot read.
+    const file = path.join(data, 'ways.json');
+    const kept = JSON.parse(await fs.readFile(file, 'utf8')) as object;
+    await fs.writeFile(file, JSON.stringify({ ...kept, staged: {} }));
+    expect(await setup([]).actions.taught(itself(), 't1')).toMatchObject({
+      state: 'done',
+      ways: 0,
+      asks: 0,
+    });
+  });
+
   it('tells what waits for an answer from what waits for the work, and forgets what was left out', async () => {
     const t = await start();
     await t.queue.add(T);
