@@ -11,6 +11,7 @@ import {
   SHELLIE_PAGE_TYPES,
   type ShelliePageType,
 } from '../../shared/brain';
+import { SERVICE_TYPE, SYSTEM_TYPE } from '../../shared/shelliePages';
 import { clip, compareNames, plural } from '../../shared/text';
 import { isWayPage } from '../../shared/ways';
 import { writeAtomic } from '../fsRetry';
@@ -116,6 +117,10 @@ export function indexIntro(existing: string | null): {
 const PROJECT_INDEX_HEADING =
   '## Project and repositories (changed by a person, through Shellie)';
 
+/** The heading of index.md's list of what runs: the services, then the systems they use. */
+export const RUNNING_INDEX_HEADING =
+  '## What runs (measured by Application Insights, not written by anyone)';
+
 /** The heading of index.md's list of Azure environments; a task's context looks for it. */
 export const AZURE_INDEX_HEADING =
   '## Azure (read from Azure, not written by anyone)';
@@ -140,7 +145,7 @@ const azureLine = (e: AzureEntry) =>
 
 /**
  * index.md from the pages' frontmatter: top-level pages, then one section per subfolder, then Shellie's own pages (by
- * their `type:`, wherever they are), then the Azure environments when the brain has any. Ways of working are not listed:
+ * their `type:`, wherever they are), what runs, then the Azure environments when the brain has any. Ways of working are not listed:
  * an agent gets the ones that fit its work, never one a person removed.
  */
 export function renderIndex(
@@ -152,7 +157,12 @@ export function renderIndex(
   const out = [`# ${title}`, ''];
   if (intro.length) out.push(...intro, '');
   const allPages = brainPages.filter((p) => !isWayPage(p));
-  const shellie = allPages.filter((p) => isShelliePageType(p.type));
+  const isRunning = (p: WikiPage) =>
+    p.type === SERVICE_TYPE || p.type === SYSTEM_TYPE;
+  const running = allPages.filter(isRunning);
+  const shellie = allPages.filter(
+    (p) => isShelliePageType(p.type) && !isRunning(p),
+  );
   const pages = allPages.filter((p) => !isShelliePageType(p.type));
   const top = pages.filter((p) => !p.path.slice('wiki/'.length).includes('/'));
   const folders = new Map<string, WikiPage[]>();
@@ -165,7 +175,7 @@ export function renderIndex(
     if (list) list.push(p);
     else folders.set(folder, [p]);
   }
-  if (!top.length && !folders.size && !shellie.length)
+  if (!top.length && !folders.size && !shellie.length && !running.length)
     out.push('(no pages yet)', '');
   if (top.length) out.push(...top.sort(pageOrder).map(line), '');
   for (const folder of [...folders.keys()].sort()) {
@@ -182,6 +192,21 @@ export function renderIndex(
             SHELLIE_PAGE_TYPES.indexOf(a.type as ShelliePageType) -
               SHELLIE_PAGE_TYPES.indexOf(b.type as ShelliePageType) ||
             pageOrder(a, b),
+        )
+        .map(line),
+      '',
+    );
+  if (running.length)
+    out.push(
+      RUNNING_INDEX_HEADING,
+      '',
+      ...running
+        .sort((a, b) =>
+          a.type === b.type
+            ? pageOrder(a, b)
+            : a.type === SERVICE_TYPE
+              ? -1
+              : 1,
         )
         .map(line),
       '',

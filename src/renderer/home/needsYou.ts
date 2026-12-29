@@ -22,6 +22,7 @@ export type NeedKind =
   | 'structure'
   | 'links'
   | 'move'
+  | 'service'
   | 'answer'
   | 'dream'
   | 'brain'
@@ -35,7 +36,9 @@ type NeedTo =
   | {
       kind: 'brain';
       brainId: string;
-      focus?: 'home' | 'ontology' | 'dreams' | 'drop' | 'project';
+      focus?: 'home' | 'ontology' | 'dreams' | 'drop' | 'project' | 'sources';
+      /** With `focus: 'sources'`: the source that is shown. */
+      source?: 'azure';
       /** With `focus: 'project'`: the repository whose card is shown. */
       repoId?: string;
     }
@@ -136,6 +139,8 @@ export type NeedsInput = {
   }[];
   /** Repositories whose settings are still in a `.shellie.yml` while their project has a brain that describes them. */
   moves?: { repoId: string; brainId: string; project: string; name: string }[];
+  /** Services that run, of which nobody said which repository their code is in. */
+  services?: { brainId: string; project: string; count: number } | null;
   /** What this computer misses, and the checks that failed; null when nothing does. */
   computer?: { text: string; ids: string } | null;
   /** Daily limits that stopped unattended work. */
@@ -262,6 +267,7 @@ const ORDER: NeedKind[] = [
   'structure',
   'links',
   'move',
+  'service',
   'dream',
   'answer',
   // It goes on by itself tomorrow, so of what stands still it is the last to look at.
@@ -366,6 +372,29 @@ export function needsYou(i: NeedsInput): NeedRow[] {
       },
       dismissable: true,
     })),
+    ...(i.services
+      ? [
+          {
+            key: `services:${i.services.brainId}`,
+            kind: 'service' as const,
+            project: i.services.project,
+            holds: null,
+            text:
+              i.services.count === 1
+                ? '1 service runs, and the brain does not know which repository it comes from.'
+                : `${i.services.count} services run, and the brain does not know which repositories they come from.`,
+            since: null,
+            action: 'Say it',
+            to: {
+              kind: 'brain' as const,
+              brainId: i.services.brainId,
+              focus: 'sources' as const,
+              source: 'azure' as const,
+            },
+            dismissable: false,
+          },
+        ]
+      : []),
     ...(i.computer
       ? [
           {

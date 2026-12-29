@@ -24,7 +24,11 @@ import {
   type ProjectCheckFacts,
 } from './project/health';
 import { PROJECT_PAGE, PROJECT_TYPE } from '../../shared/projectPages';
-import { isShelliePage, isShelliePagePath } from '../../shared/shelliePages';
+import {
+  isRunningPagePath,
+  isShelliePage,
+  isShellieOwnPath,
+} from '../../shared/shelliePages';
 import { isWayPage } from '../../shared/ways';
 import { brainCoverage, pictureFindings } from './pictures';
 import { listSources } from './sources';
@@ -38,7 +42,8 @@ import { dayStart } from '../../shared/time';
 const shellieTitle = (p: WikiPage): string =>
   p.path === PROJECT_PAGE || p.type === PROJECT_TYPE
     ? 'The project page'
-    : p.title?.trim() || 'A repository page';
+    : p.title?.trim() ||
+      (isRunningPagePath(p.path) ? 'A page of what runs' : 'A repository page');
 
 /** Commits Shellie makes in a brain: 'Brain: …', and the scaffold's first one. */
 const isBrainCommit = (subject: string) =>
@@ -257,7 +262,7 @@ export async function brainHealth(
     (f) =>
       f.kind !== 'ontology' &&
       !shellie.has(f.page) &&
-      !isShelliePagePath(f.page),
+      !isShellieOwnPath(f.page),
   );
   const mirror = sources.filter((s) => s.path.startsWith('sources/wiki/'));
   const ways = new Set(pages.filter(isWayPage).map((p) => p.path));

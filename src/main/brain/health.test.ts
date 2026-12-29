@@ -55,8 +55,11 @@ describe('brainHealth', () => {
 
   it("gives an existing brain no new finding once Shellie's project module comes, and its own relations still work", async () => {
     // A v19 brain: no project module yet, its own `dependsOn`, and pages using `dependsOn`, `calls` and `role`.
-    const managed = 'ontology/shellie-project.yaml';
-    await fs.rm(path.join(dir, managed));
+    const managed = [
+      'ontology/shellie-project.yaml',
+      'ontology/shellie-running.yaml',
+    ];
+    for (const m of managed) await fs.rm(path.join(dir, m));
     await write(
       'ontology/acme.yaml',
       'module: acme\nversion: 1\nrelations:\n  dependsOn: { from: [component], to: [component], cardinality: many }\n',
@@ -74,7 +77,7 @@ describe('brainHealth', () => {
     await commit('Brain: v19 brain with its own module');
     const before = (await brainHealth(dir, git, today, false)).ontology;
 
-    await applyTemplates(git, dir, 'Acme', [managed]);
+    await applyTemplates(git, dir, 'Acme', managed);
 
     expect((await brainHealth(dir, git, today, false)).ontology).toEqual(
       before,
@@ -92,8 +95,11 @@ describe('brainHealth', () => {
   });
 
   it("does not take an older project.md or repo-*.md without type: as Shellie's kinds", async () => {
-    const managed = 'ontology/shellie-project.yaml';
-    await fs.rm(path.join(dir, managed));
+    const managed = [
+      'ontology/shellie-project.yaml',
+      'ontology/shellie-running.yaml',
+    ];
+    for (const m of managed) await fs.rm(path.join(dir, m));
     const page = (name: string, extra: string) =>
       `---\ntitle: ${name}\nsummary: About ${name}.\nsources: []\nlast_updated: 2026-12-20\nconfidence: medium\n${extra}---\n# ${name}\n\nAbout ${name}.\n`;
     await write('wiki/project.md', page('Project', 'tracker: our own\n'));
@@ -101,7 +107,7 @@ describe('brainHealth', () => {
     await commit("Brain: v19 brain with pages named like Shellie's");
     const before = (await brainHealth(dir, git, today, false)).ontology;
 
-    await applyTemplates(git, dir, 'Acme', [managed]);
+    await applyTemplates(git, dir, 'Acme', managed);
 
     expect((await brainHealth(dir, git, today, false)).ontology).toEqual(
       before,
@@ -115,8 +121,11 @@ describe('brainHealth', () => {
   });
 
   it("gives a brain with its own project and repository kinds the same Health after Shellie's module comes", async () => {
-    const managed = 'ontology/shellie-project.yaml';
-    await fs.rm(path.join(dir, managed));
+    const managed = [
+      'ontology/shellie-project.yaml',
+      'ontology/shellie-running.yaml',
+    ];
+    for (const m of managed) await fs.rm(path.join(dir, m));
     await write(
       'ontology/acme.yaml',
       'module: acme\nversion: 1\ntypes:\n  project: { kind: page, description: A customer project., file: project-*, fields: { status: { values: [open, closed] } } }\n  repository: { kind: page, description: A repository., file: repo-* }\nrelations:\n  partOf: { from: [repository], to: [project], cardinality: one }\n',
@@ -132,7 +141,7 @@ describe('brainHealth', () => {
     await commit('Brain: v19 brain with its own project kinds');
     const before = await brainHealth(dir, git, today, false);
 
-    await applyTemplates(git, dir, 'Acme', [managed]);
+    await applyTemplates(git, dir, 'Acme', managed);
 
     const after = await brainHealth(dir, git, today, false);
     const found = (h: typeof before) =>

@@ -268,9 +268,7 @@ describe('answering a proposal', () => {
     const before = page();
     await expect(
       answerProposal(d, brain, { id: 'p1', accept: true, at: AT }),
-    ).rejects.toThrow(
-      "Shellie's project and repository pages are changed in the Project view.",
-    );
+    ).rejects.toThrow("This page is Shellie's own.");
     expect(page()).toBe(before);
     expect((await readKeeper(brain)).proposals[0].state).toBe('open');
     // It can still be declined.

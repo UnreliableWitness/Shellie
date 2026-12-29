@@ -22,12 +22,15 @@ import {
   lessonsReady,
   ownReady,
   SIGNALS_TEMPLATES,
+  RUNNING_TEMPLATES,
+  runningReady,
   USES_TEMPLATES,
   WAYS_TEMPLATES,
   waysReady,
 } from '../../shared/brain';
 import {
   PROJECT_MODULE_MARK,
+  RUNNING_MODULE_MARK,
   SHELLIE_ONLY_PATHS,
   TEMPLATES_VERSION,
   WAYS_MODULE_MARK,
@@ -57,7 +60,7 @@ const KINDS = [
 
 describe('templates v8', () => {
   it('is the version the book needs, and has what OpenCode needs', () => {
-    expect(TEMPLATES_VERSION).toBe(32);
+    expect(TEMPLATES_VERSION).toBe(33);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(PROJECT_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(ONTOLOGY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(TIDY_TEMPLATES);
@@ -91,6 +94,9 @@ describe('templates v8', () => {
       'ontology/shellie-project.yaml',
       'wiki/shellie-project.md',
       'wiki/shellie-repo-*.md',
+      'ontology/shellie-running.yaml',
+      'wiki/shellie-service-*.md',
+      'wiki/shellie-system-*.md',
       'ontology/shellie-ways.yaml',
       'wiki/way-*.md',
       'sources/ways/**',
@@ -98,6 +104,9 @@ describe('templates v8', () => {
     ]);
     expect(Object.values(p.edit)).toEqual([
       'allow',
+      'deny',
+      'deny',
+      'deny',
       'deny',
       'deny',
       'deny',
@@ -661,7 +670,7 @@ describe("templates v20: Shellie's project module", () => {
     const schema = content('SCHEMA.md');
     expect(schema).not.toContain("`ontology/core.yaml` is Shellie's and");
     expect(schema).toContain(
-      "`ontology/core.yaml`, `ontology/shellie-project.yaml` and `ontology/shellie-ways.yaml` are Shellie's and nobody edits them",
+      "`ontology/core.yaml`, `ontology/shellie-project.yaml`, `ontology/shellie-ways.yaml` and `ontology/shellie-running.yaml` are Shellie's and nobody edits them",
     );
     expect(schema).toContain(
       'A job never edits a project page (`wiki/shellie-project.md`, `type: shellieProject`) or a repository page (`wiki/shellie-repo-*.md`, `type: shellieRepository`)',
@@ -701,6 +710,8 @@ describe("templates v20: agents cannot edit Shellie's project pages", () => {
       [
         'wiki/shellie-project.md',
         'wiki/shellie-repo-*.md',
+        'wiki/shellie-service-*.md',
+        'wiki/shellie-system-*.md',
         'wiki/way-*.md',
       ].flatMap((p) =>
         ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].map((t) => `${t}(${p})`),
@@ -713,6 +724,8 @@ describe("templates v20: agents cannot edit Shellie's project pages", () => {
     ).toEqual([
       'wiki/shellie-project.md',
       'wiki/shellie-repo-*.md',
+      'wiki/shellie-service-*.md',
+      'wiki/shellie-system-*.md',
       'wiki/way-*.md',
     ]);
   });
@@ -750,7 +763,7 @@ describe('templates v20: the repositories’ relations', () => {
       'Read only: never write, edit or run anything.',
     );
     // In the same version as the rest of the project in the brain.
-    expect(TEMPLATES_VERSION).toBe(32);
+    expect(TEMPLATES_VERSION).toBe(33);
   });
   it('denies the file to every agent', () => {
     const deny = (
@@ -933,7 +946,7 @@ describe('templates v23: ways of working', () => {
     });
   });
 
-  it("builds one ontology of Shellie's three modules without problems", () => {
+  it("builds one ontology of Shellie's modules without problems", () => {
     const modules = SHELLIE_MODULES.map((name) => {
       const file = `ontology/${name}.yaml`;
       return { file, module: ModuleSchema.parse(parse(content(file))) };
@@ -942,6 +955,7 @@ describe('templates v23: ways of working', () => {
       'core',
       'shellie-project',
       'shellie-ways',
+      'shellie-running',
     ]);
     const built = buildOntology(modules);
     expect(built.problems).toEqual([]);
@@ -1240,5 +1254,66 @@ describe('templates v23: ways of working', () => {
     expect(content('.claude/skills/ask/SKILL.md')).toContain(
       '`sources/way-uses/`',
     );
+  });
+});
+
+describe('templates v33: what runs', () => {
+  const module = files.find((f) => f.path === 'ontology/shellie-running.yaml');
+
+  it('is the version runningReady asks for', () => {
+    expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(RUNNING_TEMPLATES);
+    expect(runningReady({ templatesVersion: 32 })).toBe(false);
+    expect(runningReady({ templatesVersion: 33 })).toBe(true);
+  });
+
+  it('ships its module, managed, with its mark, and no agent edits it or its pages', () => {
+    expect(module?.managed).toBe(true);
+    expect(module?.content.startsWith(RUNNING_MODULE_MARK)).toBe(true);
+    const { deny } = (
+      JSON.parse(content('.claude/settings.json')) as {
+        permissions: { deny: string[] };
+      }
+    ).permissions;
+    for (const p of [
+      'ontology/shellie-running.yaml',
+      'wiki/shellie-service-*.md',
+      'wiki/shellie-system-*.md',
+    ]) {
+      expect(brainOpencodePermission().edit[p]).toBe('deny');
+      for (const tool of ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+        expect(deny).toContain(`${tool}(${p})`);
+    }
+  });
+
+  it('relates services to services, systems and repositories', () => {
+    const m = ModuleSchema.parse(parse(module!.content));
+    expect(Object.keys(m.types)).toEqual(['shellieService', 'shellieSystem']);
+    expect(m.relations).toEqual({
+      callsService: {
+        from: ['shellieService'],
+        to: ['shellieService'],
+        cardinality: 'many',
+      },
+      usesSystem: {
+        from: ['shellieService'],
+        to: ['shellieSystem'],
+        cardinality: 'many',
+      },
+      runsRepository: {
+        from: ['shellieService'],
+        to: ['shellieRepository'],
+        cardinality: 'one',
+      },
+    });
+  });
+
+  it('tells agents where to read what runs, and keeps it out of a sync', () => {
+    for (const p of ['SCHEMA.md', '.claude/skills/ask/SKILL.md']) {
+      expect(content(p)).toContain('wiki/shellie-service-*.md');
+      expect(content(p)).toContain('they never prove that something is unused');
+    }
+    const sync = content('.claude/skills/sync/SKILL.md');
+    expect(sync).toContain("':(exclude)wiki/shellie-service-*'");
+    expect(sync).toContain("':(exclude)wiki/shellie-system-*'");
   });
 });

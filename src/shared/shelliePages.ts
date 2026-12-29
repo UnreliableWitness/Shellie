@@ -23,11 +23,33 @@ export function isShelliePagePath(path: string): boolean {
 export const PROJECT_TYPE = 'shellieProject';
 export const REPOSITORY_TYPE = 'shellieRepository';
 
+/** A page per service that runs, and per system the services use: Shellie writes them from Application Insights. */
+export const SERVICE_PAGE_PREFIX = 'wiki/shellie-service-';
+export const SYSTEM_PAGE_PREFIX = 'wiki/shellie-system-';
+const RUNNING_PAGE_PATH =
+  /^wiki\/shellie-(?:service|system)-[a-z0-9][a-z0-9-]*\.md$/;
+export const SERVICE_TYPE = 'shellieService';
+export const SYSTEM_TYPE = 'shellieSystem';
+
+/** Whether a brain-relative path (`/` or `\\`) is a service's or a system's page. */
+export const isRunningPagePath = (path: string): boolean =>
+  RUNNING_PAGE_PATH.test(path.replaceAll('\\', '/'));
+
+/** Whether a path is that of any page only Shellie writes, or a person through it. */
+export const isShellieOwnPath = (path: string): boolean =>
+  isShelliePagePath(path) || isRunningPagePath(path);
+
 /**
- * Shellie's own page kinds, by the `type:` in a page's front matter (never by its file name). Only a person changes
- * them, through Shellie; agents are denied them and refused after a run.
+ * Shellie's own page kinds, by the `type:` in a page's front matter (never by its file name). A person changes the
+ * project and its repositories, through Shellie; Shellie alone writes the services and systems. Agents are denied all of
+ * them and refused after a run.
  */
-export const SHELLIE_PAGE_TYPES = [PROJECT_TYPE, REPOSITORY_TYPE] as const;
+export const SHELLIE_PAGE_TYPES = [
+  PROJECT_TYPE,
+  REPOSITORY_TYPE,
+  SERVICE_TYPE,
+  SYSTEM_TYPE,
+] as const;
 export type ShelliePageType = (typeof SHELLIE_PAGE_TYPES)[number];
 export const isShelliePageType = (t: unknown): t is ShelliePageType =>
   (SHELLIE_PAGE_TYPES as readonly unknown[]).includes(t);
@@ -36,12 +58,14 @@ export const isShelliePageType = (t: unknown): t is ShelliePageType =>
 export const isShelliePage = (p: {
   path: string;
   type: string | null;
-}): boolean => isShelliePagePath(p.path) || isShelliePageType(p.type);
+}): boolean => isShellieOwnPath(p.path) || isShelliePageType(p.type);
 
 /** How a sentence names each kind. */
 export const SHELLIE_KIND_WORDS: Record<ShelliePageType, string> = {
   shellieProject: 'the project page',
   shellieRepository: 'a repository page',
+  shellieService: 'the page of a service',
+  shellieSystem: 'the page of a system',
 };
 
 /** The front-matter keys that relate a repository page to other repository pages. */

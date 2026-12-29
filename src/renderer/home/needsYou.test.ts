@@ -413,4 +413,19 @@ describe('a used-up monthly budget', () => {
       to: { kind: 'cost' },
     });
   });
+
+  it('has one row for the services nobody said the repository of', () => {
+    const rows = needsYou({
+      ...none,
+      services: { brainId: 'b1', project: 'c1', count: 3 },
+    });
+    expect(rows).toMatchObject([
+      {
+        kind: 'service',
+        text: '3 services run, and the brain does not know which repositories they come from.',
+        to: { kind: 'brain', brainId: 'b1', focus: 'sources', source: 'azure' },
+      },
+    ]);
+    expect(needsYou({ ...none, services: null })).toEqual([]);
+  });
 });

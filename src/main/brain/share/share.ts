@@ -3,6 +3,10 @@
  * as one fresh commit of its tree, so sources removed or scrubbed earlier, and old blobs, never reach the server.
  */
 import fs from 'node:fs/promises';
+import {
+  SERVICE_PAGE_PREFIX,
+  SYSTEM_PAGE_PREFIX,
+} from '../../../shared/shelliePages';
 import { errorMessage } from '../../../shared/errors';
 import type { Brain, BrainSharing } from '../../../shared/brain';
 import { sleep } from '../../async';
@@ -138,11 +142,13 @@ export type ShareResult =
 const realAdo: NonNullable<ShareDeps['ado']> = (org, token) =>
   new AdoClient(org, token);
 
-/** What /sync reads: sources/ and wiki/, not the Azure files or the records of ways (Shellie's own, never folded in). */
+/** What /sync reads: sources/ and wiki/, not the Azure files, the pages of what runs or the records of ways (Shellie's own, never folded in). */
 const SYNC_PATHS = [
   'sources/',
   'wiki/',
   `:(exclude)${AZURE_DIR}/`,
+  `:(exclude)${SERVICE_PAGE_PREFIX}*`,
+  `:(exclude)${SYSTEM_PAGE_PREFIX}*`,
   `:(exclude)${WAYS_DIR}`,
   `:(exclude)${WAY_USES_DIR}`,
 ];

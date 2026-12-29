@@ -470,6 +470,9 @@ describe('shareBrain', () => {
     await commit('Brain: ways learned');
     await write('sources/way-uses/item-1-aaaaaaaa.json', '{}\n');
     await commit('Brain: ways used');
+    await write('wiki/shellie-service-shop.md', '# shop\n');
+    await write('wiki/shellie-system-orders.md', '# orders\n');
+    await commit('Brain: Azure read');
     remoteUrl = path.join(root, 'nowhere.git');
     await expect(
       shareBrain(deps(), { brainId: 'a', home: 'company', repoName: 'x' }),

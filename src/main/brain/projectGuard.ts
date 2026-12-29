@@ -7,9 +7,11 @@
  */
 import fs from 'node:fs/promises';
 import {
-  isShelliePagePath,
+  isShellieOwnPath,
   isShelliePageType,
+  SERVICE_TYPE,
   SHELLIE_KIND_WORDS,
+  SYSTEM_TYPE,
   type ShelliePageType,
 } from '../../shared/shelliePages';
 import { RELATIONS_FILE } from '../../shared/projectRelations';
@@ -47,7 +49,7 @@ export const isShellieTarget = (
   p: string,
   ...texts: (string | null)[]
 ): boolean =>
-  isShelliePagePath(p) || texts.some((t) => shellieKindOf(t) !== null);
+  isShellieOwnPath(p) || texts.some((t) => shellieKindOf(t) !== null);
 
 /** Whether the text at a path makes it the page of a way of working. */
 const isWayText = (p: string, text: string | null): boolean =>
@@ -214,7 +216,11 @@ export async function shellieEditOf(
     }
     const kind = shellieKindOf(before) ?? shellieKindOf(now);
     if (kind)
-      return `The job changed ${SHELLIE_KIND_WORDS[kind]}, which only a person changes, in the Project view; nothing it wrote was kept.`;
+      return `The job changed ${SHELLIE_KIND_WORDS[kind]}, which ${
+        kind === SERVICE_TYPE || kind === SYSTEM_TYPE
+          ? 'only Shellie writes'
+          : 'only a person changes, in the Project view'
+      }; nothing it wrote was kept.`;
   }
   return null;
 }

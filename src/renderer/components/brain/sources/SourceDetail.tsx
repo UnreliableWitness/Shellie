@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { BrainView } from '../../../../shared/brain';
 import { followsWiki } from '../../../../shared/brainWiki';
 import { BrainAzureSection } from '../../../screens/settings/BrainAzureSection';
+import { ServiceRepositories } from '../../../screens/settings/ServiceRepositories';
 import { HelpTip } from '../../ui';
 import { trackBrain } from '../brainActions';
 import { FolderHelp, LINE } from '../FolderStatus';
@@ -113,10 +114,13 @@ export function SourceDetail({
           />
         )}
       {azure ? (
-        <BrainAzureSection
-          brain={brain}
-          onUpdateSkills={() => onAction('update-skills')}
-        />
+        <>
+          <BrainAzureSection
+            brain={brain}
+            onUpdateSkills={() => onAction('update-skills')}
+          />
+          <ServiceRepositories key={brain.id} brain={brain} />
+        </>
       ) : (
         <>
           {row.lines.length > 0 && (

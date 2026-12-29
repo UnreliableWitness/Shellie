@@ -5,6 +5,7 @@ import type {
 } from '../../../../shared/brainOntologyMap';
 import { nameWords } from '../../../../shared/ontologySentences';
 import { PROJECT_TYPE, REPOSITORY_TYPE } from '../../../../shared/projectPages';
+import { SERVICE_TYPE, SYSTEM_TYPE } from '../../../../shared/shelliePages';
 
 /** What each part of the Ontology tab is and counts, for its information icons. */
 export const ONTOLOGY_HELP =
@@ -37,6 +38,8 @@ export const kindWords = (name: string) => nameWords(name);
 const SHELLIE_KIND_LABELS: Readonly<Record<string, string>> = {
   [PROJECT_TYPE]: 'Project',
   [REPOSITORY_TYPE]: 'Repository',
+  [SERVICE_TYPE]: 'Service',
+  [SYSTEM_TYPE]: 'System',
 };
 
 /** The kind's name where a list shows it (the sentences keep `kindWords`). */

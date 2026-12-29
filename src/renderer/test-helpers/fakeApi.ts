@@ -333,6 +333,8 @@ const defaults: FakeHandlers = {
     reading: null,
   }),
   'brain:azure:overviews': () => [],
+  'brain:services:list': () => ({ services: [], repositories: [] }),
+  'brain:services:answer': () => ({ services: [], repositories: [] }),
   'brain:azure:choices': () => ({ subscriptions: [], groups: [] }),
   'time:task': (taskId) => emptyTime(taskId),
   'time:sprint': () => ({}),

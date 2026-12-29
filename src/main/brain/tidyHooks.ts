@@ -6,7 +6,7 @@ import {
   type BrainJob,
 } from '../../shared/brain';
 import { anyPending, ENDED, kindPending } from './bookPass';
-import { isShelliePage, isShelliePagePath } from '../../shared/shelliePages';
+import { isShelliePage, isShellieOwnPath } from '../../shared/shelliePages';
 import { isWayPage } from '../../shared/ways';
 import { NOTHING_TO_TIDY } from './jobResults';
 import { readPages } from './pages';
@@ -66,7 +66,7 @@ export function createTidyHooks(d: {
         .map((p) => p.path),
     );
     const closed = (f: BrainFinding) =>
-      shellie.has(f.page) || isShelliePagePath(f.page);
+      shellie.has(f.page) || isShellieOwnPath(f.page);
     return {
       fixable: s.fixable.filter((f) => !closed(f)),
       setAside: [...s.setAside, ...s.fixable.filter(closed)],

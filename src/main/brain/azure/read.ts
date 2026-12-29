@@ -5,6 +5,7 @@ import {
   AZURE_DIR,
   AZURE_OVERVIEW,
   environmentSlug,
+  isAzureFile,
   type AzureConfig,
   type AzureEnvironment,
   type AzureEnvironmentResult,
@@ -14,6 +15,7 @@ import {
 } from '../../../shared/brainAzure';
 import { mapLimit } from '../../async';
 import type { GitClient } from '../../services/GitClient';
+import { isRunningPagePath } from '../../../shared/shelliePages';
 import { AZURE_MESSAGE } from '../brainCommits';
 import { withBrainGit } from '../gitMutex';
 import { rebuildIndex } from '../indexPage';
@@ -37,8 +39,15 @@ import {
   parseOverview,
   parseResourceFile,
   renderOverview,
+  trafficPartOf,
+  type TrafficPart,
   renderResource,
 } from './render';
+
+import { readTrafficDir, writeRunningPages } from './traffic/disk';
+import { parseTraffic, TRAFFIC_DIR } from './traffic/files';
+import { isRunningPage } from './traffic/pages';
+import { readTraffic } from './traffic/read';
 
 export { AZURE_DIR };
 const OVERVIEW = AZURE_OVERVIEW;
@@ -77,6 +86,8 @@ type Deps = {
    * says at that moment that a job runs in the brain (its own commit rebuilds it). Absent: index.md is left alone.
    */
   index?: { brainName: string; jobRunning: () => boolean } | null;
+  /** Asks the logs, for the environments whose traffic is read. Absent: no traffic (the brain's skills are too old). */
+  fetcher?: typeof fetch;
 };
 
 /** A file a read wrote for a resource: frontmatter with an ARM `id` and a `type`. A hand-written note is none. */
@@ -151,7 +162,7 @@ export async function readAzure(d: Deps): Promise<AzureReadResult> {
   try {
     committed = await withBrainGit(d.brainDir, async () => {
       d.signal?.throwIfAborted();
-      return writeAndCommit(d, plan);
+      return writeAndCommit(d, plan, at);
     });
   } catch (e) {
     if (d.signal?.aborted) throw e;
@@ -166,7 +177,11 @@ export async function readAzure(d: Deps): Promise<AzureReadResult> {
  * uncommitted when it was cut off (resource files and overviews; never a person's own file in the folder), and
  * index.md rebuilt when something is committed. True when a commit was made.
  */
-async function writeAndCommit(d: Deps, plan: Plan): Promise<boolean> {
+async function writeAndCommit(
+  d: Deps,
+  plan: Plan,
+  at: string,
+): Promise<boolean> {
   for (const [rel, text] of plan.writes) {
     const file = path.join(d.brainDir, rel);
     await fs.mkdir(path.dirname(file), { recursive: true });
@@ -176,6 +191,22 @@ async function writeAndCommit(d: Deps, plan: Plan): Promise<boolean> {
     await fs.rm(path.join(d.brainDir, rel), { force: true });
 
   const own = new Set([...plan.writes.keys(), ...plan.removes]);
+  // The pages of what runs, from the figures that are in the folder now. Here and not earlier: a person may have said
+  // something on them while Azure was read. When they fail, the figures are still kept.
+  if (d.fetcher)
+    try {
+      for (const p of await writeRunningPages(
+        d.brainDir,
+        d.config,
+        at.slice(0, 10),
+      ))
+        own.add(p);
+    } catch (e) {
+      console.error(
+        'Azure read: pages of the services not written',
+        e instanceof Error ? e.name : '',
+      );
+    }
   const status = await d.git.run(d.brainDir, [
     'status',
     '--porcelain',
@@ -184,6 +215,7 @@ async function writeAndCommit(d: Deps, plan: Plan): Promise<boolean> {
     '--untracked-files=all',
     '--',
     AZURE_DIR,
+    'wiki',
   ]);
   const paths: string[] = [];
   for (const entry of status.split('\0')) {
@@ -231,6 +263,8 @@ async function writeAndCommit(d: Deps, plan: Plan): Promise<boolean> {
 
 /** An uncommitted change a read made and could not commit: an overview, or a resource file (on disk or as committed). */
 async function leftByARead(d: Deps, rel: string): Promise<boolean> {
+  const running = isRunningPagePath(rel);
+  if (!running && !isAzureFile(rel)) return false;
   if (path.posix.basename(rel) === OVERVIEW) return true;
   if (!rel.endsWith('.md')) return false;
   const onDisk = await fs
@@ -239,7 +273,11 @@ async function leftByARead(d: Deps, rel: string): Promise<boolean> {
   const text =
     onDisk ??
     (await d.git.run(d.brainDir, ['show', `HEAD:${rel}`]).catch(() => null));
-  return text !== null && isResourceFile(text) !== null;
+  if (running) return text !== null && isRunningPage(text);
+  return (
+    text !== null &&
+    (isResourceFile(text) !== null || parseTraffic(text) !== null)
+  );
 }
 
 async function readEnvironment(
@@ -467,21 +505,65 @@ async function readEnvironment(
     if (!moved.has(file)) result.removed++;
   }
 
+  // The files as this read leaves them say where each resource answers.
+  const files = new Map(previous.files);
+  for (const [p, text] of plan.writes)
+    if (p.startsWith(`${rel}/`)) files.set(p.slice(rel.length + 1), text);
+  for (const p of plan.removes)
+    if (p.startsWith(`${rel}/`)) files.delete(p.slice(rel.length + 1));
+  const read = d.fetcher
+    ? await readTraffic({ ...d, fetcher: d.fetcher }, env, all, files, at)
+    : null;
+  if (read) {
+    for (const [file, text] of read.writes)
+      plan.writes.set(`${rel}/${file}`, text);
+    for (const file of read.removes) plan.removes.push(`${rel}/${file}`);
+    result.traffic = {
+      logs: read.logs,
+      services: read.services.size,
+      notRefreshed: read.problem,
+    };
+  }
+  const services = read?.unreadable
+    ? null
+    : (read?.services ??
+      (await readTrafficDir(d.brainDir, environmentSlug(env.name)).catch(
+        () => null,
+      )));
+  // Figures that cannot be read now are still there: what the overview says of them stays.
+  const traffic: TrafficPart | string | undefined =
+    services === null
+      ? await fs
+          .readFile(path.join(d.brainDir, rel, OVERVIEW), 'utf8')
+          .then(trafficPartOf, () => undefined)
+      : read?.logs || services.size
+        ? {
+            services: [...services].map(([file, s]) => ({
+              name: s.service,
+              file: `${TRAFFIC_DIR}/${file}`,
+            })),
+            old: read?.logs ? read.problem : ('off' as const),
+          }
+        : undefined;
+
   result.resources = total;
   result.failed.sort();
   result.notReadable.sort();
   result.genericOnly = [...generic].sort();
   const overview = (when: string) =>
-    renderOverview({ environment: env, at: when, resources: written, result });
+    renderOverview({
+      environment: env,
+      at: when,
+      resources: written,
+      result,
+      traffic,
+    });
   if (!quietDay(previous, rel, plan, at, overview)) put(OVERVIEW, overview(at));
 
-  // This environment's files after the read: the plan holds every environment's.
-  const after = new Map(previous.files);
-  for (const [p, text] of plan.writes)
-    if (p.startsWith(`${rel}/`)) after.set(p.slice(rel.length + 1), text);
-  for (const p of plan.removes)
-    if (p.startsWith(`${rel}/`)) after.delete(p.slice(rel.length + 1));
-  plan.lines.push(...describeChanges(env.name, previous.files, after));
+  plan.lines.push(
+    ...describeChanges(env.name, previous.files, files),
+    ...(read?.lines ?? []),
+  );
   return result;
 }
 

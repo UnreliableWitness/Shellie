@@ -13,7 +13,7 @@ import type { SummaryLine } from './readers/types';
  * Text from Azure for one line of markdown: one line, no `|` that could end a table cell, no raw `<`. Names stay as
  * written otherwise, because agents grep these files for them.
  */
-function esc(text: string): string {
+export function esc(text: string): string {
   return text
     .replace(/\s+/g, ' ')
     .trim()
@@ -24,7 +24,7 @@ function unesc(text: string): string {
   return text.replace(/\\([\\|])|&lt;/g, (m, c) => c ?? '<');
 }
 
-function slug(text: string): string {
+export function slug(text: string): string {
   return text
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
@@ -91,7 +91,7 @@ function sortKeys(value: unknown): unknown {
   return value;
 }
 
-function jsonBlock(props: unknown): string {
+export function jsonBlock(props: unknown): string {
   const body = JSON.stringify(sortKeys(props), null, 2) ?? 'null';
   const longest = Math.max(
     0,
@@ -262,7 +262,9 @@ export function parseResourceFile(text: string): {
 }
 
 /** The object in a fenced JSON block as `jsonBlock` writes it; null when there is none or it does not parse. */
-function parseJsonBlock(lines: string[]): Record<string, unknown> | null {
+export function parseJsonBlock(
+  lines: string[],
+): Record<string, unknown> | null {
   const open = lines.findIndex((l) => /^`{3,}json$/.test(l));
   if (open < 0) return null;
   const fence = lines[open].slice(0, -'json'.length);
@@ -298,6 +300,34 @@ function section(title: string, items: string[]): string | null {
   return [`## ${title}`, '', ...sorted.map((i) => `- ${esc(i)}`)].join('\n');
 }
 
+export type TrafficPart = {
+  services: { name: string; file: string }[];
+  /** Why the figures are of an earlier read, or `off`; null when they are of this one. */
+  old: AzureProblem | 'off' | null;
+};
+
+/** What an overview says of the traffic, as it stands there. */
+export const trafficPartOf = (overview: string): string | undefined =>
+  /^## Traffic\n[\s\S]*?(?=\n+## |\s*$(?![\s\S]))/m.exec(
+    overview.replaceAll('\r\n', '\n'),
+  )?.[0];
+
+function trafficPart(t: TrafficPart, at: string): string {
+  return [
+    '## Traffic',
+    t.old === null
+      ? 'Measured by Application Insights, read with the rest.'
+      : t.old === 'off'
+        ? 'Not read any more: this is how it was.'
+        : `These figures are of an earlier read. On ${utcDay(at)} the log gave no answer: ${problemWords(t.old)}.`,
+    t.services.length
+      ? t.services
+          .map((s) => `- [${esc(s.name).replace(/[[\]]/g, '')}](${s.file})`)
+          .join('\n')
+      : 'No service was logged.',
+  ].join('\n\n');
+}
+
 /**
  * `previousReadOn` is the 'yyyy-mm-dd HH:mm UTC' text `parseOverview` gave for the overview being replaced; it is
  * written below the "Not refreshed" line when the read failed as a whole.
@@ -308,6 +338,8 @@ export function renderOverview(o: {
   resources: { res: AzResource; file: string }[];
   result: AzureEnvironmentResult;
   previousReadOn?: string | null;
+  /** The services of its traffic, or that part as it was; absent when it has none and is not read. */
+  traffic?: TrafficPart | string;
 }): string {
   const env = o.environment;
   const head = [`# Azure: ${esc(env.name)}`];
@@ -349,6 +381,11 @@ export function renderOverview(o: {
     when.join('\n'),
     info.join('\n\n'),
     resources.join('\n'),
+    ...(typeof o.traffic === 'string'
+      ? [o.traffic]
+      : o.traffic
+        ? [trafficPart(o.traffic, o.at)]
+        : []),
     section("Not readable with the reader's rights", o.result.notReadable),
     section('Failed on the last read', o.result.failed),
     section('Only a general read', o.result.genericOnly),

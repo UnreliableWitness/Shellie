@@ -19,7 +19,6 @@ import {
   type RepositoryFacts,
 } from '../../../shared/projectPages';
 import {
-  isShelliePage,
   isShelliePagePath,
   isShelliePageType,
   SHELLIE_KIND_WORDS,
@@ -47,7 +46,10 @@ export type ProjectCheckPage = Pick<WikiPage, 'path' | 'type' | 'data'> & {
 /** Whether the check looks at a page: one at Shellie's names, or one saying it is Shellie's kind. Cheap: no I/O. */
 export const isProjectCheckCandidate = (
   p: Pick<WikiPage, 'path' | 'type'>,
-): boolean => isShelliePage(p);
+): boolean =>
+  isShelliePagePath(p.path) ||
+  p.type === PROJECT_TYPE ||
+  p.type === REPOSITORY_TYPE;
 
 /** A relation's values that name a repository page; any other value is a form problem the reader names. */
 const repositoryPaths = (v: unknown): string[] =>

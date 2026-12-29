@@ -14,6 +14,8 @@ The story these words serve is at the top of `CLAUDE.md`.
 | brain | The project's memory and definition: pages, sources, structure, ways of working, the project's repositories. | wiki (that is the tracker's or Confluence's own), knowledge base |
 | page | One Markdown page in a brain. | article, note, doc |
 | repository | One git repository of a project. In the brain's map a repository is drawn as a part. | repo (on screen) |
+| service | Something of the project that runs in an environment and logs to Application Insights. In the brain it has a page. | app, component, resource (a resource is anything in Azure) |
+| system | What a service uses and is no service of the project: a database, queue, storage or an outside system. | dependency, external |
 | part | A piece of the code that the Security auditor looks at in one go: some folders of one repository. The brain's map also calls a repository a part; the word has no third use. | area, module, section |
 | task | One piece of work with its own checkout, branch and terminals, started by a person or a bot. | job (that is a brain's own run), session |
 | work item | The tracker's item a task is for. On GitHub the screen says issue. | ticket, PBI |

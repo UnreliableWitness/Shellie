@@ -26,6 +26,8 @@ export const TYPE_LABELS: Record<BrainPageType, string> = {
   account: 'Accounts',
   scope: 'Scope',
   component: 'Components',
+  shellieService: 'Services',
+  shellieSystem: 'Systems they use',
   glossary: 'Glossary',
   decision: 'Decisions',
   meeting: 'Meetings',
@@ -91,6 +93,8 @@ export function sourceGroup(sources: BrainSourceRow[]): TreeGroup | null {
 const BACK_GROUPS: [BrainPageType, string][] = [
   ['shellieProject', 'Project'],
   ['shellieRepository', 'Repositories'],
+  ['shellieService', 'Services'],
+  ['shellieSystem', 'Systems they use'],
   ['decision', 'Decisions'],
   ['meeting', 'Meetings'],
   ['digest', 'Weekly digests'],

@@ -19,6 +19,7 @@ import {
   repositoryPageName,
   split,
 } from '../../../shared/projectPages';
+import { isRunningPagePath } from '../../../shared/shelliePages';
 import { remoteIdentity } from '../../../shared/remoteIdentity';
 import { pageIdentities, readShelliePages } from '../project/pages';
 import { mergeSuggestions } from '../project/suggestions';
@@ -39,6 +40,7 @@ import {
 } from '../brainCommits';
 import type { ConflictsFile } from '../conflicts';
 import { rebuildIndex } from '../indexPage';
+import { answerOf, withAnswerOf } from '../azure/traffic/pages';
 import { hasOwnModule } from '../ontology/modules';
 import { keepOwnProjectModule, movedOwnProjectModule } from '../scaffold';
 import {
@@ -324,6 +326,8 @@ const PATH_RULES: [
     (p) => p.startsWith('sources/'),
     (p, c) => keepBothSources(c.git, c.dir, p, c.stages),
   ],
+  // What runs, read from Azure: the server's page, with what a person said here if only this side said something.
+  [isRunningPagePath, resolveRunningPage],
   // Shellie's project and repository pages: no settle job may change them, so the rule settles every clash itself.
   [isShelliePagePath, resolveShelliePage],
   // The suggestions for the project's repositories: the newer pass wins whole; one pass thinned on both sides keeps
@@ -780,6 +784,27 @@ async function keepBothRepositories(
   }
   await fs.writeFile(absPath(c.dir, own), ours);
   await c.git.run(c.dir, ['add', '--', own]);
+}
+
+/**
+ * The page of a service or a system: the server's, for the next read writes it again anyway. What a person said of a
+ * service's code goes with it when only our side said something.
+ */
+async function resolveRunningPage(p: string, c: Conflict): Promise<void> {
+  const [base, ours, theirs] = await Promise.all([
+    c.stage(1),
+    c.stage(2),
+    c.stage(3),
+  ]);
+  const was = answerOf(base);
+  if (
+    ours !== null &&
+    theirs !== null &&
+    answerOf(ours) !== was &&
+    answerOf(theirs) === was
+  )
+    return c.put(withAnswerOf(theirs, ours));
+  return c.take('theirs');
 }
 
 /**

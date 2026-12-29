@@ -1,3 +1,4 @@
+import type { ServicesView } from './running';
 import type { RoomToday } from './roomToday';
 import type { LineView } from './line';
 import type { LiveBranch, LiveFacts } from './liveView';
@@ -1656,6 +1657,16 @@ export type Channels = {
   };
   /** The environment folders of `sources/azure/` that hold an overview, by slug. Files only: never runs `az`. */
   'brain:azure:overviews': { args: [brainId: string]; result: string[] };
+  /**
+   * The services that run, with the repository a person said each comes from and the one Shellie would say. Files only:
+   * never runs `az`.
+   */
+  'brain:services:list': { args: [brainId: string]; result: ServicesView };
+  /** Keeps what a person said: a repository's page or `not-ours`, by the service's page. One commit. */
+  'brain:services:answer': {
+    args: [brainId: string, answers: Record<string, string>];
+    result: ServicesView;
+  };
   /** What the signed-in `az` can see: its subscriptions, and the resource groups of one when given. */
   'brain:azure:choices': {
     args: [brainId: string, subscriptionId: string | null];

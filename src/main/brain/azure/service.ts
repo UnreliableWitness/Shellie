@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { azureReady, type Brain } from '../../../shared/brain';
+import { azureReady, runningReady, type Brain } from '../../../shared/brain';
 import {
   AZURE_DIR,
   AZURE_OVERVIEW,
@@ -14,9 +14,13 @@ import {
   type AzureReadResult,
   type AzureStatus,
 } from '../../../shared/brainAzure';
+import { readsTraffic, type ServicesView } from '../../../shared/running';
 import type { TelemetryProps } from '../../../shared/telemetry';
 import type { GitClient } from '../../services/GitClient';
-import { AZURE_CONFIG_MESSAGE } from '../brainCommits';
+import {
+  AZURE_CONFIG_MESSAGE,
+  SERVICES_ANSWERED_MESSAGE,
+} from '../brainCommits';
 import { azureReadProps } from '../brainTelemetry';
 import type { BrainStore } from '../BrainStore';
 import { withBrainGit } from '../gitMutex';
@@ -29,6 +33,7 @@ import {
 } from './az';
 import { readAzureConfig, writeAzureConfig } from './config';
 import { readAzure } from './read';
+import { checkAnswers, servicesView, writeRunningPages } from './traffic/disk';
 import { recordRun, type RunRecorder } from '../runRecorder';
 
 /** Who started a read, for telemetry. */
@@ -47,6 +52,8 @@ const SKILLS_FIRST = "Update this brain's skills to read Azure";
 const BAD_CONFIG =
   'Each environment needs a name, a subscription and at least one resource group, each a name Azure allows.';
 const NOT_A_SUBSCRIPTION = 'That is not an Azure subscription id';
+const SKILLS_FIRST_TRAFFIC =
+  "Update this brain's skills to read what runs in an environment";
 /** A read the person stopped is not started again by the daily read for this long. */
 const STOPPED_HOLD_MS = 60 * 60 * 1000;
 
@@ -67,6 +74,8 @@ export type BrainAzureDeps = {
   /** The brain's run log (createRunRecorder); absent in tests that log no runs. */
   runs?: Pick<RunRecorder, 'record'>;
   now?: () => Date;
+  /** Asks Application Insights, for the environments whose traffic is read. Absent: none is read. */
+  fetcher?: typeof fetch;
 };
 
 /** The last result as the brain record keeps it: counts and reasons whole, each list of names cut at KEPT_NAMES. */
@@ -221,6 +230,8 @@ export function createBrainAzure(d: BrainAzureDeps) {
   const save = async (id: string, input: unknown): Promise<AzureStatus> => {
     const config = checkConfig(input);
     const b = ready(id);
+    if (config.environments.some(readsTraffic) && !runningReady(b))
+      throw new Error(SKILLS_FIRST_TRAFFIC);
     await withBrainGit(b.path, async () => {
       await writeAzureConfig(b.path, config);
       await d.git.run(b.path, ['add', '--', CONFIG_FILE]);
@@ -243,6 +254,47 @@ export function createBrainAzure(d: BrainAzureDeps) {
     });
     d.changed(id);
     return status(id);
+  };
+
+  /** The services with what a person said of their code, and what Shellie would say. Files only: never runs `az`. */
+  const services = async (id: string): Promise<ServicesView> => {
+    const b = brainOf(id);
+    return servicesView(b.path, await readAzureConfig(b.path));
+  };
+
+  /** Keeps what a person said of the services' code, on their pages, in one commit. */
+  const answer = async (
+    id: string,
+    input: Record<string, unknown>,
+  ): Promise<ServicesView> => {
+    const b = live(id);
+    if (!runningReady(b)) throw new Error(SKILLS_FIRST_TRAFFIC);
+    const config = await readAzureConfig(b.path);
+    const count = await withBrainGit(b.path, async () => {
+      const answers = checkAnswers(await servicesView(b.path, config), input);
+      const paths = await writeRunningPages(
+        b.path,
+        config,
+        now().toISOString().slice(0, 10),
+        answers,
+      );
+      if (!paths.length) return 0;
+      await d.git.run(b.path, ['add', '-A', '--', ...paths]);
+      await d.git.run(b.path, [
+        'commit',
+        '-q',
+        '-m',
+        SERVICES_ANSWERED_MESSAGE,
+        '--',
+        ...paths,
+      ]);
+      return answers.size;
+    });
+    if (count > 0) {
+      d.event('brain.services.answered', { services: count });
+      d.changed(id);
+    }
+    return services(id);
   };
 
   /**
@@ -310,6 +362,7 @@ export function createBrainAzure(d: BrainAzureDeps) {
         signal: controller.signal,
         // The index lists the environments; a running job's own commit rebuilds it, asked at commit time.
         index: { brainName: b.name, jobRunning: () => d.jobRunning(id) },
+        fetcher: runningReady(b) ? d.fetcher : undefined,
         onProgress: (p) => {
           progress.set(id, p);
           d.progress(id, p);
@@ -368,6 +421,8 @@ export function createBrainAzure(d: BrainAzureDeps) {
     overviews: (id: string) => overviewsOf(brainOf(id).path),
     choices,
     save,
+    services,
+    answer,
     /** The button's read: the running one when there is one; refuses a brain without environments. */
     read: async (id: string): Promise<AzureReadResult> => {
       const r = await pass(id, 'button');

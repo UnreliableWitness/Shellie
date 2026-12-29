@@ -8,6 +8,7 @@ import {
   type AzureReadResult,
   type AzureStatus,
 } from '../../../shared/brainAzure';
+import { readsTraffic, withTraffic } from '../../../shared/running';
 import { useStore } from '../../store';
 import { brainView } from '../../test-helpers/brainFixture';
 import { installFakeApi } from '../../test-helpers/fakeApi';
@@ -705,5 +706,117 @@ describe('BrainAzureSection', () => {
       screen.queryByRole('button', { name: 'Add environment' }),
     ).toBeNull();
     expect(screen.getByRole('button', { name: 'Read now' })).toBeDisabled();
+  });
+
+  describe('traffic', () => {
+    const dev = {
+      name: 'dev',
+      subscriptionId: SUB,
+      subscriptionName: 'Acme Dev',
+      resourceGroups: ['rg-orders'],
+    };
+    const show = (
+      env: AzureConfig['environments'][number],
+      over: Parameters<typeof brainView>[0] = {},
+      last: AzureReadResult | null = null,
+    ) => {
+      const saved: AzureConfig[] = [];
+      let config: AzureConfig = { environments: [env] };
+      installFakeApi({
+        'brain:azure:status': () => status({ config, last }),
+        'brain:azure:save': (_id, c) => {
+          saved.push(c);
+          config = c;
+          return status({ config, last });
+        },
+      });
+      render(
+        <BrainAzureSection
+          brain={brainView({ templatesVersion: 33, ...over })}
+        />,
+      );
+      return saved;
+    };
+
+    it('is off at first, and switching saves a yes for this place, or takes it back', async () => {
+      const saved = show(dev);
+      const box = await screen.findByRole('switch', {
+        name: 'Read the traffic of dev',
+      });
+      expect(box).not.toBeChecked();
+      await userEvent.click(box);
+      expect(readsTraffic(saved[0].environments[0])).toBe(true);
+      expect(await screen.findByText('Read with the next read.')).toBeVisible();
+      await userEvent.click(box);
+      expect(saved[1].environments[0]).toEqual(dev);
+    });
+
+    it('asks once more for production', async () => {
+      const saved = show(production);
+      const box = await screen.findByRole('switch');
+      await userEvent.click(box);
+      expect(saved).toEqual([]);
+      await userEvent.click(screen.getByRole('button', { name: 'No' }));
+      expect(box).not.toBeChecked();
+      expect(saved).toEqual([]);
+      await userEvent.click(box);
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Yes, read it' }),
+      );
+      expect(readsTraffic(saved[0].environments[0])).toBe(true);
+    });
+
+    it('is off again when the place changed since the yes', async () => {
+      show({ ...withTraffic(dev, true), resourceGroups: ['rg-other'] });
+      expect(await screen.findByRole('switch')).not.toBeChecked();
+    });
+
+    it('needs the skills that know what a service is', async () => {
+      show(dev, { templatesVersion: 32 });
+      expect(
+        await screen.findByText(
+          "Update this brain's skills to read its traffic.",
+        ),
+      ).toBeVisible();
+      expect(screen.queryByRole('switch')).toBeNull();
+    });
+
+    it.each([
+      [{ logs: 1, services: 2, notRefreshed: null }, '2 services seen.'],
+      [
+        { logs: 0, services: 0, notRefreshed: null },
+        'There is no Application Insights in these resource groups.',
+      ],
+      [
+        { logs: 1, services: 2, notRefreshed: 'forbidden' as const },
+        /^Its traffic was not read: /,
+      ],
+    ])('says how the last read went: %o', async (traffic, words) => {
+      show(
+        withTraffic(dev, true),
+        {},
+        {
+          at: '2026-12-29T09:00:00Z',
+          ok: true,
+          problem: null,
+          environments: [
+            {
+              name: 'dev',
+              resources: 1,
+              changed: 0,
+              added: 0,
+              removed: 0,
+              notRefreshed: null,
+              failed: [],
+              notReadable: [],
+              genericOnly: [],
+              traffic,
+            },
+          ],
+          committed: true,
+        },
+      );
+      expect(await screen.findByText(words)).toBeVisible();
+    });
   });
 });
