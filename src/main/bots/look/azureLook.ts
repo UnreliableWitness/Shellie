@@ -1,13 +1,11 @@
 import { z } from 'zod';
 import type { AzureEnvironment } from '../../../shared/brainAzure';
+import { azResources, type AzRun } from '../../brain/azure/az';
 import {
-  AzError,
-  azLogsToken,
-  azResources,
-  azShow,
-  LOGS_API,
-  type AzRun,
-} from '../../brain/azure/az';
+  LogFailed,
+  openLog,
+  type LogAnswer,
+} from '../../brain/azure/traffic/ask';
 import { cleanLine } from './cleanLine';
 
 /**
@@ -121,20 +119,9 @@ function framesOf(stack: string): string[] {
   });
 }
 
-const AnswerSchema = z.object({
-  tables: z
-    .array(
-      z.object({
-        columns: z.array(z.object({ name: z.string() })),
-        rows: z.array(z.array(z.unknown())),
-      }),
-    )
-    .min(1),
-});
-
 /** The rows of an answer in words, one a line, cleaned. */
-export function answerWords(raw: unknown, ask: LookAsk): string {
-  const [table] = AnswerSchema.parse(raw).tables;
+export function answerWords(answer: LogAnswer, ask: LookAsk): string {
+  const [table] = answer.tables;
   const names = table.columns.map((c) => c.name);
   const lines = table.rows.slice(0, LOOK_LIMITS.rows).map((row) => {
     const said = row.flatMap((v, i) => {
@@ -163,9 +150,7 @@ export function answerWords(raw: unknown, ask: LookAsk): string {
 /** Why a look came to nothing, in words that hold no name, id or answer of Azure. */
 export class LookFailed extends Error {}
 
-const TIMEOUT_MS = 40_000;
-
-/** Reads one answer. `fetcher` is asked for one address only, and with a pass that never leaves this function. */
+/** Reads one answer. `fetcher` is asked for one address only, and with a pass that never leaves `openLog`. */
 export async function readLog(
   d: { run: AzRun; fetcher: typeof fetch },
   subscriptionId: string,
@@ -174,42 +159,12 @@ export async function readLog(
   signal?: AbortSignal,
 ): Promise<string> {
   try {
-    const shown = (await azShow(d.run, log.id, signal)) as {
-      properties?: { AppId?: unknown };
-    };
-    const appId = shown.properties?.AppId;
-    if (typeof appId !== 'string' || !/^[0-9a-f-]{36}$/i.test(appId))
-      throw new LookFailed('This log has no id to read it by.');
-    const token = await azLogsToken(d.run, subscriptionId, signal);
-    const timeout = AbortSignal.timeout(TIMEOUT_MS);
-    const res = await d.fetcher(`${LOGS_API}/v1/apps/${appId}/query`, {
-      method: 'POST',
-      // The pass is for this address: another one that it points to does not get it.
-      redirect: 'error',
-      headers: {
-        authorization: `Bearer ${token}`,
-        'content-type': 'application/json',
-      },
-      body: JSON.stringify({ query: queryOf(ask) }),
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    });
-    if (res.status === 401 || res.status === 403)
-      throw new LookFailed('This sign-in may not read this log.');
-    if (!res.ok) throw new LookFailed(`The log answered ${res.status}.`);
-    return answerWords(await res.json(), ask);
+    const read = await openLog(d, subscriptionId, log.id, signal);
+    return answerWords(await read(queryOf(ask)), ask);
   } catch (e) {
-    if (e instanceof LookFailed) throw e;
     if (signal?.aborted) throw e;
-    if (e instanceof AzError)
-      throw new LookFailed(
-        {
-          missing: 'Azure CLI is not installed on this computer.',
-          'signed-out': 'This computer is not signed in to Azure.',
-          forbidden: 'This sign-in may not read this log.',
-          'not-found': 'This log is not there any more.',
-          failed: 'Azure did not answer.',
-        }[e.problem],
-      );
-    throw new LookFailed('The log could not be read.');
+    throw new LookFailed(
+      e instanceof LogFailed ? e.message : 'The log could not be read.',
+    );
   }
 }

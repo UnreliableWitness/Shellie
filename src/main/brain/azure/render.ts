@@ -13,7 +13,7 @@ import type { SummaryLine } from './readers/types';
  * Text from Azure for one line of markdown: one line, no `|` that could end a table cell, no raw `<`. Names stay as
  * written otherwise, because agents grep these files for them.
  */
-function esc(text: string): string {
+export function esc(text: string): string {
   return text
     .replace(/\s+/g, ' ')
     .trim()
@@ -24,7 +24,7 @@ function unesc(text: string): string {
   return text.replace(/\\([\\|])|&lt;/g, (m, c) => c ?? '<');
 }
 
-function slug(text: string): string {
+export function slug(text: string): string {
   return text
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
@@ -91,7 +91,7 @@ function sortKeys(value: unknown): unknown {
   return value;
 }
 
-function jsonBlock(props: unknown): string {
+export function jsonBlock(props: unknown): string {
   const body = JSON.stringify(sortKeys(props), null, 2) ?? 'null';
   const longest = Math.max(
     0,
@@ -262,7 +262,9 @@ export function parseResourceFile(text: string): {
 }
 
 /** The object in a fenced JSON block as `jsonBlock` writes it; null when there is none or it does not parse. */
-function parseJsonBlock(lines: string[]): Record<string, unknown> | null {
+export function parseJsonBlock(
+  lines: string[],
+): Record<string, unknown> | null {
   const open = lines.findIndex((l) => /^`{3,}json$/.test(l));
   if (open < 0) return null;
   const fence = lines[open].slice(0, -'json'.length);
