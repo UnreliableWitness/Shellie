@@ -194,6 +194,15 @@
     --danger-hover: #8e1f25;
     --focus-ring: rgba(0, 0, 0, 0.3);
     --highlight-flash: rgba(0, 120, 212, 0.18);
+    /* The live view, dark here too: see the dark block. */
+    --live-bg: #0a0a0b;
+    --live-fade: rgba(10, 10, 11, 0.94);
+    --live-clear: rgba(10, 10, 11, 0);
+    --live-text: #f4f2ee;
+    --live-muted: #b5b3b0;
+    --live-good: #8bd97c;
+    --live-wait: #f2c94c;
+    --live-bad: #ff8d95;
     /* The sky on the light page: dark stars on its background. */
     --sky: #faf9f8;
     --sky-text: rgba(0, 0, 0, 0.9);
