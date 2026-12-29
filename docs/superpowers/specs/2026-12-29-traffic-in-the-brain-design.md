@@ -51,24 +51,42 @@ for.
 
 ## What is written
 
-`sources/azure/<environment>/traffic/`: `overview.md` with the services and calls, and one file per service. Tables to
-read, and the same as data for the live view. For example:
+The owner asked: "Will the info be in the brain like normal with dedicated ontology?" Yes: what exists and how it hangs
+together are pages with kinds and relations of their own. The figures behind them are a source.
 
-    contoso-payments · production
-    Code        shop-payments (confirmed)
-    Runs on     ca-contoso-payments
-    Called by   contoso-api
-    Calls       pay.example (outside Azure)
-    Quiet       contoso-files, last seen 2026-12-01
+**Pages**, in a third module of Shellie's own, `ontology/shellie-running.yaml`, beside the ones for the project and for
+ways of working:
+
+- `shellieService`: a service that runs, one page for all environments together.
+- `shellieSystem`: what services use and is no service of ours: a database, queue, storage or outside system.
+- `callsService` (service to service), `usesSystem` (service to system), and `runsRepository` (service to the project's
+  repository page), which is only there once a person said so.
+
+A page says per environment where it runs and what it calls there, and links to the figures and to the Azure file of its
+resource. So services show in Read, search, the brain's Home and its Structure like every page, next to the repositories,
+and a decision or a component page can point at the service it is about.
+
+Shellie writes these pages without AI. Agents may not change them, as with the repository pages. A person's own knowledge
+about a service goes on a page of its own that points at it.
+
+**Figures**, in `sources/azure/<environment>/traffic/`, one file per service: a table to read, and the same as data for
+the live view. For example:
+
+    contoso-payments in production
 
     Route             usually     takes     fails
     POST /charges     5 a second  500 ms    none
     POST /refunds     700 an hour 400 ms    none
 
+    Quiet: contoso-files, last seen 2026-12-01
+
+The rules for both:
+
 - **It only changes when something changed.** A figure is rounded, and the old one stays until the new one differs by half
   or more. Days are written only for what went quiet.
 - **Quiet, then gone.** Not seen for 7 days is quiet. A route goes after 90 days, a call after a year, a service when its
-  resource is gone from Azure or after a year.
+  resource is gone from Azure or after a year. A page of a service that is gone goes too; git history keeps it. Pages that
+  point at it are named in Health.
 - **A failed read changes nothing** and the overview says it was not refreshed, as for the other Azure facts.
 - History says it in words: "production: contoso-worker now calls contoso-files".
 
@@ -97,20 +115,21 @@ An environment without Application Insights says so there, and nothing else chan
 ## Which repository a service comes from
 
 Shellie suggests one from the project's repositories, by the name of the image or of the service. It is never taken as
-true: a person says yes or picks another, for all services in one go, in the same settings. **Needs you** has one line
+true: a person says yes or picks another, for all services in one go, in the same settings. A yes becomes the page's
+`runsRepository`. **Needs you** has one line
 while services wait. "Not ours" is an answer too. The answer is kept in the brain and holds for the same service in other
-environments. Without an answer the file says "Code: not known".
+environments. Without an answer the page says "Code: not known".
 
 ## Who uses it
 
-The brain's skills and what a task is told get one rule: for what calls what, and what is used, read `traffic/` first, and
-say from which day it is. It says what happened in the days read; it does not prove that something is unused. The files
-stay out of `/sync` and capture, like the other Azure facts, so there is no AI cost.
+The brain's skills and what a task is told get one rule: for what calls what, and what is used, read the
+service's page first, then its figures, and say from which day they are. It says what happened in the days read; it does not prove that something is unused. The figures
+and the pages stay out of `/sync`, capture and tidying, so there is no AI cost.
 
 ## Checks
 
 - Tests with made-up answers for every rule above, above all people's data, "only changes when something changed" and
-  quiet parts.
+  quiet parts. The pages pass the brain's own check of its structure.
 - A real read of Shellie's own Application Insights. It logs calls and no requests, so it proves the way in, not services
   and routes.
 - The owner runs it once on a real project with two or more services, before the live view is built on it.
@@ -120,7 +139,8 @@ stay out of `/sync` and capture, like the other Azure facts, so there is no AI c
 
 - 7 days, 20 times, 3 days, 90 days and a year.
 - The switch and the repository answers are in the brain, so one person decides for everybody who shares it.
-- No screen of its own: the files open from the Azure settings, and the live view is the screen that shows them.
+- No screen of its own: services are pages in the brain, and the live view is the screen that draws them.
+- One page per service for all environments, not one per environment, so a brain does not hold the same service three times.
 
 ## Left to the builder
 
