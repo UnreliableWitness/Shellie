@@ -263,6 +263,8 @@ export type Screen =
       source?: SourceId;
       /** With `focus: 'project'`: the repository whose card is brought into view. */
       repoId?: string;
+      /** Opens the guide that shares it with colleagues. */
+      share?: true;
       /** A page, long read or letter to open in the Read view; another `n` opens it again. */
       open?: { path: string; n: number };
     }

@@ -1976,6 +1976,119 @@ describe('a clash with a rule of a repository', () => {
   });
 });
 
+describe('what a task taught', () => {
+  const T = {
+    brainId: 'b1',
+    work: 'item-7',
+    title: 'Fix the import',
+    from: 'finish' as const,
+    sessions: [{ agent: 'claude' as const, id: 's1' }],
+    repoIds: [],
+    taskId: 't1',
+  };
+  const found = (ways: ReturnType<typeof way>[]) => ({
+    work: T.work,
+    title: T.title,
+    from: T.from,
+    ways,
+  });
+  const start = async () => {
+    await scaffoldBrain(git, brainDir, 'b');
+    return setup([]);
+  };
+  const itself = (over: Partial<Brain> = {}) =>
+    brain('b1', {
+      options: { waysByItself: true } as Brain['options'],
+      ...over,
+    });
+
+  it('is nothing for a task that was not looked back at', async () => {
+    const t = await start();
+    expect(await t.actions.taught(brain('b1'), 't1')).toBeNull();
+  });
+
+  it('says that it is looking, what holds it, and that it could not', async () => {
+    const t = await start();
+    await t.hooks.learn(T);
+    const now = () => t.actions.taught(brain('b1'), 't1');
+    expect(await now()).toEqual({ brainId: 'b1', state: 'looking' });
+    const [job] = t.jobs;
+    const stopped = (why: string | null) => ({
+      brainId: 'b1',
+      state: 'stopped',
+      why,
+      agent: 'claude',
+    });
+    job.agent = 'claude';
+    job.waitsFor = 'budget';
+    expect(await now()).toEqual(stopped('budget'));
+    delete job.waitsFor;
+    // The day's limit paused another job of the brain: this one waits behind it.
+    t.jobs.push({ ...job, id: 'other', status: 'paused', input: '{}' });
+    expect(await now()).toEqual(stopped('limit'));
+    t.jobs.pop();
+    t.fail(job, 'not-signed-in');
+    expect(await now()).toEqual(stopped('not-signed-in'));
+    job.status = 'stopped';
+    expect(await now()).toEqual(stopped(null));
+    for (let i = 0; i < 2; i++) await t.queue.failed('b1', T.work);
+    expect(await now()).toEqual({ brainId: 'b1', state: 'failed' });
+    // Another task on the same item was not looked at.
+    expect(await t.actions.taught(brain('b1'), 't2')).toBeNull();
+  });
+
+  it('counts what went in by itself, also after it was taken back', async () => {
+    const t = await start();
+    await t.queue.add(T);
+    await t.queue.stageDone('b1', found([way('one'), way('two')]), ['s1']);
+    const b = itself();
+    // Shellie is about to put them in: that is no answer to wait for.
+    expect(await t.actions.taught(b, 't1')).toEqual({
+      brainId: 'b1',
+      state: 'looking',
+    });
+    await t.actions.settle(b);
+    const went = {
+      brainId: 'b1',
+      state: 'done',
+      ways: 2,
+      facts: 0,
+      asks: 0,
+      held: 0,
+    };
+    expect(await t.actions.taught(b, 't1')).toEqual(went);
+    await t.actions.undo(b, t.queue.byItself('b1')[0].id);
+    expect(await t.actions.taught(b, 't1')).toEqual(went);
+  });
+
+  it('tells what waits for an answer from what waits for the work, and forgets what was left out', async () => {
+    const t = await start();
+    await t.queue.add(T);
+    const outside = {
+      ...way('three'),
+      steps: [{ do: 'Ask the API.', needs: '', outside: true }],
+    };
+    await t.queue.stageDone('b1', found([way('one'), outside]), ['s1']);
+    await t.queue.foundFacts('b1', 't1', ['f1']);
+    const shared = itself({ sharing: {} as Brain['sharing'] });
+    const done = { brainId: 'b1', state: 'done', ways: 0, facts: 0 };
+    expect(await t.actions.taught(shared, 't1')).toEqual({
+      ...done,
+      asks: 2,
+      held: 1,
+    });
+    const [, asked] = t.queue.staged('b1')[0].ways;
+    await t.actions.accept(shared, [], [asked.id]);
+    await t.queue.settled('b1', ['f1'], true);
+    expect(await t.actions.taught(shared, 't1')).toEqual({
+      ...done,
+      facts: 1,
+      asks: 0,
+      held: 1,
+    });
+  });
+});
+
 describe('gitTopOf', () => {
   it('gives git a time limit, and tells no repository from no answer', async () => {
     const commonDir = vi.fn(async () => '/made-up/.git');

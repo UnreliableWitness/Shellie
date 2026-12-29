@@ -209,6 +209,7 @@ const defaults: FakeHandlers = {
   'activity:working': () => [],
   'brain:list': () => [],
   'brain:forTask': () => null,
+  'brain:taught': () => null,
   'brain:forNewTask': () => null,
   'project:repositories': () => [],
   'tasks:projectRepositories': () => [],

@@ -8,6 +8,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { signalsReady, type Brain } from '../../../shared/brain';
 import { dayKey } from '../../../shared/time';
+import type { Taught } from '../../../shared/taught';
 import type { Repo, Task } from '../../../shared/types';
 import {
   isClash,
@@ -151,6 +152,7 @@ export type WaysDeps = {
     | 'takeBack'
     | 'reflectPass'
     | 'reflectRunning'
+    | 'lookAt'
   >;
   /** Every agent session on this computer. */
   sessions: () => Promise<FoundSession[]>;
@@ -485,6 +487,42 @@ export function createWaysActions(
         byItself,
         week,
         notWanted,
+      };
+    },
+
+    /** What a finished task taught this brain, as it is now; null when it was not looked back at. */
+    taught: async (b: AboutBrain, taskId: string): Promise<Taught | null> => {
+      await d.queue.load();
+      const brainId = b.id;
+      const now = d.hooks.lookAt(brainId, taskId);
+      if (now) return { ...now, brainId };
+      const found = d.queue.taught(brainId, taskId)?.found;
+      if (!found) return null;
+      const of = (kind: string, state: string) =>
+        found.filter((x) => x.kind === kind && x.state === state);
+      const open = of('way', 'open').map((x) => x.id);
+      let asks = of('fact', 'open').length;
+      let held = d.queue.heldFor(brainId, taskId);
+      if (open.length) {
+        const view = await actions.view(b);
+        const among = (staged: Staged[]) => {
+          const ids = new Set(staged.flatMap((s) => s.ways.map((w) => w.id)));
+          return open.filter((id) => ids.has(id)).length;
+        };
+        const [asked, waits] = [among(view.staged), among(view.waits)];
+        // Shellie puts the rest in now, or lets it go.
+        if (view.byItself && asked + waits < open.length)
+          return { brainId, state: 'looking' };
+        asks += asked;
+        held += waits;
+      }
+      return {
+        brainId,
+        state: 'done',
+        ways: of('way', 'in').length,
+        facts: of('fact', 'in').length,
+        asks,
+        held,
       };
     },
 
@@ -881,7 +919,14 @@ export function createWaysActions(
           if (!w || w.known !== null || !kept.has(id)) return [];
           return [w.when, kept.get(id)?.when ?? []].flat();
         });
-        await d.queue.clearStaged(b.id, cleared, became, leftOut, wanted);
+        await d.queue.clearStaged(
+          b.id,
+          cleared,
+          became,
+          leftOut,
+          wanted,
+          cleared.filter((id) => kept.has(id)),
+        );
         const clashes = cleared.flatMap((id) => {
           const w = byId.get(id);
           return w?.known && isClash(w) && kept.has(id) ? w.known : [];

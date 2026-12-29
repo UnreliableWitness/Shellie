@@ -23,8 +23,10 @@ const found = (title: string) => ({
 it('keeps what waits per brain across a restart, and none twice', async () => {
   const file = path.join(dir, 'lessons.json');
   const store = new LessonStore(file);
-  expect(await store.add('b1', OF, [found('One'), found('Two')])).toBe(2);
-  expect(await store.add('b1', OF, [found('one!')])).toBe(0);
+  expect(await store.add('b1', OF, [found('One'), found('Two')])).toEqual(
+    store.waiting('b1').map((l) => l.id),
+  );
+  expect(await store.add('b1', OF, [found('one!')])).toEqual([]);
   const again = new LessonStore(file);
   await again.load();
   expect(again.waiting('b1').map((l) => l.title)).toEqual(['One', 'Two']);

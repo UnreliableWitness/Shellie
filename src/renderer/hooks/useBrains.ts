@@ -203,7 +203,7 @@ export function watchBrainList(
 }
 
 /** Every brain, fetched on mount and again when one changes; `loaded` once the first answer came. */
-function useBrainList(): BrainList {
+export function useBrainList(): BrainList {
   return useSyncExternalStore(subscribeList, listNow);
 }
 

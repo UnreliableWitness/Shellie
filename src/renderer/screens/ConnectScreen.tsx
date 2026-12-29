@@ -12,7 +12,9 @@ import {
 } from '../components/connect/AdoTokenField';
 import { GithubConnect } from '../components/connect/GithubConnect';
 import { PageHeader, StepStrip } from '../components/ui';
-import { useActiveBrains } from '../hooks/useBrains';
+import { projectBrainOf } from '../../shared/brain';
+import type { Connection } from '../../shared/types';
+import { useActiveBrainsLoaded } from '../hooks/useBrains';
 import { nextStep, stepsFrom } from '../onboardingState';
 import { useStore } from '../store';
 import { track } from '../telemetry';
@@ -53,7 +55,7 @@ export function ConnectScreen() {
   const from = screen.kind === 'connect' ? screen.from : 'settings';
   const connectionId =
     screen.kind === 'connect' ? screen.connectionId : undefined;
-  const brains = useActiveBrains();
+  const { brains, loaded: brainsKnown } = useActiveBrainsLoaded();
   const steps = stepsFrom({
     settings: useStore((s) => s.settings),
     connections: connections,
@@ -162,11 +164,17 @@ export function ConnectScreen() {
     leave();
   };
 
-  const finish = () => {
+  const finish = (saved: readonly Connection[] = []) => {
     if (onboarding)
       track('onboarding.step', { step: 'connect', outcome: 'continued' });
     // Without a tracker there is no project to go on with.
-    if (returnTo && choice !== 'none') go(returnTo);
+    if (returnTo && choice !== 'none') return go(returnTo);
+    // A project always gets a brain: from Settings that is the next page.
+    const without = brainsKnown
+      ? saved.find((c) => !projectBrainOf(brains, c.id, c.project))
+      : undefined;
+    if (!onboarding && without)
+      go({ kind: 'brain-new', from: 'settings', connectionId: without.id });
     else leave();
   };
 
@@ -212,7 +220,7 @@ export function ConnectScreen() {
       );
       if (list) setConnections(list);
       setPat('');
-      finish();
+      finish(saved);
     } finally {
       setBusy(false);
     }
@@ -220,13 +228,13 @@ export function ConnectScreen() {
 
   const tokensUrl = tokensPageUrl(organizationUrl);
   /** A GitHub project is saved: the store learns of it before the next step is worked out. */
-  const githubSaved = async () => {
+  const githubSaved = async (saved: Connection) => {
     const list = await tryInvoke(
       () => api().invoke('connections:list'),
       notify,
     );
     if (list) setConnections(list);
-    finish();
+    finish([saved]);
   };
 
   const toggle = (name: string) =>
@@ -271,7 +279,7 @@ export function ConnectScreen() {
         {choice === 'github' && (
           <GithubConnect
             mode={{ kind: 'new' }}
-            onSaved={() => void githubSaved()}
+            onSaved={(saved) => void githubSaved(saved)}
           />
         )}
         {choice === 'azure-devops' && (

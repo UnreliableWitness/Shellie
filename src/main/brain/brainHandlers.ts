@@ -308,6 +308,7 @@ type BrainChannels =
   | 'brain:list'
   | 'brain:get'
   | 'brain:forTask'
+  | 'brain:taught'
   | 'brain:forNewTask'
   | 'brain:create'
   | 'brain:update'
@@ -1652,6 +1653,17 @@ export function createBrainHandlers(
       );
       return b ? view(b) : null;
     },
+    'brain:taught': async (taskId) => {
+      const task = d.task(taskId);
+      const b = taskBrainOf(
+        d.brains,
+        taskConnectionId(task, d.repos()),
+        task.workItem?.project,
+        projectOf,
+        isGithub,
+      );
+      return b && ways && waysReady(b) ? ways.taught(b, taskId) : null;
+    },
     'brain:forNewTask': async (connectionId, project) =>
       contextBrain(
         taskBrainOf(d.brains, connectionId, project, projectOf, isGithub),
@@ -2309,8 +2321,12 @@ export function createBrainHandlers(
     'brain:ways:settle': async (id) => {
       const b = brainOf(id);
       if (!ways || b.archived || !waysReady(b)) return 0;
+      const waiting = () => d.ways?.queue.staged(b.id).length ?? 0;
+      await d.ways?.queue.load();
+      const before = waiting();
       const done = await ways.settle(b);
-      if (done) changed(id);
+      // What was only let go of changes what waits too.
+      if (done || waiting() !== before) changed(id);
       return done;
     },
     'brain:ways:undo': (id, done) => onWays(id, (w, b) => w.undo(b, done)),
@@ -2346,6 +2362,7 @@ export function createBrainHandlers(
         });
       }
       await d.lessons.answered(id, lessonId, words === null);
+      await d.ways?.queue.settled(id, [lessonId], words !== null);
       d.event('brain.lesson', {
         action: words ? 'kept' : 'leftOut',
         reworded:

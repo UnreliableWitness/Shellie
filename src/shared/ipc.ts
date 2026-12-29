@@ -50,6 +50,7 @@ import type { SentenceProblem } from './ontologySentences';
 import type { ProjectSave, ProjectView } from './projectView';
 import type { RelateStatus } from './projectRelations';
 import type { PageLinksView } from './pageLinks';
+import type { Taught } from './taught';
 import type { TrainingSurvey, WaysView, WayWords } from './ways';
 import type {
   AccessGiven,
@@ -1039,6 +1040,8 @@ export type Channels = {
   'brain:get': { args: [brainId: string]; result: BrainView };
   /** The brain of the task's connection and work item project, null when there is none. */
   'brain:forTask': { args: [taskId: string]; result: BrainView | null };
+  /** What a finished task taught the brain of its project; null when Shellie did not look back at it. */
+  'brain:taught': { args: [taskId: string]; result: Taught | null };
   /**
    * The name of the brain whose context a task being made gets: of the work item's project, else the connection's
    * (a blank task); null when there is none or it adds no context.

@@ -1241,6 +1241,19 @@ describe('BrainScreen sharing', () => {
       ),
     ).toEqual(offered);
   });
+  it('opens on sharing when it was asked for, but not a brain that is shared', async () => {
+    forgetShareWaiting();
+    setup();
+    const { unmount } = render(<BrainScreen brainId="b1" share />);
+    await screen.findByRole('dialog', { name: 'Share with colleagues' });
+    unmount();
+    setup(sharedBrain());
+    render(<BrainScreen brainId="b1" share />);
+    await screen.findByRole('button', { name: 'Join link' });
+    expect(
+      screen.queryByRole('dialog', { name: 'Share with colleagues' }),
+    ).toBeNull();
+  });
   it('a share goes on when the card closes, and the card comes back with its result', async () => {
     forgetShareWaiting();
     let done: (r: { status: 'shared'; joinLink: string }) => void = () =>

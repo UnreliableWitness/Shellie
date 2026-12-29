@@ -2634,6 +2634,20 @@ describe('what the work taught, in the same read', () => {
     expect(await status()).toBe('');
   });
 
+  it('is kept with the task it came from', async () => {
+    const t = reading([taught('Times are local')], { ways: [way()] });
+    await t.hooks.learn(work({ taskId: 't1' }));
+    expect(t.hooks.lookAt('b1', 't1')).toEqual({ state: 'looking' });
+    await t.done(1);
+    expect(t.hooks.lookAt('b1', 't1')).toBeNull();
+    expect(
+      t.queue.taught('b1', 't1')?.found.map((x) => [x.kind, x.state]),
+    ).toEqual([
+      ['fact', 'open'],
+      ['way', 'open'],
+    ]);
+  });
+
   it('is read from a session too short for ways, which gives none', async () => {
     const t = reading([taught('Times are local', { lines: [1] })], {
       ways: [way()],
