@@ -1,13 +1,14 @@
 import type React from 'react';
 import type { BrainPageRow } from '../../../shared/brain';
+import { PageTags } from './PageCards';
 import { sourceLabel } from './recent';
 
 /** A heading of the page body, as the outline lists it. */
 export type RailHeading = { id: string; text: string; level: 2 | 3 };
 
 /**
- * Beside a page in the Read view: its outline (h2/h3, a click scrolls there), the pages that link to it, the sources
- * it cites, then whether a person verified it. A section with nothing in it is left out.
+ * Details, beside a page in the Read view: its outline (h2/h3, a click scrolls there), the pages that link to it, the sources
+ * it cites, then its labels (confidence, verified, updated) and Mark verified. A section with nothing in it is left out.
  */
 export function PageRail({
   headings,
@@ -84,7 +85,11 @@ export function PageRail({
           ))}
         </section>
       )}
-      {verified}
+      <section className="brain-rail-section" aria-label="Checked">
+        <h3 className="brain-rail-label">Checked</h3>
+        <PageTags row={row} />
+        {verified}
+      </section>
     </aside>
   );
 }

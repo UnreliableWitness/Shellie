@@ -1,5 +1,14 @@
 import { Failed } from '../ui/LoadState';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
+import { flushSync } from 'react-dom';
 import type {
   BrainConflictRow,
   BrainJob,
@@ -27,7 +36,9 @@ import { unreadCount } from './longReads';
 import { useReadMarks } from './useReadMarks';
 import { RecentList, type BrainPages } from './BrainWiki';
 import { PageCard } from './PageCards';
+import type { ReadControls } from './ReadBar';
 import { recentEntries } from './recent';
+import { useTextSize } from './textSize';
 import { newPathsSince } from './newPaths';
 import { useBrainNav } from './useBrainNav';
 
@@ -95,7 +106,8 @@ function ConflictLine({
 
 /**
  * The brain's Read view: a tree on the left (search on top), the open page in the middle with its rail, or Recent
- * changes, the log, or a landing of the pinned pages and what changed. Pages touched in the log after `since` get a dot.
+ * changes, the log, or a landing of the pinned pages and what changed. While a page is open the tree folds away; Contents
+ * in the page's bar brings it back. Pages touched in the log after `since` get a dot.
  * A new `openRequest` (another `n`) opens its page, as a link from the Add view does. Long reads has its own entry:
  * the list, and a reader for a long read or a letter; what is read is the reader's own mark, kept per brain.
  */
@@ -142,6 +154,34 @@ export function BrainRead({
   const [special, setSpecial] = useState<TreeSpecial | null>(null);
   const [searching, setSearching] = useState(false);
   const searchPane = useRef<HTMLDivElement>(null);
+  const tree = useRef<HTMLElement>(null);
+  const main = useRef<HTMLElement>(null);
+  // An open page has the window to itself: the contents fold away until asked for, and again when a page opens.
+  const [contentsAsked, setContentsAsked] = useState(false);
+  const contents = !nav.current || contentsAsked;
+  const [details, setDetails] = useState(false);
+  const [size, setSize] = useTextSize();
+  const readControls: ReadControls = {
+    contents,
+    onContents: () => setContentsAsked((a) => !a),
+    details,
+    onDetails: () => setDetails((d) => !d),
+    size,
+    onSize: setSize,
+  };
+  useLayoutEffect(() => {
+    if (contents) {
+      if (contentsAsked)
+        tree.current
+          ?.querySelector('[aria-current="page"]')
+          ?.scrollIntoView?.({ block: 'nearest' });
+      return;
+    }
+    // The button that opened the page is gone with the contents: the keyboard goes on in the page.
+    const at = document.activeElement;
+    if (!at || at === document.body || tree.current?.contains(at))
+      main.current?.focus({ preventScroll: true });
+  }, [contents, contentsAsked]);
   const recent = useMemo(() => recentEntries(log, rows), [log, rows]);
   const newPaths = useMemo(
     () => newPathsSince(log, rows, since),
@@ -178,6 +218,7 @@ export function BrainRead({
   const open = useCallback(
     (path: string, anchor?: string) => {
       setSpecial(null);
+      setContentsAsked(false);
       nav.open(path, anchor);
     },
     [nav],
@@ -230,6 +271,7 @@ export function BrainRead({
       const search = searchPane.current?.querySelector('input');
       if (!search || typedElsewhere(e.target, search)) return;
       e.preventDefault();
+      flushSync(() => setContentsAsked(true));
       search.focus();
     };
     document.addEventListener('keydown', onKey);
@@ -237,8 +279,13 @@ export function BrainRead({
   }, [active]);
 
   return (
-    <div className="brain-read">
-      <nav className="brain-read-tree" aria-label="Brain pages">
+    <div className={`brain-read${contents ? '' : ' is-folded'}`}>
+      <nav
+        className="brain-read-tree"
+        aria-label="Brain pages"
+        ref={tree}
+        hidden={!contents}
+      >
         <div ref={searchPane}>
           <BrainSearch
             brainId={brainId}
@@ -263,7 +310,13 @@ export function BrainRead({
           />
         )}
       </nav>
-      <section className="brain-read-main" aria-label="Reading">
+      <section
+        className="brain-read-main"
+        aria-label="Reading"
+        ref={main}
+        tabIndex={-1}
+        style={{ '--text-size': `${size}px` } as CSSProperties}
+      >
         {nav.current && onSettle && (
           <ConflictLine
             path={nav.current.path}
@@ -288,6 +341,7 @@ export function BrainRead({
             onOpen={open}
             onBack={nav.back}
             onForward={nav.forward}
+            readControls={readControls}
             onList={openReads}
           />
         ) : nav.current && book && openChapter >= 0 ? (
@@ -304,6 +358,7 @@ export function BrainRead({
             onOpen={open}
             onBack={nav.back}
             onForward={nav.forward}
+            readControls={readControls}
             onReading={onReading}
           />
         ) : nav.current ? (
@@ -318,6 +373,7 @@ export function BrainRead({
             onOpen={open}
             onBack={nav.back}
             onForward={nav.forward}
+            readControls={readControls}
             layout="rail"
             onRemoved={nav.home}
             jobs={jobs}

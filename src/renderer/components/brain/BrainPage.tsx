@@ -16,6 +16,7 @@ import { bodyWithoutLead, writtenSummary } from './pageBody';
 import { trackBrain } from './brainActions';
 import { PageTags } from './PageCards';
 import { PageRail, type RailHeading } from './PageRail';
+import { ReadBar, type ReadControls } from './ReadBar';
 import { folderOf, shortDay, sourceLabel } from './recent';
 import { SourceBar } from './SourceBar';
 import {
@@ -34,8 +35,8 @@ const NOTHING_SHOWN: ReadonlySet<string> = new Set();
 /**
  * One page or source of the brain, presented: a bar with back and forward, a header from its frontmatter (sources
  * and backlinks as chips), the body with working links, pictures in a lightbox. With `layout="rail"` (the Read view)
- * the sources, backlinks and Mark verified move to a rail beside the body, with the page's outline, and a source
- * can be removed. A source shows its Pictures panel above its text; `sources/wiki` is the wiki mirror's pictures alone.
+ * the labels, sources, backlinks and Mark verified move to a rail beside the body, with the page's outline, shown when
+ * Details is open, and a source can be removed. A source shows its Pictures panel above its text; `sources/wiki` is the wiki mirror's pictures alone.
  */
 export function BrainPage({
   brainId,
@@ -53,6 +54,7 @@ export function BrainPage({
   jobs = [],
   skillsReady = true,
   sharedWarning,
+  readControls,
 }: {
   brainId: string;
   path: string;
@@ -74,6 +76,8 @@ export function BrainPage({
   skillsReady?: boolean;
   /** The brain is shared: Remove says what stays. */
   sharedWarning?: string | null;
+  /** The Read view's bar: Contents, text size, Details. */
+  readControls?: ReadControls;
 }) {
   const notify = useStore((s) => s.notify);
   const { asset, openFile, view, onBodyClick, lightbox } =
@@ -97,7 +101,7 @@ export function BrainPage({
   );
 
   const { text, error, load } = useBrainFile(brainId, path, mirror);
-  const bar = useRef<HTMLDivElement>(null);
+  const top = useRef<HTMLDivElement>(null);
 
   // After the text renders, the anchor's element (a heading id) scrolls into view.
   // Once per navigation (path and anchor), not on every refetch: a reader halfway down stays there.
@@ -109,12 +113,12 @@ export function BrainPage({
     scrolledFor.current = key;
     if (!anchor) {
       // A new page starts at its top, whatever the scroll position the last one left.
-      bar.current?.scrollIntoView?.({ block: 'start' });
+      top.current?.scrollIntoView?.({ block: 'start' });
       return;
     }
     const el = body.current?.querySelector(`[id="${CSS.escape(anchor)}"]`);
     // A place that is not in the body (the title, which the header shows) is the top of the page.
-    (el ?? bar.current)?.scrollIntoView?.({ block: 'start' });
+    (el ?? top.current)?.scrollIntoView?.({ block: 'start' });
   }, [text, anchor, path]);
 
   // The outline is read from the rendered body: the heading ids are the ones MarkdownView gave them.
@@ -137,18 +141,25 @@ export function BrainPage({
       ?.querySelector(`[id="${CSS.escape(id)}"]`)
       ?.scrollIntoView?.({ block: 'start' });
 
+  const details = rail && text !== null && !!readControls?.details;
   const titleOf = (p: string) => rows.find((r) => r.path === p)?.title ?? p;
 
-  const top = path.split('/')[0];
+  const root = path.split('/')[0];
   const crumbs =
-    top === 'wiki' || top === 'sources'
-      ? [top, ...folderOf(path)]
+    root === 'wiki' || root === 'sources'
+      ? [root, ...folderOf(path)]
       : folderOf(path);
   const title = mirror
     ? 'Wiki mirror'
     : (row?.title ?? source?.path.split('/').pop() ?? path);
   const verifiedBar = text !== null && (
-    <VerifiedBar text={text} brainId={brainId} path={path} onChanged={load} />
+    <VerifiedBar
+      text={text}
+      brainId={brainId}
+      path={path}
+      onChanged={load}
+      buttonOnly={rail}
+    />
   );
   const removeSource = () =>
     api()
@@ -221,39 +232,27 @@ export function BrainPage({
 
   return (
     <div
-      className={`brain-page${rail ? ' with-rail' : ''}${rail && !row ? ' no-rail' : ''}`}
+      className={`brain-page${rail ? ' with-rail' : ''}${rail && !(details && row) ? ' no-rail' : ''}`}
+      ref={top}
     >
-      <div className="brain-page-bar" ref={bar}>
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          aria-label="Back"
-          disabled={!canBack}
-          onClick={onBack}
-        >
-          ‹ Back
-        </button>
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          aria-label="Forward"
-          disabled={!canForward}
-          onClick={onForward}
-        >
-          Forward ›
-        </button>
-        <span className="brain-crumbs muted small" aria-label="Location">
-          {crumbs.map((c) => (
-            <span key={c}>{c} › </span>
-          ))}
-          <span>{title}</span>
-        </span>
-      </div>
+      <ReadBar
+        canBack={canBack}
+        canForward={canForward}
+        onBack={onBack}
+        onForward={onForward}
+        read={readControls}
+        hasDetails={rail && text !== null && !!row}
+      >
+        {crumbs.map((c) => (
+          <span key={c}>{c} › </span>
+        ))}
+        <span>{title}</span>
+      </ReadBar>
       {text !== null && row && (
         <header className="brain-page-head">
           <h2>{row.title}</h2>
           {row.summary && <p className="brain-page-lead">{row.summary}</p>}
-          <PageTags row={row} />
+          {!rail && <PageTags row={row} />}
           {!rail && row.sources.length > 0 && (
             <div className="brain-chips">
               <span className="muted small">Sources</span>
@@ -359,7 +358,7 @@ export function BrainPage({
           {main}
         </>
       )}
-      {rail && text !== null && row && (
+      {details && row && (
         <PageRail
           headings={headings}
           row={row}

@@ -11,8 +11,8 @@ import {
   shownBefore,
   stripTitle,
 } from './book';
-import { PageTags } from './PageCards';
 import { PageRail, type RailHeading } from './PageRail';
+import { ReadBar, type ReadControls } from './ReadBar';
 import { usePageMedia } from './usePageMedia';
 import { VerifiedBar } from './VerifiedBar';
 
@@ -23,8 +23,8 @@ type Read =
 
 /**
  * A chapter of the book: its title and introduction, then its pages one after another as one continuous read, with
- * the rail beside it (the sections, and the sources, backlinks and Mark verified of the section being read) and the
- * previous and next chapter at the end.
+ * the previous and next chapter at the end. With Details open the rail stands beside it: the sections, and the labels,
+ * sources, backlinks and Mark verified of the section being read.
  */
 export function BrainChapter({
   brainId,
@@ -40,6 +40,7 @@ export function BrainChapter({
   onBack,
   onForward,
   onReading,
+  readControls,
 }: {
   brainId: string;
   book: BrainBook;
@@ -58,12 +59,13 @@ export function BrainChapter({
   onForward: () => void;
   /** The page being read changed (scrolling), for the tree to highlight. */
   onReading?: (path: string) => void;
+  /** The Read view's bar: Contents, text size, Details. */
+  readControls?: ReadControls;
 }) {
   const chapter = book.chapters[index];
   const pages = chapter?.pages ?? [];
   const { asset, openFile, onBodyClick, lightbox } = usePageMedia(brainId);
   const root = useRef<HTMLDivElement>(null);
-  const bar = useRef<HTMLDivElement>(null);
   const [got, setGot] = useState<{
     brainId: string;
     index: number;
@@ -130,7 +132,7 @@ export function BrainChapter({
     const n = shownPages.indexOf(path);
     if (n <= 0 && !anchor) {
       // The first page, or none: the chapter's title and introduction come into view with it.
-      bar.current?.scrollIntoView?.({ block: 'start' });
+      root.current?.scrollIntoView?.({ block: 'start' });
       return;
     }
     const prefix = `${sectionId(n)}-`;
@@ -189,6 +191,7 @@ export function BrainChapter({
   }));
   const readingRow = readingPath ? rowOf(readingPath) : undefined;
   const readingRead = reads?.[reading];
+  const details = reads !== null && !!readControls?.details;
 
   // The nearest chapter with pages on either side; one without pages has nothing to open.
   const neighbour = (step: 1 | -1) => {
@@ -200,30 +203,20 @@ export function BrainChapter({
   const next = neighbour(1);
 
   return (
-    <div className="brain-page with-rail brain-chapter" ref={root}>
-      <div className="brain-page-bar" ref={bar}>
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          aria-label="Back"
-          disabled={!canBack}
-          onClick={onBack}
-        >
-          ‹ Back
-        </button>
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          aria-label="Forward"
-          disabled={!canForward}
-          onClick={onForward}
-        >
-          Forward ›
-        </button>
-        <span className="brain-crumbs muted small" aria-label="Location">
-          Chapter {index + 1}
-        </span>
-      </div>
+    <div
+      className={`brain-page with-rail brain-chapter${details && readingRow ? '' : ' no-rail'}`}
+      ref={root}
+    >
+      <ReadBar
+        canBack={canBack}
+        canForward={canForward}
+        onBack={onBack}
+        onForward={onForward}
+        read={readControls}
+        hasDetails={reads !== null && !!readingRow}
+      >
+        Chapter {index + 1}
+      </ReadBar>
       <header className="brain-page-head">
         <h2>{chapter.title}</h2>
         {chapter.intro && (
@@ -243,7 +236,6 @@ export function BrainChapter({
         {reads === null && <p className="muted small">Loading</p>}
         {reads !== null &&
           shownPages.map((p, n) => {
-            const row = rowOf(p);
             const read = reads[n];
             return (
               <section
@@ -254,7 +246,6 @@ export function BrainChapter({
               >
                 <header className="brain-section-head">
                   <h2>{titleOf(p)}</h2>
-                  {row && <PageTags row={row} />}
                 </header>
                 {read.error !== undefined ? (
                   <p className="brain-error small">{read.error}</p>
@@ -304,7 +295,7 @@ export function BrainChapter({
           </nav>
         )}
       </div>
-      {reads !== null && readingRow && (
+      {details && readingRow && (
         <PageRail
           headings={outline}
           outlineLabel="In this chapter"
@@ -319,6 +310,7 @@ export function BrainChapter({
                 text={readingRead.text}
                 brainId={brainId}
                 path={readingPath}
+                buttonOnly
                 onChanged={load}
               />
             )
