@@ -19,6 +19,21 @@ export const withTraffic = (
   return on ? { ...rest, traffic: lookKey(e) } : rest;
 };
 
+/** What kind of thing a service uses. */
+export const SYSTEM_KINDS = [
+  'database',
+  'cache',
+  'queue',
+  'storage',
+  'key vault',
+  'search',
+  'AI model',
+  'app without a log',
+  'Azure resource',
+  'outside system',
+] as const;
+export type SystemKind = (typeof SYSTEM_KINDS)[number];
+
 /** The code of a service is in no repository of the project. */
 export const NOT_OURS = 'not-ours';
 

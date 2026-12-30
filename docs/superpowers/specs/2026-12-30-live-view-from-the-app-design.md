@@ -1,6 +1,6 @@
 # The live view starts at the running app
 
-Date: 2026-12-30. Status: **waits for the owner's approval.** Third of the three steps agreed on 2026-12-29: the sample, the
+Date: 2026-12-30. Status: **approved by the owner on 2026-12-30**; release 1 is built. Third of the three steps agreed on 2026-12-29: the sample, the
 source in the brain (`2026-12-29-traffic-in-the-brain-design.md`), and this.
 
 ## Why

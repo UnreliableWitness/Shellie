@@ -250,6 +250,7 @@ import { workItemsCsv, type WorkItemTask } from '../ledger/workItemsCsv';
 import { buildLine, tookKey, type LineHere, type LineRead } from '../line/line';
 import { LINE_KEEP_MS, readLine } from '../line/readLine';
 import { createLive } from '../live/live';
+import type { Running } from '../live/running';
 import { remoteRepoName } from '../bots/startBots';
 import { readUse } from '../brain/ways/store';
 import { projectBrainOf } from '../../shared/brain';
@@ -669,6 +670,8 @@ export type Services = {
   lineBots?: (
     connectionId: string,
   ) => Promise<Pick<LineHere, 'builds' | 'runs' | 'triage'>>;
+  /** What runs in the project's environments, for the live view; absent: nothing is known. */
+  running?: Running;
   /** The runs of agents without a tab, with their hours. */
   agentRuns?: () => readonly AgentRun[];
   /** A dream (`dreamKey`: its repo's name and its id) → the name of the task made from it, for the cost report; a dream without one shows its id alone. */
@@ -5966,6 +5969,10 @@ export function createHandlers(s: Services): Handlers {
     },
     'live:facts': (connectionId, fresh) =>
       live.facts(connectionId, fresh === true),
+    'live:running': async (connectionId, slug) =>
+      (await s.running?.running(connectionId, slug)) ?? null,
+    'live:pulse': async (connectionId, slug) =>
+      (await s.running?.pulse(connectionId, slug)) ?? null,
     'live:branches': (connectionId) => live.branches(connectionId),
     'live:text': (connectionId, repoId, path, branch) =>
       live.text(connectionId, repoId, path, branch),

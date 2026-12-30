@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SYSTEM_KINDS, type SystemKind } from '../../../../shared/running';
 
 /**
  * What the brain keeps of a service that runs in an environment: the data in its file under
@@ -19,19 +20,7 @@ const PartSchema = z.object({
 });
 export type Part = z.infer<typeof PartSchema>;
 
-export const SYSTEM_KINDS = [
-  'database',
-  'cache',
-  'queue',
-  'storage',
-  'key vault',
-  'search',
-  'AI model',
-  'app without a log',
-  'Azure resource',
-  'outside system',
-] as const;
-export type SystemKind = (typeof SYSTEM_KINDS)[number];
+export { SYSTEM_KINDS, type SystemKind };
 
 const TargetSchema = z.discriminatedUnion('is', [
   z.object({ is: z.literal('service'), name: z.string().min(1) }),
