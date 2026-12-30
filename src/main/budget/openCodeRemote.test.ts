@@ -123,6 +123,8 @@ describe('OpenCodeRemote', () => {
         (seed = (seed * 48271) % 2147483647) % max;
       const write = () => {
         const add = db.prepare('INSERT INTO message VALUES (?, ?, ?, ?, ?)');
+        // One transaction: Windows waits for the disk at every commit.
+        db.exec('BEGIN');
         for (let i = 0; i < 50; i++) {
           const t = random(3000);
           add.run(
@@ -144,6 +146,7 @@ describe('OpenCodeRemote', () => {
             }),
           );
         }
+        db.exec('COMMIT');
       };
       for (let i = 0; i < rounds; i++) write();
       return { file, write, random };
