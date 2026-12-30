@@ -1,4 +1,4 @@
-/* The Overview: the project's work, wide, beside its brains, bots and repositories. */
+/* The project's Home: its work, brains and repositories, and its bots below them. */
 .home-band-head {
   display: flex;
   align-items: center;
@@ -180,18 +180,20 @@ button.project-fact:hover {
   font-size: 17px;
   font-weight: 600;
 }
-/* The work, wide; the brains and repositories, narrow. */
+/* The work beside the brains and the repositories; then the work above those two; then one column. */
 .project-cols {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 380px);
-  gap: 20px;
+  grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr));
+  gap: 16px 20px;
   align-items: start;
 }
-.project-col {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  min-width: 0;
+@media (max-width: 1400px) {
+  .project-cols {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .project-cols > :first-child {
+    grid-column: 1 / -1;
+  }
 }
 @media (max-width: 1000px) {
   .project-cols {
