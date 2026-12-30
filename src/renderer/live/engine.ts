@@ -1,4 +1,4 @@
-import { isWorse, type LivePulse } from '../../shared/liveRunning';
+import type { LivePulse } from '../../shared/liveRunning';
 import type { LiveBranch } from '../../shared/liveView';
 import { Camera, clamp, mix, smooth, TAN, type Spot } from './camera';
 import {
@@ -15,9 +15,11 @@ import { ROW, writeRows } from './letters';
 import { drawLid, lidSize } from './lids';
 import { Births, lineMarksOf } from './births';
 import type {
+  Lid as SceneLid,
   Moment,
   Pane,
   Scene,
+  SceneCall,
   SceneEvent,
   SceneSheet,
   Stream,
@@ -112,11 +114,30 @@ type Lid = {
     group: GPUBindGroup;
   } | null;
   /** What is on it. */
+  lid: SceneLid | null;
   said: string;
   alpha: number;
   y: number;
 };
 type Pulse = { from: number; way: Way; color: Color; bad: boolean };
+
+/** From this part of the canvas on the figures over something make way for what lies under them. */
+const LOOKS: Record<
+  Pane['look'],
+  {
+    /** Null: it rises as it goes. */
+    y: number | null;
+    gone: number;
+    isTraffic: boolean;
+  }
+> = {
+  block: { y: null, gone: 0.8, isTraffic: false },
+  card: { y: null, gone: 0.8, isTraffic: false },
+  small: { y: 9, gone: 0.8, isTraffic: false },
+  // Above what is on a branch; the pages of a bot stay above them. The routes come as the figures go.
+  service: { y: 33, gone: 0.72, isTraffic: true },
+  routes: { y: 30, gone: 0.72, isTraffic: true },
+};
 
 const PAGE_LIFT = 44;
 /** Calls run over the code; what goes on with the code itself runs under them, on the ground. */
@@ -124,6 +145,16 @@ const CALL_HEIGHT = 14;
 /** How fast a call goes, and at most one so often on a line, in seconds: more than that nobody can count. */
 const CALL_SPEED = 120;
 const CALL_EVERY = 0.7;
+/** While only calls go by it draws about thirty times a second: they are slow, and it can go on all day. */
+const CALM_MS = 28;
+const holds = ([x, z, w, h]: Rect, px: number, pz: number) =>
+  px >= x && px < x + w && pz >= z && pz < z + h;
+/** The ground a way crosses. */
+const boundsOf = ({ points }: Way): Rect => {
+  const [xs, zs] = [points.map((p) => p[0]), points.map((p) => p[1])];
+  const [x, z] = [Math.min(...xs), Math.min(...zs)];
+  return [x, z, Math.max(...xs) - x, Math.max(...zs) - z];
+};
 const isMoving = (s: SceneSheet | Moving): s is Moving => 'branch' in s;
 const clock = () => performance.now();
 const sumOf = (bytes: Uint8Array) =>
@@ -140,6 +171,9 @@ export class LiveEngine {
   private isBusy = false;
   private moving: Moving[] = [];
   private lids: Lid[] = [];
+  private calls: (SceneCall & { bounds: Rect })[] = [];
+  /** The moment the sheets were placed for; null when they have to be placed again. */
+  private placed: { wall: number; atNow: boolean } | null = null;
   private pulses: Pulse[] = [];
   private tracks: Way[] = [];
   /** By sheet: when it changed (playing time, recorded time). Only of sheets that ever do. */
@@ -462,13 +496,16 @@ export class LiveEngine {
       ],
     });
 
+    this.placed = null;
     this.lids = scene.panes.map((pane) => ({
       pane,
       made: null,
+      lid: null,
       said: '',
-      alpha: pane.look === 'routes' ? 0 : 1,
-      y: 13,
+      alpha: 0,
+      y: 0,
     }));
+    this.calls = scene.calls.map((c) => ({ ...c, bounds: boundsOf(c.way) }));
     this.gatherPulses(scene);
   }
 
@@ -698,6 +735,7 @@ export class LiveEngine {
         );
       }
     this.moving = list;
+    this.placed = null;
     this.movingLines = used;
     this.device.queue.writeBuffer(
       this.lineBuffer,
@@ -961,11 +999,7 @@ export class LiveEngine {
 
   /** The sheet under a point, the highest first. */
   private sheetUnder(x: number, z: number): SceneSheet | Moving | null {
-    const hit = (s: Sheet) =>
-      x >= s.rect[0] &&
-      x < s.rect[0] + s.rect[2] &&
-      z >= s.rect[1] &&
-      z < s.rect[1] + s.rect[3];
+    const hit = (s: Sheet) => holds(s.rect, x, z);
     if (this.showsBranches) {
       const top = this.moving.filter(hit).toSorted((a, b) => b.y - a.y)[0];
       if (top) return top;
@@ -987,23 +1021,31 @@ export class LiveEngine {
   /** `frame` stays set while it draws: a `wake` from in there would else start a second loop, and each of those two more. */
   private readonly tick = (now: number): void => {
     if (this.isGone) return;
+    if (this.isBusy && !this.isLively(now) && now - this.last < CALM_MS) {
+      this.frame = requestAnimationFrame(this.tick);
+      return;
+    }
     const dt = clamp((now - this.last) / 1000, 0, 0.1);
     this.last = now;
     this.step(now, dt);
     if (this.scene && this.color && this.depth && this.group)
       this.draw(this.scene, now, dt);
-    if (
-      this.playing ||
-      this.fly ||
-      this.following ||
-      this.asking.size > 0 ||
-      this.births.areFresh ||
-      this.isBusy ||
-      now < this.awakeUntil
-    )
+    if (this.isBusy || this.isLively(now))
       this.frame = requestAnimationFrame(this.tick);
     else this.frame = 0;
   };
+
+  /** Something moves that has to be smooth. */
+  private isLively(now: number): boolean {
+    return (
+      this.playing ||
+      this.fly !== null ||
+      this.following ||
+      this.asking.size > 0 ||
+      this.births.areFresh ||
+      now < this.awakeUntil
+    );
+  }
 
   private step(now: number, dt: number): void {
     const c = this.camera;
@@ -1076,6 +1118,10 @@ export class LiveEngine {
   }
 
   private placeSheets(scene: Scene): void {
+    // Where they lie and how they glow hangs on the moment only.
+    const { wall, atNow, placed } = this;
+    if (placed && placed.wall === wall && placed.atNow === atNow) return;
+    this.placed = { wall, atNow };
     const real = scene.clock.toReal(this.wall);
     for (const [i, events] of this.changed) {
       const s = scene.sheets[i]!;
@@ -1128,6 +1174,18 @@ export class LiveEngine {
     );
   }
 
+  /** Surely not on the canvas. `room`: how much more than its own size it may be away. */
+  private isOff([x, z, w, h]: Rect, y: number, room: number): boolean {
+    const c = this.camera;
+    const q = c.project(x + w / 2, y, z + h / 2);
+    if (!q) return false;
+    // Half its diagonal, and some for how high it lies.
+    const reach = c.pixels(q[2], Math.hypot(w, h) / 2 + 2) * room;
+    return (
+      q[0] < -reach || q[0] > c.w + reach || q[1] < -reach || q[1] > c.h + reach
+    );
+  }
+
   /** Which lines are on the canvas, in runs: neighbours on a sheet, and mostly sheets too, are neighbours in the list. */
   private linesInView(scene: Scene): [from: number, count: number][] {
     const c = this.camera;
@@ -1145,17 +1203,7 @@ export class LiveEngine {
           Math.abs(z + h / 2 - c.z) > h / 2 + half)
       )
         continue;
-      const q = c.project(x + w / 2, 3 + s.lift, z + h / 2);
-      // Half its diagonal, and some for how high it lies.
-      const reach = q ? c.pixels(q[2], Math.hypot(w, h) / 2 + 2) * 1.3 : 0;
-      if (
-        q &&
-        (q[0] < -reach ||
-          q[0] > c.w + reach ||
-          q[1] < -reach ||
-          q[1] > c.h + reach)
-      )
-        continue;
+      if (this.isOff(s.rect, 3 + s.lift, 1.3)) continue;
       const last = runs.at(-1);
       // A short gap is cheaper drawn than skipped.
       if (last && s.from - (last[0] + last[1]) < 400)
@@ -1254,6 +1302,7 @@ export class LiveEngine {
         if (this.isGone || asking !== this.asking) return;
         asking.delete(key);
         take(lines ?? []);
+        this.placed = null;
         this.wake();
       });
   }
@@ -1312,7 +1361,38 @@ export class LiveEngine {
     );
   }
 
-  private layStrips(now: number): void {
+  /** Something that goes along a way: brightest at its head. */
+  private tail(
+    way: Way,
+    head: number,
+    o: {
+      long: number;
+      pieces: number;
+      /** Beside the middle of the way. */
+      off: number;
+      y: number;
+      wide: number;
+      px: number;
+      cap: number;
+      color: Color;
+      a: number;
+    },
+  ): void {
+    for (let q = 0; q < o.pieces; q++) {
+      const s0 = head - (o.long * q) / o.pieces;
+      const s1 = head - (o.long * (q + 1)) / o.pieces;
+      if (s0 <= 0 || s1 >= way.length) continue;
+      const [a, b] = [along(way, s0), along(way, s1)];
+      const flat = Math.abs(a[0] - b[0]) > Math.abs(a[1] - b[1]);
+      const [ox, oz] = flat ? [0, o.off] : [o.off, 0];
+      this.strip([b[0] + ox, b[1] + oz], [a[0] + ox, a[1] + oz], {
+        ...o,
+        a: o.a * (1 - q / o.pieces) ** 1.5,
+      });
+    }
+  }
+
+  private layStrips(scene: Scene, now: number, moment: Moment): void {
     this.stripCount = 0;
     for (const t of this.tracks)
       for (let k = 1; k < t.points.length; k++) {
@@ -1333,31 +1413,24 @@ export class LiveEngine {
           a: 0.6,
         });
       }
-    this.layCalls(now);
+    this.layCalls(scene, now, moment);
     const pieces = this.camera.d < 500 ? 14 : 7;
     for (const [k, p] of this.pulses.entries()) {
       if (p.from > this.wall) break;
       const head = (this.wall - p.from) * SPEED;
       if (head > p.way.length + TAIL) continue;
       const off = (((k * 37) % 17) / 17 - 0.5) * 4.4;
-      for (let q = 0; q < pieces; q++) {
-        const [s0, s1] = [
-          head - (TAIL * q) / pieces,
-          head - (TAIL * (q + 1)) / pieces,
-        ];
-        if (s0 <= 0 || s1 >= p.way.length) continue;
-        const [a, b] = [along(p.way, s0), along(p.way, s1)];
-        const flat = Math.abs(a[0] - b[0]) > Math.abs(a[1] - b[1]);
-        const [ox, oz] = flat ? [0, off] : [off, 0];
-        this.strip([b[0] + ox, b[1] + oz], [a[0] + ox, a[1] + oz], {
-          y: 5.6,
-          wide: p.bad ? 5.4 : 3.6,
-          px: p.bad ? 3.9 : 2.9,
-          cap: 6,
-          color: p.color,
-          a: (1 - q / pieces) ** 1.5,
-        });
-      }
+      this.tail(p.way, head, {
+        long: TAIL,
+        pieces,
+        off,
+        y: 5.6,
+        wide: p.bad ? 5.4 : 3.6,
+        px: p.bad ? 3.9 : 2.9,
+        cap: 6,
+        color: p.color,
+        a: 1,
+      });
     }
     const at = this.caret();
     if (at) {
@@ -1383,18 +1456,15 @@ export class LiveEngine {
   }
 
   /** Who calls whom: a line each, thicker the more it is used, and at Now a pulse for each call there was. */
-  private layCalls(now: number): void {
+  private layCalls(scene: Scene, now: number, moment: Moment): void {
     this.isBusy = false;
-    const { scene } = this;
-    if (!scene) return;
     // Close to the code they would lie across it.
     const near = smooth(150, 260, this.camera.d);
     if (near <= 0.01) return;
-    const pulse = this.atNow && !this.playing ? this.pulse : null;
-    for (const c of scene.calls) {
-      const n = pulse?.calls[c.key];
-      const isBad = n !== undefined && isWorse(n, c.usual);
-      const isStill = c.usual.quiet || n?.times === 0;
+    for (const c of this.calls) {
+      // A long line comes much nearer at one end than its middle is.
+      if (this.isOff(c.bounds, CALL_HEIGHT, 3)) continue;
+      const { isBad, isStill, every: often, fails } = scene.traffic(c, moment);
       const color: Color = isBad ? RED : [0.4, 0.5, 0.6];
       const a = near * (isStill ? 0.28 : 0.72);
       const wide = 1 + Math.log10(1 + c.usual.perDay) * 0.55;
@@ -1418,13 +1488,9 @@ export class LiveEngine {
       // The end that is called.
       const { length } = c.way;
       line(along(c.way, length - 9), along(c.way, length), 2.6, 1.3);
-      if (!pulse || !n || n.times === 0 || this.o.calm) continue;
+      if (often === null || this.o.calm) continue;
       this.isBusy = true;
-      const every = Math.max(
-        CALL_EVERY,
-        (pulse.to - pulse.from) / Math.max(1, n.times),
-      );
-      const fails = n.failed / n.times;
+      const every = Math.max(CALL_EVERY, often);
       const turn = now / 1000 / every + (length % 7) / 7;
       const first = Math.floor(turn);
       for (let k = 0; ; k++) {
@@ -1433,33 +1499,28 @@ export class LiveEngine {
         // As many of them red as calls fail, spread evenly.
         const id = first - k;
         const isRed = Math.floor((id + 1) * fails) > Math.floor(id * fails);
-        for (let q = 0; q < 5; q++) {
-          const [s0, s1] = [
-            head - (TAIL * 0.7 * q) / 5,
-            head - (TAIL * 0.7 * (q + 1)) / 5,
-          ];
-          if (s0 <= 0 || s1 >= length) continue;
-          this.strip(along(c.way, s1), along(c.way, s0), {
-            y: CALL_HEIGHT + 0.4,
-            wide: isRed ? 5 : 3.4,
-            px: isRed ? 3.6 : 2.6,
-            cap: 7,
-            color: isRed ? RED : PALE,
-            a: near * (1 - q / 5) ** 1.5,
-          });
-        }
+        this.tail(c.way, head, {
+          long: TAIL * 0.7,
+          pieces: 5,
+          off: 0,
+          y: CALL_HEIGHT + 0.4,
+          wide: isRed ? 5 : 3.4,
+          px: isRed ? 3.6 : 2.6,
+          cap: 7,
+          color: isRed ? RED : PALE,
+          a: near,
+        });
       }
     }
   }
 
   /** How much of a sheet over a point is still there: what lies under it is not named through it. */
   private veil(x: number, z: number): number {
-    return this.lids.reduce((most, { pane, alpha }) => {
-      const [px, pz, w, h] = pane.rect;
-      return x >= px && x < px + w && z >= pz && z < pz + h
-        ? Math.max(most, alpha)
-        : most;
-    }, 0);
+    return this.lids.reduce(
+      (most, { pane, alpha }) =>
+        holds(pane.rect, x, z) ? Math.max(most, alpha) : most,
+      0,
+    );
   }
 
   private draw(scene: Scene, now: number, dt: number): void {
@@ -1483,59 +1544,57 @@ export class LiveEngine {
     if (isLidTime) this.lidAt = now;
     let seesTraffic = false;
     for (const l of this.lids) {
-      const { key, look, rect, name, stays } = l.pane;
+      const { look, rect, name, stays } = l.pane;
+      const { y, gone: goneAt, isTraffic } = LOOKS[look];
       const [x, z, w, h] = rect;
       const q = c.project(x + w / 2, 6, z + h / 2);
       const wide = q ? c.pixels(q[2], Math.max(w, h)) : 1e4;
       const size = wide / Math.max(Math.min(c.w, c.h), 520);
-      const gone = smooth(0.5, look === 'service' ? 0.72 : 0.8, size);
+      const gone = smooth(0.5, goneAt, size);
       l.alpha =
         look === 'routes'
-          ? smooth(0.5, 0.72, size) * (stays ? 1 : 1 - smooth(1.3, 1.9, size))
+          ? gone * (stays ? 1 : 1 - smooth(1.3, 1.9, size))
           : stays
             ? 1
             : 1 - gone;
-      // Over a service they lie above what is on a branch; the pages of a bot stay above them.
-      l.y =
-        look === 'service'
-          ? 33
-          : look === 'routes'
-            ? 30
-            : look === 'small'
-              ? 9
-              : mix(13, 24, 1 - l.alpha);
+      l.y = y ?? mix(13, 24, 1 - l.alpha);
       const isSeen =
         q === null ||
         (q[0] > -wide &&
           q[0] < c.w + wide &&
           q[1] > -wide &&
           q[1] < c.h + wide);
-      const isTraffic = look === 'service' || look === 'routes';
       if (isTraffic && isSeen && l.alpha > 0.02) seesTraffic = true;
       if (l.alpha <= 0.02 || !isSeen) continue;
       l.made ??= this.makeLid(l.pane);
-      const isBad =
-        key === 'failed'
-          ? moment.fresh((s) => s.to === 'failed') !== null
-          : look === 'service' && scene.isBad(key, moment);
-      if (isLidTime || l.said === '') {
-        const lid = scene.lid(key, moment);
-        const said = JSON.stringify([lid, isBad]);
+      if (isLidTime || !l.lid) {
+        const lid = scene.lid(l.pane, moment);
+        const said = JSON.stringify(lid);
         // Most say the same as a moment ago.
         if (said !== l.said) {
           l.said = said;
-          drawLid(l.made.canvas, lid, { look, name, isBad, font: this.o.font });
+          drawLid(l.made.canvas, lid, { look, name, font: this.o.font });
           this.upload(l.made.canvas, l.made.texture);
         }
+        l.lid = lid;
       }
       queue.writeBuffer(
         l.made.uniform,
         0,
-        new Float32Array([x, z, w, h, l.y, l.alpha * 0.94, isBad ? 1 : 0, 0]),
+        new Float32Array([
+          x,
+          z,
+          w,
+          h,
+          l.y,
+          l.alpha * 0.94,
+          l.lid.isBad ? 1 : 0,
+          0,
+        ]),
       );
     }
     this.seesTraffic = seesTraffic;
-    this.layStrips(now);
+    this.layStrips(scene, now, moment);
     queue.writeBuffer(
       this.gear.strips,
       0,
@@ -1843,19 +1902,16 @@ export class LiveEngine {
     const c = this.camera;
     const s = scene.status(moment);
     const sheet = c.d < 190 ? this.sheetUnder(c.x, c.z) : null;
+    const isHere = ({ rect }: { rect: Rect }) => holds(rect, c.x, c.z);
+    const service = scene.services.find(isHere);
     let where = '';
     if (sheet && isMoving(sheet))
       where = `${sheet.path}, as it is on the branch of: ${sheet.branch.title}`;
     else if (sheet) {
       const file = sheet;
       where = file.kind === 'tile' ? file.label : file.path;
-    } else if (c.d < 520) {
-      const b = [...scene.services, ...scene.blocks].find(
-        ({ rect: [x, z, w, h] }) =>
-          c.x >= x && c.x < x + w && c.z >= z && c.z < z + h,
-      );
-      where = b?.name ?? '';
-    }
+    } else if (c.d < 520)
+      where = (service ?? scene.blocks.find(isHere))?.name ?? '';
     const told: LiveTold = {
       status: s.text,
       tone: s.tone,
@@ -1869,16 +1925,7 @@ export class LiveEngine {
       canFollow: this.moving.some((m) => m.page !== null),
       following: this.following,
       seesTraffic: this.seesTraffic,
-      codeOf:
-        scene.services.find(
-          ({ code, rect: [x, z, w, h] }) =>
-            c.d < 420 &&
-            code.is === 'unknown' &&
-            c.x >= x &&
-            c.x < x + w &&
-            c.z >= z &&
-            c.z < z + h,
-        )?.name ?? null,
+      codeOf: c.d < 420 && service?.code.is === 'unknown' ? service.name : null,
     };
     const text = JSON.stringify(told);
     if (text === this.told) return;

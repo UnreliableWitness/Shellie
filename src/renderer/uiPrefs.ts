@@ -117,6 +117,33 @@ export function writeSprintChoice(
   }
 }
 
+const liveKey = (connectionId: string) =>
+  `shellie.ui.liveEnvironment.${connectionId}`;
+
+/** The environment last looked at in the live view of this connection, by its slug. */
+export function readLiveEnvironment(
+  connectionId: string,
+  storage: Storage | undefined = local(),
+): string | null {
+  try {
+    return storage?.getItem(liveKey(connectionId)) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeLiveEnvironment(
+  connectionId: string,
+  slug: string,
+  storage: Storage | undefined = local(),
+): void {
+  try {
+    storage?.setItem(liveKey(connectionId), slug);
+  } catch {
+    /* preferences are best effort */
+  }
+}
+
 /** What the Sprint page's header narrows its list to; an empty part leaves the list open. */
 export type SprintFilter = {
   query: string;

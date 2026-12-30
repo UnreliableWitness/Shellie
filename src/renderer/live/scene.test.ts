@@ -130,7 +130,7 @@ describe('sceneOf', () => {
     // Opened in the block it changed later.
     expect(s.streams.find((x) => x.from === 'bots')!.to).toBe(app.key);
     expect(s.sheets.filter((x) => x.kind === 'tile')).toHaveLength(2);
-    expect(s.lid('bots', end(s.streams))).toEqual({
+    expect(s.lid({ key: 'bots', look: 'card' }, end(s.streams))).toEqual({
       big: '1',
       unit: 'pull request',
       rows: [{ text: '1 merged', tone: 'dim' }],
@@ -151,9 +151,9 @@ describe('sceneOf', () => {
       pages: [],
     };
     const app = s.blocks.find((b) => b.name === 'src/app')!;
-    expect(s.lid(app.key, end([], [branch])).rows[0]!.text).toBe(
-      'A bot is writing here',
-    );
+    expect(
+      s.lid({ key: app.key, look: 'block' }, end([], [branch])).rows[0]!.text,
+    ).toBe('A bot is writing here');
     expect(s.status(end([], [branch])).text).toBe('A bot works on: Wrong VAT');
     expect(
       s.status(end([], [{ ...branch, building: false, waiting: true }])).text,
@@ -185,10 +185,9 @@ describe('what runs', () => {
     ...over,
   });
   const inShop = {
-    code: { is: 'repository', name: 'shop', repoId: 'r1' },
+    code: { is: 'repository', repoId: 'r1' },
   } as const;
   const running: LiveRunning = {
-    stamp: 's',
     brainId: 'b1',
     environments: [{ slug: 'prod', name: 'prod' }],
     slug: 'prod',
@@ -250,11 +249,15 @@ describe('what runs', () => {
       ...end(s.streams),
       pulse: p,
     });
-    expect(s.lid('service web', at(null))).toMatchObject({
+    expect(
+      s.lid({ key: 'service web', look: 'service' }, at(null)),
+    ).toMatchObject({
       big: '1,440',
       unit: 'requests a day',
     });
-    expect(s.lid('service web', at(pulse(2)))).toMatchObject({
+    expect(
+      s.lid({ key: 'service web', look: 'service' }, at(pulse(2))),
+    ).toMatchObject({
       big: '20',
       unit: 'requests a minute',
       rows: [
@@ -263,13 +266,19 @@ describe('what runs', () => {
         { text: 'Usually 1,440 a day' },
       ],
     });
-    expect(s.isBad('service web', at(pulse(2)))).toBe(false);
-    expect(s.isBad('service web', at(pulse(40)))).toBe(true);
+    expect(
+      s.lid({ key: 'service web', look: 'service' }, at(pulse(2))).isBad,
+    ).toBe(false);
+    expect(
+      s.lid({ key: 'service web', look: 'service' }, at(pulse(40))).isBad,
+    ).toBe(true);
     expect(s.status(at(pulse(40)))).toEqual({
       text: 'web fails more than usual: 20% of its requests, usually 1%.',
       tone: 'bad',
     });
-    expect(s.lid('routes service web', at(pulse(40))).routes).toEqual([
+    expect(
+      s.lid({ key: 'service web', look: 'routes' }, at(pulse(40))).routes,
+    ).toEqual([
       {
         name: 'GET /cart',
         text: '20 a minute, 90 ms, 20% fail',
@@ -277,10 +286,13 @@ describe('what runs', () => {
         tone: 'bad',
       },
     ]);
-    expect(s.lid('service mail', at(null)).unit).toBe('It has no log');
-    expect(s.lid('system database db', at(null)).rows[0]!.text).toBe(
-      'database',
+    expect(s.lid({ key: 'service mail', look: 'service' }, at(null)).unit).toBe(
+      'It has no log',
     );
+    expect(
+      s.lid({ key: 'system database db', look: 'small' }, at(null)).rows[0]!
+        .text,
+    ).toBe('database');
   });
 
   it('draws what runs of a project without code here', () => {

@@ -177,19 +177,28 @@ export function measure(o: {
   known: readonly ServiceTraffic[];
   /** When this read is, ISO. */
   at: string;
+  /**
+   * The answers are of some minutes: only for figures of what the brain has a name for. Its services are there also when
+   * they logged nothing, how often says nothing of what may be named, and what was learnt of addresses stays.
+   */
+  onlyKnown?: boolean;
 }): Measured {
+  const mayName = (c: Counted) => o.onlyKnown === true || often(c);
   const rows = <K extends 'services' | 'routes' | 'calls' | 'pairs'>(k: K) =>
     o.answers.flatMap((a) => a[k] as Answers[K][number][]);
   const nameOf = (app: string) => cleanLine(app, 80);
 
   // The services, by the name they log under.
+  const logging = o.onlyKnown
+    ? o.known.map((k) => ({ app: k.logged, seen: '' }))
+    : rows('services');
   const services = new Map<string, MeasuredService>();
   const plain = new Map<string, Set<string>>();
-  for (const { app } of rows('services')) {
+  for (const { app } of logging) {
     const p = plainName(nameOf(app), o.environment).toLowerCase();
     plain.set(p, (plain.get(p) ?? new Set()).add(nameOf(app)));
   }
-  const all = new Set(rows('services').map((r) => nameOf(r.app).toLowerCase()));
+  const all = new Set(logging.map((r) => nameOf(r.app).toLowerCase()));
   /**
    * The name of a service in every environment. One once given stays, for a person's answer hangs on it; but two
    * services of one environment never have one name.
@@ -206,7 +215,7 @@ export function measure(o: {
       ? short
       : logged;
   };
-  for (const { app, seen } of rows('services')) {
+  for (const { app, seen } of logging) {
     const logged = nameOf(app);
     if (logged === '') continue;
     const s = services.get(logged);
@@ -249,7 +258,7 @@ export function measure(o: {
   const sumOf = (who: Who, k: 'times' | 'logged') =>
     [...who.values()].reduce((n, w) => n + w[k], 0);
   const links = new Map<MeasuredService, Map<string, Who>>();
-  const cutShort = o.answers.some((a) => a.cut);
+  const cutShort = o.onlyKnown === true || o.answers.some((a) => a.cut);
   for (const s of services.values()) links.set(s, new Map());
   for (const p of rows('pairs')) {
     const from = services.get(nameOf(p.app));
@@ -508,7 +517,8 @@ export function measure(o: {
     s.calls = [...mine.values()].map(({ sure, ...c }) => ({
       ...c,
       named:
-        sure || (often(c) && c.to.is === 'system' && !c.to.name.startsWith(ID)),
+        sure ||
+        (mayName(c) && c.to.is === 'system' && !c.to.name.startsWith(ID)),
     }));
 
   // The routes.
@@ -525,7 +535,7 @@ export function measure(o: {
       cleaned.set(name, add(cleaned.get(name), counted(r)));
     }
     const folded = foldRoutes(
-      [...cleaned].map(([name, c]) => ({ name, often: often(c) })),
+      [...cleaned].map(([name, c]) => ({ name, often: mayName(c) })),
       o.known.find((k) => k.logged === s.logged)?.routes.map((r) => r.name) ??
         [],
     );
@@ -537,7 +547,7 @@ export function measure(o: {
     s.routes = [...routes].map(([name, c]) => ({
       ...c,
       name,
-      named: often(c),
+      named: mayName(c),
     }));
   }
   return {

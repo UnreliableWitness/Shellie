@@ -217,9 +217,15 @@ export function forgetPages(brainDir: string): void {
 }
 
 /** Every `wiki/**\/*.md` page, sorted by path. A missing wiki/ is an empty list. A page that did not change since the last read is not read again. */
-export async function readPages(brainDir: string): Promise<WikiPage[]> {
+export async function readPages(
+  brainDir: string,
+  /** Only these, by `wiki/<path>`: the others are not looked at. */
+  isWanted: (path: string) => boolean = () => true,
+): Promise<WikiPage[]> {
   const root = path.join(brainDir, 'wiki');
-  const found = await listPageFiles(brainDir);
+  const found = (await listPageFiles(brainDir)).filter((f) =>
+    isWanted(`wiki/${f}`),
+  );
   const out = await mapAtOnce(found, async (next) => {
     const page = await parsedPages.read(absPath(root, next), (text) =>
       parsePage(`wiki/${next}`, text),

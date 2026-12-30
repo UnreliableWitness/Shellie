@@ -1,3 +1,4 @@
+import { decode } from '../../shared/azureReposRemote';
 import { isProduction, lookKey } from '../../shared/botLook';
 import {
   environmentSlug,
@@ -31,9 +32,11 @@ import {
   targetKey,
   type Counted,
   type Part,
-  type Target,
 } from '../brain/azure/traffic/model';
-import type { RunningEnvironment } from '../brain/azure/traffic/pages';
+import {
+  targetIn,
+  type RunningEnvironment,
+} from '../brain/azure/traffic/pages';
 
 /** What runs, for the live view: its shape from the brain, and what goes on now from Application Insights. */
 
@@ -50,6 +53,8 @@ export type RunningDeps = {
 
 /** A pass for a log is good for an hour. It stays in memory, and is asked again well before that. */
 const PASS_MS = 30 * 60_000;
+/** The figures go with what the view read just before: the brain is not read twice for one look at it. */
+const READ_MS = 90_000;
 /** After an answer that was no answer it is left alone for a while. */
 const REST_MS = 5 * 60_000;
 
@@ -61,31 +66,31 @@ const usualOf = (p: Part): Usual => ({
   quiet: p.quiet !== undefined,
 });
 
-/** Parts as one: a part that is asked more weighs more. */
-function together(parts: readonly Usual[]): Usual | null {
-  if (parts.length === 0) return null;
-  const sum = (of: (p: Usual) => number) =>
-    parts.reduce((n, p) => n + p.perDay * of(p), 0);
-  const all = sum(() => 1);
-  const timed = parts.filter((p) => p.ms !== null);
-  const weight = timed.reduce((n, p) => n + p.perDay, 0);
-  return {
-    perDay: all,
-    ms: weight
-      ? timed.reduce((n, p) => n + p.perDay * p.ms!, 0) / weight
-      : (timed[0]?.ms ?? null),
-    fails: all > 0 ? sum((p) => p.fails) / all : 0,
-    quiet: parts.every((p) => p.quiet),
-  };
+/** How long it takes over several, the one that is asked more weighing more; null when none was timed. */
+function msOf(
+  parts: readonly { n: number; ms: number | null }[],
+): number | null {
+  const timed = parts.filter((p) => p.ms !== null && p.n > 0);
+  const all = timed.reduce((n, p) => n + p.n, 0);
+  return all > 0 ? timed.reduce((n, p) => n + p.n * p.ms!, 0) / all : null;
 }
 
-/** An address writes a space as `%20`. */
-function plainText(name: string | null): string | null {
-  try {
-    return name && decodeURIComponent(name);
-  } catch {
-    return name;
-  }
+/** Parts as one. */
+function together(parts: readonly Usual[]): Usual | null {
+  if (parts.length === 0) return null;
+  const perDay = parts.reduce((n, p) => n + p.perDay, 0);
+  return {
+    perDay,
+    ms:
+      msOf(parts.map((p) => ({ n: p.perDay, ms: p.ms }))) ??
+      parts.find((p) => p.ms !== null)?.ms ??
+      null,
+    fails:
+      perDay > 0
+        ? parts.reduce((n, p) => n + p.perDay * p.fails, 0) / perDay
+        : 0,
+    quiet: parts.every((p) => p.quiet),
+  };
 }
 
 const hasServices = (e: RunningEnvironment) =>
@@ -119,13 +124,12 @@ function shapeOf(
     const answer = here.codeOf(env.slug, file);
     if (answer === null) return { is: 'unknown' };
     if (answer === NOT_OURS) return { is: 'not-ours' };
-    const name = plainText(here.repositoryOf(answer));
+    const name = here.repositoryOf(answer);
     return name === null
       ? { is: 'unknown' }
       : {
           is: 'repository',
-          name,
-          repoId: repositories.get(name.toLowerCase()) ?? null,
+          repoId: repositories.get(decode(name).toLowerCase()) ?? null,
         };
   };
   const systems = new Map<string, RunningSystem>();
@@ -201,7 +205,7 @@ function shapeOf(
     missing.push(
       `Azure is not read for ${env.name} any more: this is how it was.`,
     );
-  const out = {
+  return {
     brainId,
     environments: all.map(({ slug, name }) => ({ slug, name })),
     slug: env.slug,
@@ -214,9 +218,9 @@ function shapeOf(
     systems: used,
     missing,
   };
-  return { stamp: JSON.stringify(out), ...out };
 }
 
+const NOTHING: Now = { times: 0, failed: 0, ms: null };
 const nowOf = (c: Pick<Counted, 'lately' | 'failedLately' | 'ms'>): Now => ({
   times: c.lately,
   failed: c.failedLately,
@@ -227,6 +231,7 @@ export function createRunning(d: RunningDeps) {
   const logs = new Map<string, { until: number; readers: LogReader[] }>();
   const resting = new Map<string, { until: number; problem: string }>();
   const asking = new Map<string, Promise<LivePulse | null>>();
+  let lastRead: { path: string; at: number; here: RunningHere } | null = null;
 
   const open = async (env: AzureEnvironment): Promise<LogReader[]> => {
     const key = lookKey(env);
@@ -280,58 +285,35 @@ export function createRunning(d: RunningDeps) {
       const known = [...env.services.values()];
       const measured = measure({
         environment: env.name,
-        // One that is called and logged nothing itself in these minutes is there all the same.
-        answers: answers.map((a) => ({
-          ...a,
-          services: [
-            ...a.services,
-            ...known.map((k) => ({ app: k.logged, seen: '' })),
-          ],
-        })),
+        answers,
+        onlyKnown: true,
         resources: await here.resourcesOf(env.slug),
         known,
         at: new Date(to * 1000).toISOString(),
       });
-      const keyOf = (t: Target) => {
-        const app = t.is === 'system' && t.file ? env.apps.get(t.file) : null;
-        return app ? serviceKey(app.name) : targetKey(t);
-      };
       for (const s of known) {
         const key = serviceKey(s.service);
         const m = measured.services.find((x) => x.logged === s.logged);
-        const sum: Now & { timed: number } = {
-          times: 0,
-          failed: 0,
-          ms: null,
-          timed: 0,
-        };
         // Only what the brain has a name for, as its usual figures are.
-        for (const r of s.routes) {
+        const routes = s.routes.map((r) => {
           const n = m?.routes.find((x) => x.name === r.name);
-          const now = n ? nowOf(n) : { times: 0, failed: 0, ms: null };
+          const now = n ? nowOf(n) : NOTHING;
           out.routes[partKey(key, r.name)] = now;
-          sum.times += now.times;
-          sum.failed += now.failed;
-          if (now.ms !== null && now.times > 0) {
-            sum.ms =
-              ((sum.ms ?? 0) * sum.timed + now.ms * now.times) /
-              (sum.timed + now.times);
-            sum.timed += now.times;
-          }
-        }
-        if (s.routes.length > 0)
+          return now;
+        });
+        if (routes.length > 0)
           out.services[key] = {
-            times: sum.times,
-            failed: sum.failed,
-            ms: sum.ms,
+            times: routes.reduce((n, r) => n + r.times, 0),
+            failed: routes.reduce((n, r) => n + r.failed, 0),
+            ms: msOf(routes.map((r) => ({ n: r.times, ms: r.ms }))),
           };
         const calls = new Map(
-          m?.calls.map((c) => [keyOf(c.to), nowOf(c)] as const),
+          m?.calls.map((c) => [targetKey(targetIn(env.apps, c.to)), nowOf(c)]),
         );
-        for (const c of s.calls)
-          out.calls[partKey(key, targetKey(c.to))] = calls.get(
-            targetKey(c.to),
-          ) ?? { times: 0, failed: 0, ms: null };
+        for (const c of s.calls) {
+          const to = targetKey(c.to);
+          out.calls[partKey(key, to)] = calls.get(to) ?? NOTHING;
+        }
       }
       return out;
     } catch (e) {
@@ -347,11 +329,23 @@ export function createRunning(d: RunningDeps) {
   };
 
   /** The brain's folder, and the environments that have something running. */
-  const read = async (connectionId: string, slug: string | null) => {
+  const read = async (
+    connectionId: string,
+    slug: string | null,
+    isKeptEnough = false,
+  ) => {
     const brain = d.brain(connectionId);
     if (!brain) return null;
     const config = await d.config(brain.path);
-    const here = await runningIn(brain.path, config);
+    // What a person said yes to is in the settings, and those are read each time.
+    const kept =
+      isKeptEnough &&
+      lastRead?.path === brain.path &&
+      d.now() - lastRead.at < READ_MS
+        ? lastRead.here
+        : null;
+    const here = kept ?? (await runningIn(brain.path, config));
+    if (!kept) lastRead = { path: brain.path, at: d.now(), here };
     const all = here.environments.filter(hasServices);
     if (all.length === 0) return null;
     const env = chosen(all, config, slug);
@@ -394,7 +388,7 @@ export function createRunning(d: RunningDeps) {
       const going = asking.get(key);
       if (going) return going;
       const answer = (async () => {
-        const r = await read(connectionId, slug);
+        const r = await read(connectionId, slug, true);
         return r?.place && r.env.slug === slug
           ? ask(r.here, r.env, r.place)
           : null;
