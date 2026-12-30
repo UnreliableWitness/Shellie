@@ -84,10 +84,10 @@ struct P{r:vec4f,k:vec4f}
  let thick=(1.-smoothstep(1.8,3.2,min(e.x,e.y)))*corner;
  return vec4f(mix(c,rim,max(l*.6,thick))*pan.k.y,pan.k.y);}
 struct Z{@builtin(position)p:vec4f,@location(0)c:vec4f,@location(1)uv:vec2f,@location(2)@interpolate(flat)k:u32}
-@vertex fn stripV(@builtin(vertex_index)v:u32,@location(0)a:vec4f,@location(1)b:vec4f,@location(2)c:vec4f)->Z{let q=Q[v];var o:Z;o.uv=q;o.c=c;o.k=select(0u,1u,c.a<0.);
+@vertex fn stripV(@builtin(vertex_index)v:u32,@location(0)a:vec4f,@location(1)b:vec4f,@location(2)c:vec4f,@location(3)e:vec4f)->Z{let q=Q[v];var o:Z;o.uv=q;o.c=c;o.k=select(0u,1u,c.a<0.);
  if(b.w<0.){let g=mix(a.xy,a.zw,q.x);o.k=2u;o.p=u.vp*vec4f(g.x,mix(-b.w,b.x,q.y),g.y,1.);return o;}
  let d=normalize(a.zw-a.xy+vec2f(1e-6));let m=mix(a.xy,a.zw,q.x);
- let px=u.px*distance(vec3f(m.x,b.x,m.y),u.cam);var wd=max(b.y,b.z*px);if(b.w>0.){wd=min(wd,b.w*px);}let s=m+vec2f(-d.y,d.x)*(q.y-.5)*wd+d*(q.x-.5)*min(wd,.4)*0.;o.p=u.vp*vec4f(s.x,b.x,s.y,1.);return o;}
+ let y=mix(b.x,e.x,q.x);let px=u.px*distance(vec3f(m.x,y,m.y),u.cam);var wd=max(b.y,b.z*px);if(b.w>0.){wd=min(wd,b.w*px);}let s=m+vec2f(-d.y,d.x)*(q.y-.5)*wd+d*(q.x-.5)*min(wd,.4)*0.;o.p=u.vp*vec4f(s.x,y,s.y,1.);return o;}
 @fragment fn stripF(o:Z)->@location(0)vec4f{
  let e=min(o.uv.x,1.-o.uv.x)/max(fwidth(o.uv.x),1e-6);
  if(o.k==1u){let y=(o.uv.y-.5)*2.;let f=exp(-y*y*5.);return vec4f(o.c.rgb*f,0.);}

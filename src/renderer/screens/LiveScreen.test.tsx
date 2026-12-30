@@ -39,6 +39,7 @@ vi.mock('../live/engine', () => {
           setPulse: (p: unknown) => drawn.pulses.push(p),
           setBranches: (b: unknown) => drawn.branches.push(b),
           follow: say('follow'),
+          goTo: say('goTo'),
           showAll: say('all'),
           play: say('play'),
           seek: say('seek'),
@@ -362,6 +363,42 @@ describe('LiveScreen', () => {
       expect(
         screen.getByRole('button', { name: 'Say where the code of orders is' }),
       ).toBeInTheDocument();
+    });
+
+    it('says what stands out, goes there, and has the work behind a button', async () => {
+      const usual = { perDay: 1440, ms: 50, fails: 1, quiet: false };
+      open({
+        'live:running': async () =>
+          runs({
+            services: [
+              {
+                key: 'service web',
+                name: 'web',
+                usual,
+                logs: true,
+                routes: [],
+                otherRoutes: 0,
+                calls: [],
+                code: { is: 'not-ours' },
+              },
+            ],
+          }),
+        'live:pulse': async () =>
+          pulse({
+            services: { 'service web': { times: 100, failed: 30, ms: 50 } },
+          }),
+      });
+      await shown();
+      await userEvent.click(
+        await screen.findByRole('button', { name: /web fails more/ }),
+      );
+      expect(drawn.asked).toContain('goTo service web');
+      expect(screen.queryByRole('slider')).toBeNull();
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Show the work' }),
+      );
+      expect(screen.getByRole('slider')).toBeInTheDocument();
+      expect(screen.queryByText('What stands out')).toBeNull();
     });
 
     it('asks for no code when it is known of every service', async () => {

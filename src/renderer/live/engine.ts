@@ -5,6 +5,7 @@ import {
   DRAWN_ON,
   gearOf,
   MIPS,
+  STRIP,
   STRIPS,
   TEXTURE_USE,
   USE,
@@ -140,15 +141,26 @@ const LOOKS: Record<
 };
 
 /** From afar what runs floats above its code; from close by it comes down to where the way in begins. */
-const FLOAT = 76;
+/** Where the list of what stands out lies (`.live-finds`). */
+const BESIDE = 290;
+const LOW = 36;
+const HIGH = 128;
+/** The nearest it shows what is on a branch and what changed: from farther it is about what runs. */
+const GIT_FROM = 430;
 const floatOf = (d: number) => smooth(430, 860, d);
 const CYAN: Color = [0.22, 0.62, 0.82];
+const HOT: Color = [0.55, 0.9, 1];
 
 const PAGE_LIFT = 44;
 /** Calls run over the code; what goes on with the code itself runs under them, on the ground. */
 const CALL_HEIGHT = 14;
 /** How fast a call goes, and at most one so often on a line, in seconds: more than that nobody can count. */
 const CALL_SPEED = 120;
+/** A call that takes long goes slowly: from a few milliseconds to a second and more. */
+const speedOf = (ms: number | null) =>
+  ms === null
+    ? CALL_SPEED
+    : mix(230, 34, clamp(Math.log10(Math.max(1, ms) / 10) / 2, 0, 1));
 const CALL_EVERY = 0.7;
 /** While only calls go by it draws about thirty times a second: they are slow, and it can go on all day. */
 const CALM_MS = 28;
@@ -178,7 +190,7 @@ export class LiveEngine {
   private lids: Lid[] = [];
   private calls: (SceneCall & { bounds: Rect })[] = [];
   /** The moment the sheets were placed for; null when they have to be placed again. */
-  private placed: { wall: number; atNow: boolean } | null = null;
+  private placed: { wall: number; atNow: boolean; git: boolean } | null = null;
   private pulses: Pulse[] = [];
   private tracks: Way[] = [];
   /** By sheet: when it changed (playing time, recorded time). Only of sheets that ever do. */
@@ -205,7 +217,7 @@ export class LiveEngine {
   private readonly neighbours = new Map<string, number | null>();
   /** Of files on a branch, by the file and its marks: another text has other marks. */
   private readonly movingText = new Map<string, number>();
-  private readonly strips = new Float32Array(STRIPS * 12);
+  private readonly strips = new Float32Array(STRIPS * STRIP);
   private stripCount = 0;
   private readonly labels: [number, number, number, number][] = [];
   private color: GPUTexture | null = null;
@@ -352,6 +364,18 @@ export class LiveEngine {
   showAll(): void {
     this.stop();
     void this.flyTo(this.home(), 2200);
+  }
+
+  /** To services and systems, by their keys. */
+  goTo(keys: readonly string[]): void {
+    const rects = this.lids
+      .filter((l) => keys.includes(l.pane.key))
+      .map((l) => l.pane.rect);
+    if (rects.length === 0) return;
+    this.stop();
+    const to = this.camera.toSee(rects, 150, (d) => HIGH * floatOf(d), BESIDE);
+    // Of one service its figures stay on the canvas; nearer they make way for its routes.
+    void this.flyTo({ ...to, d: Math.max(to.d, 640) }, 1400);
   }
 
   /** Flies to the pages of the bot that writes and stays with its last line, until somebody moves. */
@@ -576,15 +600,15 @@ export class LiveEngine {
       s.events.forEach((e, k) => {
         const tile = e.tile === null ? null : scene.sheets[e.tile]!.rect;
         const w = way(s.from, s.to, tile);
-        if (!w) return;
         const wall = walls[k]!;
         // It arrives at the moment it happened.
-        this.pulses.push({
-          from: wall - w.length / SPEED,
-          way: w,
-          color: COLORS[s.color],
-          bad: s.color === 'red',
-        });
+        if (w)
+          this.pulses.push({
+            from: wall - w.length / SPEED,
+            way: w,
+            color: COLORS[s.color],
+            bad: s.color === 'red',
+          });
         for (const i of e.tile === null ? e.sheets : [...e.sheets, e.tile]) {
           const list = this.changed.get(i) ?? [];
           this.changed.set(i, list);
@@ -830,7 +854,13 @@ export class LiveEngine {
   }
 
   private get showsBranches(): boolean {
-    return this.atNow;
+    return this.atNow && this.showsGit;
+  }
+
+  /** Over what runs, what changed is only told from close to the code, or where the work is looked at. */
+  private get showsGit(): boolean {
+    const s = this.scene;
+    return !s || s.hasWork || this.following || this.camera.d < GIT_FROM;
   }
 
   // --- moving about ---
@@ -866,9 +896,14 @@ export class LiveEngine {
     // The heading has a line more over what runs.
     this.all =
       s.services.length > 0
-        ? c.toSee(s.home, 150, (d) => FLOAT * floatOf(d))
+        ? c.toSee(s.home, 150, (d) => HIGH * floatOf(d), s.hasWork ? 0 : BESIDE)
         : c.toSee(s.home);
-    c.whole = c.toSee([...s.home, ...s.cards.map((k) => k.rect), s.below]).d;
+    c.whole = c.toSee([
+      ...s.home,
+      ...s.services.map((x) => x.rect),
+      ...s.cards.map((k) => k.rect),
+      ...(s.hasWork ? [s.below] : []),
+    ]).d;
     if (c.d === was) Object.assign(c, this.home());
   }
 
@@ -1127,9 +1162,15 @@ export class LiveEngine {
 
   private placeSheets(scene: Scene): void {
     // Where they lie and how they glow hangs on the moment only.
-    const { wall, atNow, placed } = this;
-    if (placed && placed.wall === wall && placed.atNow === atNow) return;
-    this.placed = { wall, atNow };
+    const { wall, atNow, placed, showsGit: git } = this;
+    if (
+      placed &&
+      placed.wall === wall &&
+      placed.atNow === atNow &&
+      placed.git === git
+    )
+      return;
+    this.placed = { wall, atNow, git };
     const real = scene.clock.toReal(this.wall);
     for (const [i, events] of this.changed) {
       const s = scene.sheets[i]!;
@@ -1144,7 +1185,7 @@ export class LiveEngine {
         glow = GLOW.changed + (s.old ? 0.42 : last ? 0.72 + now * 0.27 : 0);
         // Not there yet at this moment.
         y = s.old || last ? y + now * 9 : -900;
-      } else if (last) {
+      } else if (last && git) {
         const hours = (real - last[1]) / 3600;
         glow =
           GLOW.changed +
@@ -1342,6 +1383,8 @@ export class LiveEngine {
     b: readonly [number, number],
     o: {
       y: number;
+      /** The height of its other end, when that is another. */
+      to?: number;
       wide: number;
       /** In pixels, at least and at most (0: no limit). */
       px: number;
@@ -1366,8 +1409,9 @@ export class LiveEngine {
         g * o.a,
         bl * o.a,
         o.glows ? -1 : o.a,
+        o.to ?? o.y,
       ],
-      this.stripCount++ * 12,
+      this.stripCount++ * STRIP,
     );
   }
 
@@ -1380,7 +1424,7 @@ export class LiveEngine {
       pieces: number;
       /** Beside the middle of the way. */
       off: number;
-      y: number;
+      y: number | ((at: number) => number);
       wide: number;
       px: number;
       cap: number;
@@ -1395,12 +1439,16 @@ export class LiveEngine {
       const [a, b] = [along(way, s0), along(way, s1)];
       const flat = Math.abs(a[0] - b[0]) > Math.abs(a[1] - b[1]);
       const [ox, oz] = flat ? [0, o.off] : [o.off, 0];
+      const yOf = (at: number) => (typeof o.y === 'number' ? o.y : o.y(at));
+      const ends = { y: yOf(s1), to: yOf(s0) };
       this.strip([b[0] + ox, b[1] + oz], [a[0] + ox, a[1] + oz], {
         ...o,
+        ...ends,
         a: o.a * (1 - q / o.pieces) ** 1.5,
       });
       this.strip([b[0] + ox, b[1] + oz], [a[0] + ox, a[1] + oz], {
         ...o,
+        ...ends,
         wide: o.wide * 5,
         px: o.px * 4,
         cap: 26,
@@ -1431,7 +1479,7 @@ export class LiveEngine {
           a: 0.6,
         });
       }
-    this.layBeams(scene);
+    this.layBeams(scene, moment);
     this.layCalls(scene, now, moment);
     const pieces = this.camera.d < 500 ? 14 : 7;
     for (const [k, p] of this.pulses.entries()) {
@@ -1475,7 +1523,9 @@ export class LiveEngine {
   }
 
   /** Light from a service down to its code. Where nobody said whose code it is, it ends in the air. */
-  private layBeams(scene: Scene): void {
+  private layBeams(scene: Scene, moment: Moment): void {
+    const heat = scene.health(moment.pulse)?.heat;
+    const heatOf = (l: Lid) => heat?.get(l.pane.key) ?? 0;
     const float = floatOf(this.camera.d);
     if (float <= 0.02) return;
     for (const s of scene.services) {
@@ -1488,7 +1538,7 @@ export class LiveEngine {
       const isUnsaid = s.code.is === 'unknown';
       if (!s.hasCode && !isUnsaid) continue;
       const color = lid.lid?.isBad ? RED : isUnsaid ? AMBER : CYAN;
-      const foot = s.hasCode ? 4 : top - 30;
+      const foot = s.hasCode ? 4 : Math.max(2, top - 30);
       const ends = [
         [x, z],
         [x + w, z],
@@ -1500,7 +1550,7 @@ export class LiveEngine {
           top,
           foot,
           color,
-          a: float * (isUnsaid ? 0.09 : 0.15),
+          a: float * (isUnsaid ? 0.09 : 0.08 + 0.16 * heatOf(lid)),
         }),
       );
     }
@@ -1515,7 +1565,7 @@ export class LiveEngine {
     if (this.stripCount >= STRIPS) return;
     this.strips.set(
       [...a, ...b, o.top, 0, 0, -o.foot, ...o.color, o.a],
-      this.stripCount++ * 12,
+      this.stripCount++ * STRIP,
     );
   }
 
@@ -1525,50 +1575,71 @@ export class LiveEngine {
     // Close to the code they would lie across it.
     const near = smooth(150, 260, this.camera.d);
     if (near <= 0.01) return;
-    const height = mix(CALL_HEIGHT, FLOAT - 3, floatOf(this.camera.d));
+    const float = floatOf(this.camera.d);
+    const topOf = new Map(
+      this.lids.flatMap((l) =>
+        l.pane.look === 'routes' ? [] : [[l.pane.key, l.y] as const],
+      ),
+    );
+    const endAt = (key: string) =>
+      mix(CALL_HEIGHT, (topOf.get(key) ?? LOW) - 3, float);
     for (const c of this.calls) {
+      const { length, points, at: far } = c.way;
+      const [from, to] = [endAt(c.from), endAt(c.to)];
+      const yAt = (s: number) => mix(from, to, clamp(s / length, 0, 1));
       // A long line comes much nearer at one end than its middle is.
-      if (this.isOff(c.bounds, height, 3)) continue;
-      const { isBad, isStill, every: often, fails } = scene.traffic(c, moment);
-      const color: Color = isBad ? RED : [0.26, 0.55, 0.7];
-      const a = near * (isStill ? 0.28 : 0.72);
-      const wide = 1 + Math.log10(1 + c.usual.perDay) * 0.55;
-      const { points } = c.way;
-      const line = (
-        p: readonly [number, number],
-        q: readonly [number, number],
-        more: number,
-        strong: number,
-      ) =>
+      if (this.isOff(c.bounds, (from + to) / 2, 3)) continue;
+      const t = scene.traffic(c, moment);
+      const color: Color = t.isBad
+        ? RED
+        : t.isSlow
+          ? AMBER
+          : t.isHot
+            ? HOT
+            : [0.26, 0.55, 0.7];
+      const stands = t.isBad || t.isSlow || t.isHot;
+      const a = near * (t.isStill ? 0.22 : stands ? 0.95 : 0.3 + 0.4 * t.heat);
+      const wide = 0.9 + 4.2 * t.heat ** 2;
+      const line = (s0: number, s1: number, more: number, strong: number) => {
+        const [p, q] = [along(c.way, s0), along(c.way, s1)];
+        const ends = { y: yAt(s0), to: yAt(s1), color };
         this.strip(p, q, {
-          y: height,
+          ...ends,
           wide: wide * more,
           px: 1.1 * more,
-          cap: 7,
-          color,
+          cap: 9,
           a: Math.min(1, a * strong),
         });
-      for (let k = 1; k < points.length; k++)
-        line(points[k - 1]!, points[k]!, 1, 1);
+        if (stands)
+          this.strip(p, q, {
+            ...ends,
+            wide: wide * 7,
+            px: 9,
+            cap: 34,
+            a: near * 0.2,
+            glows: true,
+          });
+      };
+      for (let k = 1; k < points.length; k++) line(far[k - 1]!, far[k]!, 1, 1);
       // The end that is called.
-      const { length } = c.way;
-      line(along(c.way, length - 9), along(c.way, length), 2.6, 1.3);
-      if (often === null || this.o.calm) continue;
+      line(length - 9, length, 2.6, 1.3);
+      if (t.every === null || this.o.calm) continue;
       this.isBusy = true;
-      const every = Math.max(CALL_EVERY, often);
+      const every = Math.max(CALL_EVERY, t.every);
+      const speed = speedOf(t.ms);
       const turn = now / 1000 / every + (length % 7) / 7;
       const first = Math.floor(turn);
       for (let k = 0; ; k++) {
-        const head = (turn - first + k) * every * CALL_SPEED;
+        const head = (turn - first + k) * every * speed;
         if (head > length + TAIL) break;
         // As many of them red as calls fail, spread evenly.
         const id = first - k;
-        const isRed = Math.floor((id + 1) * fails) > Math.floor(id * fails);
+        const isRed = Math.floor((id + 1) * t.fails) > Math.floor(id * t.fails);
         this.tail(c.way, head, {
           long: TAIL * 0.7,
           pieces: 5,
           off: 0,
-          y: height + 0.4,
+          y: (s) => yAt(s) + 0.4,
           wide: isRed ? 5 : 3.4,
           px: isRed ? 3.6 : 2.6,
           cap: 7,
@@ -1586,6 +1657,14 @@ export class LiveEngine {
         holds(pane.rect, x, z) ? Math.max(most, alpha) : most,
       0,
     );
+  }
+
+  /** How high a sheet is on its way to where it belongs: other figures come once a minute, and it moves there. */
+  private riseTo(l: Lid, y: number, dt: number): number {
+    if (l.y === 0 || this.o.calm || this.fly) return y;
+    if (Math.abs(y - l.y) < 0.2) return y;
+    this.wake(200);
+    return l.y + (y - l.y) * (1 - Math.exp(-dt * 7));
   }
 
   private draw(scene: Scene, now: number, dt: number): void {
@@ -1609,8 +1688,9 @@ export class LiveEngine {
     if (isLidTime) this.lidAt = now;
     let seesTraffic = false;
     const float = scene.services.length > 0 ? floatOf(c.d) : 0;
+    const heat = scene.health(moment.pulse)?.heat;
     for (const l of this.lids) {
-      const { look, rect, name, stays } = l.pane;
+      const { key, look, rect, name, stays } = l.pane;
       const { y, gone: goneAt, isTraffic } = LOOKS[look];
       const [x, z, w, h] = rect;
       const q = c.project(x + w / 2, 6, z + h / 2);
@@ -1623,7 +1703,14 @@ export class LiveEngine {
           : stays
             ? 1
             : 1 - gone;
-      l.y = y === null ? mix(13, 24, 1 - l.alpha) : mix(y, FLOAT, float);
+      l.y =
+        y === null
+          ? mix(13, 24, 1 - l.alpha)
+          : this.riseTo(
+              l,
+              mix(y, mix(LOW, HIGH, heat?.get(key) ?? 0), float),
+              dt,
+            );
       const isSeen =
         q === null ||
         (q[0] > -wide &&
@@ -1666,7 +1753,7 @@ export class LiveEngine {
       0,
       this.strips,
       0,
-      this.stripCount * 12,
+      this.stripCount * STRIP,
     );
     const stride = c.d > FAR ? Math.min(6, Math.ceil(c.d / FAR)) : 1;
     const u = new Float32Array(32);
@@ -1797,6 +1884,30 @@ export class LiveEngine {
     g.globalAlpha = 1;
   }
 
+  /** What is said of a call that stands out, on its line. */
+  private nameCalls(g: CanvasRenderingContext2D, scene: Scene): void {
+    const c = this.camera;
+    if (c.d < 260) return;
+    const { pulse } = this.moment(scene);
+    for (const f of scene.health(pulse)?.findings ?? []) {
+      const call = f.tag && this.calls.find((x) => x.key === f.key);
+      if (!call) continue;
+      const [x, z] = along(call.way, call.way.length * 0.55);
+      const top = (key: string) =>
+        this.lids.find((l) => l.pane.key === key)?.y ?? LOW;
+      const q = c.project(
+        x,
+        mix(CALL_HEIGHT, (top(call.from) + top(call.to)) / 2, floatOf(c.d)),
+        z,
+      );
+      if (q)
+        this.put(g, f.tag!, q[0], q[1] - 13, 15, {
+          color: css(f.tone === 'bad' ? RED : f.tone === 'wait' ? AMBER : HOT),
+          weight: 600,
+        });
+    }
+  }
+
   private write(scene: Scene): void {
     const g = this.over.getContext('2d');
     if (!g) return;
@@ -1875,6 +1986,7 @@ export class LiveEngine {
           );
       }
     }
+    this.nameCalls(g, scene);
     for (const b of scene.blocks) {
       const lid = this.lids.find((l) => l.pane.key === b.key);
       const [x, z, w, h] = b.rect;
@@ -1897,7 +2009,7 @@ export class LiveEngine {
       if (q && c.d > 330) this.put(g, n.text, q[0], q[1], 15);
     }
     const [bx, bz, bw, bh] = scene.below;
-    if (c.d > 330) {
+    if (c.d > 330 && scene.belowName) {
       const q = c.project(bx + bw / 2, 1, bz + bh);
       if (q) this.put(g, scene.belowName, q[0], q[1] + 18, 15);
     }

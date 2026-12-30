@@ -11,6 +11,8 @@ export const DRAWN_ON = 0x10;
 export const TEXTURE_USE = 0x04 | 0x02 | DRAWN_ON;
 /** Strips a frame may have: the ways, and the pulses on them. */
 export const STRIPS = 12_000;
+/** Numbers of one. */
+export const STRIP = 16;
 
 export const MIPS = 4;
 
@@ -125,9 +127,9 @@ export function gearOf(
     ways: program('stripV', 'stripF', {
       buffers: [
         {
-          arrayStride: 48,
+          arrayStride: STRIP * 4,
           stepMode: 'instance',
-          attributes: [attribute(0), attribute(1), attribute(2)],
+          attributes: [0, 1, 2, 3].map(attribute),
         },
       ],
     }),
@@ -143,7 +145,7 @@ export function gearOf(
       usage: USE.uniform | USE.written,
     }),
     strips: device.createBuffer({
-      size: STRIPS * 48,
+      size: STRIPS * STRIP * 4,
       usage: USE.vertex | USE.written,
     }),
     small: [1, 2, 3].map(() => document.createElement('canvas')),

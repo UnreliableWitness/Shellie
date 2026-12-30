@@ -107,3 +107,60 @@
   padding: 24px;
   text-align: center;
 }
+/* What stands out in what runs, beside it. */
+.live-finds {
+  position: absolute;
+  top: 20px;
+  right: 24px;
+  width: 280px;
+  max-height: calc(100% - 120px);
+  overflow-y: auto;
+}
+.live-finds h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.live-finds p {
+  color: var(--live-muted);
+}
+.live-finds ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.live-finds li button {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-left: 3px solid var(--live-muted);
+  background: var(--live-fade);
+  color: var(--live-muted);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.live-finds li + li {
+  margin-top: 6px;
+}
+.live-finds li strong {
+  color: var(--live-text);
+  font-size: 13px;
+}
+.live-finds li button:hover strong {
+  text-decoration: underline;
+}
+.live-finds li .is-bad {
+  border-color: var(--live-bad);
+}
+.live-finds li .is-wait {
+  border-color: var(--live-wait);
+}

@@ -132,6 +132,8 @@ export class Camera {
     top = 104,
     /** How high something stands on them, from that far. */
     high_: (d: number) => number = () => 0,
+    /** Kept free at its right. */
+    beside = 0,
   ): Spot {
     const try_ = new Camera();
     try_.w = this.w;
@@ -146,7 +148,8 @@ export class Camera {
     try_.z = (far + near) / 2;
     try_.d = Math.max(right - left, near - far, 1) * 2;
     const [side, foot] = [36, 88];
-    const wide = Math.max(this.w - 2 * side, this.w * 0.5);
+    const wide = Math.max(this.w - 2 * side - beside, this.w * 0.5);
+    const middle = (this.w - Math.min(beside, this.w * 0.5)) / 2;
     const high = Math.max(this.h - top - foot, this.h * 0.5);
     // It turns as it comes nearer, so it goes there in steps.
     for (let i = 0; i < 24; i++) {
@@ -161,7 +164,7 @@ export class Camera {
       const [l, r] = ends(seen.filter((_v, k) => k % 3 === 0));
       const [t, b] = ends(seen.filter((_v, k) => k % 3 === 1));
       const mid = try_.ground((l + r) / 2, (t + b) / 2);
-      const aim = try_.ground(this.w / 2, top + high / 2);
+      const aim = try_.ground(middle, top + high / 2);
       if (mid && aim) {
         try_.x += mid[0] - aim[0];
         try_.z += mid[1] - aim[1];
