@@ -528,6 +528,22 @@ describe('createSetupCheck', () => {
     expect(r).toEqual(all);
   });
 
+  it('starts an agent sign-in limit when its program starts, not while it waits for a place', async () => {
+    const { d } = setup({
+      detect: async () => everyAgent(),
+      signInLimitMs: 100,
+    });
+    const svc = createSetupCheck({
+      ...d,
+      run: async (cmd, timeoutMs) => {
+        await new Promise((r) => setTimeout(r, 60));
+        return d.run(cmd, timeoutMs);
+      },
+    });
+    const r = await svc.check();
+    expect(state(r, 'claude')).toBe('ok');
+  });
+
   it('runs the detection programs in the same probe places', async () => {
     let running = 0;
     let peak = 0;

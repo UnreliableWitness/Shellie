@@ -12,5 +12,5 @@ Issue #744, branch `agent/issues/744-main-stalls-5-s-in-first-minute-inside-s`. 
 ## Known gaps
 
 - Why a spawn blocks for 5 s on Windows is still not proven (Windows Defender scanning a program on first start is a guess). Whether the limit helps has to be checked in Windows telemetry after release; a later stall means reading the `setup.probe.timing` events.
-- An agent's 10 s sign-in limit now also counts the time its probe waits for a place. Only when the probes ahead of it run into their own time limits could a sign-in be reported as "could not be checked" where it was read before.
+- An agent's 10 s sign-in limit starts when the probe's first program gets a place and starts (`ProbeDeps.started`), not while it waits in the queue, so slow first starts ahead of it cannot make a sign-in "could not be checked". Time spent waiting is not limited by it; the programs ahead have their own limits.
 - Not verified on Windows; only unit tests on macOS. Caching probe results across launches, the 20 s delay, and the `runGit` and Squirrel `spawnUpdate` stalls are not in this change.

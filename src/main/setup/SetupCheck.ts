@@ -114,11 +114,16 @@ export function createSetupCheck(d: SetupCheckDeps) {
     f: (p: ProbeDeps) => Promise<Line>,
   ): Promise<Line> => {
     let start: number | null = null;
+    let began!: () => void;
+    const started = new Promise<void>((resolve) => {
+      began = resolve;
+    });
     const run = placedRun(() => {
       start ??= performance.now();
+      began();
     });
     try {
-      return await f({ ...d, run });
+      return await f({ ...d, run, started });
     } catch {
       return unknown(id);
     } finally {
