@@ -144,11 +144,6 @@ export class ReadingService {
     return out;
   }
 
-  /** The work each of the brain's long reads bears on, for the phone's shelf. */
-  async work(brain: Brain): Promise<ReadWork> {
-    return (await this.forPhone(brain)).work;
-  }
-
   /** What the phone's shelf is built from: the files as read for the list, and the work each long read bears on. */
   async forPhone(brain: Brain): Promise<PhoneFiles & { work: ReadWork }> {
     const [items, f] = await Promise.all([

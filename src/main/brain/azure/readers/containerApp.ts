@@ -1,8 +1,8 @@
+import { isRecord } from '../../../../shared/guards';
 import {
   ExtraCalls,
   at,
   cleaned,
-  isObj,
   lastSegment,
   objects,
   signInText,
@@ -46,10 +46,10 @@ export const containerAppReader: DeepReader = {
     }
 
     const configuration = at(p, 'configuration');
-    if (isObj(configuration) && 'ingress' in configuration) {
+    if (isRecord(configuration) && 'ingress' in configuration) {
       const ingress = configuration.ingress;
       if (ingress === null) add('Ingress', 'none');
-      else if (isObj(ingress)) {
+      else if (isRecord(ingress)) {
         const parts: string[] = [];
         if (typeof ingress.external === 'boolean')
           parts.push(ingress.external ? 'external' : 'internal');
@@ -84,7 +84,7 @@ export const containerAppReader: DeepReader = {
     }
 
     const scale = at(p, 'template', 'scale');
-    if (isObj(scale)) {
+    if (isRecord(scale)) {
       const parts: string[] = [];
       if (typeof scale.maxReplicas === 'number')
         parts.push(
@@ -94,7 +94,7 @@ export const containerAppReader: DeepReader = {
         );
       const rules = objects(scale.rules)
         .map((r) => {
-          const kind = SCALE_KINDS.find((k) => isObj(r[k]));
+          const kind = SCALE_KINDS.find((k) => isRecord(r[k]));
           const shownKind =
             kind === 'custom' ? (str(at(r, 'custom', 'type')) ?? kind) : kind;
           const name = str(r.name);

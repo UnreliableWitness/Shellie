@@ -15,7 +15,7 @@ const LinkJobInputSchema = z.object({
   pass: z.string().min(1),
   pages: z.array(z.string()).min(1),
 });
-export type LinkJobInput = z.infer<typeof LinkJobInputSchema>;
+type LinkJobInput = z.infer<typeof LinkJobInputSchema>;
 
 /** The pass and pages of a `link` job; null for any other job, or one whose input cannot be read. */
 export function linkJobInput(

@@ -1,17 +1,15 @@
+import { isRecord } from '../../../../shared/guards';
 import { AzError, azGet, type AzResource, type AzRun } from '../az';
 import { redact, stripVolatile } from '../clean';
 import type { DeepRead } from './types';
 
 /** Small helpers the deep readers share: safe walking of partial Azure objects, the extra calls, Easy Auth. */
 
-export const isObj = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v);
-
 /** The value at a path, or undefined when any step is missing or not an object. */
 export function at(v: unknown, ...path: string[]): unknown {
   let cur = v;
   for (const key of path) {
-    if (!isObj(cur)) return undefined;
+    if (!isRecord(cur)) return undefined;
     cur = cur[key];
   }
   return cur;
@@ -23,7 +21,7 @@ export const str = (v: unknown): string | undefined =>
 
 /** The objects in an array; anything else is no objects. */
 export const objects = (v: unknown): Record<string, unknown>[] =>
-  Array.isArray(v) ? v.filter(isObj) : [];
+  Array.isArray(v) ? v.filter(isRecord) : [];
 
 /** The last segment of a resource id: its name. */
 export const lastSegment = (id: string): string =>
@@ -45,9 +43,9 @@ export function cleaned(
   const p = at(top, 'properties');
   const x = redact(extra);
   return {
-    top: isObj(top) ? top : {},
-    p: isObj(p) ? p : {},
-    x: isObj(x) ? x : {},
+    top: isRecord(top) ? top : {},
+    p: isRecord(p) ? p : {},
+    x: isRecord(x) ? x : {},
   };
 }
 
@@ -146,7 +144,7 @@ export function withoutProperties(
   return {
     more: list.more,
     items: list.items.map((item) => {
-      if (!isObj(item) || !isObj(item.properties)) return item;
+      if (!isRecord(item) || !isRecord(item.properties)) return item;
       const kept = { ...item.properties };
       for (const key of keys) delete kept[key];
       return { ...item, properties: kept };
@@ -188,14 +186,14 @@ export function signInText(
   if (enabled !== true) return undefined;
   const providers: string[] = [];
   const given = at(props, 'identityProviders');
-  if (isObj(given))
+  if (isRecord(given))
     for (const [key, value] of Object.entries(given)) {
       if (key === 'customOpenIdConnectProviders') {
-        if (isObj(value))
+        if (isRecord(value))
           for (const [name, custom] of Object.entries(value))
             if (at(custom, 'enabled') !== false)
               providers.push(`OpenID Connect (${name})`);
-      } else if (isObj(value) && value.enabled !== false)
+      } else if (isRecord(value) && value.enabled !== false)
         providers.push(PROVIDERS[key] ?? key);
     }
   const open =

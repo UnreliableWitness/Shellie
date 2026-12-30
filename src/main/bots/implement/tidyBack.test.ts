@@ -11,7 +11,7 @@ import type { Build, Tidy } from '../../../shared/botBuild';
 import type { Repo, Task } from '../../../shared/types';
 import type { GatedConfig } from '../../services/commandsFor';
 import { GitClient, GitError } from '../../services/GitClient';
-import { runWithInput } from '../../services/prSummary';
+import { runWithInput } from '../../agents/run';
 import { aBuild, aDone, aRound, aTidy } from '../../test-helpers/build';
 import {
   cleanupTempRepos,

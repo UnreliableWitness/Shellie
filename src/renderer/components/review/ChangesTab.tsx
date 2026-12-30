@@ -11,7 +11,6 @@ import {
 } from '@fluentui/react-icons';
 import {
   type SetStateAction,
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -50,7 +49,7 @@ import {
 } from '../../store';
 import { track } from '../../telemetry';
 import { useShallow } from 'zustand/react/shallow';
-import { ConfirmBar, PopupMenu } from '../ui';
+import { ConfirmBar, PopupMenu, usePopup } from '../ui';
 import { CommentBox, CommentCard } from './CommentCard';
 import { CommentsList } from './CommentsList';
 import {
@@ -920,9 +919,7 @@ function ViewMenu({
   prefs: Pick<ReviewPrefs, (typeof VIEW_OPTIONS)[number][0]>;
   onChange: (p: Partial<ReviewPrefs>) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
-  const close = useCallback(() => setOpen(false), []);
+  const { anchor, setAnchor, open, setOpen, close } = usePopup();
   return (
     <>
       <button

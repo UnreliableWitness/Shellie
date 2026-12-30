@@ -1,4 +1,5 @@
 import { usedOf, type DayLimit, type Used } from '../../shared/dayLimit';
+import { spacedNumber } from '../../shared/text';
 import type { DreamLimit, DreamUsage } from '../../shared/dreams';
 import { BotLimitReached } from './opencodeBot';
 
@@ -27,7 +28,7 @@ export function roomLeft(limit: DreamLimit, usage: DreamUsage): Room | null {
 
 const leftWords = (r: Room): string =>
   r.kind === 'tokens'
-    ? `${Math.round(r.left).toLocaleString('en-US').replaceAll(',', ' ')} tokens were left`
+    ? `${spacedNumber(Math.round(r.left))} tokens were left`
     : `€${r.left.toFixed(2)} was left`;
 
 /** Why a run did not start: this computer's limit for all projects is reached. */

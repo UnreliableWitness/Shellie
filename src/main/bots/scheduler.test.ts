@@ -36,7 +36,8 @@ import {
   type BotFacts,
   type BotSchedulerDeps,
 } from './scheduler';
-import { WRONG_MODEL, type TriageJob, type TriageResult } from './triage';
+import { WRONG_MODEL, type BotResult } from './run/driver';
+import type { TriageJob } from './triage';
 
 const MODEL = 'opencode/glm-5.3';
 const bot: BotPage = {
@@ -297,6 +298,10 @@ describe('why one bot is held', () => {
 
 let dir: string;
 let store: BotStore;
+/** Shellie switches the bots off by itself after five failures in a row. */
+const switchedOff = async (reason: string) => {
+  for (let i = 0; i < 5; i += 1) await store.setupFailed('c1', reason);
+};
 let now: number;
 let settings: Record<string, BotsSettings>;
 let pages: BotPageRead[];
@@ -305,7 +310,7 @@ let stale: number[];
 let looks: { since: string; exclude: number[] }[];
 let staleAsked: string[];
 let jobs: TriageJob[];
-let results: (TriageResult | Error | (() => Promise<TriageResult>))[];
+let results: (BotResult | Error | (() => Promise<BotResult>))[];
 let released: string[];
 let closed: number[];
 let keeperJobs: TriageJob[];
@@ -1325,7 +1330,7 @@ describe('the bot scheduler', () => {
   });
   it('two setup failures back off an hour; five switch bots off and store why', async () => {
     candidates = [7];
-    const fail: TriageResult = {
+    const fail: BotResult = {
       outcome: 'failed',
       kind: 'setup',
       reason: 'OpenCode (opencode) was not found',
@@ -1471,8 +1476,8 @@ describe('the bot scheduler', () => {
   });
   it('one run at a time: a tick during a run starts nothing', async () => {
     candidates = [7, 8];
-    let done!: (r: TriageResult) => void;
-    results = [() => new Promise<TriageResult>((resolve) => (done = resolve))];
+    let done!: (r: BotResult) => void;
+    results = [() => new Promise<BotResult>((resolve) => (done = resolve))];
     const s = start();
     const first = tick();
     // Until the run has really started: a fixed wait was too short on a loaded machine.
@@ -1491,7 +1496,7 @@ describe('the bot scheduler', () => {
     for (const how of ['suspend', 'stopRun'] as const) {
       results = [
         () =>
-          new Promise<TriageResult>((resolve) =>
+          new Promise<BotResult>((resolve) =>
             jobs
               .at(-1)!
               .signal.addEventListener('abort', () =>
@@ -1517,8 +1522,8 @@ describe('the bot scheduler', () => {
   });
   it('a try waits for the running bot run', async () => {
     candidates = [7];
-    let done!: (r: TriageResult) => void;
-    results = [() => new Promise<TriageResult>((resolve) => (done = resolve))];
+    let done!: (r: BotResult) => void;
+    results = [() => new Promise<BotResult>((resolve) => (done = resolve))];
     const s = start();
     const first = tick();
     // Until the run has really started: a fixed wait was too short on a loaded machine.
@@ -1545,8 +1550,8 @@ describe('the bot scheduler', () => {
   });
   it('an ask waits for the running run and holds the next one', async () => {
     candidates = [7];
-    let done!: (r: TriageResult) => void;
-    results = [() => new Promise<TriageResult>((resolve) => (done = resolve))];
+    let done!: (r: BotResult) => void;
+    results = [() => new Promise<BotResult>((resolve) => (done = resolve))];
     const s = start();
     const first = tick();
     // Until the run has really started: a fixed wait was too short on a loaded machine.
@@ -1575,8 +1580,8 @@ describe('the bot scheduler', () => {
   });
   it('an ask or a try that waited through a quit starts nothing', async () => {
     candidates = [7];
-    let done!: (r: TriageResult) => void;
-    results = [() => new Promise<TriageResult>((resolve) => (done = resolve))];
+    let done!: (r: BotResult) => void;
+    results = [() => new Promise<BotResult>((resolve) => (done = resolve))];
     const s = start();
     void tick();
     // Until the run has really started: a fixed wait was too short on a loaded machine.
@@ -2283,7 +2288,7 @@ describe('a bot that is removed', () => {
   const untilStopped = () =>
     results.push(
       () =>
-        new Promise<TriageResult>((resolve) =>
+        new Promise<BotResult>((resolve) =>
           jobs
             .at(-1)!
             .signal.addEventListener('abort', () =>
@@ -2391,7 +2396,7 @@ describe('a bot that is removed', () => {
     await running;
   });
   it('a try of it stops, and one that waits its turn does not start', async () => {
-    const tryItem = async (job: TriageJob): Promise<TriageResult> => {
+    const tryItem = async (job: TriageJob): Promise<BotResult> => {
       jobs.push(job);
       return new Promise((resolve) =>
         job.signal.addEventListener('abort', () =>
@@ -2429,7 +2434,7 @@ describe('a bot that is removed', () => {
   });
   it('a try of a bot that is being made is no removed bot’s', async () => {
     const made: BotPage = { ...bot, id: 'made' };
-    let end!: (r: TriageResult) => void;
+    let end!: (r: BotResult) => void;
     const s = start({
       tryItem: (job) => {
         jobs.push(job);
@@ -2527,9 +2532,9 @@ describe('two bots on two models', () => {
       ...over,
     });
   const failed = (
-    kind: TriageResult['kind'],
+    kind: BotResult['kind'],
     reason = 'It is signed out',
-  ): TriageResult => ({ outcome: 'failed', kind, reason, runId: 'r' });
+  ): BotResult => ({ outcome: 'failed', kind, reason, runId: 'r' });
   /** A run of the bot that ended now and used this much. */
   const usedNow = async (botId: string, tokens: number) => {
     const at = new Date(now).toISOString();
@@ -3454,7 +3459,7 @@ describe('what a person starts on an item', () => {
   it('a stop ends it; sleep only puts it off', async () => {
     const s = start();
     const untilStopped = () =>
-      new Promise<TriageResult>((r) => {
+      new Promise<BotResult>((r) => {
         jobs
           .at(-1)!
           .signal.addEventListener('abort', () =>
@@ -3565,7 +3570,7 @@ describe('what a person starts on an item', () => {
     const s = start();
     results = [
       () =>
-        new Promise<TriageResult>((r) => {
+        new Promise<BotResult>((r) => {
           jobs[0].signal.addEventListener('abort', () =>
             r({ outcome: 'stopped', runId: null }),
           );
@@ -3596,7 +3601,7 @@ describe('what a person starts on an item', () => {
     });
     results = [
       () =>
-        new Promise<TriageResult>((r) => {
+        new Promise<BotResult>((r) => {
           jobs[0].signal.addEventListener('abort', () =>
             r({ outcome: 'stopped', runId: null }),
           );
@@ -3721,7 +3726,7 @@ describe('what a person starts on an item', () => {
     const cutOff = async (o: Parameters<typeof start>[0]) => {
       results = [
         () =>
-          new Promise<TriageResult>((done) => {
+          new Promise<BotResult>((done) => {
             jobs[0].signal.addEventListener('abort', () =>
               done({ outcome: 'stopped', runId: null }),
             );
@@ -3787,7 +3792,7 @@ describe('what a person starts on an item', () => {
       candidates = [7];
       results = [
         () =>
-          new Promise<TriageResult>((done) => {
+          new Promise<BotResult>((done) => {
             release = () => done({ outcome: 'posted', runId: null });
           }),
       ];
@@ -4438,7 +4443,7 @@ describe('the Security auditor', () => {
       )?.why;
 
     it('Try again starts at once beside a Triage that was switched off', async () => {
-      await store.switchOff('c1', 'The token is refused');
+      await switchedOff('The token is refused');
       const s = refused();
       due = {};
       await tick();
@@ -4469,7 +4474,7 @@ describe('the Security auditor', () => {
       ['switched it off', () => (settings.c1 = mine({ off: [auditor.id] }))],
       ['paused them', () => (settings.c1 = mine({ paused: true }))],
     ])('while a person %s it does nothing there either', async (_what, by) => {
-      await store.switchOff('c1', 'The token is refused');
+      await switchedOff('The token is refused');
       by();
       const s = refused();
       await nextLook();

@@ -1,8 +1,5 @@
-import { useLiveQuery, NO_SUBSCRIBE } from '../hooks/useLiveQuery';
+import { useSettings } from '../hooks/useSettings';
 import { Failed, Loading } from './ui/LoadState';
-import { useEffect, useState } from 'react';
-import { api, saveSettings, tryInvoke } from '../api';
-import { useStore } from '../store';
 import { minutesOf } from '../../shared/time';
 import { type AppSettings, defaultSettings } from '../../shared/usage';
 import { SavedInput, SavedNote } from './settings/SavedInput';
@@ -67,24 +64,7 @@ function HoursField({
 
 /** Settings: working hours, idle timeout and which days count. Each change saves by itself. */
 export function TimeSection() {
-  const notify = useStore((s) => s.notify);
-  const [saved, setSaved] = useState<AppSettings | null>(null);
-
-  // Read once; a failure shows in place (with Try again), not as a notice.
-  const read = useLiveQuery(
-    () => api().invoke('settings:get'),
-    NO_SUBSCRIBE,
-    [],
-  );
-  useEffect(() => {
-    if (read.value) setSaved(read.value);
-  }, [read.value]);
-
-  const save = async (patch: Parameters<typeof saveSettings>[0]) => {
-    const next = await tryInvoke(() => saveSettings(patch), notify);
-    if (next) setSaved(next);
-    return next !== undefined;
-  };
+  const { saved, error, reload, save } = useSettings();
   const saveHours = (hours: Partial<AppSettings['workHours']>) =>
     save((fresh) => ({ workHours: { ...fresh.workHours, ...hours } }));
 
@@ -92,10 +72,10 @@ export function TimeSection() {
   return (
     <SettingsCategory id="time" title="Time">
       {!saved &&
-        (read.error ? (
+        (error ? (
           <Failed
             what="Your time settings could not be read."
-            onRetry={read.reload}
+            onRetry={reload}
           />
         ) : (
           <Loading text="Reading your time settings…" />

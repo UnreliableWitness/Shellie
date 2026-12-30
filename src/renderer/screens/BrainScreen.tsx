@@ -76,7 +76,7 @@ import { Failed, Loading, Stale } from '../components/ui/LoadState';
 import { TerminalView } from '../components/TerminalView';
 import { useActiveBrains, useBrainState } from '../hooks/useBrains';
 import { projectBrainOf } from '../../shared/brain';
-import { local } from '../localStorage';
+import { readText, writeStored } from '../localStorage';
 import { askFocusCommand } from '../components/ask';
 import { useContributeCommands } from '../commands/registry';
 import type { Command } from '../commands/types';
@@ -111,14 +111,9 @@ const VIEW = (brainId: string) => `shellie.brain.view.${brainId}`;
 /** When this brain was last opened (a convenience in localStorage), and marks now: read once per Brain screen mount. */
 function useLastOpened(brainId: string): string | null {
   const [last] = useState<string | null>(() => {
-    try {
-      const storage = local();
-      const prev = storage?.getItem(LAST_OPENED(brainId)) ?? null;
-      storage?.setItem(LAST_OPENED(brainId), new Date().toISOString());
-      return prev;
-    } catch {
-      return null;
-    }
+    const prev = readText(LAST_OPENED(brainId));
+    writeStored(LAST_OPENED(brainId), new Date().toISOString());
+    return prev;
   });
   return last;
 }
@@ -143,12 +138,8 @@ const FOCUS_VIEW: Record<Focus, View> = {
  */
 function initialView(brainId: string, focus?: Focus): View {
   if (focus) return FOCUS_VIEW[focus];
-  try {
-    const last = local()?.getItem(VIEW(brainId));
-    return last === 'read' || last === 'add' ? last : 'home';
-  } catch {
-    return 'home';
-  }
+  const last = readText(VIEW(brainId));
+  return last === 'read' || last === 'add' ? last : 'home';
 }
 
 /** One brain: Home, Project, Read, Add, Sources, Ontology and Ways of working over its pages, and its terminal below. */
@@ -400,11 +391,7 @@ export function BrainScreen({
     setView(next);
     // Sources, Ontology, Project, Dreams and Ways of working are never the remembered view.
     if (next !== 'home' && next !== 'read' && next !== 'add') return;
-    try {
-      local()?.setItem(VIEW(brain.id), next);
-    } catch {
-      // A convenience: the view is chosen again next time.
-    }
+    writeStored(VIEW(brain.id), next);
   };
   /** Home's history, from the arrived chip and from Health. */
   const openHistory = () => {

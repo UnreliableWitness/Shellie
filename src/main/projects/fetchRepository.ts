@@ -10,9 +10,10 @@ import { isGitAuthFailure, remoteHost } from '../../shared/gitAuth';
 import type { FetchStep } from '../../shared/projectFetch';
 import { checkAddress, remoteParts } from '../../shared/remoteIdentity';
 import { errorMessage } from '../../shared/errors';
+import { escapeRegExp } from '../../shared/text';
 import { NO_PROMPT } from '../brain/share/repoSignIn';
 import { redact } from '../brain/scrub';
-import { secretValues } from '../brain/secrets';
+import { secretValues } from '../secrets/findSecrets';
 import { pathExists, removeTree, renameWithRetry } from '../fsRetry';
 import {
   GitAbortedError,
@@ -200,8 +201,6 @@ function failureOf(
   );
 }
 
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 /** A new temporary folder's name for `folder`: `<folder>.fetching-<8 hex>`. */
 const tempFor = (folder: string): string =>
   `${folder}${FETCHING}${randomBytes(4).toString('hex')}`;
@@ -216,7 +215,7 @@ async function removeLeftovers(
 ): Promise<void> {
   const parent = path.dirname(folder);
   const own = new RegExp(
-    `^${escapeRe(path.basename(folder))}${escapeRe(FETCHING)}[0-9a-f]{8}$`,
+    `^${escapeRegExp(path.basename(folder))}${escapeRegExp(FETCHING)}[0-9a-f]{8}$`,
     'i',
   );
   const names = await fs.readdir(parent).catch(() => [] as string[]);

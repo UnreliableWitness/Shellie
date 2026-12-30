@@ -348,13 +348,11 @@ export function BrainHome({
         return onAdd();
     }
   };
-  const ringed = useMemo(() => {
+  const [ringed, ringedParts] = useMemo(() => {
     const doubt = new Set(conflicts.open.flatMap(pagesInDoubt));
-    return new Set(sky.stars.flatMap((s, i) => (doubt.has(s.path) ? [i] : [])));
-  }, [sky, conflicts.open]);
-  const ringedParts = useMemo(() => {
-    const doubt = new Set(conflicts.open.flatMap(pagesInDoubt));
-    return new Set(sky.parts.flatMap((p, i) => (doubt.has(p.path) ? [i] : [])));
+    const inDoubt = (list: { path: string }[]) =>
+      new Set(list.flatMap((x, i) => (doubt.has(x.path) ? [i] : [])));
+    return [inDoubt(sky.stars), inDoubt(sky.parts)];
   }, [sky, conflicts.open]);
   const question =
     chosen !== null

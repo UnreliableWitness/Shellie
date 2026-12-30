@@ -1,29 +1,15 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { BrainPageRow, BrainSourceRow } from '../../../shared/brain';
+import type { BrainSourceRow } from '../../../shared/brain';
 import { installFakeApi } from '../../test-helpers/fakeApi';
 import { BrainPage } from './BrainPage';
 import type { ReadControls } from './ReadBar';
+import { pageRow } from '../../test-helpers/brainFixture';
 
-const row = (over: Partial<BrainPageRow> & { path: string }): BrainPageRow => ({
-  title: over.path,
-  summary: '',
-  type: 'other',
-  lastUpdated: null,
-  confidence: null,
-  verified: null,
-  changedSinceVerified: false,
-  sources: [],
-  linkedFrom: [],
-  pictures: [],
-  repositories: [],
-  repository: null,
-  ...over,
-});
 const rows = [
-  row({ path: 'wiki/account.md', title: 'Acme' }),
-  row({
+  pageRow({ path: 'wiki/account.md', title: 'Acme' }),
+  pageRow({
     path: 'wiki/decision-eu.md',
     title: 'Move invoicing to the EU region',
     summary: 'Invoicing runs in West Europe.',
@@ -31,7 +17,7 @@ const rows = [
     sources: ['sources/2026-11-01-kickoff.md'],
     linkedFrom: ['wiki/account.md'],
   }),
-  row({ path: 'wiki/plain.md', title: 'Plain' }),
+  pageRow({ path: 'wiki/plain.md', title: 'Plain' }),
 ];
 const source = (path: string): BrainSourceRow => ({
   path,

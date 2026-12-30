@@ -28,7 +28,7 @@ import { taskFileOf } from '../../docs/worktreeFiles';
 import { samePath } from '../../paths';
 import type { Platform } from '../../platform/Platform';
 import type { GitClient } from '../../services/GitClient';
-import type { runWithInput } from '../../services/prSummary';
+import type { runWithInput } from '../../agents/run';
 import type { TaskServices } from '../../tasks/taskServices';
 import type { UsageStore } from '../../usage/UsageStore';
 import { placeBrain } from '../brainFolder';

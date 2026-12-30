@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { findSecrets } from '../brain/secrets';
+import { findSecrets } from '../secrets/findSecrets';
 import { LeakMatcher } from '../secrets/LeakMatcher';
 import { LINE_MAX } from './claudeTranscript';
 import {

@@ -187,8 +187,6 @@ type Flight = {
 /** What the scene needs of a press, on the canvas or on a card over it. */
 type Press = Pick<PointerEvent, 'pointerId' | 'clientX' | 'clientY'>;
 
-/** The end of a line: a star by its index, or a part as -1 - its index. */
-
 /**
  * The brain's sky, drawn with three.js: stars, the threads between them, a glow per chapter and far dust, with a
  * camera that turns, zooms and flies. It knows nothing of React: the view tells it what to show and what is lit,
@@ -232,6 +230,7 @@ export class SkyScene {
     partLinks: [],
     moreParts: 0,
     total: 0,
+    apart: 0,
   };
   private focus: SkyFocus = NO_FOCUS;
   private readonly view = {

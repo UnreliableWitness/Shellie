@@ -9,7 +9,8 @@ import {
   type BotWrite,
 } from '../../../shared/bots';
 import { andList } from '../../../shared/text';
-import { inWords, type TrackerWords } from './botWords';
+import { inWords } from './botWords';
+import type { TrackerWords } from '../../../shared/trackers';
 
 const STARTS: Record<BotStart, string> = {
   'new-work-item': 'a work item is created',

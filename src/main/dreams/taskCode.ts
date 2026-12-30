@@ -163,16 +163,6 @@ export async function readCode(
   };
 }
 
-/** The merged code of the task (`mergeOf`, then `readCode`), or null when it is not merged into `targetRef`. */
-export async function mergedCode(
-  git: Git,
-  repoPath: string,
-  o: Parameters<typeof mergeOf>[2],
-): Promise<TaskCode | null> {
-  const merge = await mergeOf(git, repoPath, o);
-  return merge && readCode(git, repoPath, o.config, merge);
-}
-
 /**
  * A task rebased onto the target and fast-forwarded there: every commit of the branch has a commit with the same
  * patch id on the target since they parted, and those copies follow one another on the target's first-parent line.

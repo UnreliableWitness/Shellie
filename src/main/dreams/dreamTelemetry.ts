@@ -81,7 +81,7 @@ export function resultProps(
   };
 }
 
-export type ToBrainOutcome = 'added' | 'busy' | 'gone' | 'failed' | 'secret';
+type ToBrainOutcome = 'added' | 'busy' | 'gone' | 'failed' | 'secret';
 
 /** The outcome of an Add to the brain that was refused, from the fixed phrase of its refusal. */
 export function toBrainOutcome(message: string): ToBrainOutcome {

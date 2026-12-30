@@ -1024,7 +1024,7 @@ function compared(
 }
 
 /** The uses as the figures of every way are made from them (`wayFigures`), prepared once for all ways. */
-export type PreparedUses = {
+type PreparedUses = {
   /** Each piece of work once (`onePerWork`). */
   once: readonly WayUse[];
   /** Those in which one of the pages was followed; and those that were given one too. */

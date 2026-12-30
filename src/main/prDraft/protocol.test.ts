@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { Turn } from '../brain/sessionDigest';
-import { sessionDigest } from '../brain/sessionDigest';
+import type { Turn } from '../sessions/sessionDigest';
+import { sessionDigest } from '../sessions/sessionDigest';
 import {
   PR_MARK_CLOSE,
   PR_MARK_OPEN,

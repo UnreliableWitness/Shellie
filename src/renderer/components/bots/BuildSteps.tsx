@@ -9,7 +9,7 @@ import type {
 import { plural } from '../../format';
 import { HelpTip } from '../ui';
 import { EvidenceList, IdeaOf } from './BuildRoute';
-import { inSentence } from './botWords';
+import { inSentence } from './botLine';
 import {
   buildStepRows,
   contextWords,
@@ -26,7 +26,7 @@ import {
 } from './buildWords';
 import { LiveLog, LiveNow } from './BuildLive';
 import { stepOfNow } from './liveWords';
-import { useNow } from './useBuild';
+import { useNow } from '../../hooks/useClock';
 import { useBuildLive, useChangedSoFar, useLogOpen } from './useBuildLive';
 
 /** What the tokens and the cost of a build are made of. */

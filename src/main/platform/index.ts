@@ -26,7 +26,8 @@ export const killGroup: Platform['killTree'] = (pid, kill, done) =>
     done,
   );
 
-export function createPlatform(env: NodeJS.ProcessEnv = process.env): Platform {
+export function createPlatform(): Platform {
+  const { env } = process;
   if (process.platform === 'win32') {
     return windowsPlatform(env, { which: (n) => which(n, env) });
   }

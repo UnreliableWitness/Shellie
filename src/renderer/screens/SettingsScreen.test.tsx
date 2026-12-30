@@ -153,7 +153,6 @@ describe('SettingsScreen', () => {
   it('shows the effective config as rows', async () => {
     installFakeApi({
       'repos:config': () => ({
-        worktreeRoot: '/src/webshop.worktrees',
         ...noOverrides,
         config: {
           base: 'main',

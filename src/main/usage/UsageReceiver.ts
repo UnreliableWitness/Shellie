@@ -23,7 +23,7 @@ import {
   parseClaudeActiveTime,
   parseClaudeLogs,
 } from './otlp';
-import { header, listenWithRetry, USAGE_BODY_LIMIT } from './wire';
+import { header, listenWithRetry, readBody, USAGE_BODY_LIMIT } from './wire';
 
 /** A request the terminal host spooled while Shellie was away (see `terminalHost/spool.ts`). */
 const SpooledSchema = z.object({
@@ -67,7 +67,6 @@ const RunPostSchema = z.object({
   terminal: z.string().max(200).optional(),
 });
 
-/** The run route's side of RunHub. */
 const ROUTES = new Set([
   '/v1/logs',
   '/v1/metrics',
@@ -76,6 +75,7 @@ const ROUTES = new Set([
   '/v1/use',
 ]);
 
+/** The run route's side of RunHub. */
 export type RunRoute = Pick<RunHub, 'taskFor' | 'names' | 'start' | 'use'>;
 type Status = { listening: boolean; port: number; error: string | null };
 
@@ -166,23 +166,12 @@ export class UsageReceiver {
       req.resume();
       return reply(refused);
     }
-    const chunks: Buffer[] = [];
-    let size = 0;
-    let tooBig = false;
-    req.on('data', (c: Buffer) => {
-      size += c.length;
-      if (size > USAGE_BODY_LIMIT) {
-        tooBig = true;
-        reply(413);
-        req.destroy();
-        return;
-      }
-      chunks.push(c);
-    });
-    req.on('end', () => {
-      if (tooBig) return;
-      reply(this.process(path, headers, Buffer.concat(chunks)));
-    });
+    readBody(
+      req,
+      USAGE_BODY_LIMIT,
+      () => reply(413),
+      (body) => reply(this.process(path, headers, body)),
+    );
   }
 
   /** Whether this receiver takes posts on `path` (attention only when it has an attention route). */
@@ -331,41 +320,17 @@ export class UsageReceiver {
   /**
    * `shellie run`: GET lists the task's names, POST runs one. The bearer token says which task; a wrong one is
    * 401. The body is JSON `{ name, args, workspace?, terminal? }` or a form (`name`, `arg` repeated, ...: the sh
-   * shim cannot build JSON safely). The answer streams as text and ends with the line `\0exit:<code>`.
+   * shim cannot build JSON safely). The answer streams (`streamRun`).
    */
   private handleRun(
     req: IncomingMessage,
     res: ServerResponse,
     runs: RunRoute,
   ): void {
-    const fail = (status: number, text: string) => {
-      req.resume();
-      if (res.headersSent) return;
-      res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8' });
-      res.end(text ? `${text}\n` : '');
-    };
-    const auth = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
-    const taskId = auth ? runs.taskFor(auth[1]!) : null;
+    const fail = failOf(req, res);
+    const taskId = taskOf(req, runs);
     // No body: the shim prints its own message.
     if (taskId === null) return fail(401, '');
-    let ended = false;
-    let last = '\n';
-    const stream = () =>
-      res.writeHead(200, {
-        'content-type': 'text/plain; charset=utf-8',
-        'cache-control': 'no-store',
-        'x-content-type-options': 'nosniff',
-      });
-    const out = (chunk: string) => {
-      if (ended || chunk === '' || res.destroyed) return;
-      last = chunk;
-      res.write(chunk);
-    };
-    const end = (code: number) => {
-      if (ended || res.destroyed) return;
-      ended = true;
-      res.end(`${last.endsWith('\n') ? '' : '\n'}${RUN_EXIT}${code}\n`);
-    };
     if (req.method === 'GET') {
       const folder =
         new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get(
@@ -374,7 +339,7 @@ export class UsageReceiver {
       req.resume();
       void runs.names(taskId, folder).then(
         (r) => {
-          stream();
+          const { out, end } = streamRun(res);
           out(`${r.refusal ?? runNamesLine(r)}\n`);
           end(r.refusal ? 1 : 0);
         },
@@ -387,24 +352,11 @@ export class UsageReceiver {
     const form = type.startsWith('application/x-www-form-urlencoded');
     if (!form && !type.startsWith('application/json'))
       return fail(415, 'Send JSON or a form');
-    const chunks: Buffer[] = [];
-    let size = 0;
-    let tooBig = false;
-    req.on('data', (c: Buffer) => {
-      size += c.length;
-      if (size > RUN_LIMIT) {
-        tooBig = true;
-        fail(413, 'Too large');
-        req.destroy();
-        return;
-      }
-      chunks.push(c);
-    });
-    req.on('end', () => {
-      if (tooBig) return;
+    const tooLarge = () => fail(413, 'Too large');
+    readBody(req, RUN_LIMIT, tooLarge, (sent) => {
       let body: z.infer<typeof RunPostSchema>;
       try {
-        const text = Buffer.concat(chunks).toString('utf8');
+        const text = sent.toString('utf8');
         if (form) {
           const p = new URLSearchParams(text);
           body = RunPostSchema.parse({
@@ -417,17 +369,12 @@ export class UsageReceiver {
       } catch {
         return fail(400, 'Expected a name and string arguments');
       }
-      const ac = new AbortController();
-      // The agent cancelled (or the shim died): the run stops.
-      res.on('close', () => {
-        if (!ended) ac.abort();
-      });
-      stream();
+      const { out, end, signal } = streamRun(res);
       runs
         .start(taskId, body.name, body.args, out, {
           ...(body.workspace ? { workspace: body.workspace } : {}),
           ...(body.terminal ? { terminal: body.terminal } : {}),
-          signal: ac.signal,
+          signal,
         })
         .then(end, () => {
           out('Shellie could not run the command\n');
@@ -438,71 +385,79 @@ export class UsageReceiver {
 
   /**
    * `shellie use <repo>`: a form with `repo`, the bearer token says which task (a wrong one is 403). The answer
-   * streams the progress lines, then the path, and ends with the line `\0exit:<code>`.
+   * streams the progress lines, then the path (`streamRun`).
    */
   private handleUse(
     req: IncomingMessage,
     res: ServerResponse,
     runs: RunRoute,
   ): void {
-    const fail = (status: number, text: string) => {
-      req.resume();
-      if (res.headersSent) return;
-      res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8' });
-      res.end(text ? `${text}\n` : '');
-    };
-    const auth = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
-    const taskId = auth ? runs.taskFor(auth[1]!) : null;
+    const fail = failOf(req, res);
+    const taskId = taskOf(req, runs);
     if (taskId === null) return fail(403, '');
     if (req.method !== 'POST') return fail(405, 'Use POST');
     const type = (req.headers['content-type'] ?? '').toLowerCase();
     if (!type.startsWith('application/x-www-form-urlencoded'))
       return fail(415, 'Send a form');
-    const chunks: Buffer[] = [];
-    let size = 0;
-    let tooBig = false;
-    req.on('data', (c: Buffer) => {
-      size += c.length;
-      if (size > USE_LIMIT) {
-        tooBig = true;
-        fail(413, 'Too large');
-        req.destroy();
-        return;
-      }
-      chunks.push(c);
-    });
-    req.on('end', () => {
-      if (tooBig) return;
-      const repo = new URLSearchParams(Buffer.concat(chunks).toString('utf8'))
+    const tooLarge = () => fail(413, 'Too large');
+    readBody(req, USE_LIMIT, tooLarge, (sent) => {
+      const repo = new URLSearchParams(sent.toString('utf8'))
         .get('repo')
         ?.trim();
       if (!repo || repo.length > 200)
         return fail(400, 'Usage: shellie use <repo>');
-      let ended = false;
-      let last = '\n';
-      res.writeHead(200, {
-        'content-type': 'text/plain; charset=utf-8',
-        'cache-control': 'no-store',
-        'x-content-type-options': 'nosniff',
-      });
-      const out = (chunk: string) => {
-        if (ended || chunk === '' || res.destroyed) return;
-        last = chunk;
-        res.write(chunk);
-      };
-      const end = (code: number) => {
-        if (ended || res.destroyed) return;
-        ended = true;
-        res.end(`${last.endsWith('\n') ? '' : '\n'}${RUN_EXIT}${code}\n`);
-      };
-      const ac = new AbortController();
-      res.on('close', () => {
-        if (!ended) ac.abort();
-      });
-      runs.use(taskId, repo, out, ac.signal).then(end, () => {
+      const { out, end, signal } = streamRun(res);
+      runs.use(taskId, repo, out, signal).then(end, () => {
         out('Shellie could not use that repository\n');
         end(1);
       });
     });
   }
+}
+
+/** The task the request's bearer token stands for; null for a missing or wrong one. */
+function taskOf(req: IncomingMessage, runs: RunRoute): string | null {
+  const auth = /^Bearer (.+)$/.exec(req.headers.authorization ?? '');
+  return auth ? runs.taskFor(auth[1]!) : null;
+}
+
+/** Refuses the request with a line of text; what is still coming of its body is let go. */
+const failOf =
+  (req: IncomingMessage, res: ServerResponse) =>
+  (status: number, text: string): void => {
+    req.resume();
+    if (res.headersSent) return;
+    res.writeHead(status, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end(text ? `${text}\n` : '');
+  };
+
+/**
+ * Starts the answer of a run: text as it comes (`out`), ended by the line `\0exit:<code>`. `signal` aborts when the
+ * other side goes away before that: the agent cancelled, or the shim died.
+ */
+function streamRun(res: ServerResponse) {
+  let ended = false;
+  let last = '\n';
+  const ac = new AbortController();
+  res.on('close', () => {
+    if (!ended) ac.abort();
+  });
+  res.writeHead(200, {
+    'content-type': 'text/plain; charset=utf-8',
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+  });
+  return {
+    signal: ac.signal,
+    out: (chunk: string): void => {
+      if (ended || chunk === '' || res.destroyed) return;
+      last = chunk;
+      res.write(chunk);
+    },
+    end: (code: number): void => {
+      if (ended || res.destroyed) return;
+      ended = true;
+      res.end(`${last.endsWith('\n') ? '' : '\n'}${RUN_EXIT}${code}\n`);
+    },
+  };
 }

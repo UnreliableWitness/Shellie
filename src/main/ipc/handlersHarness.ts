@@ -199,7 +199,6 @@ export async function harness(
     receiver,
     copilot: { stats: { records: 0, unreadable: 0 }, poll: async () => {} },
     usageDir,
-    finishFlushMs: 0,
     appVersion: '9.9.9',
     ...over,
     broadcast: (event, payload) => {

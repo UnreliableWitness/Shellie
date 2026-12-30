@@ -26,14 +26,14 @@ export const MAX_PAGE_CHARS = 6000;
 export const BATCH = { maxChars: 24_000, maxPages: 12 } as const;
 
 /** A repository page as the agent is given it. */
-export type LinkRepository = {
+type LinkRepository = {
   page: string;
   name: string;
   line: string;
   role: string | null;
 };
 /** A page a pass would ask about: its path, title and how many characters of it the agent reads. */
-export type LinkCandidate = { page: string; title: string; chars: number };
+type LinkCandidate = { page: string; title: string; chars: number };
 /** A wiki page as the pass reads it. */
 type LinkPageText = {
   parsed: WikiPage;
@@ -128,14 +128,6 @@ export function candidatesOf(
   return out;
 }
 
-/** The pass's pages: `candidatesOf` the brain as it is now. */
-export async function linkCandidates(
-  dir: string,
-  record: Pick<PageLinksFile, 'answered' | 'removed'>,
-): Promise<LinkCandidate[]> {
-  return candidatesOf(await readLinkPages(dir), record);
-}
-
 /** The pages in batches, in order: a batch ends before it would pass `maxChars` characters or `maxPages` pages. */
 export function linkBatches(
   pages: readonly LinkCandidate[],
@@ -183,12 +175,11 @@ const WAITING_AGAIN = 10;
 /**
  * "Connect your pages to the parts", or null: the first time with one repository page and one page to ask about;
  * after a pass, when a repository page was added since it, or at least 10 pages wait, or it stopped, failed or was
- * taken back with pages of it left. `euros`: the tokens' price.
+ * taken back with pages of it left.
  */
 export function linkOffer(
   read: { repositories: LinkRepository[]; candidates: LinkCandidate[] },
   record: Pick<PageLinksFile, 'passes'>,
-  euros: (tokens: number) => number | null,
 ): PageLinksView['offer'] {
   const { repositories, candidates } = read;
   if (!repositories.length || !candidates.length) return null;
@@ -209,6 +200,5 @@ export function linkOffer(
     pages: candidates.length,
     repositories: repositories.length,
     tokens,
-    euros: euros(tokens),
   };
 }

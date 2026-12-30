@@ -1,6 +1,7 @@
-import { local } from '../localStorage';
+import { readText, writeStored } from '../localStorage';
 import {
   bookedText,
+  quarters,
   timesheet,
   timesheetCsv,
   timesheetTsv,
@@ -17,7 +18,12 @@ import {
   useRef,
   useState,
 } from 'react';
-import { dayKey, type WeekRow, type WeekTime } from '../../shared/time';
+import {
+  dayKey,
+  weekStart as startOfWeek,
+  type WeekRow,
+  type WeekTime,
+} from '../../shared/time';
 import { api, tryInvoke } from '../api';
 import { eur } from '../format';
 import { PageHeader } from '../components/ui';
@@ -58,21 +64,11 @@ const dateOf = (weekStart: string, plusDays = 0) => {
 };
 
 /** The local Monday (YYYY-MM-DD) of the week `d` falls in; weeks start on Monday. */
-export const mondayOf = (d: Date): string =>
-  dayKey(
-    new Date(
-      d.getFullYear(),
-      d.getMonth(),
-      d.getDate() - ((d.getDay() + 6) % 7),
-    ),
-  );
+export const mondayOf = (d: Date): string => dayKey(startOfWeek(d));
 
 /** The Monday `weeks` weeks from `weekStart`. */
 export const shiftWeek = (weekStart: string, weeks: number): string =>
   dayKey(dateOf(weekStart, weeks * 7));
-
-/** Hours in quarter steps, like the time booked on a work item. */
-const quarters = (seconds: number) => Math.round(seconds / 900) / 4;
 
 /** The exact time as h:mm, for the hover. */
 const hmm = (seconds: number) => {
@@ -473,15 +469,11 @@ export function WeekScreen() {
   const [asWorked, setAsWorked] = useState(readWeekAsWorked);
   // Days (the cards) or Timesheet (a row per work item), remembered.
   const [view, setView] = useState<'days' | 'sheet'>(() =>
-    local()?.getItem(VIEW_KEY) === 'sheet' ? 'sheet' : 'days',
+    readText(VIEW_KEY) === 'sheet' ? 'sheet' : 'days',
   );
   const choose = (v: 'days' | 'sheet') => {
     setView(v);
-    try {
-      local()?.setItem(VIEW_KEY, v);
-    } catch {
-      // Not kept: Days comes back next time.
-    }
+    writeStored(VIEW_KEY, v);
   };
   const show = (worked: boolean) => {
     setAsWorked(worked);

@@ -234,7 +234,7 @@ function withBrain(
  * A task-folder task's folders: those its agents may read, those they may not edit, and those they may not read
  * (Shellie's local files, wherever an allowed folder holds them).
  */
-export type OpencodeFolders = {
+type OpencodeFolders = {
   read: string[];
   denyEdit: string[];
   denyRead?: string[];
@@ -430,8 +430,7 @@ export function opencodeConfigContent(
   } catch {
     return undefined;
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
-    return undefined;
+  if (!isRecord(parsed)) return undefined;
   const config = parsed as {
     plugin?: unknown;
     instructions?: unknown;

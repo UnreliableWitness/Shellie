@@ -1,4 +1,5 @@
 import { BOT_JOB_MAX, BOT_NAME_MAX, type BotText } from './botAsk';
+import { oneLine } from './text';
 import {
   BOT_READS,
   BOT_STARTS,
@@ -12,7 +13,7 @@ import {
 } from './bots';
 
 /** A part a bot of one start always has, may have, or cannot have. */
-export type MenuFit = 'always' | 'may' | 'no';
+type MenuFit = 'always' | 'may' | 'no';
 /** What a custom bot may write: the menu's own (`proposal` and `question` are the Brain keeper's). */
 export type MenuWrite = (typeof BOT_WRITES)[number];
 
@@ -267,38 +268,6 @@ export const WRITE_MENU: Record<MenuWrite, { name: string; what: string }> = {
   },
 };
 
-/** Why a part cannot be chosen for a start, in a line; null when it can. */
-export function whyNot(
-  starts: BotStart,
-  part: { read: BotRead } | { write: MenuWrite },
-): string | null {
-  const menu = MENU[starts];
-  const fit = 'read' in part ? menu.reads[part.read] : menu.writes[part.write];
-  if (fit !== 'no') return null;
-  const key = 'read' in part ? part.read : part.write;
-  switch (key) {
-    case 'build-log':
-    case 'fix':
-      return 'Only for a bot that starts on a failed build';
-    case 'pr-comment':
-      return 'Only for a bot that starts on a pull request';
-    case 'wiki':
-      return 'Only for a bot that starts on a merged pull request';
-    case 'pull-requests':
-      return starts === 'new-work-item'
-        ? 'A new work item has no merged pull requests yet'
-        : 'A build is fixed from its log and the code';
-    case 'work-items':
-      return 'A build is fixed from its log and the code';
-    default:
-      if (starts === 'merged-pull-request')
-        return 'A bot that starts on a merged pull request changes the wiki and nothing else';
-      return starts === 'pull-request'
-        ? 'A bot that starts on a pull request writes on it only'
-        : 'A bot that starts on a failed build makes a fix and nothing else';
-  }
-}
-
 /**
  * Blocks moved to a start: what that start always has is added, what it cannot have is dropped, and a bot left
  * without anything to write gets the first thing its start may write. The tags stay only with a bot that writes them.
@@ -337,6 +306,10 @@ export const tagOf = (typed: string): string =>
 
 export { BOT_TAGS_MAX };
 
+/** A bot's name as it is compared with another: spaces and case do not count. */
+export const comparedName = (name: string): string =>
+  oneLine(name).toLowerCase();
+
 /** Where on a form a problem belongs. */
 export type DraftField = 'name' | 'job' | 'writes' | 'tags' | 'blocks';
 
@@ -353,13 +326,12 @@ export function draftProblems(
   taken: readonly string[],
 ): DraftProblem[] {
   const out: DraftProblem[] = [];
-  const plain = (n: string) => n.replace(/\s+/g, ' ').trim().toLowerCase();
-  const name = plain(text.name);
+  const name = comparedName(text.name);
   if (name === '')
     out.push({ field: 'name', why: 'Give the bot a name', empty: true });
   else if (text.name.trim().length > BOT_NAME_MAX)
     out.push({ field: 'name', why: 'The name is too long' });
-  else if (taken.some((t) => plain(t) === name))
+  else if (taken.some((t) => comparedName(t) === name))
     out.push({
       field: 'name',
       why: `The project already has a bot called ${text.name.trim()}`,

@@ -21,7 +21,7 @@ export type Running = {
   close: () => Promise<void>;
 };
 
-export type StartOptions = {
+type StartOptions = {
   dataDir?: string;
   publicDir?: string;
   invite?: string;
@@ -143,7 +143,7 @@ export function put(
   return call(server, who, 'PUT', `/api/v1/items/${id}`, body, headers);
 }
 
-export type RawAnswer = {
+type RawAnswer = {
   status: number;
   headers: http.IncomingHttpHeaders;
   body: string;

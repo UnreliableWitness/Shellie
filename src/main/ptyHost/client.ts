@@ -1,5 +1,5 @@
 import type { Command } from '../platform/Platform';
-import { ExitError, type runWithInput } from '../services/prSummary';
+import { ExitError, type runWithInput } from '../agents/run';
 import type { FromHost, ToHost } from './protocol';
 
 /** A started host: takes messages; its own messages and its exit go to the callbacks given to the starter. */

@@ -24,9 +24,9 @@ import {
   hasAuditor,
   teamPauseLine,
   theTeam,
-  trackerWords,
   usageWords,
 } from './botWords';
+import { trackerWords } from '../../../shared/trackers';
 import { useBotActions } from './useBotActions';
 
 type Run = ReturnType<typeof useBotActions>['run'];

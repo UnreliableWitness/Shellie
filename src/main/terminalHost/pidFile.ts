@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
  * The terminal host's pid file: its pid on the first line, the runtime folder it runs from on the second (empty in
  * dev), so app cleanup keeps that folder while the host lives.
  */
-export type PidFile = { pid: number; runtimeDir: string };
+type PidFile = { pid: number; runtimeDir: string };
 
 /** Whether a process runs (one of another user still counts). */
 export function processAlive(pid: number): boolean {

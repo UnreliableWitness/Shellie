@@ -377,7 +377,6 @@ describe('full pages', () => {
   it('renders New task as a page and Escape returns to the previous page', async () => {
     installFakeApi({
       'repos:config': () => ({
-        worktreeRoot: '/src/webshop.worktrees',
         ...noOverrides,
         config: {
           base: 'main',
@@ -407,7 +406,6 @@ describe('full pages', () => {
   it('New task ignores Escape during an IME composition and inside a select', async () => {
     installFakeApi({
       'repos:config': () => ({
-        worktreeRoot: '/src/webshop.worktrees',
         ...noOverrides,
         config: {
           base: 'main',

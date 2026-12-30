@@ -3,6 +3,8 @@ import {
   HIERARCHY_FORWARD,
   type SprintRelation,
 } from '../../../shared/sprintTree';
+import { sameName } from '../../../shared/text';
+import { dayKey } from '../../../shared/time';
 import type {
   Sprint,
   SprintItem,
@@ -13,13 +15,6 @@ import type { BoardIssue, BoardIteration, BoardReader } from './board';
 import { itemKey } from '../../../shared/itemKey';
 import { fromBoard } from './items';
 import { issueCategory, statusCategory } from './states';
-
-const same = (a: string, b: string): boolean =>
-  a.toLowerCase() === b.toLowerCase();
-
-/** The local calendar date of a moment, YYYY-MM-DD. */
-const localDate = (d: Date): string =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 /** A YYYY-MM-DD date some days on. */
 function addDays(date: string, days: number): string {
@@ -66,7 +61,7 @@ export function githubSprints(
   };
 
   const all = async (): Promise<SprintIteration[]> => {
-    const now = localDate(today());
+    const now = dayKey(today());
     const { iterations } = await reader.read();
     const byStart = (a: BoardIteration, b: BoardIteration) =>
       a.startDate.localeCompare(b.startDate);
@@ -84,7 +79,8 @@ export function githubSprints(
         b.parentNumber === null || b.parentRepo === null
           ? -1
           : issues.findIndex(
-              (p) => p.number === b.parentNumber && same(p.repo, b.parentRepo!),
+              (p) =>
+                p.number === b.parentNumber && sameName(p.repo, b.parentRepo!),
             );
       return parent < 0
         ? { rel: null, source: null, target: { id: k } }
@@ -131,7 +127,7 @@ export function githubSprints(
           (b) =>
             b.iterationId !== null &&
             ids.has(b.iterationId) &&
-            b.assignees.some((a) => same(a, login)),
+            b.assignees.some((a) => sameName(a, login)),
         )
         .map(asItem);
     },

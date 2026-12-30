@@ -20,9 +20,9 @@ import {
 import { oneLine } from '../../shared/text';
 import { dayKey } from '../../shared/time';
 import { isFolderHome } from '../../shared/brainShare';
-import { commitJobOutput, OUTSIDE_EDIT_MESSAGE } from '../brain/brainHandlers';
+import { commitJobOutput } from '../brain/jobOutput';
 import type { BrainStore } from '../brain/BrainStore';
-import { DREAM_PREFIX } from '../brain/brainCommits';
+import { DREAM_PREFIX, OUTSIDE_EDIT_MESSAGE } from '../brain/brainCommits';
 import { raised, updateConflicts } from '../brain/conflicts';
 import { writeLogLine } from '../brain/context';
 import { withBrainGit } from '../brain/gitMutex';
@@ -30,7 +30,7 @@ import { rebuildIndex } from '../brain/indexPage';
 import { parsePage } from '../brain/pages';
 import { absPath, relUnder } from '../brain/paths';
 import { isShellieTarget, isWayTarget } from '../brain/projectGuard';
-import { findSecrets } from '../brain/secrets';
+import { findSecrets } from '../secrets/findSecrets';
 import {
   parseSourceFrontmatter,
   renderSource,
@@ -69,7 +69,7 @@ const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const SHELLIE_FILES = ['index.md', 'log.md', 'brain/state.json'];
 const CONFLICTS_FILE = 'brain/conflicts.json';
 
-export type ToBrainDeps = {
+type ToBrainDeps = {
   git: Pick<GitClient, 'run'>;
   brains: Pick<BrainStore, 'get'>;
   now: () => number;

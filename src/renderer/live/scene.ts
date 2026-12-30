@@ -18,6 +18,7 @@ import {
 } from '../../shared/liveRunning';
 import type { SystemKind } from '../../shared/running';
 import { plural } from '../../shared/text';
+import { dayStart, hhmm, shortDate } from '../../shared/time';
 import { callOrder, CELL, gridOf } from './grid';
 import { about, healthOf, percent, took, type Health } from './health';
 import {
@@ -41,9 +42,9 @@ import { routes, type Way } from './ways';
 
 const DAY = 86_400;
 export type Tone = 'plain' | 'dim' | 'good' | 'wait' | 'bad';
-export type Pale = 'pale' | 'green' | 'blue' | 'red';
+type Pale = 'pale' | 'green' | 'blue' | 'red';
 
-export type Block = {
+type Block = {
   key: string;
   name: string;
   repoId: string;
@@ -52,7 +53,7 @@ export type Block = {
   lines: number;
   folders: FolderBox[];
 };
-export type Card = {
+type Card = {
   key: 'you' | 'colleagues' | 'bots' | 'failed' | 'releases';
   name: string;
   side: 'left' | 'right';
@@ -125,7 +126,7 @@ export type SceneCall = {
   usual: Usual;
 };
 /** What goes on along such a line. */
-export type Traffic = {
+type Traffic = {
   isBad: boolean;
   /** Nothing goes there. */
   isStill: boolean;
@@ -256,21 +257,10 @@ const wrap = (text: string, width: number, most: number): string[] => {
   }
   return out.slice(0, most);
 };
-const two = (n: number) => String(n).padStart(2, '0');
-const timeOf = (at: number) => {
-  const d = new Date(at * 1000);
-  return `${two(d.getHours())}:${two(d.getMinutes())}`;
-};
-const dateOf = (d: Date) =>
-  d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 /** Whole days between two midnights, also over a change of the clock. */
 const daysFrom = (first: Date, at: number) => {
   const d = new Date(at * 1000);
-  return Math.round(
-    (new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() -
-      first.getTime()) /
-      (DAY * 1000),
-  );
+  return Math.round((dayStart(d).getTime() - first.getTime()) / (DAY * 1000));
 };
 /** A change's title without the number that stands beside it. */
 const titleOf = (title: string) =>
@@ -739,8 +729,8 @@ export function sceneOf(
       const recent = c.at >= start;
       const number = c.pull ? `#${c.pull}` : c.id;
       const text = recent
-        ? [`${number}  ${timeOf(c.at)}`, ...wrap(titleOf(c.title), 26, 4)]
-        : [number, dateOf(new Date(c.at * 1000))];
+        ? [`${number}  ${hhmm(c.at * 1000)}`, ...wrap(titleOf(c.title), 26, 4)]
+        : [number, shortDate(c.at * 1000)];
       tileOf.set(c, sheets.length);
       const own = new Uint8Array(text.length * 4);
       text.forEach((l, k) =>
@@ -1038,13 +1028,7 @@ export function sceneOf(
     below: at.below,
     belowName: hasWork ? `Every change of ${LIVE.weeks} weeks, day by day` : '',
     weekNames: Array.from({ length: hasWork ? LIVE.weeks : 0 }, (_, i) => ({
-      text: dateOf(
-        new Date(
-          first.getFullYear(),
-          first.getMonth(),
-          first.getDate() + i * 7,
-        ),
-      ),
+      text: shortDate(dayStart(first, i * 7)),
       z: CALENDAR.edge + (i + 0.4) * CALENDAR.day[1],
     })),
     plates: at.plates,

@@ -75,7 +75,7 @@ import { usePlaceCommands } from './PlaceCommands';
 import { railTag } from './railTag';
 import { useNarrowWindow } from '../hooks/useNarrowWindow';
 import { modKey, WorkItemTypeIcon } from './ui';
-import { hasSprints } from '../../shared/trackers';
+import { hasSprints, onTracker } from '../../shared/trackers';
 
 const AVATAR = ['#0078d4', '#8764b8', '#038387', '#ca5010', '#498205'];
 const avatarColor = (name: string) =>
@@ -86,7 +86,7 @@ const useIsCurrent = (taskId: string) =>
   useStore((s) => taskOnScreen(s) === taskId);
 
 /** The task's icon: the face of the bot while one has the task, else its work item's type. */
-function TypeIcon({ task, size = 16 }: { task: TaskView; size?: number }) {
+function TypeIcon({ task }: { task: TaskView }) {
   const connectionId = useTaskConnectionId(task);
   const bot = useStore((s) => s.botWork[task.id]);
   if (bot)
@@ -97,7 +97,7 @@ function TypeIcon({ task, size = 16 }: { task: TaskView; size?: number }) {
     <WorkItemTypeIcon
       type={task.workItem.type}
       connectionId={connectionId}
-      size={size}
+      size={16}
     />
   ) : (
     <Document16Regular className="navrow-blank" aria-label="Blank task" />
@@ -400,10 +400,10 @@ function OpenWorkItem({
   task: TaskView;
   onOpen?: () => void;
 }) {
-  const github = useTaskProvider(task) === 'github';
+  const provider = useTaskProvider(task) ?? undefined;
   const url = task.workItem?.url;
   if (!url) return null;
-  const label = `Open ${task.workItem!.id} ${github ? 'on GitHub' : 'in Azure DevOps'}`;
+  const label = `Open ${task.workItem!.id} ${onTracker({ provider })}`;
   return (
     <button
       type="button"

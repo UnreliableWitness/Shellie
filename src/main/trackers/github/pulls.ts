@@ -181,7 +181,7 @@ export async function prCommits(
 const ACTIVE_MAX = 100;
 
 /** An open pull request as Home's search finds it. */
-export type SearchedPull = {
+type SearchedPull = {
   number?: number;
   title?: string;
   url?: string;

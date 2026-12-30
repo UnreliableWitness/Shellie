@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { api } from '../api';
-import { askThreadsToSave, useStore } from '../store';
+import { useStore } from '../store';
+import { askThreadsToSave } from '../store/askSlice';
 
 /** How long the threads rest after a change before they are saved. */
 const SAVE_AFTER_MS = 500;

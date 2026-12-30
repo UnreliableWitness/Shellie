@@ -3,9 +3,10 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   currentColorScheme,
   onColorSchemeChange,
+  reducedMotion,
   useColorScheme,
 } from './colorScheme';
-import { setTestColorScheme } from './testColorScheme';
+import { installMatchMedia, setTestColorScheme } from './testColorScheme';
 
 describe('colour scheme', () => {
   it('reads the light-scheme media query', () => {
@@ -28,5 +29,16 @@ describe('colour scheme', () => {
     expect(result.current).toBe('dark');
     act(() => setTestColorScheme('light'));
     expect(result.current).toBe('light');
+  });
+
+  it('knows when less movement is asked for, and that it is not where that cannot be read', () => {
+    expect(reducedMotion()).toBe(false);
+    window.matchMedia = ((query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+    })) as typeof window.matchMedia;
+    expect(reducedMotion()).toBe(true);
+    window.matchMedia = undefined as never;
+    expect(reducedMotion()).toBe(false);
+    installMatchMedia();
   });
 });

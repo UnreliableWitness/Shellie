@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parse } from 'yaml';
 import { readTextIfExists } from '../../fsRetry';
+import type { GitClient } from '../../services/GitClient';
 import {
   ModuleSchema,
   OWNED_KEYS,
@@ -12,13 +13,15 @@ import {
   type OntologyModule,
 } from '../../../shared/brainOntology';
 
+import { escapeRegExp } from '../../../shared/text';
+
 export type OntologyProblem = { file: string; detail: string };
 
 /** A `file` pattern on the page's path under `wiki/` without `.md`; `*` is any run without `/`. */
 export function filePattern(pattern: string): (wikiRel: string) => boolean {
   const source = pattern
     .split('*')
-    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
+    .map((part) => escapeRegExp(part))
     .join('[^/]*');
   const re = new RegExp(`^${source}$`);
   return (wikiRel) => re.test(wikiRel);
@@ -115,6 +118,38 @@ const definedTwice = (
   isShellieModule(earlier) && !isShellieModule(module)
     ? `"${name}" is one of Shellie's own ${what}s. Give yours another name.`
     : `The ${what === 'kind' ? 'type' : 'relation'} "${name}" is already defined in ${earlier}.`;
+
+/** Refused when a module file has a change not committed: the next commit would take it in as its own. */
+export async function refuseEdited(
+  git: Pick<GitClient, 'run'>,
+  dir: string,
+  file: string,
+): Promise<void> {
+  const edited = await git.run(dir, [
+    '--literal-pathspecs',
+    'status',
+    '--porcelain',
+    '--',
+    file,
+  ]);
+  if (edited.trim())
+    throw new Error(
+      `${file} has a change that is not committed; keep or undo it first.`,
+    );
+}
+
+/**
+ * The first problem the brain's modules have now and had not in `before`, in any module (another may name a type a
+ * new text defines): one that was there already is the person's to fix.
+ */
+export async function newProblem(
+  before: OntologyProblem[],
+  dir: string,
+): Promise<OntologyProblem | undefined> {
+  const key = (p: OntologyProblem) => `${p.file}\n${p.detail}`;
+  const known = new Set(before.map(key));
+  return (await loadOntology(dir)).problems.find((p) => !known.has(key(p)));
+}
 
 /**
  * Modules, already read, as one ontology: a name is defined once, and every name a module uses must exist. Shellie's

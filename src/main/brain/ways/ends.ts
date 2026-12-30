@@ -135,7 +135,7 @@ export const workComments =
 export type EndAnswer = 'ended' | 'done-already' | 'gone' | 'later';
 
 /** A use of work nobody looked back at, to be written with its end. */
-export type FreshUse = Omit<WayUse, 'install' | 'end' | 'endAt'>;
+type FreshUse = Omit<WayUse, 'install' | 'end' | 'endAt'>;
 /** What is written with an end from skills 26 on. */
 export type EndMore = { figures: WorkFigures; fresh?: FreshUse };
 

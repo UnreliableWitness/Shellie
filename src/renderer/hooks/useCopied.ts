@@ -6,10 +6,10 @@ import { useStore } from '../store';
 const COPIED_MS = 2000;
 
 /**
- * Copies text to the clipboard and says so for a moment: `copied` is the key given with the last copy ('' when
- * none was given) until `ms` later, else null. A failed copy is a notice.
+ * Copies text to the clipboard: `copied` is the key given with the last copy ('' when
+ * none was given) for a moment, else null. A failed copy is a notice.
  */
-export function useCopied(ms = COPIED_MS): {
+export function useCopied(): {
   copied: string | null;
   copy: (text: string, key?: string) => Promise<void>;
 } {
@@ -22,7 +22,7 @@ export function useCopied(ms = COPIED_MS): {
       () => {
         setCopied(key);
         clearTimeout(timer.current);
-        timer.current = setTimeout(() => setCopied(null), ms);
+        timer.current = setTimeout(() => setCopied(null), COPIED_MS);
       },
       (e: unknown) => notify('error', errorMessage(e)),
     );

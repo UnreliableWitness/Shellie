@@ -16,7 +16,7 @@ import type {
 import { BotRunScreen } from '../../screens/BotRunScreen';
 import { useStore } from '../../store';
 import { implementerCard, implementRun } from '../../test-helpers/botFixtures';
-import { installFakeApi } from '../../test-helpers/fakeApi';
+import { callsOf, installFakeApi } from '../../test-helpers/fakeApi';
 import { activateProject, PROJECT_ID } from '../../test-helpers/project';
 
 const P = PROJECT_ID;
@@ -72,10 +72,6 @@ const says = (head: string, words: string) => {
   expect(outcome().getByRole('heading', { name: head })).toBeVisible();
   expect(outcome().getByText(words)).toBeVisible();
 };
-const callsOf = (
-  api: { calls: { channel: string; args: unknown[] }[] },
-  channel: string,
-) => api.calls.filter((c) => c.channel === channel).map((c) => c.args);
 const click = (name: string) =>
   userEvent.click(screen.getByRole('button', { name }));
 const tried = { outcome: 'tried', posted: false } as const;
@@ -330,7 +326,7 @@ describe('a run of the Implementer', () => {
 
   it('asks for the tags of a GitHub issue in its repository', async () => {
     const api = await open(implementRun({}, { repo: 'web' }));
-    expect(callsOf(api, 'bot:teamRun')).toEqual([[P, 1423, 'web']]);
+    expect(callsOf(api.calls, 'bot:teamRun')).toEqual([[P, 1423, 'web']]);
   });
 });
 
@@ -363,12 +359,12 @@ describe('questions that were not posted', () => {
     ).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
     await click('Post these questions');
-    expect(callsOf(api, 'bot:postTry')).toEqual([[P, 'im1']]);
+    expect(callsOf(api.calls, 'bot:postTry')).toEqual([[P, 'im1']]);
     expect(
       await outcome().findByRole('heading', { name: 'Asked' }),
     ).toBeVisible();
     // The tags changed with it.
-    expect(callsOf(api, 'bot:teamRun')).toHaveLength(2);
+    expect(callsOf(api.calls, 'bot:teamRun')).toHaveLength(2);
   });
 
   it.each<[string, Extra]>([
@@ -579,11 +575,13 @@ describe('Try again', () => {
   ])('gives the item back: %s', async (_name, run) => {
     const api = await open(run, { 'bot:retry': () => undefined });
     await click('Try again');
-    expect(callsOf(api, 'bot:retry')).toEqual([[P, 1423, 'implementer', null]]);
+    expect(callsOf(api.calls, 'bot:retry')).toEqual([
+      [P, 1423, 'implementer', null],
+    ]);
     expect(
       await screen.findByRole('button', { name: 'Given to the bots again' }),
     ).toBeDisabled();
-    expect(callsOf(api, 'bot:try')).toEqual([]);
+    expect(callsOf(api.calls, 'bot:try')).toEqual([]);
   });
 
   it.each<[string, BotRunDetail]>([
@@ -604,10 +602,10 @@ describe('Try again', () => {
         { byTry: true },
       );
       await click('Try again');
-      expect(callsOf(api, 'bot:try')).toEqual([
+      expect(callsOf(api.calls, 'bot:try')).toEqual([
         [P, 'implementer', 1423, undefined, 'web'],
       ]);
-      expect(callsOf(api, 'bot:retry')).toEqual([]);
+      expect(callsOf(api.calls, 'bot:retry')).toEqual([]);
       await waitFor(() =>
         expect(useStore.getState().screen).toEqual({
           kind: 'bot-try',
@@ -721,7 +719,7 @@ it('a practice run is judged, a live one that is clear is not', async () => {
     { 'bot:feedback': () => undefined },
   );
   await click('Right');
-  expect(callsOf(api, 'bot:feedback')).toEqual([[P, 'im1', true, '']]);
+  expect(callsOf(api.calls, 'bot:feedback')).toEqual([[P, 'im1', true, '']]);
   api.unmount();
   await open(implementRun({ ...nothing, result: 'clear' }));
   expect(screen.queryByRole('region', { name: 'Was this right?' })).toBeNull();

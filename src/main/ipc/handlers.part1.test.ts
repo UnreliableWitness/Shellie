@@ -404,7 +404,6 @@ describe('handlers: repos', () => {
     expect(await h['repos:list']()).toEqual([added]);
     expect(await h['repos:pickFolder']()).toBe('/picked');
     const cfg = await h['repos:config'](added.id);
-    expect(cfg.worktreeRoot).toBe(`${added.path}.worktrees`);
     expect(cfg.config).toMatchObject({
       found: true,
       copy: ['.env'],

@@ -12,7 +12,8 @@ import {
 import { blockChanges } from '../../../shared/bots';
 import type { BotCard, BotsView } from '../../../shared/botView';
 import { api } from '../../api';
-import { NO_ASK_DRAFT, useStore } from '../../store';
+import { useStore } from '../../store';
+import { NO_ASK_DRAFT } from '../../store/askSlice';
 import {
   ASK_HINT,
   AskComposer,
@@ -24,6 +25,7 @@ import {
   useSelectedQuote,
 } from '../ask';
 import { botError } from './useBotActions';
+import { DiffWords } from './DiffWords';
 import { wordDiff } from './wordDiff';
 
 /** How many asks show before "Earlier asks" opens the rest. */
@@ -107,15 +109,7 @@ export function JobDiff({
       )}
       <BlockChanges page={page} draft={draft} base={base} />
       <div className="bot-job-text bot-job-diff" aria-label="The draft">
-        {wordDiff(page.job, saved.job).map((part, i) =>
-          part.kind === 'same' ? (
-            <span key={i}>{part.text}</span>
-          ) : part.kind === 'gone' ? (
-            <del key={i}>{part.text}</del>
-          ) : (
-            <ins key={i}>{part.text}</ins>
-          ),
-        )}
+        <DiffWords parts={wordDiff(page.job, saved.job)} />
       </div>
     </>
   );
@@ -187,9 +181,6 @@ export function BotAsk({
   view,
   card,
   scope,
-  label = 'Ask for a change to this bot',
-  sendLabel,
-  examples = [],
   flush,
 }: {
   project: string;
@@ -197,12 +188,6 @@ export function BotAsk({
   card: BotCard;
   /** Where text can be selected for an ask to be about: the job. */
   scope: RefObject<HTMLElement | null>;
-  /** What the box asks, when it is not a change to a bot that is there. */
-  label?: string;
-  /** The send button's word. */
-  sendLabel?: string;
-  /** Asks to start from: each fills the box, while it is empty and nothing was asked. */
-  examples?: string[];
   /** Keeps what is being typed on a form beside it: an ask, Undo and Redo are about the bot as it is typed now. */
   flush?: () => Promise<void>;
 }) {
@@ -350,26 +335,8 @@ export function BotAsk({
           {error}
         </p>
       )}
-      {examples.length > 0 &&
-        rows.length === 0 &&
-        !mine &&
-        draft.text === '' && (
-          <div className="bot-filters" role="group" aria-label="For example">
-            {examples.map((x) => (
-              <button
-                key={x}
-                type="button"
-                className="bot-filter"
-                onClick={() => setDraft(key, (d) => ({ ...d, text: x }))}
-              >
-                {x}
-              </button>
-            ))}
-          </div>
-        )}
       <AskComposer
-        label={label}
-        sendLabel={sendLabel}
+        label="Ask for a change to this bot"
         hint={ASK_HINT}
         value={draft.text}
         onChange={(text) => setDraft(key, (d) => ({ ...d, text }))}

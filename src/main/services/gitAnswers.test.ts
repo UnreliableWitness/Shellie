@@ -273,8 +273,9 @@ describe('GitClient.summary', () => {
     ran();
     // A push from anywhere changes the refs, not the worktree.
     git(wt, 'push', '-q', '-u', 'origin', 'feat/s');
-    expect((await at('2')).hasUpstream).toBe(true);
     ran();
+    await at('2');
+    expect(ran()).toEqual([expect.stringContaining('status')]);
     // Not watched: always asked.
     await at(null);
     expect(ran()).toEqual([expect.stringContaining('status')]);

@@ -19,12 +19,8 @@ import { HelpTip, PageHeader } from '../ui';
 import { BotAvatar } from './BotAvatar';
 import { ItemId, Refused } from './BotBits';
 import { BotComment } from './BotComment';
-import {
-  implementSaid,
-  outcomeWords,
-  whenWords,
-  type BotLine,
-} from './botWords';
+import { implementSaid, outcomeWords } from './botWords';
+import { whenWords, type BotLine } from './botLine';
 import { useBotActions } from './useBotActions';
 
 type Shown = Pick<BotRunView, 'run' | 'askedBefore' | 'newer' | 'next'> & {

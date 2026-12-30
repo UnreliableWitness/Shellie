@@ -9,7 +9,7 @@ import type { Option } from '../order/StepEditor';
 export const OWN_CHOICE = '';
 
 /** The models a task's agent can be given; undefined while read, null when the list cannot be read. */
-export type TaskModels = Partial<Record<AgentId, string[] | null>>;
+type TaskModels = Partial<Record<AgentId, string[] | null>>;
 
 /** `listed`: OpenCode's, which the page reads for more than tasks. */
 export function useTaskModels(listed: string[] | null | undefined): TaskModels {

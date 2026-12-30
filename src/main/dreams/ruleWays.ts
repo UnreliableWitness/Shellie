@@ -15,12 +15,12 @@ import { madeFrom, madeFromLine } from '../brain/ways/ruleFiles';
 import { configFlags, GitError, type GitClient } from '../services/GitClient';
 
 /** The file in a dream's data folder that holds them. */
-export const WAYS_FILE = 'ways.md';
+const WAYS_FILE = 'ways.md';
 /** What is remembered of a rule that a person found wrong beside a way, once a change of it was proposed (`ruledWays`). */
 export const chosenKey = (page: string, rule: string): string =>
   `${page} ${rule}`;
 /** At most this many go to one dream. */
-export const MAX_RULE_WAYS = 20;
+const MAX_RULE_WAYS = 20;
 
 /** A pinned way as a dream reads it. */
 export type RuleWay = Pick<

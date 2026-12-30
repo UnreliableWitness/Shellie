@@ -9,7 +9,6 @@ function PairRow({
   keyLabel,
   valueLabel,
   autoFocus,
-  error,
   onCommit,
   onCancel,
   onRemove,
@@ -19,7 +18,6 @@ function PairRow({
   keyLabel: string;
   valueLabel: string;
   autoFocus?: boolean;
-  error?: string | null;
   onCommit: (key: string, value: string) => boolean;
   onCancel?: () => void;
   onRemove?: () => void;
@@ -77,9 +75,9 @@ function PairRow({
           </IconButton>
         ) : null}
       </div>
-      {err || error ? (
+      {err ? (
         <div className="field-error" role="alert">
-          {err ?? error}
+          {err}
         </div>
       ) : null}
     </div>

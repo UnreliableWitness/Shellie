@@ -5,13 +5,13 @@ import {
   programMissing,
   type runWithInput,
   timedOut,
-} from './prSummary';
+} from '../agents/run';
 
-export const CODEX_TEST_PROMPT = 'Reply with the single word: ok';
+const CODEX_TEST_PROMPT = 'Reply with the single word: ok';
 const TIMEOUT_MS = 2 * 60_000;
 
 /** What `codex exec --json` printed says: null when the model answered, else why not (null in it: it does not say). */
-export function codexAnswer(stdout: string): { problem: string | null } | null {
+function codexAnswer(stdout: string): { problem: string | null } | null {
   let answered = false;
   let problem: string | null = null;
   for (const line of stdout.split('\n')) {

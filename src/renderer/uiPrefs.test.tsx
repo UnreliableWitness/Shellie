@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   clampNavWidth,
   readNavWidth,
@@ -17,6 +17,17 @@ import {
 } from './uiPrefs';
 
 beforeEach(() => localStorage.clear());
+afterEach(() => vi.unstubAllGlobals());
+
+const refuse = () => {
+  throw new Error('denied');
+};
+const breakStorage = () =>
+  vi.stubGlobal('localStorage', {
+    getItem: refuse,
+    setItem: refuse,
+    removeItem: refuse,
+  });
 
 describe('uiPrefs', () => {
   it('defaults to expanded nav and no focus', () => {
@@ -34,16 +45,9 @@ describe('uiPrefs', () => {
     expect(readPrefs()).toEqual({ navCollapsed: false, focus: false });
   });
   it('survives a storage that throws', () => {
-    const broken = {
-      getItem: () => {
-        throw new Error('denied');
-      },
-      setItem: () => {
-        throw new Error('denied');
-      },
-    } as unknown as Storage;
-    expect(readPrefs(broken)).toEqual({ navCollapsed: false, focus: false });
-    expect(() => writePref('focus', true, broken)).not.toThrow();
+    breakStorage();
+    expect(readPrefs()).toEqual({ navCollapsed: false, focus: false });
+    expect(() => writePref('focus', true)).not.toThrow();
   });
 });
 
@@ -69,16 +73,9 @@ describe('pull request choice', () => {
     expect(readPrChoice('r1')).toBe(false);
   });
   it('survives a storage that throws', () => {
-    const broken = {
-      getItem: () => {
-        throw new Error('denied');
-      },
-      setItem: () => {
-        throw new Error('denied');
-      },
-    } as unknown as Storage;
-    expect(readPrChoice('r1', broken)).toBe(false);
-    expect(() => writePrChoice('r1', true, broken)).not.toThrow();
+    breakStorage();
+    expect(readPrChoice('r1')).toBe(false);
+    expect(() => writePrChoice('r1', true)).not.toThrow();
   });
 });
 
@@ -101,16 +98,9 @@ describe('nav width (#160)', () => {
     expect(readNavWidth()).toBe(320);
   });
   it('survives a storage that throws', () => {
-    const broken = {
-      getItem: () => {
-        throw new Error('denied');
-      },
-      setItem: () => {
-        throw new Error('denied');
-      },
-    } as unknown as Storage;
-    expect(readNavWidth(broken)).toBe(240);
-    expect(() => writeNavWidth(300, broken)).not.toThrow();
+    breakStorage();
+    expect(readNavWidth()).toBe(240);
+    expect(() => writeNavWidth(300)).not.toThrow();
   });
 });
 
@@ -174,19 +164,9 @@ describe('sprint choice (#165)', () => {
     }
   });
   it('survives a storage that throws', () => {
-    const broken = {
-      getItem: () => {
-        throw new Error('denied');
-      },
-      setItem: () => {
-        throw new Error('denied');
-      },
-      removeItem: () => {
-        throw new Error('denied');
-      },
-    } as unknown as Storage;
-    expect(readSprintChoice('c1', broken)).toBeNull();
-    expect(() => writeSprintChoice('c1', { id: 'x' }, broken)).not.toThrow();
-    expect(() => writeSprintChoice('c1', null, broken)).not.toThrow();
+    breakStorage();
+    expect(readSprintChoice('c1')).toBeNull();
+    expect(() => writeSprintChoice('c1', { id: 'x' })).not.toThrow();
+    expect(() => writeSprintChoice('c1', null)).not.toThrow();
   });
 });

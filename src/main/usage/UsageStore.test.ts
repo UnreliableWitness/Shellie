@@ -264,16 +264,6 @@ describe('UsageStore', () => {
     expect(u.billable.costUsd).toBe(0);
   });
 
-  it('lists tasks changed since a time', async () => {
-    const s = new UsageStore(dir(), () => OFFICIAL_RATES);
-    await s.load();
-    await s.add(ev({ id: 'x', taskId: 'tA' }));
-    const mark = new Date().toISOString();
-    await new Promise((r) => setTimeout(r, 5));
-    await s.add(ev({ id: 'y', taskId: 'tB' }));
-    expect(s.changedSince(mark)).toEqual(['tB']);
-  });
-
   it('backs up a corrupt billable.json and starts with every session billable', async () => {
     for (const garbage of ['{not json', '[1,2]']) {
       const d = dir();

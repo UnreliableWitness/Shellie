@@ -9,7 +9,7 @@ import {
 } from '../../shared/agentTools';
 import { without, type Interval } from '../../shared/time';
 import { writeAtomic } from '../fsRetry';
-import type { AgentRunOf, runWithInput } from '../services/prSummary';
+import type { AgentRunOf, runWithInput } from '../agents/run';
 
 const AgentRunSchema = z.object({
   id: z.string(),

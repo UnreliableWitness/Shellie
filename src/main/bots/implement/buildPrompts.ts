@@ -138,7 +138,7 @@ const STEERED_REVIEWER =
   'A person of the team steered this work while it was built, and decided this. Look whether it was done well. Where it differs from what done means, their direction goes first: that is no reason to say that a criterion is not met.';
 
 /** The times a person steered the work, oldest first; empty when there are none. */
-export const steeredBlock = (steers: Steer[], head: string): string =>
+const steeredBlock = (steers: Steer[], head: string): string =>
   steers.length > 0
     ? [
         '## A person steered this work',

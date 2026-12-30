@@ -26,7 +26,7 @@ export type GitJob = {
   encoding?: 'latin1';
 };
 
-export type GitHooks = {
+type GitHooks = {
   /** Only with `timeoutMs`. */
   onStderr?: (text: string) => void;
   /** Only with `timeoutMs`. */

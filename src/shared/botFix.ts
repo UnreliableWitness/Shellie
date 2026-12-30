@@ -50,7 +50,7 @@ export function buildOfFixBranch(branch: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
-export type FixState =
+type FixState =
   /** It waits for the colleague whose computer made it. */
   | 'waiting'
   | 'pushed'
@@ -124,7 +124,6 @@ export function isFixProtected(
   );
 }
 
-/** What a fix run came to, in a few words. */
 /** What a fix that waits is, said the same way on the card, the run's page, the try and in the commit. */
 export const FIX_UNTESTED =
   'Shellie did not build or test this fix; the next build will.';
@@ -134,6 +133,7 @@ export const fixStays = (onPr: boolean): string =>
     ? 'It stays on this computer until you push it.'
     : 'It stays on this computer until you open a pull request.';
 
+/** What a fix run came to, in a few words. */
 export const fixSaid = (f: Pick<FixResult, 'commit' | 'state'>): string =>
   f.commit === null
     ? 'No fix'

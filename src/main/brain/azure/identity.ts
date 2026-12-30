@@ -1,6 +1,7 @@
+import { isRecord } from '../../../shared/guards';
 import type { AzResource, RoleAssignment } from './az';
 import { redact } from './clean';
-import { at, isObj, lastSegment, str } from './readers/common';
+import { at, lastSegment, str } from './readers/common';
 import type { SummaryLine } from './readers/types';
 
 // `/subscriptions/<id>/resourceGroups/<name>` and nothing below it.
@@ -24,7 +25,7 @@ export function identityLines(
   all: AzResource[],
 ): SummaryLine[] {
   const top = redact(props);
-  if (!isObj(top) || !('identity' in top)) return [];
+  if (!isRecord(top) || !('identity' in top)) return [];
   const identity = top.identity;
   const type = (str(at(identity, 'type')) ?? '').toLowerCase();
 
@@ -59,7 +60,7 @@ export function identityLines(
     if (principal) principals.add(principal);
   }
   const userAssigned = at(identity, 'userAssignedIdentities');
-  if (type.includes('userassigned') && isObj(userAssigned)) {
+  if (type.includes('userassigned') && isRecord(userAssigned)) {
     const names = Object.keys(userAssigned).map(nameOf);
     if (names.length > 0) kinds.push(`user-assigned: ${names.join(', ')}`);
     for (const value of Object.values(userAssigned)) {

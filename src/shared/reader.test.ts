@@ -13,7 +13,6 @@ import {
   readerLink,
   readerOrigin,
   readingList,
-  sameMarks,
   seal,
   secretFromLink,
   unseal,
@@ -131,8 +130,6 @@ describe('marks', () => {
     const a: ReaderMarkSet = { x: m('2') };
     expect(mergeMarks(a, { x: m('1') })).toBe(a);
     expect(mergeMarks(a, {})).toBe(a);
-    expect(sameMarks(a, { x: m('2') })).toBe(true);
-    expect(sameMarks(a, { x: m('2'), y: m('1') })).toBe(false);
   });
 
   it('is read only for the text that was marked', () => {

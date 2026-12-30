@@ -21,7 +21,8 @@ import { useStore } from '../../store';
 import { DiffView } from '../review/DiffView';
 import { DreamAsk, type AskDraft } from './DreamAsk';
 import { DreamConflictClaims } from './DreamConflictClaims';
-import { KIND_LABEL, shortDate } from './dreamWords';
+import { shortDate } from '../../../shared/time';
+import { KIND_LABEL } from './dreamWords';
 import type { DiffState } from './useProposalDiff';
 
 const MINUS = String.fromCharCode(0x2212);

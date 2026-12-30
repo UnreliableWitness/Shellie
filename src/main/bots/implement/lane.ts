@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { sameName } from '../../../shared/text';
 import { openAsked } from '../../../shared/botAsked';
 import {
   holdsLane,
@@ -111,6 +112,8 @@ export type LaneDeps = {
   /** Told what goes on, for the pages. */
   live?: BuildTeller;
   changed: () => void;
+  /** `TELL_USE_MS` when not given: a test need not wait it out. */
+  tellUseMs?: number;
   now: () => number;
   every: (ms: number, fn: () => Promise<void>) => () => void;
 };
@@ -200,7 +203,7 @@ export type LaneCore = {
 export function createLane(d: LaneDeps) {
   const { builds } = d;
   const ANOTHER = 'Another build is going on this computer.';
-  const windows = tellChanges(d.changed);
+  const windows = tellChanges(d.changed, d.tellUseMs);
   let closed = false;
   /** Since when the computer sleeps, as far as Shellie heard. */
   let asleep: number | null = null;
@@ -256,9 +259,7 @@ export function createLane(d: LaneDeps) {
   ): Promise<string | null> => {
     try {
       const work = await (await d.item(project)).workRepositories();
-      const at = namedWork(work).find(
-        (r) => r.name.toLowerCase() === repository.toLowerCase(),
-      );
+      const at = namedWork(work).find((r) => sameName(r.name, repository));
       const repo = at && d.repos().find((r) => samePath(r.path, at.path));
       return repo ? setupMarkOf(await d.services.commandsFor(repo)) : null;
     } catch {

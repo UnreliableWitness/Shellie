@@ -1,3 +1,4 @@
+import { capital } from '../../../../shared/text';
 import {
   FIELD_WORDS,
   SETTINGS_KEYS,
@@ -8,10 +9,7 @@ import { visibleParts } from '../../../../shared/visibleText';
 export type SettingKey = keyof PageSettings;
 
 /** A setting's name on a card, in the words a save's refusals use. */
-export const settingWords = (k: SettingKey): string => {
-  const words = FIELD_WORDS[k];
-  return words.charAt(0).toUpperCase() + words.slice(1);
-};
+export const settingWords = (k: SettingKey): string => capital(FIELD_WORDS[k]);
 
 /** The settings `s` sets, in the page's order. */
 export const settingKeys = (s: Partial<PageSettings>): SettingKey[] =>
@@ -99,7 +97,7 @@ export function SettingsList({ settings }: { settings: PageSettings }) {
   );
 }
 
-export type Side = {
+type Side = {
   title: string;
   settings: Partial<PageSettings>;
   /** What to say for a field this side has nothing about; without it, that the default stands. */

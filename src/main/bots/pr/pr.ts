@@ -17,7 +17,6 @@ import {
 } from '../../../shared/botPr';
 import type { ItemDetails } from '../../../shared/tracker';
 import {
-  botItemKey,
   jobKey,
   withRepo,
   type BotFound,
@@ -30,7 +29,6 @@ import {
   ItemFailure,
   postTried,
   runBot,
-  SetupFailure,
   tryBot,
   type BotJob,
   type BotPath,
@@ -39,7 +37,7 @@ import {
 } from '../run/driver';
 import { STALE_CLAIM_MS } from '../run/itemLock';
 import { prLock, type PrWhere } from './lock';
-import { FetchFailed, NOT_FETCHED, type PrFolder } from './prepare';
+import { asFailure, cloneOfPr, linkedItems, type PrFolder } from './prepare';
 import { prPrompt } from './prompt';
 import { checkPrReport, isPrReport } from './report';
 
@@ -298,39 +296,22 @@ function prPath(
     lock,
     about: (f) => ({ title: f.pr.title, record: { pr: prOf(f, []) } }),
     async prepare(f, job) {
-      const blocks = blocksOf(job.bot);
-      const repoPath = await d.clone(f.pr.repo);
-      if (!repoPath)
-        throw new SetupFailure(
-          `This computer has no clone of ${f.pr.repo}, the pull request’s repository`,
-        );
-      const items: { id: number; details: ItemDetails }[] = [];
-      if (blocks.reads.includes('work-items'))
-        for (const { repo, id } of (
-          await d.tracker.pulls.workItems(job.place, f.pr.repoId, f.pr.id)
-        ).slice(0, 5)) {
-          const details = await d.tracker.items
-            .details(botItemKey(job.place, repo, id))
-            .catch(() => null);
-          if (details) items.push({ id, details });
-        }
+      const { reads } = blocksOf(job.bot);
+      const repoPath = await cloneOfPr(d.clone, f.pr);
+      const items = await linkedItems(d.tracker, job.place, f.pr, reads);
       try {
         const folder = await d.prepare({
           pr: f.pr,
           version: f.version,
           repoPath,
-          reads: blocks.reads,
+          reads,
           items,
           since: f.last && { version: f.last.id, head: f.last.head },
           signal: job.signal,
         });
         return { folder: { ...folder, followUp: f.last !== null } };
       } catch (e) {
-        // The branch moved, or the fetch did not get through: this version's fault, not the setup's.
-        if (e instanceof Error && e.message === NOT_FETCHED)
-          throw new ItemFailure(NOT_FETCHED);
-        if (e instanceof FetchFailed) throw new SetupFailure(e.message);
-        throw e;
+        throw asFailure(e);
       }
     },
     prompt: (folder, f, job) =>

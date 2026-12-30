@@ -737,24 +737,6 @@ button.navmark:hover {
   flex: none;
   align-self: center;
 }
-.rail-dot {
-  position: absolute;
-  top: 4px;
-  right: 5px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  border: 1.5px solid var(--bg-chrome);
-}
-.rail-dot-red {
-  background: var(--red);
-}
-.rail-dot-amber {
-  background: var(--warn);
-}
-.rail-dot-accent {
-  background: var(--accent);
-}
 /* A merged task in the rail: a small green check in the icon's corner. */
 .rail-check {
   position: absolute;

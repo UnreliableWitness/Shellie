@@ -2,7 +2,8 @@ import { blocksOf, NEW_BOT, readyBot } from '../../../shared/bots';
 import type { BotsView } from '../../../shared/botView';
 import { api } from '../../api';
 import { BotAvatar } from './BotAvatar';
-import { doesWords, trackerWords } from './botWords';
+import { doesWords } from './botWords';
+import { trackerWords } from '../../../shared/trackers';
 import { useArrival } from './useArrival';
 import { useBotActions } from './useBotActions';
 

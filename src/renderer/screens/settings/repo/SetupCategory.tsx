@@ -52,7 +52,6 @@ export function SetupCategory({
               items={config.setup}
               onChange={(next) => void settings.set('setup', next)}
               placeholder="npm ci"
-              mono
             />
           ) : (
             <Loading />

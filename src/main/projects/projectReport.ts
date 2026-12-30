@@ -901,7 +901,7 @@ export type BotHere =
   | 'not-on';
 
 /**
- * A bot's state here from its card's state (`stateOf` in the bot handlers) and whether it needs the person before it
+ * A bot's state here from its card's state (`stateOf` in `botSettings.ts`) and whether it needs the person before it
  * runs: an agent it can run with, or turning bots on again after Shellie switched them off.
  */
 export function botHere(card: BotCardState, needsPerson: boolean): BotHere {

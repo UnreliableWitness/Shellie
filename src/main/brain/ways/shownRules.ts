@@ -4,6 +4,7 @@
  * every word.
  */
 import { createHash } from 'node:crypto';
+import { oneLine } from '../../../shared/text';
 import { withoutHidden } from '../../../shared/ways';
 import { rankPages, rankWords } from '../rank';
 import type { RuleFile } from './ruleFiles';
@@ -29,7 +30,7 @@ const SECTIONS_FROM = 4_000;
 
 /** A rule's text by what tells it from another, whatever its lines. */
 export const ruleHash = (text: string): string =>
-  createHash('sha256').update(text.replace(/\s+/g, ' ').trim()).digest('hex');
+  createHash('sha256').update(oneLine(text)).digest('hex');
 
 /** The text a reader sees, line by line. */
 const seen = (text: string): string =>

@@ -1,4 +1,5 @@
 import type { Looked } from './botLook';
+import { escapeRegExp } from './text';
 import { ASKED_KEPT, openAsked } from './botAsked';
 import type { DayLimit, Used as DayUse } from './dayLimit';
 import {
@@ -116,7 +117,7 @@ export type BuildStepState =
   | 'stopped';
 
 /** Why a build does not go on now. */
-export type BuildWaits = {
+type BuildWaits = {
   why: 'person' | 'limit' | 'paused' | 'connection' | 'computer' | 'restart';
   says: string;
   /** Nothing happens until the person does something. */
@@ -225,7 +226,7 @@ export type BuildCriterionView = {
 
 type Used = { tokens: number; eur: number | null };
 
-export type BuildUnderstandingView = {
+type BuildUnderstandingView = {
   /** It came to nothing in its time or its reports, and the build went on without; null while it goes on. */
   came: NonNullable<Build['understanding']>['came'];
   cause: string | null;
@@ -462,8 +463,8 @@ export type BuildTakenOver =
     }
   | { ok: false; reason: string };
 
-export const TESTS_SHOWN = 20;
-export const FILES_SHOWN = 20;
+const TESTS_SHOWN = 20;
+const FILES_SHOWN = 20;
 /** How long lines come after a window asked for them. */
 export const FOLLOW_MS = 60_000;
 
@@ -676,7 +677,7 @@ export function hiding(folders: Folder[]): (text: string) => string {
       at: new RegExp(
         `${f.path
           .split(/[\\/]+/)
-          .map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+          .map(escapeRegExp)
           .join('[\\\\/]+')}(?![\\w-])`,
         'gi',
       ),

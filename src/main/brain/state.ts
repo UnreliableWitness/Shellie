@@ -3,6 +3,7 @@ import { errorMessage } from '../../shared/errors';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeJsonAtomic } from '../fsRetry';
+import { processAlive } from '../terminalHost/pidFile';
 import { BrainStateSchema, type BrainState } from '../../shared/brain';
 
 const LOCK_STALE_MS = 3600 * 1000;
@@ -67,15 +68,6 @@ export async function writeState(
   return next;
 }
 
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
-
 /** Takes brain/lock; false when a live lock (a running process, younger than an hour) exists. A stale lock is replaced. */
 export async function acquireLock(
   brainDir: string,
@@ -98,7 +90,8 @@ export async function acquireLock(
     };
     const at = typeof held.at === 'string' ? Date.parse(held.at) : NaN;
     const fresh = Number.isFinite(at) && now().getTime() - at <= LOCK_STALE_MS;
-    if (fresh && typeof held.pid === 'number' && alive(held.pid)) return false;
+    if (fresh && typeof held.pid === 'number' && processAlive(held.pid))
+      return false;
   } catch {
     /* unreadable lock: stale */
   }

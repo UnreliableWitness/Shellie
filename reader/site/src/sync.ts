@@ -27,7 +27,7 @@ export type Library = {
   marks: Record<string, ReaderMarkSet>;
 };
 
-export type ReaderState = {
+type ReaderState = {
   /** Null until the kept items were opened. */
   library: Library | null;
   syncing: boolean;

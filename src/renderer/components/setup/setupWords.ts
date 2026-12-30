@@ -9,6 +9,7 @@ import {
   type SetupReport,
 } from '../../../shared/setup';
 import { andList } from '../../../shared/text';
+import { trackerName } from '../../../shared/trackers';
 
 const isAdo = (id: SetupCheckId): id is `ado:${string}` =>
   id.startsWith('ado:');
@@ -20,8 +21,7 @@ const ADO_WHY =
   "Shellie reads the sprint and opens pull requests with this connection's token.";
 
 function title(c: SetupCheck): string {
-  if (isAdo(c.id))
-    return `${c.provider === 'github' ? 'GitHub' : 'Azure DevOps'}: ${c.detail ?? c.id.slice(4)}`;
+  if (isAdo(c.id)) return `${trackerName(c)}: ${c.detail ?? c.id.slice(4)}`;
   return SETUP_TITLES[c.id as keyof typeof SETUP_TITLES];
 }
 

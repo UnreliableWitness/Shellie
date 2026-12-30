@@ -1,9 +1,11 @@
-import { brainModelString } from '../../shared/agentModel';
-import { botAgentOf, isBotModel } from '../../shared/agentModel';
+import {
+  botAgentOf,
+  brainModelString,
+  isBotModel,
+} from '../../shared/agentModel';
 import { brainModelPatch, isBrainWork } from '../../shared/brainWork';
 import { NO_PRICE } from '../../shared/bots';
 import type { BrainRun } from '../../shared/brainRuns';
-import { onlyWayPages } from './projectGuard';
 import { followsWiki, isConfluence, wikiFields } from '../../shared/brainWiki';
 import {
   refreshConfluence,
@@ -21,8 +23,6 @@ import {
   brainLimitOf,
   BrainOptionsSchema,
   BrainSchema,
-  ontologyReady,
-  projectReady,
   WikiChoiceSchema,
   type WikiChoice,
   picturesReady,
@@ -62,13 +62,7 @@ import { dayKey } from '../../shared/time';
 import { azureOnly, type TrackerProvider } from '../../shared/trackers';
 import type { Connection, Repo, Task } from '../../shared/types';
 import { taskConnectionId } from '../../shared/workspaces';
-import {
-  listDocs,
-  readAsset,
-  readDoc,
-  resolveInWorktree,
-} from '../docs/worktreeFiles';
-import { pathExists } from '../fsRetry';
+import { readAsset, readDoc, resolveInWorktree } from '../docs/worktreeFiles';
 import type { GitClient } from '../services/GitClient';
 import type { WikiPart } from '../trackers/Tracker';
 import {
@@ -94,6 +88,22 @@ import {
 } from './share/join';
 import { WaitingClones, WAITING_FOLDER } from './share/joinWaiting';
 import { LEFT_OUT_FILE, LeftOutStore } from './project/leftOutStore';
+import {
+  createProjectPageHandlers,
+  IdentitiesSchema,
+  type ProjectPageChannels,
+} from './project/projectPageHandlers';
+import {
+  acceptDrop,
+  commitJobOutput,
+  refreshIndex,
+  unsentHere,
+  verifyPage,
+} from './jobOutput';
+import {
+  createOntologyHandlers,
+  type OntologyChannels,
+} from './ontology/ontologyHandlers';
 import { createLinkActions } from './links/linkActions';
 import type { LessonStore } from './lessons/LessonStore';
 import { keepLesson, LESSON_BUSY } from './lessons/lessonPages';
@@ -122,9 +132,7 @@ import {
   takeOver,
   takeOverFolder,
 } from './share/keeper';
-import { SERVER, unsentCount } from './share/gitUtil';
 import { readOrigin } from './share/files';
-import { gitDirOnDisk, inStepOnDisk, refOnDisk } from './share/onDisk';
 import {
   isFolderHome,
   isKeeper,
@@ -151,47 +159,20 @@ import {
   syncedBy,
 } from './share/folder/teams';
 import { brainActivity, forgetBrainActivity } from './activity';
-import { keptAtHead } from './atHead';
 import { getInstallId } from '../installId';
-import {
-  LESSON_KEPT_MESSAGE,
-  INDEX_MESSAGE,
-  VERIFIED_PREFIX,
-} from './brainCommits';
+import { LESSON_KEPT_MESSAGE, OUTSIDE_EDIT_MESSAGE } from './brainCommits';
 import type { BrainStore } from './BrainStore';
 import type { BrainAzure } from './azure/service';
-import {
-  checkDraft,
-  ontologyTextOf,
-  saveOntologyText,
-  saveOntologyYaml,
-} from './ontology/edit';
-import { pagesAddedSince, saveRecord } from './ontology/hooks';
-import { loadOntology } from './ontology/modules';
 import type { Telemetry } from '../telemetry/AppInsightsClient';
 import { PrivateMessageError } from '../telemetry/helpers';
-import {
-  ontologyMapOf,
-  ontologyStatusOf,
-  type BackfillHere,
-  type MapState,
-} from './ontology/map';
-import {
-  acceptProposal,
-  cleanQuestions,
-  dismissProposal,
-} from './ontology/accept';
-import { ontologyJobPending, type createOntologyPass } from './ontology/pass';
-import { readProposal, readRecord } from './ontology/proposal';
+import type { createOntologyPass } from './ontology/pass';
 import type { BrainAsks } from './ask';
 import type { AskThreadStore } from './askThreads';
 import type { createBrainTerminals } from './brainTerminal';
 import {
   imagesBucket,
   joinOutcome,
-  ontologyAcceptProps,
   pagesBucket,
-  projectSavedProps,
   sizeBucket,
 } from './brainTelemetry';
 import { readBook } from './book';
@@ -208,37 +189,17 @@ import {
   taskWordsText,
 } from './context';
 import { withBrainGit } from './gitMutex';
-import { putBackWays } from './projectGuard';
 import { removeTree } from '../fsRetry';
-import { AZURE_DIR } from '../../shared/brainAzure';
-import { isShellieModule } from '../../shared/brainOntology';
 import { brainHealth, ownFindings } from './health';
-import { readBotPages } from '../bots/pages';
-import { saveProjectPages } from './project/accept';
 import { gitRemoteUrl, type RemoteUrl } from '../projects/remotes';
-import { projectViewWithFolders } from './project/propose';
-import { lastRelateCost, relateRepositories } from './project/relate';
-import { dismissSuggestions, readSuggestions } from './project/suggestions';
 import type { ProjectCheckFacts } from './project/health';
-import {
-  canTakeBackOntology,
-  takeBackOntology,
-  takeBackTidy,
-} from './takeBack';
+import { takeBackTidy } from './takeBack';
 import { prune, readTidy, saveTidy, sortFindings } from './tidy';
-import { rebuildIndex } from './indexPage';
-import { touches } from './newCommits';
 import { listPageFiles, readPages, type WikiPage } from './pages';
 import { brainReads, checkWriteTarget } from './reads';
-import { absPath, brainRel, JOB_OUTPUT, relUnder } from './paths';
+import { absPath, brainRel, relUnder } from './paths';
 import { refreshMirror, type MirrorAuth } from './mirror';
-import {
-  DROPPED_FILE,
-  MIRROR_SOURCE,
-  readDropped,
-  sourceCoverage,
-  writeDropped,
-} from './pictures';
+import { MIRROR_SOURCE, sourceCoverage } from './pictures';
 import {
   applyTemplates,
   isBrainFolder,
@@ -256,7 +217,7 @@ import {
 } from './share/folder/scrubMarker';
 import { OWN_FOLDER, plainError } from './share/folder/checks';
 import { unsentOf, type FolderBrain } from './share/folder/changeFiles';
-import { secretValues } from './secrets';
+import { secretValues } from '../secrets/findSecrets';
 import { addSource, countSources, listSources, removeSource } from './sources';
 import { attachmentChoices } from './mailAttachments';
 import { addMail } from './mailAdd';
@@ -298,6 +259,8 @@ function checkModel(model: string): string {
 }
 
 type BrainChannels =
+  | OntologyChannels
+  | ProjectPageChannels
   | 'brainHome:get'
   | 'brainHome:save'
   | 'brainHome:remove'
@@ -325,22 +288,6 @@ type BrainChannels =
   | 'brain:addText'
   | 'brain:refresh'
   | 'brain:azure:status'
-  | 'brain:ontology:map'
-  | 'brain:ontology:status'
-  | 'brain:ontology:text'
-  | 'brain:ontology:check'
-  | 'brain:ontology:save'
-  | 'brain:ontology:tag'
-  | 'brain:ontology:accept'
-  | 'brain:ontology:dismiss'
-  | 'brain:ontology:proposeAgain'
-  | 'brain:ontology:takeBack'
-  | 'brain:ontology:continue'
-  | 'brain:project:get'
-  | 'brain:project:save'
-  | 'brain:project:relate'
-  | 'brain:project:suggestions'
-  | 'brain:project:dismissSuggestions'
   | 'brain:links:view'
   | 'brain:links:start'
   | 'brain:links:stop'
@@ -361,7 +308,6 @@ type BrainChannels =
   | 'brain:ways:undo'
   | 'brain:lessons:list'
   | 'brain:lessons:answer'
-  | 'brain:azure:overviews'
   | 'brain:azure:choices'
   | 'brain:services:list'
   | 'brain:services:answer'
@@ -393,8 +339,6 @@ type BrainChannels =
   | 'brain:join'
   | 'brain:abandonJoin'
   | 'brain:joinRunning'
-  | 'brain:project:leftOut'
-  | 'brain:project:setLeftOut'
   | 'brain:discover'
   | 'brain:readers'
   | 'brain:access'
@@ -407,7 +351,6 @@ type BrainChannels =
   | 'brain:githubSignIn:acceptInvitation'
   | 'brain:sources'
   | 'brain:counts'
-  | 'brain:files'
   | 'brain:read'
   | 'brain:verify'
   | 'brain:removeSource'
@@ -573,8 +516,6 @@ export type BrainHandlerDeps = {
   ) => ReturnType<NonNullable<ShareDeps['ado']>> &
     ReturnType<NonNullable<JoinDeps['ado']>>;
   now?: () => Date;
-  /** The euros of a link pass's tokens (`haikuEuros`, from the price table); tests give their own. */
-  linkEuros?: (tokens: number) => number | null;
   /** The ontology's pass (createOntologyPass): an accept and Continue start the back-fill; absent in tests. */
   ontology?: Pick<
     ReturnType<typeof createOntologyPass>,
@@ -599,7 +540,6 @@ export type BrainHandlerDeps = {
   githubConnect?: { token(): string | null; forget(): void };
 };
 
-const ROOT_FILES = new Set(['index.md', 'log.md', 'SCHEMA.md']);
 /** What `brain:openSource` hands to the system: a source's original or a picture, never a script or a program. */
 const OPENABLE = new Set([
   '.pdf',
@@ -624,13 +564,6 @@ const OPENABLE = new Set([
   '.wmf',
 ]);
 const BUSY = 'A brain job is running; try again later';
-const ONTOLOGY_WAITED =
-  'Shellie’s own work on the ontology waited for tomorrow. It starts now; try again when it is done.';
-const ONTOLOGY_BUSY =
-  'Shellie is working on the ontology; try again when that is done.';
-const DecisionsSchema = z.record(z.string(), z.enum(['keep', 'drop', 'same']));
-/** Repository identities from the window (`remoteIdentity`). */
-const IdentitiesSchema = z.array(z.string().min(1).max(500)).max(500);
 const SignInForTrackerSchema = z
   .union([
     z.object({ pat: z.string().max(1000) }).strict(),
@@ -652,303 +585,6 @@ const JoinChoiceSchema = z
   .strict();
 const ARCHIVED =
   'This brain is archived; restore it in Settings › Project › Brains first';
-
-/** The message of the commit a job start makes of edits done outside a job; not 'Brain:', so Health keeps them. */
-export const OUTSIDE_EDIT_MESSAGE = 'Edited outside a capture';
-
-/** The job output paths git can stage: on disk, or tracked (deleted since). An adopted brain may lack some. */
-async function stageable(
-  git: Pick<GitClient, 'run'>,
-  brainDir: string,
-): Promise<string[]> {
-  const tracked = (await git.run(brainDir, ['ls-files', '--', ...JOB_OUTPUT]))
-    .split('\n')
-    .filter(Boolean);
-  const out: string[] = [];
-  for (const p of JOB_OUTPUT) {
-    const onDisk = await pathExists(absPath(brainDir, p));
-    if (onDisk || tracked.some((t) => t === p || t.startsWith(`${p}/`)))
-      out.push(p);
-  }
-  return out;
-}
-
-/**
- * The runner's `commit` (and, with OUTSIDE_EDIT_MESSAGE, its `beforeJob`): rebuilds index.md from the pages, then
- * stages the job's output paths and commits them when anything changed, nothing else. `onlyForPages`: as `refreshIndex`.
- */
-export function commitJobOutput(
-  git: Pick<GitClient, 'run'>,
-  brainDir: string,
-  message: string,
-  brainName = 'Brain',
-  o: { onlyForPages?: boolean } = {},
-): Promise<void> {
-  return withBrainGit(brainDir, async () => {
-    // A half-finished write of Shellie's own is not an outside edit.
-    if (message === OUTSIDE_EDIT_MESSAGE) await putBackWays(git, brainDir);
-    if (!o.onlyForPages || (await pagesMoved(git, brainDir)))
-      await rebuildIndex(brainDir, brainName, {
-        // A pull right after an outside edit has nothing to merge when all that moved is the list of sources.
-        forPages: message === OUTSIDE_EDIT_MESSAGE,
-      });
-    const paths = await stageable(git, brainDir);
-    if (!paths.length) return;
-    await git.run(brainDir, ['add', '-A', '--', ...paths]);
-    const status = await git.run(brainDir, [
-      'status',
-      '--porcelain',
-      '--',
-      ...paths,
-    ]);
-    if (status.trim())
-      await git.run(brainDir, ['commit', '-q', '-m', message, '--', ...paths]);
-  });
-}
-
-/**
- * The runner's `discard`: what a stopped job wrote is set aside, its output paths back as the last commit left them.
- * Set aside in the brain's own git (a stash), not thrown away: a page edited by hand while the job ran can be got
- * back. Sources and anything else in the folder are left alone.
- */
-export function discardJobOutput(
-  git: GitClient,
-  brainDir: string,
-): Promise<void> {
-  return withBrainGit(brainDir, async () => {
-    const paths = await stageable(git, brainDir);
-    if (!paths.length) return;
-    // Only what changed: a pathspec git does not know (a new folder no file of is tracked) would refuse it all.
-    const changed = (
-      await git.run(brainDir, [
-        'status',
-        '--porcelain',
-        '-z',
-        '--untracked-files=all',
-        '--',
-        ...paths,
-      ])
-    )
-      .split('\0')
-      .filter((e) => e.length > 3)
-      .map((e) => e.slice(3));
-    if (!changed.length) return;
-    // The files come back as they were committed: no line-ending change (Windows' autocrlf) on pages put back.
-    await git.run(brainDir, [
-      '-c',
-      'core.autocrlf=false',
-      'stash',
-      'push',
-      '--include-untracked',
-      '-q',
-      '-m',
-      'Shellie: what a stopped job wrote',
-      '--',
-      ...changed,
-    ]);
-  });
-}
-
-/** The commit that last changed index.md per brain folder, by the HEAD it was looked up at. */
-const keptIndexAt = keptAtHead<string>();
-/** The commits the server lacks per brain folder, by the HEAD and the server's commit they were counted for. */
-const keptUnsent = keptAtHead<number>();
-
-/** `unsentCount`, counted again only when the brain or what is known of the server moved. */
-async function unsentHere(git: GitClient, dir: string): Promise<number> {
-  if (await inStepOnDisk(dir)) return 0;
-  const gitDir = await gitDirOnDisk(dir);
-  const server = gitDir && (await refOnDisk(gitDir, `refs/remotes/${SERVER}`));
-  return server
-    ? keptUnsent.get(git, dir, server, (rev) =>
-        unsentCount(git, dir, rev, server),
-      )
-    : unsentCount(git, dir);
-}
-
-/** Whether what index.md lists differs from what it was when index.md was last committed. */
-async function pagesMoved(
-  git: Pick<GitClient, 'run'>,
-  dir: string,
-): Promise<boolean> {
-  const at = await keptIndexAt.get(
-    git,
-    dir,
-    '',
-    async (rev) =>
-      (
-        await git.run(dir, ['log', '-1', '--format=%H', rev, '--', 'index.md'])
-      ).trim(),
-    (had, commits) => commits.find((c) => touches(c, 'index.md'))?.id ?? had,
-  );
-  if (!at) return true;
-  const listed = ['wiki', AZURE_DIR, 'brain/azure.json'];
-  const moved = await git
-    .run(dir, [
-      'diff',
-      '--name-only',
-      '--no-renames',
-      '-z',
-      at,
-      '--',
-      ...listed,
-    ])
-    .catch(() => null);
-  if (moved === null) return true;
-  // The index lists no way of working, but a brain's own page with such a name.
-  const changed = moved.split('\0').filter(Boolean);
-  if (!(await onlyWayPages(git, dir, at, changed))) return true;
-  const added = await git.run(dir, [
-    'ls-files',
-    '-z',
-    '--others',
-    '--exclude-standard',
-    '--',
-    ...listed,
-  ]);
-  // only what the index can list: a .DS_Store that is never committed would make every look a reason to write it
-  const pages = added.split('\0').filter((f) => f.endsWith('.md'));
-  return !(await onlyWayPages(git, dir, at, pages));
-}
-
-/**
- * index.md rebuilt from the pages outside a job (a page added by hand, an older brain) and committed alone, so a
- * human's wiki edits stay outside edits. True when the index changed. `onlyForPages`, for a brain in a Teams folder:
- * not when the pages are as the last index was made from, so two versions of Shellie that write the same pages
- * differently never answer each other.
- */
-export async function refreshIndex(
-  git: GitClient,
-  brainDir: string,
-  brainName: string,
-  o: {
-    onlyForPages?: boolean;
-    onPages?: (pages: WikiPage[]) => void;
-  } = {},
-): Promise<boolean> {
-  // Under the git queue like a job's commit, so the two rebuilds never interleave.
-  return withBrainGit(brainDir, async () => {
-    if (o.onlyForPages && !(await pagesMoved(git, brainDir))) return false;
-    if (
-      !(await rebuildIndex(brainDir, brainName, {
-        forPages: true,
-        onPages: o.onPages,
-      }))
-    )
-      return false;
-    await git.run(brainDir, ['add', '--', 'index.md']);
-    await git.run(brainDir, [
-      'commit',
-      '-q',
-      '-m',
-      INDEX_MESSAGE,
-      '--',
-      'index.md',
-    ]);
-    return true;
-  });
-}
-
-/**
- * Marks the source's drop at `where` accepted (now) and commits brain/pictures-dropped.json alone as
- * `Brain: accepted dropped picture`. A drop accepted before keeps its time and makes no commit.
- */
-async function acceptDrop(
-  git: GitClient,
-  brainDir: string,
-  source: string,
-  where: string,
-  now: Date,
-): Promise<void> {
-  return withBrainGit(brainDir, async () => {
-    const drop = (await readDropped(brainDir))[source]?.dropped.find(
-      (d) => d.where === where,
-    );
-    if (!drop) throw new Error('Unknown dropped picture');
-    if (drop.accepted) return;
-    await writeDropped(brainDir, (f) => ({
-      ...f,
-      [source]: {
-        ...f[source],
-        dropped: f[source].dropped.map((d) =>
-          d.where === where ? { ...d, accepted: now.toISOString() } : d,
-        ),
-      },
-    }));
-    await git.run(brainDir, ['add', '--', DROPPED_FILE]);
-    await git.run(brainDir, [
-      'commit',
-      '-q',
-      '-m',
-      'Brain: accepted dropped picture',
-      '--',
-      DROPPED_FILE,
-    ]);
-  });
-}
-
-/**
- * Writes today's local date as the page's `verified` (replacing an earlier one) and commits the page alone as
- * `Brain: verified <page>`. Only a wiki page with frontmatter; the value comes from the clock, never from a skill.
- * An uncommitted edit of the page is committed first as an outside edit, so Health and /sync still see it.
- */
-export async function verifyPage(
-  git: GitClient,
-  brainDir: string,
-  page: string,
-  now: Date,
-): Promise<string> {
-  const rel = relUnder(page, 'wiki');
-  if (rel === null || !/^wiki\/.+\.md$/.test(rel))
-    throw new Error('Only a page under wiki/ can be verified');
-  const file = absPath(brainDir, rel);
-  const day = dayKey(now);
-  return withBrainGit(brainDir, async () => {
-    const text = await fs.readFile(file, 'utf8');
-    const m = /^---\r?\n([\s\S]*?)\r?\n---(\r?\n|$)/.exec(text);
-    if (!m) throw new Error('The page has no frontmatter');
-    const eol = text.includes('\r\n') ? '\r\n' : '\n';
-    const lines = m[1].split(/\r?\n/).filter((l) => !l.startsWith('verified:'));
-    lines.push(`verified: ${day}`);
-    const next = `---${eol}${lines.join(eol)}${eol}---${m[2]}${text.slice(m[0].length)}`;
-    // Already verified today, wherever the line sits: nothing to commit.
-    const current = /^verified:[ \t]*(.*?)[ \t]*$/m.exec(m[1])?.[1];
-    if (next === text || current === day) return day;
-    const dirty = (
-      await git.run(brainDir, [
-        '--literal-pathspecs',
-        'status',
-        '--porcelain',
-        '--',
-        rel,
-      ])
-    ).trim();
-    if (dirty) {
-      await git.run(brainDir, ['--literal-pathspecs', 'add', '--', rel]);
-      await git.run(brainDir, [
-        '--literal-pathspecs',
-        'commit',
-        '-q',
-        '-m',
-        OUTSIDE_EDIT_MESSAGE,
-        '--',
-        rel,
-      ]);
-    }
-    await fs.writeFile(file, next, 'utf8');
-    await git.run(brainDir, ['--literal-pathspecs', 'add', '--', rel]);
-    await git.run(brainDir, [
-      '--literal-pathspecs',
-      'commit',
-      '-q',
-      '-m',
-      `${VERIFIED_PREFIX}${rel}`,
-      '--',
-      rel,
-    ]);
-    return day;
-  });
-}
 
 const isEmptyOrMissing = async (dir: string) =>
   fs.readdir(dir).then(
@@ -1254,81 +890,31 @@ export function createBrainHandlers(
     }
     changed(id);
   };
-  /** Whether an ontology job of the brain is queued, running or paused here. */
-  const ontologyPending = (id: string) => ontologyJobPending(d.runner.jobs(id));
-  /** Lets the ontology jobs go that wait for a budget or tomorrow; whether there were any. */
-  const goOnWithOntology = (id: string): boolean => {
-    const held = d.runner
-      .jobs(id)
-      .filter(
-        (j) => j.kind === 'ontology' && j.status === 'queued' && j.waitsFor,
-      );
-    for (const j of held) d.runner.markByHand(id, j.id);
-    return held.length > 0;
-  };
-  const refuseWhileOntologyRuns = (id: string): void => {
-    if (!ontologyPending(id)) return;
-    throw new Error(goOnWithOntology(id) ? ONTOLOGY_WAITED : ONTOLOGY_BUSY);
-  };
-  /** Whether a relate pass of the brain is queued, running or paused here. */
-  const relatePending = (id: string) =>
-    d.runner.jobs(id).some((j) => j.kind === 'relate' && PENDING.has(j.status));
-  /** The Project view of a brain, with each repository's folder on this computer by identity. */
-  const projectViewOf = async (b: Brain) => {
-    const connection = (() => {
-      try {
-        return d.connections.get(b.connectionId);
-      } catch {
-        return null;
-      }
-    })();
-    return projectViewWithFolders({
-      dir: b.path,
-      brain: b,
-      connection: connection && {
-        organizationUrl: connection.organizationUrl,
-        provider: connection.provider ?? 'azure-devops',
-        github: connection.github,
-      },
-      repos: d.repos().filter((r) => r.connectionId === b.connectionId),
-      // Read alongside the remotes, not before them.
-      bots: readBotPages(d.git, b.path).then((p) => [
-        ...p.bots.map(({ id, name }) => ({ id, name })),
-        // A page this Shellie cannot read is still the brain's: named by its id, never "no longer in this brain".
-        ...p.broken.map(({ id }) => ({ id, name: id })),
-      ]),
-      remoteUrl: remoteUrl,
-    });
-  };
-  /** What only this machine knows of a brain's back-fill: its apply jobs here, and who keeps the brain. */
-  const backfillHere = async (b: Brain): Promise<BackfillHere> => {
-    const keptHere = isAutomatic(b, await myInstall());
-    return {
-      applyPending: ontologyJobPending(d.runner.jobs(b.id), 'apply'),
-      keptHere,
-      keeper: keptHere
-        ? null
-        : ((await keeperOf(b.path, await myInstall()).catch(() => null))
-            ?.name ?? null),
-      now: now().getTime(),
-    };
-  };
   /**
-   * What a draft check takes from the saved map, per brain: the answers that cost git, and the pages that do not fit
-   * the saved ontology. Kept from each map read (the tab reads the map again whenever the brain changes).
+   * Why a brain cannot run with a model, in words; null when it can. `ownAgent`: only a model of the brain's agent will
+   * do. The model is tried last: that costs a call.
    */
-  const draftBase = new Map<
-    string,
-    Pick<MapState, 'canTakeBack' | 'addedAfterAccept'> & {
-      unfit?: ReadonlySet<string>;
-    }
-  >();
+  const modelRefusal = async (
+    b: Brain,
+    model: unknown,
+    o: { ownAgent?: boolean } = {},
+  ): Promise<string | null> => {
+    if (typeof model !== 'string' || !isBotModel(model))
+      return `${String(model)} is not a model a brain can run with`;
+    if (o.ownAgent && botAgentOf(model) !== b.options.agent)
+      return `This brain runs on ${BRAIN_AGENT_LABELS[b.options.agent]}`;
+    if (
+      brainLimitOf(b.options).kind === 'eur' &&
+      d.modelPriced?.(model) === false
+    )
+      return NO_PRICE;
+    return (await d.testModel?.(model, b.connectionId))?.message ?? null;
+  };
   /** Connecting pages to the parts: the view and a person's actions on it (`links/linkActions.ts`). */
   const links = createLinkActions({
     git: d.git,
     runner: d.runner,
     now,
-    ...(d.linkEuros && { euros: d.linkEuros }),
     installId: () => myInstall(),
   });
   /** Ways of working: a person's look at them, and the training (`ways/training.ts`). */
@@ -1402,6 +988,16 @@ export function createBrainHandlers(
   };
   const projectOf = (id: string) => connectionProject(d.connections, id);
   const isGithub = (id: string) => connectionIsGithub(d.connections, id);
+  const brainOfTask = (taskId: string): Brain | null => {
+    const task = d.task(taskId);
+    return taskBrainOf(
+      d.brains,
+      taskConnectionId(task, d.repos()),
+      task.workItem?.project,
+      projectOf,
+      isGithub,
+    );
+  };
   /** How many commits the server, or the Teams folder, does not have yet. */
   const waitingToSend = async (b: Brain): Promise<number> => {
     if (!isFolderHome(b.sharing)) return unsentHere(d.git, b.path);
@@ -1664,6 +1260,34 @@ export function createBrainHandlers(
       throw new Error(`Only ${keeper} can choose Confluence for this brain`);
   };
   return privateErrors({
+    ...createOntologyHandlers({
+      git: d.git,
+      runner: d.runner,
+      ontology: d.ontology,
+      event: d.event,
+      brainOf,
+      live,
+      myInstall,
+      changed,
+      now,
+    }),
+    ...createProjectPageHandlers({
+      git: d.git,
+      runner: d.runner,
+      connections: d.connections,
+      repos: d.repos,
+      remoteUrl,
+      leftOut,
+      leftOutChanged: d.leftOutChanged,
+      runLog: d.runLog,
+      runLedger: d.runLedger,
+      event: d.event,
+      brainOf,
+      live,
+      myInstall,
+      changed,
+      now,
+    }),
     'brainHome:get': async () => d.home.get(),
     'brainHome:save': async (input) => d.home.save(input),
     'brainHome:remove': async () => d.home.remove(),
@@ -1671,25 +1295,11 @@ export function createBrainHandlers(
     'brain:list': async () => Promise.all(d.brains.list().map((b) => view(b))),
     'brain:get': async (id) => view(brainOf(id), true),
     'brain:forTask': async (taskId) => {
-      const task = d.task(taskId);
-      const b = taskBrainOf(
-        d.brains,
-        taskConnectionId(task, d.repos()),
-        task.workItem?.project,
-        projectOf,
-        isGithub,
-      );
+      const b = brainOfTask(taskId);
       return b ? view(b) : null;
     },
     'brain:taught': async (taskId) => {
-      const task = d.task(taskId);
-      const b = taskBrainOf(
-        d.brains,
-        taskConnectionId(task, d.repos()),
-        task.workItem?.project,
-        projectOf,
-        isGithub,
-      );
+      const b = brainOfTask(taskId);
       return b && ways && waysReady(b) ? ways.taught(b, taskId) : null;
     },
     'brain:forNewTask': async (connectionId, project) =>
@@ -1791,18 +1401,8 @@ export function createBrainHandlers(
       const key = `${id} second`;
       const n = (modelAsks += 1);
       if (model !== null) {
-        if (typeof model !== 'string' || !isBotModel(model))
-          return {
-            ok: false,
-            message: `${String(model)} is not a model a brain can run with`,
-          };
-        if (
-          brainLimitOf(b.options).kind === 'eur' &&
-          d.modelPriced?.(model) === false
-        )
-          return { ok: false, message: NO_PRICE };
-        const failure = await d.testModel?.(model, b.connectionId);
-        if (failure) return { ok: false, message: failure.message };
+        const message = await modelRefusal(b, model);
+        if (message !== null) return { ok: false, message };
       }
       if ((modelKept.get(key) ?? 0) > n) return { ok: true };
       modelKept.set(key, n);
@@ -1827,23 +1427,10 @@ export function createBrainHandlers(
       if (model === null) {
         if (work === null) throw new Error('A brain needs a model');
       } else {
-        if (typeof model !== 'string' || !isBotModel(model))
-          return {
-            ok: false,
-            message: `${String(model)} is not a model a brain can run with`,
-          };
-        if (work !== null && botAgentOf(model) !== b.options.agent)
-          return {
-            ok: false,
-            message: `This brain runs on ${BRAIN_AGENT_LABELS[b.options.agent]}`,
-          };
-        if (
-          brainLimitOf(b.options).kind === 'eur' &&
-          d.modelPriced?.(model) === false
-        )
-          return { ok: false, message: NO_PRICE };
-        const failure = await d.testModel?.(model, b.connectionId);
-        if (failure) return { ok: false, message: failure.message };
+        const message = await modelRefusal(b, model, {
+          ownAgent: work !== null,
+        });
+        if (message !== null) return { ok: false, message };
       }
       // Of two choices at once for the same work, the one made last stays.
       if ((modelKept.get(key) ?? 0) > n) return { ok: true };
@@ -2010,298 +1597,6 @@ export function createBrainHandlers(
       return p;
     },
     'brain:azure:status': (id, askAz) => azure().status(id, askAz === true),
-    'brain:ontology:map': async (id) => {
-      const b = brainOf(id);
-      const dir = b.path;
-      const [proposal, record, canTakeBack, here] = await Promise.all([
-        readProposal(dir),
-        readRecord(dir),
-        canTakeBackOntology(d.git, dir),
-        backfillHere(b),
-      ]);
-      const addedAfterAccept = await pagesAddedSince(
-        d.git,
-        dir,
-        record.acceptedAt,
-      );
-      draftBase.set(id, { canTakeBack, addedAfterAccept });
-      return ontologyMapOf(dir, {
-        proposal,
-        record,
-        canTakeBack,
-        addedAfterAccept,
-        ...here,
-      });
-    },
-    'brain:ontology:status': async (id) => {
-      const b = brainOf(id);
-      const dir = b.path;
-      const [proposal, record, canTakeBack, here] = await Promise.all([
-        readProposal(dir),
-        readRecord(dir),
-        canTakeBackOntology(d.git, dir),
-        backfillHere(b),
-      ]);
-      return ontologyStatusOf(dir, {
-        proposal,
-        record,
-        canTakeBack,
-        ...here,
-      });
-    },
-    'brain:ontology:text': async (id) => {
-      const b = brainOf(id);
-      return ontologyTextOf(b.path, b.name);
-    },
-    'brain:ontology:check': async (id, text, asYaml) => {
-      const b = brainOf(id);
-      if (typeof text !== 'string')
-        throw new Error('The text could not be read.');
-      const dir = b.path;
-      const [proposal, record, here] = await Promise.all([
-        readProposal(dir),
-        readRecord(dir),
-        backfillHere(b),
-      ]);
-      let base = draftBase.get(id);
-      if (!base) {
-        base = {
-          canTakeBack: await canTakeBackOntology(d.git, dir),
-          addedAfterAccept: await pagesAddedSince(
-            d.git,
-            dir,
-            record.acceptedAt,
-          ),
-        };
-        draftBase.set(id, base);
-      }
-      return checkDraft(
-        dir,
-        b.name,
-        text,
-        {
-          proposal,
-          record,
-          canTakeBack: base.canTakeBack,
-          addedAfterAccept: base.addedAfterAccept,
-          ...here,
-        },
-        asYaml === true,
-        base,
-      );
-    },
-    'brain:ontology:save': async (id, text, asYaml, version) => {
-      const b = live(id);
-      if (typeof text !== 'string')
-        throw new Error('The text could not be read.');
-      // A batch running here would tag its pages against the module as it was.
-      refuseWhileOntologyRuns(id);
-      await (asYaml === true ? saveOntologyYaml : saveOntologyText)(
-        b.path,
-        d.git,
-        b.name,
-        text,
-        now(),
-        typeof version === 'number' ? version : undefined,
-      );
-      const { ontology } = await loadOntology(b.path);
-      const own = (x: { module: string }) => !isShellieModule(x.module);
-      d.event('brain.ontology', {
-        action: 'edited',
-        kinds: Object.values(ontology.types).filter(own).length,
-        relations: Object.values(ontology.relations).filter(own).length,
-      });
-      changed(id);
-    },
-    'brain:ontology:tag': async (id, which) => {
-      live(id);
-      if (which !== 'unfit' && which !== 'all')
-        throw new Error('The choice could not be read.');
-      refuseWhileOntologyRuns(id);
-      const pages = (await d.ontology?.queueTagging(id, which)) ?? 0;
-      if (pages === 0)
-        throw new Error(
-          'There is nothing to tag: this brain has no kinds of its own, or the pages were written after the ontology last changed, so the agent followed it already.',
-        );
-      d.event('brain.ontology', { action: 'tagAsked', which });
-      changed(id);
-    },
-    'brain:ontology:accept': async (id, decisions, proposalId) => {
-      const b = live(id);
-      const parsed = DecisionsSchema.safeParse(decisions);
-      if (!parsed.success) throw new Error('The choices could not be read.');
-      if (typeof proposalId !== 'string')
-        throw new Error('The choices could not be read.');
-      // A batch running here would tag its pages against the module as it was and count them as offered under the
-      // new one; a proposal running would land on top of the decision. Only this computer's jobs are seen: a shared
-      // brain's keeper may be running one: its batch counts under the older accept, so the merge keeps the newer lists and
-      // those pages are offered again.
-      refuseWhileOntologyRuns(id);
-      const { skipped } = await acceptProposal(
-        b.path,
-        d.git,
-        b.name,
-        parsed.data,
-        proposalId,
-        now(),
-      );
-      d.event('brain.ontology', ontologyAcceptProps(parsed.data, skipped));
-      changed(id);
-      // The module is committed whatever happens next: the back-fill can be continued by hand.
-      await d.ontology
-        ?.queueBackfill(id)
-        .catch((e: unknown) =>
-          console.error('[brain] ontology back-fill', errorMessage(e)),
-        );
-      return { skipped };
-    },
-    'brain:ontology:dismiss': async (id) => {
-      const b = live(id);
-      // A proposal being made would land on top of the dismissal.
-      refuseWhileOntologyRuns(id);
-      await dismissProposal(b.path, d.git, now());
-      d.event('brain.ontology', { action: 'dismissed' });
-      changed(id);
-    },
-    'brain:ontology:proposeAgain': async (id, questions) => {
-      const b = live(id);
-      const asked = cleanQuestions(questions);
-      if (!ontologyReady(b))
-        throw new Error('Update skills to propose an ontology');
-      if (b.sharing && !isAutomatic(b, await myInstall())) {
-        const keeper = await keeperOf(b.path, await myInstall());
-        throw new Error(
-          keeper
-            ? `${keeper.name}'s Shellie keeps this brain and proposes its ontology; ask there.`
-            : 'The Shellie that keeps this brain proposes its ontology; ask there.',
-        );
-      }
-      refuseWhileOntologyRuns(id);
-      // The waiting proposal stays until the new job writes its own: one that fails, is stopped or is refused puts
-      // the file back as it was (the propose guard), so nothing a person was reviewing is lost.
-      // A person asked: Shellie may propose by itself again after this.
-      if ((await readRecord(b.path)).proposeFailures)
-        await saveRecord(d.git, b.path, (r) => ({ ...r, proposeFailures: 0 }));
-      d.runner.enqueue(id, 'ontology', null, {
-        target: 'propose',
-        ...(asked.length ? { input: JSON.stringify(asked) } : {}),
-        byHand: true,
-      });
-      changed(id);
-    },
-    'brain:ontology:takeBack': async (id) => {
-      const b = live(id);
-      refuseWhileOntologyRuns(id);
-      const r = await takeBackOntology(d.git, b.path, now());
-      if (!r.ok) throw new Error(r.reason);
-      d.event('brain.ontology', {
-        action: 'takenBack',
-        pages: r.pages.length,
-      });
-      changed(id);
-    },
-    'brain:ontology:continue': async (id) => {
-      const b = live(id);
-      // By hand: the day's wait after a failed batch ends here (the keeper's wait is the keeper's to end).
-      if (
-        isAutomatic(b, await myInstall()) &&
-        (await readRecord(b.path)).failedAt !== null
-      )
-        await saveRecord(d.git, b.path, (r) => ({ ...r, failedAt: null }));
-      if (!goOnWithOntology(id)) await d.ontology?.queueBackfill(id);
-      changed(id);
-    },
-    'brain:project:get': async (id) => (await projectViewOf(brainOf(id))).view,
-    'brain:project:save': async (id, save) => {
-      const b = live(id);
-      if (!projectReady(b))
-        throw new Error('Update skills to describe the project in this brain.');
-      const r = await saveProjectPages(b.path, d.git, b.name, save, now());
-      d.event('brain.project', projectSavedProps(r));
-      if (save.suggestions?.used.length)
-        d.event('brain.project', {
-          action: 'suggestionsUsed',
-          repositories: save.suggestions.used.length,
-        });
-      // The suggestions file may have changed without a page.
-      if (r.saved.length || save.suggestions) changed(id);
-      return { saved: r.saved, note: r.note };
-    },
-    'brain:project:relate': async (id, leftOut) => {
-      const b = live(id);
-      if (!projectReady(b))
-        throw new Error('Update skills to describe the project in this brain.');
-      if (b.sharing && !isAutomatic(b, await myInstall())) {
-        const keeper = await keeperOf(b.path, await myInstall());
-        throw new Error(
-          keeper
-            ? `${keeper.name}'s Shellie keeps this brain and runs its agent passes; ask there.`
-            : 'The Shellie that keeps this brain runs its agent passes; ask there.',
-        );
-      }
-      if (relatePending(id))
-        throw new Error('Shellie is already working out how the parts fit.');
-      const { view, folders } = await projectViewOf(b);
-      const input = relateRepositories(
-        view,
-        folders,
-        new Set(
-          Array.isArray(leftOut)
-            ? leftOut.filter((x): x is string => typeof x === 'string')
-            : [],
-        ),
-      );
-      if (!input.some((r) => r.folder !== null))
-        throw new Error(
-          'None of these repositories is on this computer, so there is nothing to read. Add one in Settings first.',
-        );
-      d.runner.enqueue(id, 'relate', null, {
-        input: JSON.stringify(input),
-        byHand: true,
-      });
-      d.event('brain.project', {
-        action: 'relateAsked',
-        repositories: input.length,
-        here: input.filter((r) => r.folder !== null).length,
-      });
-      changed(id);
-    },
-    'brain:project:suggestions': async (id) => {
-      const b = brainOf(id);
-      const [suggestions, logged = [], ledger] = await Promise.all([
-        readSuggestions(d.git, b.path, now()),
-        d.runLog?.read(id),
-        d.runLedger?.(),
-      ]);
-      const runs = withTokens(
-        [...logged].sort((x, y) => Date.parse(x.at) - Date.parse(y.at)),
-        ledger?.records ?? [],
-        ledger?.sessionOf ?? (() => null),
-      );
-      return { suggestions, lastPass: lastRelateCost(runs) };
-    },
-    'brain:project:dismissSuggestions': async (id, at, repositories) => {
-      const b = live(id);
-      if (
-        typeof at !== 'string' ||
-        (repositories !== null &&
-          (!Array.isArray(repositories) ||
-            repositories.some((r) => typeof r !== 'string')))
-      )
-        throw new Error('The suggestions to dismiss could not be read.');
-      const done = await dismissSuggestions(
-        d.git,
-        b.path,
-        at,
-        repositories ?? 'all',
-      );
-      d.event('brain.project', {
-        action: 'suggestionsDismissed',
-        all: repositories === null,
-        repositories: repositories?.length ?? 0,
-      });
-      if (done) changed(id);
-    },
     'brain:ways:view': async (id) => {
       const b = brainOf(id);
       return ways && waysReady(b)
@@ -2440,7 +1735,6 @@ export function createBrainHandlers(
       d.event('brain.links', { action: 'answered', yes: yes === true ? 1 : 0 });
       changed(id);
     },
-    'brain:azure:overviews': (id) => azure().overviews(id),
     'brain:services:list': (id) => azure().services(id),
     'brain:services:answer': (id, answers) => azure().answer(id, answers),
     'brain:azure:choices': (id, subscriptionId) =>
@@ -2922,21 +2216,6 @@ export function createBrainHandlers(
       runningJoins.get(z.string().max(4000).parse(link).trim()) ?? null,
     'brain:abandonJoin': (joinKey) =>
       waiting.abandon(z.string().max(100).parse(joinKey)),
-    'brain:project:leftOut': (id, fromWindow) =>
-      leftOut.get(
-        z.string().min(1).parse(id),
-        IdentitiesSchema.optional().parse(fromWindow),
-      ),
-    'brain:project:setLeftOut': async (id, identity, out) => {
-      const brainId = z.string().min(1).parse(id);
-      const list = await leftOut.set(
-        brainId,
-        z.string().min(1).max(500).parse(identity),
-        z.boolean().parse(out),
-      );
-      d.leftOutChanged?.(brainId);
-      return list;
-    },
     'brain:discover': (connectionId, refresh) =>
       discoverCustomerBrains(joinDeps, connectionId, {
         cache: discovered,
@@ -2999,17 +2278,6 @@ export function createBrainHandlers(
     'brain:sources': async (id) => {
       const b = brainOf(id);
       return listSources(b.path, (await readState(b.path)).state);
-    },
-    'brain:files': async (id, dir) => {
-      const b = brainOf(id);
-      const keep =
-        dir === 'root'
-          ? (p: string) => ROOT_FILES.has(p)
-          : dir === 'wiki' || dir === 'sources'
-            ? (p: string) => p.startsWith(`${dir}/`)
-            : null;
-      if (!keep) throw new Error(`Unknown folder ${String(dir)}`);
-      return (await listDocs(d.git, b.path, null)).filter((f) => keep(f.path));
     },
     'brain:read': async (id, rel) => ({
       text: (await readDoc(brainOf(id).path, rel)).text,
@@ -3289,6 +2557,17 @@ const JOIN_CHANNEL = /^brain:(previewJoin|join)$/;
 const TEAMS_CHANNEL =
   /^brain:(teams:.*|shareFolder|joinFolder|fillFolderAgain|relinkFolder|dismissLeft|releaseHold)$/;
 
+/** What telemetry gets for the failures whose reasons are private, by channel; the first that fits. */
+const FAILED_PUBLIC: readonly [channel: RegExp, sentence: string][] = [
+  [/^brain:ontology:/, ONTOLOGY_FAILED_PUBLIC],
+  [/^brain:project:/, PROJECT_FAILED_PUBLIC],
+  [/^brain:links:/, LINKS_FAILED_PUBLIC],
+  [/^brain:ways:/, WAYS_FAILED_PUBLIC],
+  [TEAMS_CHANNEL, TEAMS_FAILED_PUBLIC],
+  [JOIN_CHANNEL, JOIN_FAILED_PUBLIC],
+  [/^confluence:/, CONFLUENCE_FAILED_PUBLIC],
+];
+
 /**
  * The `brain:ontology:*` handlers' failures as `PrivateMessageError`: their reasons name pages, kinds, the module file
  * (the brain's slug) or a colleague; those of `brain:project:*` (pages, repositories, addresses) and of a Teams folder. The person is shown the full sentence; telemetry gets
@@ -3297,21 +2576,7 @@ const TEAMS_CHANNEL =
 function privateErrors<H extends object>(handlers: H): H {
   const out = handlers as Record<string, unknown>;
   for (const [channel, fn] of Object.entries(out)) {
-    const said = channel.startsWith('brain:ontology:')
-      ? ONTOLOGY_FAILED_PUBLIC
-      : channel.startsWith('brain:project:')
-        ? PROJECT_FAILED_PUBLIC
-        : channel.startsWith('brain:links:')
-          ? LINKS_FAILED_PUBLIC
-          : channel.startsWith('brain:ways:')
-            ? WAYS_FAILED_PUBLIC
-            : TEAMS_CHANNEL.test(channel)
-              ? TEAMS_FAILED_PUBLIC
-              : JOIN_CHANNEL.test(channel)
-                ? JOIN_FAILED_PUBLIC
-                : channel.startsWith('confluence:')
-                  ? CONFLUENCE_FAILED_PUBLIC
-                  : null;
+    const said = FAILED_PUBLIC.find(([of]) => of.test(channel))?.[1];
     if (!said || typeof fn !== 'function') continue;
     const call = fn as (...args: unknown[]) => Promise<unknown>;
     out[channel] = async (...args: unknown[]) => {

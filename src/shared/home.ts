@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { dayStart, weekStart } from './time';
 import type { UsageTool } from './usage';
 
 /** Each connection's rebuild must finish within this, or it counts as unreachable. */
@@ -112,11 +113,8 @@ export function periodRange(
   period: HomePeriod,
   now: Date,
 ): { from: number; to: number } {
-  const start = new Date(now);
-  start.setHours(0, 0, 0, 0);
-  if (period === 'week')
-    start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
-  else if (period === 'month') start.setDate(1);
+  const start = period === 'week' ? weekStart(now) : dayStart(now);
+  if (period === 'month') start.setDate(1);
   return { from: start.getTime(), to: now.getTime() };
 }
 

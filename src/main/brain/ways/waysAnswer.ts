@@ -549,7 +549,7 @@ export type RulesShown = {
 };
 const RULE_QUOTE = { min: 10, max: 200 } as const;
 /** Words as one is found in the other, whatever the lines they stand on. */
-const evened = (s: string): string => comparable(s).replace(/\s+/g, ' ').trim();
+const evened = (s: string): string => oneLine(comparable(s));
 
 /** The words of a rule that an answer quotes, evened; null when they are not in it, or too few or many to tell. */
 export function ruleQuote(rule: ShownRule, quote: unknown): string | null {

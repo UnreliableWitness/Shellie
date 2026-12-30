@@ -8,12 +8,12 @@ import {
   type BotRead,
 } from './bots';
 import {
+  comparedName,
   draftProblems,
   fitBlocks,
   menuFor,
   MENU_STARTS,
   tagOf,
-  whyNot,
   type MenuWrite,
 } from './botMenu';
 
@@ -57,20 +57,6 @@ describe('the bot menu', () => {
     expect(MENU_STARTS).toContain('new-work-item');
     expect(MENU_STARTS).not.toContain('triaged-work-item');
     expect(MENU_STARTS).not.toContain('schedule');
-  });
-
-  it('gives a reason for every part a start cannot have, and none for one it can', () => {
-    for (const starts of MENU_STARTS) {
-      const menu = menuFor(starts);
-      for (const read of BOT_READS)
-        expect(whyNot(starts, { read }) === null).toBe(
-          menu.reads[read] !== 'no',
-        );
-      for (const write of BOT_WRITES)
-        expect(whyNot(starts, { write }) === null).toBe(
-          menu.writes[write] !== 'no',
-        );
-    }
   });
 
   it('moves blocks to any start as blocks that can run', () => {
@@ -127,6 +113,10 @@ describe('the bot menu', () => {
     expect(tagOf('  Needs Review! ')).toBe('needs-review');
     expect(tagOf('späť')).toBe('sp');
     expect(tagOf('---')).toBe('');
+  });
+
+  it('compares names without their spaces and case', () => {
+    expect(comparedName('  Scope \n Guard ')).toBe('scope guard');
   });
 
   it('names what keeps a draft out of the crew, by field', () => {

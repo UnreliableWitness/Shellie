@@ -8,7 +8,7 @@ import { copyTemplate } from '../../../test-helpers/gitTemplate';
 import { BrainStore } from '../../BrainStore';
 import { scaffoldCopy } from '../../../test-helpers/brainTemplate';
 import type { FolderBrain } from './changeFiles';
-import { joinFolder, startFolder } from './exchange';
+import { joinFolder, startFolderHeld } from './exchange';
 import type { FolderJoinDeps } from './joinFromFolder';
 import { readMarker } from './layout';
 import { MarkerReads } from './markers';
@@ -145,7 +145,7 @@ async function buildStarter(
     work: path.join(tmp, 'a-work'),
     installDir: 'a',
   };
-  const marker = await startFolder(b, info);
+  const marker = await startFolderHeld(b, info);
   return { ...b, root: marker.root };
 }
 

@@ -1,7 +1,7 @@
 /** Key of the envelope the preload wraps a call's arguments in, so main knows when the renderer sent it. */
-export const SENT_AT_KEY = '__shellieSentAt';
+const SENT_AT_KEY = '__shellieSentAt';
 
-export interface SentEnvelope {
+interface SentEnvelope {
   [SENT_AT_KEY]: number;
   args: unknown[];
 }

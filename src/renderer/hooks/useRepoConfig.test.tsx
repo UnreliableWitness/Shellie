@@ -23,7 +23,6 @@ const repo = (id: string): Repo => ({
 });
 
 const configWith = (run: Record<string, string>) => ({
-  worktreeRoot: '/w',
   ...noOverrides,
   config: {
     base: 'main',

@@ -27,7 +27,7 @@ import {
   claudeResultWithSession,
   ExitError,
   type runWithInput,
-} from '../services/prSummary';
+} from '../agents/run';
 import type { AskProgress } from '../../shared/askProgress';
 import {
   claudeEvent,
@@ -201,10 +201,7 @@ const DAY_MS = 86_400_000;
  * Removes settings folders of earlier runs older than a day: a run Shellie was killed during (a crash, a forced quit)
  * never removed its own. Best effort: a folder that cannot be read or removed is left.
  */
-export async function sweepSettingsFolders(
-  base = tmpdir(),
-  now = Date.now(),
-): Promise<void> {
+export async function sweepSettingsFolders(base = tmpdir()): Promise<void> {
   const names = await readdir(base).catch(() => [] as string[]);
   await Promise.all(
     names
@@ -212,7 +209,7 @@ export async function sweepSettingsFolders(
       .map(async (n) => {
         const dir = path.join(base, n);
         const st = await stat(dir).catch(() => null);
-        if (st?.isDirectory() && now - st.mtimeMs > DAY_MS)
+        if (st?.isDirectory() && Date.now() - st.mtimeMs > DAY_MS)
           await rm(dir, { recursive: true, force: true }).catch(
             () => undefined,
           );

@@ -3,8 +3,8 @@ import { csvField, formulaSafe } from '../shared/csv';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-/** Hours to the quarter. */
-const quarters = (seconds: number) => Math.round(seconds / 900) / 4;
+/** Hours in quarter steps, like the time booked on a work item. */
+export const quarters = (seconds: number) => Math.round(seconds / 900) / 4;
 const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
 const cents = (n: number) => Math.round(n * 100) / 100;
 

@@ -1,4 +1,5 @@
 import { perTool, TOOL_SHORT } from './agentTools';
+import { capital, round6 } from './text';
 import type {
   ModelTotals,
   RecentPoint,
@@ -28,13 +29,10 @@ export function tokenMix(u: TaskUsage) {
   return mix;
 }
 
-export function timeline(
-  recent: RecentPoint[],
-  now: number,
-  o = { hours: 6, binMinutes: 15 },
-): Bin[] {
-  const binMs = o.binMinutes * 60_000;
-  const count = (o.hours * 60) / o.binMinutes;
+/** The last six hours in quarters of an hour. */
+export function timeline(recent: RecentPoint[], now: number): Bin[] {
+  const binMs = 15 * 60_000;
+  const count = 24;
   // Bins sit on clock quarter hours (every time zone is a whole number of quarter hours off UTC), so whole
   // hours fall on bin edges; the last bin is the current, partly elapsed one.
   const from = Math.floor(now / binMs) * binMs - (count - 1) * binMs;
@@ -73,8 +71,6 @@ export function hourTicks(bins: Bin[]): { edge: number; at: number }[] {
   });
 }
 
-const titleCase = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
-
 /**
  * A short model name for charts: "Sonnet 5.5" from the label "Claude Sonnet 5.5" or from an id like
  * `claude-sonnet-5-5` that the rate table does not know; other names stay as they are.
@@ -83,7 +79,7 @@ export function shortModelName(label: string): string {
   const named = /^Claude (.+)$/.exec(label);
   if (named) return named[1];
   const id = /^claude-([a-z]+)-(\d+)(?:-(\d))?(?:-\d{8})?$/.exec(label);
-  if (id) return `${titleCase(id[1])} ${id[2]}${id[3] ? `.${id[3]}` : ''}`;
+  if (id) return `${capital(id[1])} ${id[2]}${id[3] ? `.${id[3]}` : ''}`;
   return label;
 }
 
@@ -98,8 +94,6 @@ export const modelShares = (models: ModelTotals[]): number[] => {
   const total = models.reduce((n, m) => n + m.costEur, 0);
   return models.map((m) => (total > 0 ? m.costEur / total : 0));
 };
-
-const round6 = (n: number): number => Math.round(n * 1e6) / 1e6;
 
 type Building = {
   node: UsageNode;

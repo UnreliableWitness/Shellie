@@ -1,3 +1,4 @@
+import { capital } from '../../../shared/text';
 import { auditKey, isAuditKey, PLAN_PART } from '../../../shared/botAudit';
 import { wouldAsk } from '../../../shared/botImplement';
 import { fixSaid, isBuildKey } from '../../../shared/botFix';
@@ -19,10 +20,10 @@ import {
   computerOf,
   customSaid,
   implementSaid,
-  inSentence,
   keeperAnswerWords,
   outcomeWords,
 } from './botWords';
+import { inSentence } from './botLine';
 import { KEEPER_SAID } from './KeeperCards';
 
 /** One run of a bot in a list: this computer's own, or what the tracker shows of a colleague's. */
@@ -208,7 +209,7 @@ export const weekRows = (week: BotTeamWeek, botId: string): RunRow[] =>
       at: d.at,
       itemId: null,
       repo: null,
-      title: d.what.charAt(0).toUpperCase() + d.what.slice(1),
+      title: capital(d.what),
       said: DID[d.kind],
       ranWith: computerOf(d.by),
       url: d.url,

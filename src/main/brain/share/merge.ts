@@ -58,7 +58,8 @@ import { REDACTED, redactValues } from '../scrub';
 import { mergeTidy, TIDY_FILE, type TidyFile } from '../tidy';
 import { renderSource, sha256, slugify, sourceFileName } from '../sourceFile';
 import { CONFLUENCE_FILE, mergeConfluenceFile } from './confluenceFile';
-import { isAncestor, isRecord, parseJsonOrNull, type GitRun } from './gitUtil';
+import { isRecord } from '../../../shared/guards';
+import { isAncestor, parseJsonOrNull, type GitRun } from './gitUtil';
 import {
   mergeBook,
   mergeConflicts,

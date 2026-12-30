@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BOT_KINDS, type BotPage } from '../../shared/bots';
 import { GitClient } from '../services/GitClient';
-import { runWithInput } from '../services/prSummary';
+import { runWithInput } from '../agents/run';
 import { fakeGithub, type FakeAnswer } from '../test-helpers/fakeGithub';
 import { NO_WIKI_CLONES } from '../test-helpers/trackerParts';
 import { fakeOpencode } from '../test-helpers/fakeOpencode';

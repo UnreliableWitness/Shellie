@@ -60,7 +60,7 @@ type DataMigration = {
   failed?: true;
 };
 
-export type Copy = (
+type Copy = (
   src: string,
   dest: string,
   filter?: (src: string) => boolean,

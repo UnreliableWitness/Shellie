@@ -262,7 +262,7 @@ const relateFailure = (
     : { job: last };
 };
 
-export type ProjectEditor = {
+type ProjectEditor = {
   /** The view shown: while hidden, the one last shown. Null until the first read. */
   view: ProjectView | null;
   /** The last read failed. */

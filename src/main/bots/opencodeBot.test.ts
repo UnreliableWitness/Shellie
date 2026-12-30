@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { runWithInput } from '../services/prSummary';
+import { runWithInput } from '../agents/run';
 import { fakeOpencode } from '../test-helpers/fakeOpencode';
 import { botLimit } from './limit';
 import {

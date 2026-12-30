@@ -6,49 +6,10 @@
 // is never touched. It removes nothing: the branches and the item stay until someone takes them away.
 //   K5 what a pull request answers before and after it is completed (status, closedDate, the merge commits)
 //   K6 how the pull request shows on the work item (the relation), and whether completing it closes the item
-import { execFileSync } from 'node:child_process';
+import { connect, json, pause, say } from './client.mjs';
 
-const [orgUrl, project, service] = process.argv.slice(2);
-if (!orgUrl || !project || !service) {
-  console.error(
-    'Usage: node tools/ado/keeper-pr-facts-check.mjs <organizationUrl> <project> <keychain-service>',
-  );
-  process.exit(64);
-}
-const pat = execFileSync(
-  'security',
-  ['find-generic-password', '-a', 'shellie', '-s', service, '-w'],
-  { encoding: 'utf8' },
-).trim();
-const auth = `Basic ${Buffer.from(`:${pat}`).toString('base64')}`;
-const p = encodeURIComponent(project);
+const { ok, p } = connect();
 const V = 'api-version=7.1';
-
-const ok = async (path, init = {}) => {
-  const res = await fetch(`${orgUrl}${path}`, {
-    ...init,
-    headers: {
-      authorization: auth,
-      accept: 'application/json',
-      ...init.headers,
-    },
-  });
-  let text = await res.text();
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  if (res.status >= 300)
-    throw new Error(
-      `${res.status} ${path.split('?')[0]}: ${text.slice(0, 300)}`,
-    );
-  return JSON.parse(text);
-};
-const json = (method, body, type = 'application/json') => ({
-  method,
-  headers: { 'content-type': type },
-  body: JSON.stringify(body),
-});
-const say = (k, v) =>
-  console.log(`${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`);
-const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const repos = await ok(`/${p}/_apis/git/repositories?${V}`);
 const repo = repos.value[0];

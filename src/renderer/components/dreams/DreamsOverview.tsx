@@ -15,7 +15,7 @@ import {
   waitLine,
   whenWords,
 } from './dreamWords';
-import { spacedNumber } from './folders';
+import { spacedNumber } from '../../../shared/text';
 import { SwitchedOffNotice } from './SwitchedOffNotice';
 import { UsageBar } from './UsageBar';
 import { ConfirmBar, HelpTip } from '../ui';

@@ -3,7 +3,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitClient } from '../../services/GitClient';
-import { OUTSIDE_EDIT_MESSAGE } from '../brainHandlers';
 import { applyTemplates, scaffoldBrain } from '../scaffold';
 import {
   isPersonFree,
@@ -17,6 +16,7 @@ import {
   SQUASH_MESSAGE,
   WAYS_LEARNED_MESSAGE,
   WAYS_USED_MESSAGE,
+  OUTSIDE_EDIT_MESSAGE,
 } from '../brainCommits';
 import { PROJECT_MODULE_MARK } from '../templates';
 import { copyTemplate } from '../../test-helpers/gitTemplate';

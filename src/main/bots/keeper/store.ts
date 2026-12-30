@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { sameName } from '../../../shared/text';
 import path from 'node:path';
 import {
   applyProposal,
@@ -112,8 +113,7 @@ export async function safePage(
         : null;
     if (!names.includes(name)) {
       // Another case of the name is the same file on this disk.
-      if (names.some((n) => n.toLowerCase() === name.toLowerCase()))
-        return null;
+      if (names.some((n) => sameName(n, name))) return null;
       return { file: path.join(brainDir, page), now: null };
     }
     const at = path.join(dir, name);
@@ -152,7 +152,7 @@ export function answerQuestion(
   });
 }
 
-export type AnswerResult =
+type AnswerResult =
   | 'ok'
   /** Someone answered it first, or it is not there. */
   | 'answered'

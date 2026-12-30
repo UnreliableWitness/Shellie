@@ -1,5 +1,5 @@
 import { amount, healthUsed, usedOfLimit } from '../../cost/limitWords';
-import { useEffect, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { brainJobKey } from '../../../../shared/askProgress';
 import {
   SYNC_TIMEOUT_MS,
@@ -8,6 +8,7 @@ import {
 } from '../../../../shared/brain';
 import { plural } from '../../../../shared/text';
 import { api } from '../../../api';
+import { useNow } from '../../../hooks/useClock';
 import { useStore } from '../../../store';
 import { AskSteps } from '../../ask/AskSteps';
 import { BusyBar } from '../BusyBar';
@@ -45,11 +46,7 @@ const mmss = (ms: number) => {
 
 /** What the sync a share waits on is doing: queued, running and for how long, or paused by the daily limit. */
 function SyncLine({ brain }: { brain: BrainView }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+  const now = useNow(true, 1000);
   const job = brain.jobs.find(
     (j) =>
       j.kind === 'sync' &&
@@ -118,11 +115,7 @@ function SyncLine({ brain }: { brain: BrainView }) {
 
 /** The line a share in progress shows: its step, a moving bar, and how long it has taken. */
 function ShareProgress({ run }: { run: Run }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+  const now = useNow(true, 1000);
   const seconds = Math.round((now - run.since) / 1000);
   const known = run.step === 'uploading' && run.percent !== null;
   return (

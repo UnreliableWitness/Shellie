@@ -37,8 +37,6 @@ import {
 } from './report';
 import { allPageMarks, oneMark, treesOf, uncovered } from './trees';
 
-export { lookAudit, whyNoLook } from './look';
-
 /**
  * The Security auditor: it makes a plan of a project's parts, then looks at one part a run. What is next is
  * `lookAudit`'s; a run is the driver's (`run/driver.ts`), on one of two paths:

@@ -20,7 +20,11 @@ import type { TaskView } from '../../shared/types';
 import { allCommands } from '../commands/registry';
 import { useStore } from '../store';
 import { emptyState, result, viewOf } from '../test-helpers/dreamFixtures';
-import { installFakeApi, type FakeHandlers } from '../test-helpers/fakeApi';
+import {
+  callsOf,
+  installFakeApi,
+  type FakeHandlers,
+} from '../test-helpers/fakeApi';
 import { LEAK_IN_BRANCH } from '../../shared/secrets';
 import { DreamScreen } from './DreamScreen';
 import { activateProject } from '../test-helpers/project';
@@ -199,11 +203,6 @@ function fakeMain(r: DreamResult | null, extra: FakeHandlers = {}) {
 
 const openCommand = () =>
   allCommands().find((c) => c.id === 'dream.openAsTask');
-
-const callsOf = (
-  calls: { channel: string; args: unknown[] }[],
-  channel: string,
-) => calls.filter((c) => c.channel === channel).map((c) => c.args);
 
 const list = () => screen.getByRole('navigation', { name: 'Proposal list' });
 const rowButton = (title: string) =>

@@ -1,13 +1,14 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { z } from 'zod';
+import { serial } from '../async';
 import { renameWithRetry, writeAtomic } from '../fsRetry';
 import { errorMessage } from '../../shared/errors';
 
 /** One JSON document on disk, zod-validated, written atomically and serially; a corrupt file is backed up. */
 export class JsonFileStore<T> {
   private current: T;
-  private queue: Promise<unknown> = Promise.resolve();
+  private readonly serial = serial();
 
   constructor(
     private readonly file: string,
@@ -61,9 +62,23 @@ export class JsonFileStore<T> {
     }
   }
 
+  private loaded: Promise<void> | null = null;
+
+  /** `load`, once: later calls wait for the first. One that failed is tried again by the next call. */
+  loadOnce(): Promise<void> {
+    this.loaded ??= this.load().then(
+      () => undefined,
+      (e: unknown) => {
+        this.loaded = null;
+        throw e;
+      },
+    );
+    return this.loaded;
+  }
+
   /** Resolves once every queued update has finished (failed ones included). */
   async settled(): Promise<void> {
-    await this.queue;
+    await this.serial(async () => undefined);
   }
 
   /**
@@ -99,14 +114,14 @@ export class JsonFileStore<T> {
       this.dirty = false;
       return next;
     };
-    return this.enqueue(run);
+    return this.serial(run);
   }
 
   /** Writes a change that `update` kept in memory; nothing when there is none. */
   flush(): Promise<void> {
     if (this.later) clearTimeout(this.later);
     this.later = null;
-    return this.enqueue(async () => {
+    return this.serial(async () => {
       if (!this.dirty) return;
       await this.write(this.current);
       this.dirty = false;
@@ -115,12 +130,6 @@ export class JsonFileStore<T> {
 
   private dirty = false;
   private later: ReturnType<typeof setTimeout> | null = null;
-
-  private enqueue<R>(run: () => Promise<R>): Promise<R> {
-    const result = this.queue.then(run, run);
-    this.queue = result.catch(() => undefined);
-    return result;
-  }
 
   private async write(value: T): Promise<void> {
     await fs.mkdir(path.dirname(this.file), { recursive: true });

@@ -18,7 +18,7 @@ import {
 /** A connection on this computer, as the report knows it. */
 export type SignInConnection = { id: string; tracker: Tracker };
 
-export type SignInKind = 'github' | 'azure-devops' | 'azure';
+type SignInKind = 'github' | 'azure-devops' | 'azure';
 
 /** The names that are each sign-in, case ignored. */
 const NAMES: { kind: SignInKind; names: string[] }[] = [

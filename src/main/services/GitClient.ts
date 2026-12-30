@@ -167,11 +167,11 @@ const LOCK_FILES = [
   'poetry.lock',
 ];
 
-/** `origin/main` -> origin and main when `origin` is one of `remotes`; null for anything else. */
 /** `name=value` git settings as the `-c` flags that go before the command. */
 export const configFlags = (config: string[]): string[] =>
   config.flatMap((c) => ['-c', c]);
 
+/** `origin/main` -> origin and main when `origin` is one of `remotes`; null for anything else. */
 export function splitRemoteRef(
   ref: string,
   remotes: string[],
@@ -821,8 +821,7 @@ export class GitClient {
    * Pushes a branch and sets its upstream. Never forces; a failure throws git's own stderr. Runs without a
    * console, so ssh runs in batch mode (unless the user set their own ssh command) and the push gives up
    * after `pushTimeoutMs`. Git Credential Manager stays on: users sign in through it.
-   */
-  /**
+   *
    * `forceWithLease` replaces the remote branch when it is still where this clone last saw it: only for a branch
    * Shellie made and owns (a dream's), rebuilt after an earlier push.
    */
@@ -1004,7 +1003,6 @@ export class GitClient {
       branch,
       ahead,
       behind,
-      hasUpstream: Boolean(upstream),
       files,
       upstream: upstream ?? null,
     };

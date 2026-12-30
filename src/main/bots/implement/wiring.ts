@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { sameName } from '../../../shared/text';
 import type { Connection, Repo, Task } from '../../../shared/types';
 import { taskConnectionId } from '../../../shared/workspaces';
 import { readShelliePages } from '../../brain/project/pages';
@@ -232,7 +233,7 @@ export function createImplementWiring(d: ImplementWiringDeps) {
           return (
             repo === null ||
             item.project === null ||
-            item.project.toLowerCase() === repo.toLowerCase()
+            sameName(item.project, repo)
           );
         }),
       workRepositories: () => workOf(project, conn),

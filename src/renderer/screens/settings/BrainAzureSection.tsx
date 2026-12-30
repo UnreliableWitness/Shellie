@@ -24,7 +24,7 @@ import {
 import { isProduction } from '../../../shared/botLook';
 import { errorMessage } from '../../../shared/errors';
 import { readsTraffic, withTraffic } from '../../../shared/running';
-import { plural } from '../../../shared/text';
+import { sameName, plural } from '../../../shared/text';
 import { api } from '../../api';
 import { shortDay } from '../../components/brain/recent';
 import { isMember } from '../../components/brain/SharingControls';
@@ -423,9 +423,7 @@ function AddEnvironment({
   const extra = typed.trim();
   const badGroup = extra !== '' && !isResourceGroup(extra);
   // Azure's group names ignore case: a typed one that is ticked already is not added twice.
-  const typedTicked = ticked.some(
-    (t) => t.toLowerCase() === extra.toLowerCase(),
-  );
+  const typedTicked = ticked.some((t) => sameName(t, extra));
   const picked = [
     ...ticked,
     ...(extra && !badGroup && !typedTicked ? [extra] : []),

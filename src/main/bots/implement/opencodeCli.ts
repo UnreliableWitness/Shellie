@@ -20,7 +20,7 @@ import {
 } from '../../tasks/agentLaunch';
 import { processAlive } from '../../terminalHost/pidFile';
 import { BRAIN_AGENT } from '../../../shared/brainAgent';
-import { usedOf } from '../claudeBot';
+import { usedOf } from '../../agents/claudeOutput';
 import { obj } from '../report';
 import {
   lastReport,

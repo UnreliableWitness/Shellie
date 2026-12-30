@@ -16,7 +16,7 @@ import type { BuildIdea } from '../../../shared/botBuild';
 import { NUMBERS } from '../../../shared/botImplement';
 import { eur, hhmm, plural } from '../../format';
 import { clip } from '../../../shared/text';
-import { inSentence, whenWords, type BotLine } from './botWords';
+import { inSentence, whenWords, type BotLine } from './botLine';
 
 /**
  * What the pages say of a build of the Implementer, and which buttons they give: one place for the run's page and the
@@ -26,7 +26,7 @@ import { inSentence, whenWords, type BotLine } from './botWords';
 /** A button of a build: something done with it, or a place it opens. */
 export type BuildButton = BuildAct | 'task' | 'changes';
 
-export type BuildHead = {
+type BuildHead = {
   tone: BotLine['tone'];
   head: string;
   /** A sentence each. */
@@ -816,7 +816,7 @@ export const ideaWords = (idea: BuildIdea | null): string =>
         .join(' · ')
     : 'Its own way';
 
-export type CriterionRow = {
+type CriterionRow = {
   tone: BotLine['tone'];
   /** The state for who does not see its dot. */
   said: string;

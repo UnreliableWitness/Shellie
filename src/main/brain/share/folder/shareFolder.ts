@@ -22,7 +22,8 @@ import { PRE_SHARE_REF } from '../BrainSync';
 import { readOrigin } from '../files';
 import { headOf, lines } from '../gitUtil';
 import type { JoinDeps } from '../join';
-import { sameName, sameOrg } from '../projectMatch';
+import { sameName } from '../../../../shared/text';
+import { sameOrg } from '../projectMatch';
 import { treeSecretFiles } from '../secretScan';
 import {
   BUSY,

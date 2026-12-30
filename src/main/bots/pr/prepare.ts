@@ -4,10 +4,18 @@ import type { BotRead } from '../../../shared/bots';
 import { workItemSection } from '../../../shared/naming';
 import type { ItemDetails } from '../../../shared/tracker';
 import { unattendedConfig } from '../../dreams/dreamGit';
-import type { BotPr, BotPrVersion } from '../../../shared/botTracker';
+import {
+  botItemKey,
+  type BotPr,
+  type BotPrVersion,
+} from '../../../shared/botTracker';
+import { errorMessage } from '../../../shared/errors';
+import { oneLine } from '../../../shared/text';
+import type { ItemsPart, PullsPart } from '../../trackers/Tracker';
 import type { GitClient } from '../../services/GitClient';
 import { NO_BRAIN_FILES, placeBrain, type BrainFiles } from '../brainFolder';
-import { PR_DIFF_MAX, placeRepo, sha } from '../prepare';
+import { freshFolders, PR_DIFF_MAX, placeRepo, sha } from '../prepare';
+import { ItemFailure, SetupFailure } from '../run/driver';
 import { changedLines, inChange } from './diff';
 
 /**
@@ -62,6 +70,73 @@ export class FetchFailed extends Error {
   }
 }
 
+/**
+ * The colleague's clone learns the branches; its own checkout is never moved. Why this computer's git could not fetch
+ * the last one it failed on; null when it could.
+ */
+export async function fetchBranches(
+  git: Pick<GitClient, 'fetch'>,
+  repoPath: string,
+  branches: string[],
+): Promise<string | null> {
+  let failed: string | null = null;
+  for (const branch of branches) {
+    // A branch may be named like an option of git; such a name is never handed to it.
+    if (branch.startsWith('-')) continue;
+    await git
+      .fetch(repoPath, `origin/${branch}`, { unattended: true })
+      .catch((e: unknown) => {
+        const why = errorMessage(e);
+        // A branch that is gone is the target's matter; anything else is this computer's git.
+        if (!/has no branch|couldn't find remote ref/i.test(why)) failed = why;
+      });
+  }
+  return failed;
+}
+
+/** A run's failure for the driver: commits that are not there are the target's, a fetch that failed is this computer's. */
+export const asFailure = (e: unknown): unknown => {
+  if (e instanceof FetchFailed) return new SetupFailure(e.message);
+  return e instanceof Error && e.message === NOT_FETCHED
+    ? new ItemFailure(NOT_FETCHED)
+    : e;
+};
+
+/** The colleague's clone of the pull request's repository. */
+export async function cloneOfPr(
+  clone: (repo: string) => Promise<string | null>,
+  pr: Pick<BotPr, 'repo'>,
+): Promise<string> {
+  const repoPath = await clone(pr.repo);
+  if (!repoPath)
+    throw new SetupFailure(
+      `This computer has no clone of ${pr.repo}, the pull request’s repository`,
+    );
+  return repoPath;
+}
+
+/** The first five work items the pull request is linked to; none when the bot reads no work items. */
+export async function linkedItems(
+  tracker: {
+    pulls: Pick<PullsPart, 'workItems'>;
+    items: Pick<ItemsPart, 'details'>;
+  },
+  place: string,
+  pr: Pick<BotPr, 'id' | 'repoId'>,
+  reads: readonly BotRead[],
+): Promise<{ id: number; details: ItemDetails }[]> {
+  if (!reads.includes('work-items')) return [];
+  const items: { id: number; details: ItemDetails }[] = [];
+  const linked = await tracker.pulls.workItems(place, pr.repoId, pr.id);
+  for (const { repo, id } of linked.slice(0, 5)) {
+    const details = await tracker.items
+      .details(botItemKey(place, repo, id))
+      .catch(() => null);
+    if (details) items.push({ id, details });
+  }
+  return items;
+}
+
 export async function preparePr(
   d: { git: Git },
   o: {
@@ -86,33 +161,13 @@ export async function preparePr(
     signal?: AbortSignal;
   },
 ): Promise<PrFolder> {
-  const work = path.join(o.root, 'work');
-  const out = path.join(o.root, 'out');
-  const reposDir = path.join(work, 'repos');
-  const hooks = path.join(o.root, 'no-hooks');
+  const { work, out, reposDir, hooks } = await freshFolders(o.root);
   const notes: string[] = [];
-  await fsp.rm(out, { recursive: true, force: true });
-  await fsp.mkdir(out, { recursive: true });
-  await fsp.mkdir(hooks, { recursive: true });
-  await fsp.mkdir(reposDir, { recursive: true });
-  for (const name of await fsp.readdir(work))
-    if (name !== 'repos')
-      await fsp.rm(path.join(work, name), { recursive: true, force: true });
 
-  // The colleague's clone learns the two branches; its own checkout is never moved.
-  let fetchFailed: string | null = null;
-  for (const branch of [o.pr.source, o.pr.target]) {
-    // A branch may be named like an option of git; such a name is never handed to it.
-    if (branch.startsWith('-')) continue;
-    await d.git
-      .fetch(o.repoPath, `origin/${branch}`, { unattended: true })
-      .catch((e: unknown) => {
-        const why = e instanceof Error ? e.message : String(e);
-        // A branch that is gone is the pull request's matter; anything else is this computer's git.
-        if (!/has no branch|couldn't find remote ref/i.test(why))
-          fetchFailed = why;
-      });
-  }
+  const fetchFailed = await fetchBranches(d.git, o.repoPath, [
+    o.pr.source,
+    o.pr.target,
+  ]);
   if (o.signal?.aborted) throw new Error('stopped');
   const head = o.version.head && (await sha(d.git, o.repoPath, o.version.head));
   if (!head) {
@@ -204,13 +259,12 @@ export async function preparePr(
     }
   }
 
-  const one = (s: string) => s.replace(/\s+/g, ' ').trim();
   const items = o.reads.includes('work-items') ? o.items : [];
-  const prText = `# Pull request ${o.pr.id}: ${one(o.pr.title)}
+  const prText = `# Pull request ${o.pr.id}: ${oneLine(o.pr.title)}
 
-Repository: ${one(o.pr.repo)}
-Opened by: ${one(o.pr.author) || '(unknown)'}
-From branch \`${one(o.pr.source)}\` into \`${one(o.pr.target)}\`
+Repository: ${oneLine(o.pr.repo)}
+Opened by: ${oneLine(o.pr.author) || '(unknown)'}
+From branch \`${oneLine(o.pr.source)}\` into \`${oneLine(o.pr.target)}\`
 ${o.landed ? 'Completed: this is what it brought to the target branch' : `Version ${o.version.id} of the pull request`}
 
 ## Description

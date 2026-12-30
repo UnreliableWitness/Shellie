@@ -9,6 +9,7 @@ import {
   reviewReady,
   type Brain,
 } from '../../shared/brain';
+import { weekStart } from '../../shared/time';
 import { MAX_BOOK_ATTEMPTS } from './bookPass';
 
 const DAY_MS = 24 * 3600 * 1000;
@@ -16,18 +17,12 @@ export const TICK_MS = 15 * 60 * 1000;
 /** A refresh that failed (offline, no access) is tried again after this, not on every tick. */
 const RETRY_MS = 60 * 60 * 1000;
 
-/** Monday 00:00 local of `now`'s week (the most recent Monday, today when it is one). */
-function lastMonday(now: Date): Date {
-  const back = (now.getDay() + 6) % 7;
-  return new Date(now.getFullYear(), now.getMonth(), now.getDate() - back);
-}
-
 /** Whether what a brain does once a week, from Monday on, was not done yet in `at`'s week. */
 const isWeekDue = (last: string | null, at: Date): boolean =>
-  !last || Date.parse(last) < lastMonday(at).getTime();
+  !last || Date.parse(last) < weekStart(at).getTime();
 
 /** One automatic pass of a brain, asked from the second check on for live brains this machine runs. */
-export type BrainPass = {
+type BrainPass = {
   /** For the log: `[brain] <name> pass failed`. */
   name: string;
   /** Whether the brain is due for the pass; absent: every brain. */
@@ -189,7 +184,7 @@ export function startBrainScheduler(d: {
           )
           .finally(() => refreshing.delete(b.id));
       }
-      const monday = lastMonday(at).getTime();
+      const monday = weekStart(at).getTime();
       if (
         b.options.weeklyDigest &&
         digested.get(b.id) !== monday &&

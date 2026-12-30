@@ -1,5 +1,5 @@
 import type { AttentionState } from '../../shared/attention';
-import type { Turn } from '../brain/sessionDigest';
+import type { Turn } from '../sessions/sessionDigest';
 import { hasLine, readReply } from './protocol';
 
 /** How long Shellie waits for the tab's answer before writing the description without it. */

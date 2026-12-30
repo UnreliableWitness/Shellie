@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { canRunAgent, recordPause, recordRun } from './activity.mjs';
 import { budgetFor, loadActivity, saveActivity } from './activityStore.mjs';
 import { runClaude } from './claude.mjs';
-import { isTrusted, parseConfig, parseTrusted } from './config.mjs';
+import { isTrusted } from './config.mjs';
 import { createGitHub, readTokenFile } from './github.mjs';
 import { buildImplementPrompt } from './implement.mjs';
 import { missingLabels } from './labels.mjs';
@@ -40,6 +40,7 @@ import { REVIEW_ALLOWED_TOOLS } from './review.mjs';
 import { defang, findStatusComment, parseStatus } from './state.mjs';
 import { buildTriagePrompt } from './triage-io.mjs';
 import { TRIAGE_ALLOWED_TOOLS } from './triage.mjs';
+import { REPOSITORY, loadConfig, loadTrusted } from './start.mjs';
 
 const execFile = promisify(execFileCb);
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -464,10 +465,9 @@ function realAgents(config) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const repo = process.env.GITHUB_REPOSITORY ?? 'UnreliableWitness/Shellie';
   const text = (p) => readFileSync(join(ROOT, p), 'utf8');
-  const config = parseConfig(text('.github/agents/config.yml'));
-  const trusted = parseTrusted(text('.github/agents/trusted.yml'));
+  const config = loadConfig();
+  const trusted = loadTrusted();
   const out = process.env.GITHUB_STEP_SUMMARY;
   const summary = (line) => {
     console.log(line);
@@ -482,7 +482,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     ? 'shadow'
     : weeklyMode(process.env.AGENTS_MODE, process.env.AGENTS_WEEKLY_MODE);
   const gh = createGitHub(
-    repo,
+    REPOSITORY,
     dry ? undefined : readTokenFile(process.env.AGENTS_GH_TOKEN_FILE),
   );
   const now = new Date();

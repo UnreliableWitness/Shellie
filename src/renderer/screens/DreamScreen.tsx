@@ -10,7 +10,7 @@ import {
   useState,
 } from 'react';
 import type { DreamProposal, DreamResult } from '../../shared/dreams';
-import { brainWaiting, keptOn } from '../../shared/dreams';
+import { brainWaiting, isTaken, keptOn } from '../../shared/dreams';
 import { errorMessage } from '../../shared/errors';
 
 const ELLIPSIS = String.fromCharCode(0x2026);
@@ -18,14 +18,13 @@ import { api } from '../api';
 import {
   checkLine,
   dreamTaskName,
-  taken,
   whenWords,
 } from '../components/dreams/dreamWords';
 import { ProposalDetail } from '../components/dreams/ProposalDetail';
 import { useProposalDiff } from '../components/dreams/useProposalDiff';
 import { useSendDream } from '../components/dreams/useSendDream';
 import { ProposalGroup } from '../components/dreams/ProposalGroup';
-import { spacedNumber } from '../components/dreams/folders';
+import { spacedNumber } from '../../shared/text';
 import { useDreamsState } from '../components/dreams/useDreams';
 import { useBusyCall } from '../hooks/useBusyCall';
 import {
@@ -193,7 +192,7 @@ function Review({
     closing ||
     adjusting !== null ||
     pendingDrop?.id === p.id ||
-    taken(result, p);
+    isTaken(result, p);
 
   const openAsTask = () =>
     call('open', async () => {
@@ -456,9 +455,9 @@ function Review({
             diff={diff}
             shownAsk={shownAt}
             onShowAsk={onShowAsk}
-            done={taken(result, chosen)}
+            done={isTaken(result, chosen)}
             actions={
-              taken(result, chosen) ? null : chosen.dropped ? (
+              isTaken(result, chosen) ? null : chosen.dropped ? (
                 <button
                   type="button"
                   className="btn"

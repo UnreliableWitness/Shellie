@@ -11,6 +11,7 @@ import {
   citedPaths,
   linkCited,
   type AskThread,
+  type AskExchange,
 } from '../../../shared/brainAsk';
 import { errorMessage } from '../../../shared/errors';
 import type { SendAnswerResult } from '../../../shared/ipc';
@@ -19,7 +20,7 @@ import type { TerminalDef } from '../../../shared/types';
 import { api } from '../../api';
 import { shortDate } from '../../format';
 import { useCopied } from '../../hooks/useCopied';
-import { type AskExchange, useStore } from '../../store';
+import { useStore } from '../../store';
 import {
   AskComposer,
   AskFailed,
@@ -48,10 +49,6 @@ const SEND_REFUSED: Record<
   none: 'No agent tab can take it right now.',
 };
 
-/**
- * What a task asked its brain, in the Brain tab: each question with its answer (the pages it names as links and as
- * cards), oldest first, then a follow-up. The thread lives in the store, so an answer lands while another tab shows.
- */
 /** The earlier threads of an asker, newest first. */
 const earlierOf = (earlier: AskThread[], owner: string): AskThread[] =>
   earlier
@@ -104,6 +101,10 @@ export function EarlierQuestions({ owner }: { owner: string }) {
   );
 }
 
+/**
+ * What a task asked its brain, in the Brain tab: each question with its answer (the pages it names as links and as
+ * cards), oldest first, then a follow-up. The thread lives in the store, so an answer lands while another tab shows.
+ */
 export function BrainAnswers({
   brain,
   owner,

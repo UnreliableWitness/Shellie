@@ -219,7 +219,7 @@ export type BotRunDetail = BotRunRow & {
   posted: boolean;
 };
 
-export type BotRunning = {
+type BotRunning = {
   runId: string | null;
   botId: string | null;
   itemId: number;
@@ -250,8 +250,6 @@ export type BotsView = {
   looks: Record<string, LookEnvironment[]>;
   /** The ways the Implementer goes by between Shellie's check and the review: the brain's rules for that; none: it does nothing then. */
   beforeReview: string[];
-  /** Whether every bot that is on here has a model Shellie has a price for, so the limit can be in euros. */
-  euroLimitOffered: boolean;
   wait: BotWait;
   /** Epoch ms: when this computer last looked for work for the project's bots; null when it never did. */
   lastLook: number | null;
@@ -470,7 +468,6 @@ export type BotTeamRun = {
   itemUrl: string | null;
 };
 
-/** A work item to try a bot on. */
 /** A fix a failed-build bot made on this computer, as its card shows it. */
 export type BotFixCard = FixResult & {
   runId: string;

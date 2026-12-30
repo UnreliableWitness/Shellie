@@ -4,12 +4,11 @@
 // to GitHub. A GitHub App cannot change a personal account's projects, so this uses the owner's classic token
 // (scopes project and public_repo), handed over in a file and used only here, never where an agent runs.
 import { execFile } from 'node:child_process';
-import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { parseConfig } from './config.mjs';
 import { createGitHub, readTokenFile, withRetry } from './github.mjs';
 import { COLUMNS, ownerIntent } from './project-columns.mjs';
 import { planSync, readyRank } from './project-sync.mjs';
+import { loadConfig, summary } from './start.mjs';
 
 const OWNER = 'UnreliableWitness';
 const REPO = 'Shellie';
@@ -258,23 +257,13 @@ export async function runSync({ ql, gh, config, summary }) {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const token = readTokenFile(process.env.AGENTS_PROJECT_TOKEN_FILE);
-  const out = process.env.GITHUB_STEP_SUMMARY;
-  const summary = (line) => {
-    console.log(line);
-    if (out) appendFileSync(out, `- ${line}\n`);
-  };
   if (!token) {
     summary('No AGENTS_PROJECT_TOKEN: the board is not synced.');
   } else {
     await runSync({
       ql: createGraphQL(token),
       gh: createGitHub(`${OWNER}/${REPO}`, token),
-      config: parseConfig(
-        readFileSync(
-          new URL('../../.github/agents/config.yml', import.meta.url),
-          'utf8',
-        ),
-      ),
+      config: loadConfig(),
       summary,
     });
   }

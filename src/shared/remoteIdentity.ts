@@ -154,7 +154,7 @@ export function cleanAddress(url: string): string | null {
 }
 
 /** Whether a path segment, or the ssh user name, is certainly a token (prefixes only, never length). */
-export const tokenInAddress = (url: string): boolean => {
+const tokenInAddress = (url: string): boolean => {
   const r = parseRemote(url);
   if (!r) return false;
   const user = r.user === null ? null : decode(r.user);
@@ -164,7 +164,7 @@ export const tokenInAddress = (url: string): boolean => {
   );
 };
 
-export type AddressCheck =
+type AddressCheck =
   | { ok: true; clean: string; identity: string }
   | { ok: false; problem: string };
 

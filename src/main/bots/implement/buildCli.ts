@@ -52,7 +52,7 @@ export type BuildAgentCall = {
 );
 
 /** Where an agent reads through Shellie (`lookServer.ts`). */
-export type LookWay = { url: string; headers: { authorization: string } };
+type LookWay = { url: string; headers: { authorization: string } };
 
 /** What the report of a call is known by. */
 export type ReportKind = 'build' | 'review' | 'look';

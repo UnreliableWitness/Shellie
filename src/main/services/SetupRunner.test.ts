@@ -1232,7 +1232,7 @@ describe('ensureExcluded', () => {
   it('adds the pattern exactly once under concurrent calls', async () => {
     const repo = makeRepo();
     await Promise.all(
-      Array.from({ length: 5 }, () => ensureExcluded(git, repo, '.shellie/')),
+      Array.from({ length: 5 }, () => ensureExcluded(git, repo)),
     );
     const text = readFileSync(
       path.join(repo, '.git', 'info', 'exclude'),

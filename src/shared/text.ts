@@ -53,3 +53,26 @@ export const andList = (xs: readonly string[]): string =>
   xs.length < 2
     ? xs.join('')
     : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`;
+
+/** The same with "or": `a`, `a or b`, `a, b or c`. */
+export const orList = (xs: readonly string[]): string =>
+  xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} or ${xs.at(-1)}`;
+
+/** 5000000 as "5 000 000". */
+export const spacedNumber = (n: number): string =>
+  String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+
+/** An amount to a millionth: what sums of small costs are kept at. */
+export const round6 = (n: number): number => Math.round(n * 1e6) / 1e6;
+
+/** Whether two names are the same when upper and lower case do not count. */
+export const sameName = (a: string, b: string): boolean =>
+  a.toLowerCase() === b.toLowerCase();
+
+/** `s` with its first letter upper case. */
+export const capital = (s: string): string =>
+  s.charAt(0).toUpperCase() + s.slice(1);
+
+/** `s` for in a regular expression, where it stands for itself. */
+export const escapeRegExp = (s: string): string =>
+  s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

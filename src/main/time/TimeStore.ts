@@ -16,6 +16,7 @@ import {
 } from '../../shared/time';
 import type { Task } from '../../shared/types';
 import { JsonFileStore } from '../usage/JsonFileStore';
+import type { ClaudeActive } from '../usage/otlp';
 import { secondsPerDay, stretchesPerDay } from './weekTime';
 
 const IntervalSchema = z.tuple([z.number(), z.number()]);
@@ -48,13 +49,27 @@ const empty = (): TimeFile => ({
   baselines: {},
 });
 
+/**
+ * For an update every few seconds of all time ever measured: the list of a task's intervals is replaced whole, so only
+ * what is changed in place is copied.
+ */
+const copyOf = (v: TimeFile): TimeFile => ({
+  ...v,
+  active: { ...v.active },
+  agent: Object.fromEntries(
+    Object.entries(v.agent).map(([task, byTool]) => [task, { ...byTool }]),
+  ),
+  claudeLast: { ...v.claudeLast },
+  baselines: { ...v.baselines },
+});
+
 /** Measured active and agent intervals per task, and estimate baselines, in one JSON file. */
 export class TimeStore extends EventEmitter<{ changed: [taskId: string] }> {
   private readonly store: JsonFileStore<TimeFile>;
 
   constructor(file: string) {
     super();
-    this.store = new JsonFileStore(file, TimeFileSchema, empty);
+    this.store = new JsonFileStore(file, TimeFileSchema, empty, 0, copyOf);
   }
 
   load(): Promise<{ recovered: boolean; backup?: string }> {
@@ -68,37 +83,44 @@ export class TimeStore extends EventEmitter<{ changed: [taskId: string] }> {
     this.emit('changed', taskId);
   }
 
-  async addAgent(taskId: string, tool: AgentTool, iv: Interval): Promise<void> {
-    await this.store.update((v) => addAgentTo(v, taskId, tool, iv));
+  async addAgent(
+    taskId: string,
+    tool: AgentTool,
+    ivs: Interval[],
+  ): Promise<void> {
+    // One bad moment would refuse the whole write.
+    const good = ivs.filter((iv) => iv.every(Number.isFinite));
+    if (good.length === 0) return;
+    await this.store.update((v) => addAgentTo(v, taskId, tool, good));
     this.emit('changed', taskId);
   }
 
-  async addClaudeActive(p: {
-    taskId: string;
-    sessionId: string;
-    endMs: number;
-    value: number;
-    cumulative: boolean;
-  }): Promise<void> {
+  /** The points of one message of Claude Code, in its order: a cumulative counter is counted from the one before it. */
+  async addClaudeActive(points: ClaudeActive[]): Promise<void> {
     // A delta of zero adds nothing: leave the file and listeners alone.
-    if (!p.cumulative && p.value <= 0) return;
-    let seconds = p.value;
+    const told = points.filter(
+      (p) => Number.isFinite(p.endMs) && (p.cumulative || p.value > 0),
+    );
+    if (told.length === 0) return;
+    const grown = new Set<string>();
     await this.store.update((v) => {
-      if (p.cumulative) {
-        const last = v.claudeLast[p.sessionId];
-        v.claudeLast[p.sessionId] = p.value;
-        // A new session's counter starts at 0; a drop is a counter reset.
-        const prev = last ?? 0;
-        seconds = p.value >= prev ? p.value - prev : p.value;
-      }
-      if (seconds > 0)
+      for (const p of told) {
+        let seconds = p.value;
+        if (p.cumulative) {
+          // A new session's counter starts at 0; a drop is a counter reset.
+          const prev = v.claudeLast[p.sessionId] ?? 0;
+          v.claudeLast[p.sessionId] = p.value;
+          if (p.value >= prev) seconds = p.value - prev;
+        }
+        if (seconds <= 0) continue;
         addAgentTo(v, p.taskId, 'claude-code', [
-          p.endMs - Math.round(seconds * 1000),
-          p.endMs,
+          [p.endMs - Math.round(seconds * 1000), p.endMs],
         ]);
+        grown.add(p.taskId);
+      }
     });
     // A cumulative counter must still be recorded (it is the next diff's base), but only added time is a change.
-    if (seconds > 0) this.emit('changed', p.taskId);
+    for (const taskId of grown) this.emit('changed', taskId);
   }
 
   /** Resolves once every write started so far is on disk and in memory. */
@@ -189,8 +211,8 @@ function addAgentTo(
   v: TimeFile,
   taskId: string,
   tool: AgentTool,
-  iv: Interval,
+  ivs: Interval[],
 ): void {
   const byTool = (v.agent[taskId] ??= {});
-  byTool[tool] = mergeIntervals([...(byTool[tool] ?? []), iv]);
+  byTool[tool] = mergeIntervals([...(byTool[tool] ?? []), ...ivs]);
 }

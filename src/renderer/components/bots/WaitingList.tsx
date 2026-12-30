@@ -5,7 +5,7 @@ import { plural } from '../../format';
 import { useStore, type Screen } from '../../store';
 import { BotAvatar } from './BotAvatar';
 import { botNeeds } from './botNeeds';
-import type { BotAction, BotLine } from './botWords';
+import type { BotAction, BotLine } from './botLine';
 import { FixCard } from './FixCards';
 import { QuestionCard } from './KeeperCards';
 

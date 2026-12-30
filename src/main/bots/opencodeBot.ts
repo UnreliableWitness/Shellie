@@ -1,16 +1,16 @@
 import { BOT_JOB_TITLE } from '../../shared/bots';
+import { errorMessage } from '../../shared/errors';
 import { isOpencodeModel } from '../../shared/brain';
+import { DreamFailed, sessionOf } from '../dreams/dreamRun';
 import {
   abortable,
-  DreamFailed,
   RUN_GRACE_MS,
   runReason,
-  sessionOf,
   settledWithin,
-} from '../dreams/dreamRun';
+} from '../agents/endRun';
 import { dreamEnv, otherModels } from '../dreams/opencodeDream';
 import type { Platform } from '../platform/Platform';
-import type { runWithInput } from '../services/prSummary';
+import type { runWithInput } from '../agents/run';
 
 /**
  * One OpenCode run of a bot. It borrows the locked-down setup dreams run in (`dreamEnv` with a read-only worktree):
@@ -148,10 +148,7 @@ export async function botProcess(
       await settledWithin(running, RUN_GRACE_MS);
       throw new BotCallFailed('stopped');
     }
-    throw new BotCallFailed(
-      runReason(e, o.timeoutMs),
-      e instanceof Error ? e.message : String(e),
-    );
+    throw new BotCallFailed(runReason(e, o.timeoutMs), errorMessage(e));
   } finally {
     clearTimeout(quiet);
     o.signal.removeEventListener('abort', stop);

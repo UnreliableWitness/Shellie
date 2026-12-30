@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { DreamRepoState } from '../../shared/dreams';
-import { sessionDigest } from '../brain/sessionDigest';
+import { sessionDigest } from '../sessions/sessionDigest';
 import {
   CODE_TOTAL_MAX,
   renderCode,

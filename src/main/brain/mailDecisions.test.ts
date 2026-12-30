@@ -13,7 +13,6 @@ import { BrainJobRunner, type BrainJobDeps } from './jobs';
 import {
   addressOf,
   createMailDecisionsHooks,
-  decisionsLine,
   splitDecisionsLine,
   MAIL_DECISIONS_FILE,
   readMailDecisions,
@@ -26,10 +25,10 @@ vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
 const NOISE = 'Takeaways:\n- one\n- {not json}\n';
 
-describe('decisionsLine', () => {
+describe('the decisions of splitDecisionsLine', () => {
   it('reads the last line that is a JSON object with a decisions list, with noise around it', () => {
     const result = `${NOISE}{"decisions": [{"page": "wiki/old.md", "by": "x@example.com"}]}\n- more\n\`{"decisions": [{"page": "wiki/decision-2026-12-14-go-live.md", "by": "Ann@Customer.example"}, {"page": 3}]}\`\n{"other": 1}\n`;
-    expect(decisionsLine(result)).toEqual([
+    expect(splitDecisionsLine(result).decisions).toEqual([
       {
         page: 'wiki/decision-2026-12-14-go-live.md',
         by: 'Ann@Customer.example',
@@ -38,11 +37,15 @@ describe('decisionsLine', () => {
   });
 
   it('is null when the line is missing or malformed, and empty for an empty list', () => {
-    expect(decisionsLine(NOISE)).toBeNull();
-    expect(decisionsLine(null)).toBeNull();
-    expect(decisionsLine('{"decisions": [{"page": "wiki/a.md"')).toBeNull();
-    expect(decisionsLine('{"decisions": "none"}')).toBeNull();
-    expect(decisionsLine(`${NOISE}{"decisions": []}`)).toEqual([]);
+    expect(splitDecisionsLine(NOISE).decisions).toBeNull();
+    expect(splitDecisionsLine(null).decisions).toBeNull();
+    expect(
+      splitDecisionsLine('{"decisions": [{"page": "wiki/a.md"').decisions,
+    ).toBeNull();
+    expect(splitDecisionsLine('{"decisions": "none"}').decisions).toBeNull();
+    expect(splitDecisionsLine(`${NOISE}{"decisions": []}`).decisions).toEqual(
+      [],
+    );
   });
 });
 

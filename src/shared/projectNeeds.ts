@@ -75,7 +75,7 @@ export function knownTool(name: string): KnownTool | null {
 type Parts = number[];
 type Bound = { parts: Parts; inclusive: boolean };
 /** The versions between `min` and `max`; a missing bound is open. */
-export type Range = { min: Bound | null; max: Bound | null };
+type Range = { min: Bound | null; max: Bound | null };
 
 /** The numeric parts at the start of a version, after an optional "v"; null when it does not start with a number. */
 function versionParts(version: string): Parts | null {

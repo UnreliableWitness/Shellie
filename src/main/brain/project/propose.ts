@@ -35,8 +35,6 @@ import {
   UNREADABLE,
 } from './pages';
 
-export type { ProjectView } from '../../../shared/projectView';
-
 /** A repository of the brain's connection on this computer. */
 export type LocalRepo = Pick<
   Repo,

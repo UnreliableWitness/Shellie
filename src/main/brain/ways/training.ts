@@ -174,16 +174,13 @@ export async function claudeKeepsDays(file: string): Promise<number | null> {
 
 /** Asks about a folder for `placeSessions`, git only for what its files do not tell; null when it is in no repository. Throws when git does not say. */
 export const gitTopOf =
-  (
-    git: Pick<GitClient, 'commonDir' | 'remoteUrl'>,
-    timeoutMs = GIT_MS,
-  ): TopOf =>
+  (git: Pick<GitClient, 'commonDir' | 'remoteUrl'>): TopOf =>
   async (folder, remotes) => {
     let commonDir: string;
     try {
       commonDir =
-        (await withTimeout(commonDirOf(folder), timeoutMs, () => null)) ??
-        (await git.commonDir(folder, { timeoutMs }));
+        (await withTimeout(commonDirOf(folder), GIT_MS, () => null)) ??
+        (await git.commonDir(folder, { timeoutMs: GIT_MS }));
     } catch (e) {
       if (e instanceof GitError && /not a git repository/i.test(e.stderr))
         return null;
@@ -191,7 +188,7 @@ export const gitTopOf =
     }
     let remote = remotes?.get(commonDir);
     if (!remote) {
-      remote = git.remoteUrl(folder, 'origin', { timeoutMs });
+      remote = git.remoteUrl(folder, 'origin', { timeoutMs: GIT_MS });
       remotes?.set(commonDir, remote);
       // One that failed is asked again from the next folder.
       remote.catch(() => remotes?.delete(commonDir));

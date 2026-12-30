@@ -16,7 +16,7 @@ export const smooth = (a: number, b: number, v: number) => {
 
 type V3 = [number, number, number];
 export type Spot = { x: number; z: number; d: number };
-export type Projected = [x: number, y: number, far: number];
+type Projected = [x: number, y: number, far: number];
 
 export class Camera {
   x = 0;

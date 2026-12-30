@@ -5,6 +5,7 @@ import type {
   BrainReaders,
 } from '../../../shared/brainShare';
 import { errorMessage } from '../../../shared/errors';
+import { sameName } from '../../../shared/text';
 import { mapLimit } from '../../async';
 import { TrackerError, TrackerRateLimited } from '../TrackerError';
 import type { GitHubOwner } from './brainRepo';
@@ -216,8 +217,6 @@ function wordWrites(word: string | undefined): boolean | null {
 
 const present = (writes: boolean | null): Present =>
   writes === null ? UNREAD : { has: writes ? 'write' : 'read', writes };
-
-const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 /** A list of the brain's repo that was cut short may leave out a right that sending `push` would lower: unread. */
 const whole = <T>(list: T[] | null): T[] | null =>

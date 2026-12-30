@@ -1,6 +1,6 @@
 import { botAgentOf, claudeModelOf } from '../../shared/bots';
 import type { Platform } from '../platform/Platform';
-import type { runWithInput } from '../services/prSummary';
+import type { runWithInput } from '../agents/run';
 import { claudeBotCall } from './claudeBot';
 import { BotCallFailed, botCall } from './opencodeBot';
 

@@ -5,7 +5,6 @@
 // answer is validated against the held reasons, and only the PR and commit named in the (trusted) task are touched.
 import { execFile as execFileCb } from 'node:child_process';
 import {
-  appendFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -18,7 +17,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { recordPause } from './activity.mjs';
 import { TASK_POLLER, loadActivity, saveActivity } from './activityStore.mjs';
 import { runClaude } from './claude.mjs';
-import { parseConfig } from './config.mjs';
 import { createGitHub, readTokenFile } from './github.mjs';
 import { workDir } from './implement.mjs';
 import { statusOf, writeStatus } from './pr.mjs';
@@ -28,6 +26,7 @@ import {
   validateVerification,
   verifyComment,
 } from './verify-io.mjs';
+import { REPOSITORY, loadConfig, summary } from './start.mjs';
 
 const execFile = promisify(execFileCb);
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -325,18 +324,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     console.error('usage: verify.mjs run | publish');
     process.exit(2);
   }
-  const repo = process.env.GITHUB_REPOSITORY ?? 'UnreliableWitness/Shellie';
-  const config = parseConfig(
-    readFileSync(
-      new URL('../../.github/agents/config.yml', import.meta.url),
-      'utf8',
-    ),
-  );
-  const out = process.env.GITHUB_STEP_SUMMARY;
-  const summary = (line) => {
-    console.log(line);
-    if (out) appendFileSync(out, `- ${line}\n`);
-  };
+  const config = loadConfig();
   // the task comes from the trusted decide job
   const task = JSON.parse(
     readFileSync(join(workDir(), 'verify-task.json'), 'utf8'),
@@ -353,7 +341,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   } else {
     const file = join(workDir(), 'result', 'verify-result.json');
     await runPublishVerify({
-      gh: createGitHub(repo, readTokenFile(process.env.AGENTS_GH_TOKEN_FILE)),
+      gh: createGitHub(
+        REPOSITORY,
+        readTokenFile(process.env.AGENTS_GH_TOKEN_FILE),
+      ),
       config,
       task,
       result: existsSync(file)

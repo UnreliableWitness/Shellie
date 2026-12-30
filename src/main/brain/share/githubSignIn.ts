@@ -83,7 +83,7 @@ export class GithubSignInStore {
   }
 }
 
-export type GithubApi = {
+type GithubApi = {
   /** The account a token belongs to; null when GitHub no longer takes the token. */
   login(token: string): Promise<string | null>;
   diagnose(
@@ -283,7 +283,7 @@ type StartedFlow = {
   finished: Promise<FlowEnd>;
 };
 
-export type GithubSignInDeps = {
+type GithubSignInDeps = {
   flow: { start(scope: string): Promise<StartedFlow>; cancel(): void };
   store: GithubAccess['store'] & Pick<GithubSignInStore, 'set'>;
   api: GithubApi;

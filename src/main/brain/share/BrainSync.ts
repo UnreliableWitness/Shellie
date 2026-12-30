@@ -6,10 +6,12 @@
  */
 import fs from 'node:fs/promises';
 import { errorMessage } from '../../../shared/errors';
+import { isRecord } from '../../../shared/guards';
 import { AZURE_DIR } from '../../../shared/brainAzure';
 import type { Brain, BrainSharing } from '../../../shared/brain';
 import type { TelemetryProps } from '../../../shared/telemetry';
 import { dayKey } from '../../../shared/time';
+import { serialByKey } from '../../async';
 import { samePath } from '../../paths';
 import { GitAuthError, type GitClient } from '../../services/GitClient';
 import { PENDING } from '../bookPass';
@@ -31,7 +33,6 @@ import {
 } from './afterSync';
 import {
   headOf,
-  isRecord,
   jobOutputChanged,
   linksAsText,
   mapReadCommits,
@@ -123,7 +124,7 @@ function failureStatus(e: unknown): BrainSharing['status'] | null {
 export class BrainSync {
   private readonly now: () => Date;
   /** One pull or push at a time per brain. */
-  private readonly chains = new Map<string, Promise<void>>();
+  private readonly serial = serialByKey();
   private readonly pushTimers = new Map<
     string,
     ReturnType<typeof setTimeout>
@@ -143,16 +144,6 @@ export class BrainSync {
   private shared(id: string): Brain | null {
     const b = this.d.brains.get(id);
     return b?.sharing && b.sharing.home !== 'folder' && !b.archived ? b : null;
-  }
-
-  private serial(id: string, fn: () => Promise<void>): Promise<void> {
-    const run = (this.chains.get(id) ?? Promise.resolve()).then(fn);
-    const tail = run.catch(() => undefined);
-    this.chains.set(id, tail);
-    void tail.then(() => {
-      if (this.chains.get(id) === tail) this.chains.delete(id);
-    });
-    return run;
   }
 
   private async patch(id: string, change: Partial<BrainSharing>) {

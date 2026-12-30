@@ -109,13 +109,11 @@ const defaults: FakeHandlers = {
     alreadyRead: 0,
     claudeKeepsDays: null,
   }),
-  'budget:get': (_vendor, monthOffset) => ({
-    monthOffset,
+  'budget:get': () => ({
     startDay: '2026-10-01',
     endDay: '2026-10-31',
     budgetEur: null,
     spentEur: 0,
-    daysElapsed: 1,
     daysInMonth: 31,
     forecastEur: null,
     status: 'none',
@@ -221,7 +219,6 @@ const defaults: FakeHandlers = {
   'brain:mailPeek': () => ({ ok: false, message: '' }),
   'brain:sources': () => [],
   'brain:counts': () => ({ pages: 0, sources: 0 }),
-  'brain:files': () => [],
   'brain:read': () => ({ text: '' }),
   'brain:pictures': (_id, source) => ({
     source,
@@ -332,7 +329,6 @@ const defaults: FakeHandlers = {
     last: null,
     reading: null,
   }),
-  'brain:azure:overviews': () => [],
   'brain:services:list': () => ({ services: [], repositories: [] }),
   'brain:services:answer': () => ({ services: [], repositories: [] }),
   'brain:azure:choices': () => ({ subscriptions: [], groups: [] }),
@@ -646,3 +642,9 @@ export function installFakeApi(overrides: FakeHandlers = {}) {
     listeners.get(event)?.forEach((l) => l(payload));
   return { calls, emit, tracked };
 }
+
+/** What each call of `channel` was given, in order. */
+export const callsOf = (
+  calls: { channel: string; args: unknown[] }[],
+  channel: string,
+): unknown[][] => calls.filter((c) => c.channel === channel).map((c) => c.args);

@@ -7,10 +7,10 @@ import { useStore } from '../store';
 /** A cached sprint younger than this is served without a fetch. */
 const FRESH_MS = 60_000;
 
-/** The current sprint of a connection: the cache at once, refetched when missing or older than a minute. */
 /** Requests under way per connection, so two readers of one sprint share a request. */
 const inflight = new Map<string, Promise<Sprint>>();
 
+/** The current sprint of a connection: the cache at once, refetched when missing or older than a minute. */
 export function useSprint(connectionId: string | null): {
   sprint: Sprint | null;
   loading: boolean;

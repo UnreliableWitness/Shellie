@@ -3,8 +3,7 @@ import {
   CheckboxUnchecked16Regular,
   ChevronDown12Regular,
 } from '@fluentui/react-icons';
-import { useCallback, useState } from 'react';
-import { PopupMenu } from './PopupMenu';
+import { PopupMenu, usePopup } from './PopupMenu';
 
 /** A button that opens a list of checkboxes, as Azure DevOps filters; nothing checked means no narrowing. */
 export function CheckMenu({
@@ -22,10 +21,7 @@ export function CheckMenu({
   picked: string[];
   onChange(picked: string[]): void;
 }) {
-  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
-  const [open, setOpen] = useState(false);
-  // Stable: the menu moves focus to its first item whenever this changes.
-  const close = useCallback(() => setOpen(false), []);
+  const { anchor, setAnchor, open, setOpen, close } = usePopup();
   const names = options
     .filter((o) => picked.includes(o.value))
     .map((o) => o.label);

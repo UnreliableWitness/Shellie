@@ -20,7 +20,7 @@ import { claudeSessionExists } from '../services/claudeSessions';
 import { claudeSettingsFile } from '../services/claudeTheme';
 import type { ConnectionStore } from '../services/ConnectionStore';
 import { GitClient } from '../services/GitClient';
-import type { runWithInput } from '../services/prSummary';
+import type { runWithInput } from '../agents/run';
 import type { TaskServices } from '../tasks/taskServices';
 import type { TrackerRegistry } from '../trackers/TrackerRegistry';
 import { commitFile, makeRepo } from './gitRepo';

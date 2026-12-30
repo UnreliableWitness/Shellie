@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { emptyAudit, type Audit } from '../../../shared/botAudit';
+import { serial } from '../../async';
 import {
   isLocked,
   readTextIfExists,
@@ -106,7 +107,7 @@ export class AuditUnreadable extends Error {
  * person said of them exist nowhere else, so this is no `JsonFileStore`, which starts over on a corrupt file.
  */
 export function createAuditStore(root: string, wait: Wait = realWait) {
-  let queue: Promise<unknown> = Promise.resolve();
+  const inTurn = serial();
 
   const fileOf = (project: string): string => {
     if (!/^[\w-]+$/.test(project))
@@ -139,7 +140,7 @@ export function createAuditStore(root: string, wait: Wait = realWait) {
     read,
     /** Changes run one after the other, so none is lost under another. */
     change(project: string, fn: (a: Audit) => Audit): Promise<Audit> {
-      const run = queue.then(async () => {
+      return inTurn(async () => {
         const next = fn(await read(project));
         // Written, it would be a file that nobody reads any more, with every finding in it.
         if (!AuditSchema.safeParse(next).success)
@@ -149,8 +150,6 @@ export function createAuditStore(root: string, wait: Wait = realWait) {
         await writeJsonAtomic(fileOf(project), next);
         return next;
       });
-      queue = run.catch(() => undefined);
-      return run;
     },
   };
 }

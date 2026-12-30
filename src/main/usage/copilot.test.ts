@@ -1,7 +1,14 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { copilotAgentIntervals, parseCopilotLine } from './copilot';
+import { readCopilotLine } from './copilot';
+
+/** The usage in a line, and the time in it. */
+const usageIn = (line: string, taskId: string) => {
+  const { events, unreadable } = readCopilotLine(line, taskId);
+  return { events, unreadable };
+};
+const intervalsIn = (line: string) => readCopilotLine(line, 't1').intervals;
 
 const lines = readFileSync(
   path.join(__dirname, '__fixtures__', 'copilot', 'synthetic-spans.jsonl'),
@@ -10,9 +17,9 @@ const lines = readFileSync(
   .trim()
   .split('\n');
 
-describe('parseCopilotLine', () => {
+describe('readCopilotLine: usage', () => {
   it('reads a chat span from an OTLP traces line', () => {
-    expect(parseCopilotLine(lines[0], 't1')).toEqual({
+    expect(usageIn(lines[0], 't1')).toEqual({
       unreadable: 0,
       events: [
         {
@@ -32,7 +39,7 @@ describe('parseCopilotLine', () => {
     });
   });
   it('reads a flat span with plain attributes and hrtime start', () => {
-    expect(parseCopilotLine(lines[1], 't1').events[0]).toMatchObject({
+    expect(usageIn(lines[1], 't1').events[0]).toMatchObject({
       id: 'bbbb:0002',
       sessionId: 'bbbb',
       model: 'claude-sonnet-4.6',
@@ -43,23 +50,23 @@ describe('parseCopilotLine', () => {
     });
   });
   it('ignores non-chat spans and other signals', () => {
-    expect(parseCopilotLine(lines[2], 't1')).toEqual({
+    expect(usageIn(lines[2], 't1')).toEqual({
       events: [],
       unreadable: 0,
     });
-    expect(parseCopilotLine(lines[3], 't1')).toEqual({
+    expect(usageIn(lines[3], 't1')).toEqual({
       events: [],
       unreadable: 0,
     });
-    expect(parseCopilotLine('', 't1')).toEqual({ events: [], unreadable: 0 });
+    expect(usageIn('', 't1')).toEqual({ events: [], unreadable: 0 });
   });
   it('counts garbage and chat spans without a model as unreadable', () => {
-    expect(parseCopilotLine('{not json', 't1')).toEqual({
+    expect(usageIn('{not json', 't1')).toEqual({
       events: [],
       unreadable: 1,
     });
     expect(
-      parseCopilotLine(
+      usageIn(
         '{"name":"chat x","traceId":"c","spanId":"1","attributes":{"gen_ai.usage.input_tokens":5}}',
         't1',
       ),
@@ -75,17 +82,17 @@ describe('parseCopilotLine', () => {
         'gen_ai.usage.input_tokens': 10,
       },
     });
-    const at = parseCopilotLine(line, 't1').events[0].at;
+    const at = usageIn(line, 't1').events[0].at;
     expect(Math.abs(Date.now() - Date.parse(at))).toBeLessThan(60_000);
   });
 });
 
-describe('copilotAgentIntervals', () => {
+describe('readCopilotLine: time', () => {
   it('reads agent, chat and tool spans that have a start and an end', () => {
     const line = (name: string, extra: Record<string, unknown>) =>
       JSON.stringify({ name, ...extra });
     expect(
-      copilotAgentIntervals(
+      intervalsIn(
         line('invoke_agent x', {
           startTime: [1760436000, 0],
           endTime: [1760436012, 0],
@@ -93,7 +100,7 @@ describe('copilotAgentIntervals', () => {
       ),
     ).toEqual([[1760436000000, 1760436012000]]);
     expect(
-      copilotAgentIntervals(
+      intervalsIn(
         line('execute_tool y', {
           startTimeUnixNano: '1760436000000000000',
           endTimeUnixNano: '1760436002500000000',
@@ -101,13 +108,11 @@ describe('copilotAgentIntervals', () => {
       ),
     ).toEqual([[1760436000000, 1760436002500]]);
     expect(
-      copilotAgentIntervals(
-        line('other', { startTime: [1, 0], endTime: [2, 0] }),
-      ),
+      intervalsIn(line('other', { startTime: [1, 0], endTime: [2, 0] })),
     ).toEqual([]);
-    expect(copilotAgentIntervals('not json')).toEqual([]);
+    expect(intervalsIn('not json')).toEqual([]);
   });
   it('gives nothing for the fixture lines without an end', () => {
-    for (const l of lines) expect(copilotAgentIntervals(l)).toEqual([]);
+    for (const l of lines) expect(intervalsIn(l)).toEqual([]);
   });
 });

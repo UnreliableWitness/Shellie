@@ -175,6 +175,17 @@ describe('SessionLogReader', () => {
       return { text: buf.subarray(from).toString('utf8'), size: buf.length };
     };
 
+  it('knows when a file of a size holds nothing new', async () => {
+    const files: Record<string, string> = { f: 'a\nb\n' };
+    const r = new SessionLogReader(fake(files));
+    expect(r.hasRead('f', 4)).toBe(false);
+    await r.readNew('f');
+    expect(r.hasRead('f', 4)).toBe(true);
+    expect(r.hasRead('f', 6)).toBe(false);
+    // Shorter: the file was written anew and is read from its start.
+    expect(r.hasRead('f', 2)).toBe(false);
+  });
+
   it('returns all lines first, then only appended ones, holding back a partial line', async () => {
     const files: Record<string, string> = { f: 'a\nb\n' };
     const r = new SessionLogReader(fake(files));

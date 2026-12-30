@@ -9,18 +9,9 @@ import type {
   ProjectFacts,
   RepositoryFacts,
 } from './projectPages';
-import { BrainWikiSchema } from './brain';
-import { plural, slugify } from './text';
+import { BrainWikiSchema, type BrainSharing } from './brain';
+import { capital, plural, slugify } from './text';
 import { hhmm, momentWords } from './time';
-
-// BrainSharingSchema lives in brain.ts (BrainSchema uses it; this file imports brain.ts), re-exported here.
-import type { BrainSharing } from './brain';
-
-export {
-  BrainSharingSchema,
-  type BrainKeeper,
-  type BrainSharing,
-} from './brain';
 
 /** The organization name of an Azure DevOps URL: its last path segment, or the host when there is none. */
 export function orgName(url: string): string {
@@ -70,10 +61,7 @@ function personOf(from: string, people: readonly { name: string }[]): string {
   if (known) return known.name;
   // the folder's name when the person's gave none
   if (from === 'shellie') return 'a colleague';
-  return from
-    .split('-')
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(' ');
+  return from.split('-').map(capital).join(' ');
 }
 
 function waitingWords(
@@ -459,11 +447,11 @@ export const isJoinLink = (text: string): boolean =>
   (text.trim().toLowerCase().startsWith('shellie:') &&
     parseRepoJoin(text) !== null);
 
-/** How a repo home is recorded and shown: `https://<host>/<owner>` as the organization, the repo's name as the project. */
 /** A repo as its host names it: `owner/name`. */
 export const repoFullName = (a: Pick<RepoAddress, 'owner' | 'name'>): string =>
   `${a.owner}/${a.name}`;
 
+/** How a repo home is recorded and shown: `https://<host>/<owner>` as the organization, the repo's name as the project. */
 export const repoHomeOf = (
   a: RepoAddress,
 ): { organizationUrl: string; project: string } => ({

@@ -1,14 +1,8 @@
 import { Settings16Regular } from '@fluentui/react-icons';
-import {
-  createContext,
-  type ReactNode,
-  useContext,
-  useEffect,
-  useState,
-} from 'react';
+import { createContext, type ReactNode, useContext, useEffect } from 'react';
 import type { ConfigSource } from '../../../shared/repoConfig';
 import { IconButton } from '../ui/IconButton';
-import { PopupMenu } from '../ui/PopupMenu';
+import { PopupMenu, usePopup } from '../ui/PopupMenu';
 import { useSettingsSearch } from './settingsSearch';
 
 const CategoryContext = createContext('');
@@ -105,10 +99,8 @@ export function SettingRow({
     () => register(id, scope, texts, categoryId),
     [register, id, scope, categoryId, textKey],
   );
-  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  const [open, setOpen] = useState(false);
+  const { anchor, setAnchor, open, setOpen, close } = usePopup<HTMLElement>();
   if (!search.matches(texts)) return null;
-  const close = () => setOpen(false);
   return (
     <div
       id={id}

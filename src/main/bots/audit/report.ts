@@ -5,7 +5,7 @@ import {
   type Weight,
 } from '../../../shared/botAudit';
 import { clip } from '../../../shared/text';
-import { secretValues } from '../../brain/secrets';
+import { secretValues } from '../../secrets/findSecrets';
 import { obj, text } from '../report';
 import type { AuditFolder } from './prepare';
 

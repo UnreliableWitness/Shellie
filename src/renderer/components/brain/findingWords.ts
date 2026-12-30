@@ -1,4 +1,5 @@
 import type { BrainFinding } from '../../../shared/brain';
+import { orList } from '../../../shared/text';
 
 /** `wiki/component-order.md` as people say it: `component-order`. A source keeps its folder out too. */
 export const pageName = (p: string) =>
@@ -7,12 +8,6 @@ export const pageName = (p: string) =>
 /** "1 small thing", "21 small things". */
 export const tidyCount = (n: number) =>
   `${n} small ${n === 1 ? 'thing' : 'things'}`;
-
-/** "a", "a or b", "a, b or c". */
-const orList = (items: string[]) =>
-  items.length <= 1
-    ? (items[0] ?? '')
-    : `${items.slice(0, -1).join(', ')} or ${items.at(-1)}`;
 
 const question = (conflict: unknown): string | null => {
   const q = (conflict as { question?: unknown } | undefined)?.question;

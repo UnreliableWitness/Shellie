@@ -85,7 +85,6 @@ export const UNKNOWN_EXIT = -1;
 export const normaliseExitCode = (code: unknown): number =>
   typeof code === 'number' && Number.isFinite(code) ? code : UNKNOWN_EXIT;
 
-/** One pty per terminal id. Exited terminals stay known (for restart and buffer) until killed. */
 /**
  * The process environment with `over` on top. Windows reads names regardless of case, so there an `over` name
  * replaces the inherited one in any case (`Path` for `PATH`, `DB` for `Db`): two spellings in one environment block
@@ -106,6 +105,7 @@ export function mergeEnv(
   return Object.assign(env, over);
 }
 
+/** One pty per terminal id. Exited terminals stay known (for restart and buffer) until killed. */
 export class TerminalManager extends EventEmitter<{
   data: [id: string, data: string];
   exit: [id: string, exitCode: number];

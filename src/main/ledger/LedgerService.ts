@@ -17,7 +17,8 @@ import { budgetRecordsFromUsage } from '../budget/usageRecords';
 import { tick } from '../async';
 import { writeAtomic } from '../fsRetry';
 import { priceBook } from '../pricing/priceBook';
-import { normalizeModel, round6 } from '../pricing/RateTable';
+import { normalizeModel } from '../pricing/RateTable';
+import { round6 } from '../../shared/text';
 import { modelLabeler } from '../pricing/RateTable';
 import {
   type AttributionContext,

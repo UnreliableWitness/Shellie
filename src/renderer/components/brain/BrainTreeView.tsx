@@ -4,7 +4,7 @@ import {
 } from '@fluentui/react-icons';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { BrainChapter } from '../../../shared/brain';
-import { local } from '../../localStorage';
+import { readJson, writeStored } from '../../localStorage';
 import type { TreeGroup, TreeItem } from './brainTree';
 
 export type TreeSpecial = 'recent' | 'log' | 'reads';
@@ -24,25 +24,16 @@ const UNPLACED = 'unplaced';
 const DEFAULT_COLLAPSED = ['sources'];
 
 function readCollapsed(key: string): Set<string> {
-  try {
-    const raw = local()?.getItem(key);
-    if (raw) {
-      const parsed: unknown = JSON.parse(raw);
-      if (Array.isArray(parsed))
-        return new Set(parsed.filter((k) => typeof k === 'string'));
-    }
-  } catch {
-    /* no storage or a bad value: the default */
-  }
-  return new Set(DEFAULT_COLLAPSED);
+  const kept = readJson(key);
+  return new Set(
+    Array.isArray(kept)
+      ? kept.filter((k) => typeof k === 'string')
+      : DEFAULT_COLLAPSED,
+  );
 }
 
 function writeCollapsed(key: string, collapsed: Set<string>) {
-  try {
-    local()?.setItem(key, JSON.stringify([...collapsed]));
-  } catch {
-    /* no storage: not remembered */
-  }
+  writeStored(key, JSON.stringify([...collapsed]));
 }
 
 const groupKey = (parent: string | null, key: string) =>

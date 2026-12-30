@@ -1,3 +1,4 @@
+/** What runs, as it is in a brain's folder. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -43,8 +44,6 @@ import {
   type KnownResource,
 } from './resources';
 import { suggestRepository } from './suggest';
-
-/** What runs, as it is in a brain's folder. */
 
 /** Null for what is not there. Anything else, such as a file that is held, is no reason to take it for gone. */
 const ifThere = async <T>(read: Promise<T>): Promise<T | null> => {

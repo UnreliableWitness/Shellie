@@ -17,7 +17,7 @@ import {
   RELATIONS_SUGGESTED_MESSAGE,
 } from '../brainCommits';
 import { keptAtHead } from '../atHead';
-import { findSecrets } from '../secrets';
+import { findSecrets } from '../../secrets/findSecrets';
 import { withBrainGit } from '../gitMutex';
 import { commitPaths, putBytes, readOrNull } from '../ontology/hooks';
 import { absPath } from '../paths';

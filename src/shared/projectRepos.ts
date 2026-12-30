@@ -4,7 +4,7 @@ import type { Connection, Repo, Task } from './types';
 /** A finished task still counts as the project's recent work for this long after it finished. */
 export const RECENT_DAYS = 90;
 
-export type ProjectRepo = {
+type ProjectRepo = {
   repoId: string;
   name: string;
   openTasks: number;

@@ -248,10 +248,11 @@ export class SessionDocs {
   private async claudeEdits(task: Task): Promise<SessionEdit[]> {
     const files = await this.transcripts(task);
     const merged = new Map<string, SessionEdit>();
-    for (const file of files) {
+    for (const [file, size] of files) {
       let mine = this.edits.get(file);
       if (!mine) this.edits.set(file, (mine = new Map()));
       for (let i = 0; i < MAX_CHUNKS; i++) {
+        if (size !== null && this.reader.hasRead(file, size)) break;
         for (const e of mdEditsFromLines(await this.reader.readNew(file)))
           mine.set(e.path, e);
         if (!this.reader.behind(file)) break;
@@ -267,11 +268,11 @@ export class SessionDocs {
   /**
    * The task's transcripts: each Claude tab's session (by id), plus every transcript Claude saved for one of the
    * task's worktrees since the task was created (tabs from before session ids, `claude` run by hand in a shell,
-   * a resume that forked the session).
+   * a resume that forked the session). With each its size, or null when it was not asked.
    */
-  private async transcripts(task: Task): Promise<string[]> {
+  private async transcripts(task: Task): Promise<Map<string, number | null>> {
     const dir = this.d.projectsDir();
-    const out = new Set<string>();
+    const out = new Map<string, number | null>();
     const since = Date.parse(task.createdAt) || 0;
     const folders = new Set<string>();
     for (const w of activeWorkspaces(task)) {
@@ -287,18 +288,24 @@ export class SessionDocs {
       } catch {
         continue;
       }
-      for (const n of names) {
-        const file = path.join(folder, n);
-        const st = await fs.stat(file).catch(() => null);
-        if (st?.isFile() && st.mtimeMs >= since) out.add(file);
-      }
+      const stats = await mapAtOnce(names, (n) =>
+        fs.stat(path.join(folder, n)).catch(() => null),
+      );
+      names.forEach((n, i) => {
+        const st = stats[i];
+        if (st?.isFile() && st.mtimeMs >= since)
+          out.set(path.join(folder, n), st.size);
+      });
     }
+    const add = (file: string) => {
+      if (!out.has(file)) out.set(file, null);
+    };
     const ids = claudeSessionIds(task);
     const missing: string[] = [];
     for (const id of ids) {
       const known = this.sessionFiles.get(id);
       if (known) {
-        out.add(known);
+        add(known);
         continue;
       }
       let found: string | null = null;
@@ -311,7 +318,7 @@ export class SessionDocs {
       }
       if (found) {
         this.sessionFiles.set(id, found);
-        out.add(found);
+        add(found);
       } else missing.push(id);
     }
     // Claude may name the folder differently (a long cwd is shortened): look everywhere, now and then.
@@ -323,12 +330,12 @@ export class SessionDocs {
           const file = path.join(dir, f, `${id}.jsonl`);
           if (await isFile(file)) {
             this.sessionFiles.set(id, file);
-            out.add(file);
+            add(file);
             break;
           }
         }
     }
-    return [...out];
+    return out;
   }
 
   /** The worktrees and where their watchers stand; null when one is not watched. */

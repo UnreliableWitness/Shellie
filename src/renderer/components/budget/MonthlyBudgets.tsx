@@ -1,16 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import {
   BUDGETS,
   type BudgetSettings,
   type Vendor,
   VENDORS,
 } from '../../../shared/budget';
-import type { AppSettings } from '../../../shared/usage';
-import { api, saveSettings, tryInvoke } from '../../api';
 import { eur } from '../../format';
 import { useBudgetQuery } from '../../hooks/useBudget';
-import { NO_SUBSCRIBE, useLiveQuery } from '../../hooks/useLiveQuery';
-import { useStore } from '../../store';
+import { useSettings } from '../../hooks/useSettings';
 import { useCostServerStatus } from '../cost/CostServer';
 import { budgetFieldId } from './budgetField';
 import { Band } from '../home/Band';
@@ -158,27 +155,13 @@ function BudgetRow({
 
 /** The monthly budgets, each changed where it stands. Every change saves by itself. */
 export function MonthlyBudgets() {
-  const notify = useStore((s) => s.notify);
   const [server] = useCostServerStatus();
-  const [saved, setSaved] = useState<AppSettings | null>(null);
-  const read = useLiveQuery(
-    () => api().invoke('settings:get'),
-    NO_SUBSCRIBE,
-    [],
-  );
-  useEffect(() => {
-    if (read.value) setSaved(read.value);
-  }, [read.value]);
+  const { saved, error, reload, save } = useSettings();
 
   /** Saves one part of a budget on top of the settings as they are. */
-  const save = async (vendor: Vendor, part: Partial<BudgetSettings>) => {
+  const savePart = (vendor: Vendor, part: Partial<BudgetSettings>) => {
     const key = BUDGETS[vendor].settingsKey;
-    const next = await tryInvoke(
-      () => saveSettings((fresh) => ({ [key]: { ...fresh[key], ...part } })),
-      notify,
-    );
-    if (next) setSaved(next);
-    return next !== undefined;
+    return save((fresh) => ({ [key]: { ...fresh[key], ...part } }));
   };
 
   return (
@@ -217,12 +200,12 @@ export function MonthlyBudgets() {
               vendor={v}
               stored={saved[BUDGETS[v].settingsKey]}
               set={server?.budgets?.[v] ?? null}
-              onSave={(part) => save(v, part)}
+              onSave={(part) => savePart(v, part)}
             />
           ))}
         </ul>
-      ) : read.error ? (
-        <Failed what="Your budgets could not be read." onRetry={read.reload} />
+      ) : error ? (
+        <Failed what="Your budgets could not be read." onRetry={reload} />
       ) : (
         <Loading text="Reading your budgets…" />
       )}

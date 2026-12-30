@@ -128,8 +128,8 @@ export type Sky = {
   moreParts: number;
   /** All pages, drawn or not. */
   total: number;
-  /** What the repository and project pages add to the figures, as they are no stars; absent without such pages. */
-  apart?: { links: number; ages: number[] };
+  /** The pages of `total` that are no stars: the repositories' and the project's. */
+  apart: number;
 };
 
 const DAY = 864e5;
@@ -259,25 +259,6 @@ function ringRadius(sizes: number[]): number {
   return radius;
 }
 
-/** The links in page text and the ages of the pages that are no stars, so the figures still count them. */
-function apartFigures(
-  rows: BrainPageRow[],
-  apart: BrainPageRow[],
-  stars: ReadonlyMap<string, number>,
-  today: number,
-): NonNullable<Sky['apart']> {
-  const paths = new Set(apart.map((r) => r.path));
-  const counted = distinctPairs(rows, (r) => r.linkedFrom).filter(
-    (pair) =>
-      pair.some((path) => paths.has(path)) &&
-      pair.every((path) => paths.has(path) || stars.has(path)),
-  );
-  return {
-    links: counted.length,
-    ages: apart.map((r) => ageInDays(r, today)),
-  };
-}
-
 /**
  * A brain as a sky. A cluster per chapter of the book, in the book's order along a slow helix, so a place in space
  * is a place in the book; the pages no chapter lists form "Back of the book". Without a book, a cluster per page
@@ -295,7 +276,6 @@ export function skyLayout(
   max = SKY_MAX_STARS,
 ): Sky {
   const partRows = rows.filter(isPart);
-  const apart = rows.filter((r) => isPart(r) || r.type === 'shellieProject');
   const drawn = rows.filter((r) => r.type !== 'shellieProject');
   const pages = drawn.filter((r) => !isPart(r));
   // Links in page text, what a page says it is about, and relations between repositories.
@@ -355,9 +335,7 @@ export function skyLayout(
     partLinks,
     moreParts: partRows.length - parts.length,
     total: rows.length,
-    ...(apart.length > 0 && {
-      apart: apartFigures(rows, apart, index, today),
-    }),
+    apart: rows.length - pages.length,
   };
 
   // Which cluster each star is in, and the clusters' names.
@@ -511,14 +489,6 @@ export function partThreads(
     .map(([cluster, pages]) => ({ cluster, pages }));
 }
 
-/** The brain in two figures, for Read's sky preview: every page and link in page text, parts included. */
-export function skyFacts(sky: Sky): { pages: number; links: number } {
-  return {
-    pages: sky.total,
-    links: sky.links.length + (sky.apart?.links ?? 0),
-  };
-}
-
 /**
  * The stars whose page matches `query` in its title, summary or type (any case), best first: a title that starts
  * with the query, then the most linked.
@@ -534,7 +504,7 @@ export function skyMatches(
   const starts = (i: number) =>
     sky.stars[i].title.toLowerCase().startsWith(q) ? 1 : 0;
   return sky.stars
-    .map((s, i) => i)
+    .map((_, i) => i)
     .filter((i) => {
       const s = sky.stars[i];
       const summary = byPath.get(s.path)?.summary ?? '';

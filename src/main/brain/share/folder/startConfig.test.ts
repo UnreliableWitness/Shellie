@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FolderBrain } from './changeFiles';
 import { CHANGES_DIR } from './layout';
-import { keepStartConfig, startFolder } from './exchange';
+import { keepStartConfig, startFolderHeld } from './exchange';
 import { git, info, starterIn } from './testHelpers';
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -49,7 +49,7 @@ describe('the settings of a folder start', () => {
     const second = path.join(tmp, 'second');
     await fs.mkdir(second);
     const seen: string[][] = [];
-    await startFolder({ ...watched(a, seen), folder: second }, info);
+    await startFolderHeld({ ...watched(a, seen), folder: second }, info);
     const config = seen.filter((s) => s[0] === 'config');
     expect(config).toEqual([
       ['config', '--local', '--null', '--list'],
@@ -69,7 +69,9 @@ describe('the settings of a folder start', () => {
     // the install's own folder cannot be made: a file has its name
     await fs.mkdir(path.join(second, CHANGES_DIR), { recursive: true });
     await fs.writeFile(path.join(second, CHANGES_DIR, 'a'), 'in the way');
-    await expect(startFolder({ ...a, folder: second }, info)).rejects.toThrow();
+    await expect(
+      startFolderHeld({ ...a, folder: second }, info),
+    ).rejects.toThrow();
     expect(await local(a.dir, 'core.symlinks')).toEqual(['true']);
     expect(await local(a.dir, 'core.longpaths')).toBeNull();
     expect(await local(a.dir, 'core.protectHFS')).toEqual(['false']);

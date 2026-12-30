@@ -1,6 +1,6 @@
 import { useId } from 'react';
 import type { DreamConflict } from '../../../shared/dreams';
-import { shortDate } from './dreamWords';
+import { shortDate } from '../../../shared/time';
 
 /** A conflict the dream found, in place of a diff: the question and the two claims, each with its page. */
 export function DreamConflictClaims({ conflict }: { conflict: DreamConflict }) {

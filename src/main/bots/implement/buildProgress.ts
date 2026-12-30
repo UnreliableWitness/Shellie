@@ -7,7 +7,7 @@ import { toolUseOf, type AgentLine } from '../progress';
 export const STEP_MAX = 120;
 
 /** What an agent did or said, for the log of the build. */
-export type AgentSaid = { kind: 'did' | 'said'; text: string };
+type AgentSaid = { kind: 'did' | 'said'; text: string };
 
 /** The first line of a command, whole as far as there is room. The line comes masked; `hide` takes the folders out. */
 export function shownCommand(

@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { checkReport, readReport, reportSaid } from './report';
+import { checkReport, linesIn, readReport, reportSaid } from './report';
 
 const world = {
   itemId: 7,
@@ -165,4 +165,10 @@ describe('a report said instead of written', () => {
     ])
       expect(reportSaid(line)).toBeNull();
   });
+});
+
+it('takes the lines an agent named only when the file has them, in order', () => {
+  expect(linesIn([1, 9], 9)).toEqual([1, 9]);
+  for (const odd of [[0, 3], [5, 4], [1, 10], [1.5, 2], [1], '1-2', undefined])
+    expect(linesIn(odd, 9)).toBeUndefined();
 });

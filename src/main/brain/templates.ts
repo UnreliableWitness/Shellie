@@ -853,7 +853,7 @@ export const RUNNING_MODULE_MARK =
   "# Shellie's module for what runs and what calls what. Shellie keeps it up to date: never edit it.";
 
 /** The path of Shellie's module of what runs. */
-export const RUNNING_MODULE_PATH = 'ontology/shellie-running.yaml';
+const RUNNING_MODULE_PATH = 'ontology/shellie-running.yaml';
 
 /**
  * Shellie's module for what runs: the services, the systems they use and how they hang together, as Application Insights

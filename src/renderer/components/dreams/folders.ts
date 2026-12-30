@@ -1,8 +1,4 @@
-import {
-  DreamRepoSchema,
-  isProtectedPath,
-  spacedNumber,
-} from '../../../shared/dreams';
+import { DreamRepoSchema, isProtectedPath } from '../../../shared/dreams';
 
 const folderSchema = DreamRepoSchema.shape.folders.element;
 
@@ -39,5 +35,3 @@ export function parseEuros(text: string): number | null {
   const n = Number(t.replace(',', '.'));
   return n > 0 ? n : null;
 }
-
-export { spacedNumber };

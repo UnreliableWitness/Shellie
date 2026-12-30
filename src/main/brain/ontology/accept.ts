@@ -12,7 +12,7 @@ import { withBrainGit } from '../gitMutex';
 import { absPath } from '../paths';
 import { slugify } from '../sourceFile';
 import { commitWithRecord, putBytes, readOrNull, unsafePage } from './hooks';
-import { loadOntology, readModule } from './modules';
+import { loadOntology, newProblem, readModule, refuseEdited } from './modules';
 import {
   moduleFromProposal,
   moduleYaml,
@@ -68,17 +68,7 @@ export function acceptProposal(
     const file = moduleFile(name);
     const abs = absPath(dir, file);
     // A person's change to the module not committed yet would be committed as the accept, and a take back would undo it.
-    const edited = await git.run(dir, [
-      '--literal-pathspecs',
-      'status',
-      '--porcelain',
-      '--',
-      file,
-    ]);
-    if (edited.trim())
-      throw new Error(
-        `${file} has a change that is not committed; keep or undo it first.`,
-      );
+    await refuseEdited(git, dir, file);
     const was = await readOrNull(abs);
     let existing: OntologyModule | null = null;
     if (was !== null) {
@@ -124,14 +114,7 @@ export function acceptProposal(
       await putBytes(proposalFile, proposalWas);
     };
     await putBytes(abs, Buffer.from(moduleYaml(module), 'utf8'));
-    // Only a problem the new text brings, in any module (another may name a type it now defines): one there was
-    // already is the person's to fix.
-    const key = (p: { file: string; detail: string }) =>
-      `${p.file}\n${p.detail}`;
-    const known = new Set(before.problems.map(key));
-    const fresh = (await loadOntology(dir)).problems.find(
-      (p) => !known.has(key(p)),
-    );
+    const fresh = await newProblem(before.problems, dir);
     if (fresh) {
       await putBack();
       throw new Error(`The module could not be written: ${fresh.detail}`);

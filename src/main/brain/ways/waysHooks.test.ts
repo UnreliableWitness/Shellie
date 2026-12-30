@@ -8,7 +8,7 @@ import { GitClient } from '../../services/GitClient';
 import type { WorkTurn } from '../../sessions/workDigest';
 import { cleanupTempRepos, makeRepo } from '../../test-helpers/gitRepo';
 import { WAYS_LEARNED_MESSAGE, WAYS_USED_MESSAGE } from '../brainCommits';
-import { discardJobOutput } from '../brainHandlers';
+import { discardJobOutput } from '../jobOutput';
 import { BrainJobRunner, type BrainJobDeps, WAYS_RUN_FAILED } from '../jobs';
 import {
   endUse,

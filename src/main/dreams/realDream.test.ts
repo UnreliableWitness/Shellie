@@ -6,7 +6,7 @@ import { OpenCodeReader, openCodeDbPath } from '../budget/openCode';
 import { scaffoldBrain } from '../brain/scaffold';
 import { createPlatform } from '../platform';
 import { GitClient } from '../services/GitClient';
-import { runWithInput } from '../services/prSummary';
+import { runWithInput } from '../agents/run';
 import type { TurnAt } from '../sessions/claudeTranscript';
 import {
   addOrigin,

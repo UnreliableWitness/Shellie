@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ExitError } from '../services/prSummary';
+import { ExitError } from '../agents/run';
 import { PtyHostClient } from './client';
 import type { FromHost, ToHost } from './protocol';
 

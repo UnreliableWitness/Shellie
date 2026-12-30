@@ -30,7 +30,8 @@ import {
 } from '../components/bots/BotForm';
 import { BotSentence } from '../components/bots/BotSentence';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
-import { inWords, limitWords, trackerWords } from '../components/bots/botWords';
+import { inWords, limitWords } from '../components/bots/botWords';
+import { trackerWords } from '../../shared/trackers';
 import { useArrival } from '../components/bots/useArrival';
 import { botError, useBotActions } from '../components/bots/useBotActions';
 import { useBotsState } from '../components/bots/useBots';

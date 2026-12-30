@@ -1,7 +1,7 @@
 import { OWN_WORK_SHARE } from '../../shared/brain';
-import { dayKey } from '../../shared/budget';
 import { addUsed, usedOf, type Used } from '../../shared/dayLimit';
 import type { DreamLimit, DreamsWith, DreamUsage } from '../../shared/dreams';
+import { dayKey, dayStart } from '../../shared/time';
 import { priceBook } from '../pricing/priceBook';
 import type { OpenCodeReader } from '../budget/openCode';
 import type { OpenCodeAsk } from '../budget/openCodeRemote';
@@ -21,13 +21,10 @@ export function dayWindow(now: number): {
   until: number;
 } {
   const d = new Date(now);
-  const y = d.getFullYear();
-  const m = d.getMonth();
-  const date = d.getDate();
   return {
     day: dayKey(d),
-    since: new Date(y, m, date).getTime(),
-    until: new Date(y, m, date + 1).getTime(),
+    since: dayStart(d).getTime(),
+    until: dayStart(d, 1).getTime(),
   };
 }
 

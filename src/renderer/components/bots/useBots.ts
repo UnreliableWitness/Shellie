@@ -3,7 +3,7 @@ import type { BotsView, BotTeam } from '../../../shared/botView';
 import { api } from '../../api';
 import { createProjectViewStore } from '../../hooks/createProjectViewStore';
 import { activeConnection, useStore } from '../../store';
-import { trackerWords, type TrackerWords } from './botWords';
+import { trackerWords, type TrackerWords } from '../../../shared/trackers';
 
 /**
  * Bots belong to a project (a connection): one view per project for every mounted consumer of it (the project page's

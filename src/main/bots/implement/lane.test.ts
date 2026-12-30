@@ -119,6 +119,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     k: Kept = kept(),
     o: {
       limit?: number;
+      tellUseMs?: number;
       steps?: Partial<PipelineSteps>;
       /** What ending the leftovers of a crash waits for. */
       sweep?: Promise<void>;
@@ -377,6 +378,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       endMarked,
       event: (n, props) => (n === 'bot.steered' ? steered : events).push(props),
       changed,
+      tellUseMs: o.tellUseMs,
       now,
       every: (ms, fn) => {
         const t = { ms, fn };
@@ -617,7 +619,8 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
   });
 
   it('does not tell the windows of every token, and has nothing left to tell after a quit', async () => {
-    const s = await shellie();
+    // Longer than the twenty saves take on a slow disk.
+    const s = await shellie(kept(), { tellUseMs: 2_000 });
     let heard!: Heard;
     const agent = endless(s);
     const build = s.flags.build;
@@ -635,9 +638,9 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     await s.lane.quit();
     expect(agent.ended).toBe(1);
     const after = s.changed.mock.calls.length;
-    await new Promise((r) => setTimeout(r, 5_100));
+    await new Promise((r) => setTimeout(r, 2_100));
     expect(s.changed.mock.calls.length).toBe(after);
-  }, 15_000);
+  });
 
   it('builds nothing at a start before the tracker answers', async () => {
     const k = kept();

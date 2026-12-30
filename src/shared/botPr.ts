@@ -32,7 +32,13 @@ export const PR_GENRE = 'shellie-bot';
 /** Failed runs of a pull request's version after which the bots leave it alone. */
 export const PR_FAILURES = 3;
 
-export type PrState = {
+/** Whose computer wrote a status: "checked · Anna Peeters’s computer" gives "Anna Peeters". */
+export const personOf = (description: string): string | null => {
+  const m = /·\s*(.+?)[’']s computer\s*$/.exec(description);
+  return m ? m[1].trim() : null;
+};
+
+type PrState = {
   done: boolean;
   failures: number;
   /** The claim that holds the version now: the first of the claims, in the order they rank, that is not stale. */
@@ -153,11 +159,7 @@ export type PrResult = {
 };
 
 /** The last line of a bot's summary: whose bot, whose computer, and which version of the pull request it read. */
-export const prSignature = (
-  name: string,
-  person: string,
-  version: number,
-): string =>
+const prSignature = (name: string, person: string, version: number): string =>
   `${said(name)}, by Shellie · ran on ${said(person)}’s computer · version ${version}`;
 
 export function renderPrSummary(

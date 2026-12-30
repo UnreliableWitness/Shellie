@@ -1,7 +1,7 @@
 import { BUDGETS, type Vendor } from '../../shared/budget';
 import type { UsedUpBudget } from '../../shared/unattended';
-import { shortDay } from '../components/cost/unattendedWords';
 import { plural } from '../../shared/text';
+import { shortDate } from '../../shared/time';
 
 /**
  * What waits for the owner, as Home's Needs you list says it: one row per thing, most urgent first (the kind's
@@ -452,7 +452,7 @@ export function needsYou(i: NeedsInput): NeedRow[] {
       key: `budget:${b.vendor}`,
       kind: 'limit',
       project: null,
-      holds: `Bots, dreams and the brain’s own jobs on it wait until ${shortDay(b.nextDay)}`,
+      holds: `Bots, dreams and the brain’s own jobs on it wait until ${shortDate(b.nextDay)}`,
       text: `The monthly ${BUDGETS[b.vendor].name} budget is used up`,
       since: null,
       action: b.company ? 'Look' : 'Go on this month',
@@ -540,7 +540,7 @@ export function needsYou(i: NeedsInput): NeedRow[] {
 }
 
 /** From this many rows on, Home folds the projects that are not in front. */
-export const FOLD_FROM = 9;
+const FOLD_FROM = 9;
 
 /**
  * How Home lays the list out (owner, 2026-12-25: "fold"). Up to eight rows: all of them. With more: what holds work

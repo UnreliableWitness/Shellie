@@ -1,4 +1,4 @@
-import type { Server } from 'node:http';
+import type { IncomingMessage, Server } from 'node:http';
 import { sleep } from '../async';
 
 /**
@@ -12,6 +12,31 @@ export const USAGE_BODY_LIMIT = 5 * 1024 * 1024;
 /** A request header's value; undefined when it is missing, repeated or empty. */
 export const header = (v: string | string[] | undefined): string | undefined =>
   typeof v === 'string' && v !== '' ? v : undefined;
+
+/** Reads a request's body for `done`. One over `limit` bytes gets `tooLarge`'s answer and is cut off, and `done` is not called. */
+export function readBody(
+  req: IncomingMessage,
+  limit: number,
+  tooLarge: () => void,
+  done: (body: Buffer) => void,
+): void {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  let tooBig = false;
+  req.on('data', (c: Buffer) => {
+    size += c.length;
+    if (size > limit) {
+      tooBig = true;
+      tooLarge();
+      req.destroy();
+      return;
+    }
+    chunks.push(c);
+  });
+  req.on('end', () => {
+    if (!tooBig) done(Buffer.concat(chunks));
+  });
+}
 
 /** How often a bind is tried again while the port is still taken (by the other side letting go of it). */
 const RETRY_EVERY_MS = 100;

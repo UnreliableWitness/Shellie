@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { sameName } from '../../../shared/text';
 import { z } from 'zod';
 import {
   DECISION_TEXT_MAX,
@@ -215,8 +216,6 @@ function checkItem(o: Partial<Record<keyof ItemAsked, unknown>>): ItemAsked {
   };
 }
 
-const sameRepo = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-
 export function createAuditHandlers(d: Deps): AuditHandlers {
   const auditorOf = async (
     project: string,
@@ -351,7 +350,7 @@ export function createAuditHandlers(d: Deps): AuditHandlers {
       throw new Error('This finding has a work item already.');
     const t = d.tracker(project);
     const repos = await t.items.newIn();
-    const repo = repos?.find((r) => sameRepo(r, o.repo ?? '')) ?? null;
+    const repo = repos?.find((r) => sameName(r, o.repo ?? '')) ?? null;
     if (repos && repo === null) throw new Error('Choose a repository for it.');
     const [{ types }, seenByAll] = await Promise.all([
       typesOf(t),
@@ -462,7 +461,7 @@ export function createAuditHandlers(d: Deps): AuditHandlers {
             isPublic: await isPublic(t, repo),
           })),
         ),
-        repo: repos?.find((r) => sameRepo(r, name)) ?? null,
+        repo: repos?.find((r) => sameName(r, name)) ?? null,
         implementer: bot
           ? { botId: bot.botId, name: bot.name, practising: bot.practising }
           : null,

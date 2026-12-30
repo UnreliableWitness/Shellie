@@ -1,11 +1,11 @@
 // The nightly agent's input (prompts with telemetry or the day's merges as data) and what the script files from
 // its answer. Spec: docs/superpowers/specs/2026-11-10-nightly-agent-design.md.
-import { defang, parseStatus, renderStatus } from './state.mjs';
+import { dataWith, defang, parseStatus, renderStatus, str } from './state.mjs';
 
 const TAGS =
   /<(\/?)(telemetry|known-issues|range|commits|files|retried-tests|weeks|pull-requests|stuck|filed|learned)\b/gi;
 /** Text from GitHub, git or telemetry with our own tag names defused, so it cannot close a data block. */
-export const data = (text) => String(text ?? '').replace(TAGS, '&lt;$1$2');
+export const data = dataWith(TAGS);
 
 export const SOURCES = /** @type {const} */ ([
   'health',
@@ -115,8 +115,6 @@ export function buildSimplifyPrompt({
     '</known-issues>',
   ].join('\n');
 }
-
-const str = (v) => typeof v === 'string' && v.trim().length > 0;
 
 /**
  * The CLI checks the schema too, but its check is not trusted alone.

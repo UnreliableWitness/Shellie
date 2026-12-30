@@ -104,7 +104,7 @@ const HeldSchema = z.object({
 });
 type Held = z.infer<typeof HeldSchema>;
 /** The agent's own routes that a look back found, to be held until the work ended good. */
-export type ToHold = Pick<Held, 'title' | 'from' | 'ways'>;
+type ToHold = Pick<Held, 'title' | 'from' | 'ways'>;
 
 /** The newest merge that said what became of own routes held for a work: no later route is shown for it. */
 const UsedMergeSchema = z.object({
@@ -535,7 +535,6 @@ export function proposalKey(w: ToStage['ways'][number]): string | null {
 
 export class WaysQueue {
   private readonly store: JsonFileStore<File>;
-  private loaded: Promise<void> | null = null;
   /** The page each accepted way became, by its `stagedKey`: a job that began before may still name it so. */
   private readonly became = new Map<string, string>();
 
@@ -566,14 +565,7 @@ export class WaysQueue {
 
   /** Reads the file, once; what is asked before that is empty. One that cannot be understood is moved aside. */
   load(): Promise<void> {
-    this.loaded ??= this.store.load().then(
-      () => undefined,
-      (e: unknown) => {
-        this.loaded = null;
-        throw e;
-      },
-    );
-    return this.loaded;
+    return this.store.loadOnce();
   }
 
   /** Every change waits for the file to be read, so it is never written over unread. */

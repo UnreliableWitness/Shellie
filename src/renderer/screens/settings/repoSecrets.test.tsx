@@ -44,7 +44,6 @@ const config = (copy: string[]): ShellieConfig => ({
   found: true,
 });
 const configResult = (copy: string[]): Channels['repos:config']['result'] => ({
-  worktreeRoot: '/src/webshop.worktrees',
   ...noOverrides,
   config: config(copy),
 });

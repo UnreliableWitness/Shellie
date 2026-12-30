@@ -69,7 +69,7 @@ export const AgentMovedSchema = z.object({
 });
 export type AgentMoved = z.infer<typeof AgentMovedSchema>;
 
-export type NoRoom = {
+type NoRoom = {
   /** The budget that has nothing left. */
   vendor: Vendor;
   /** It is the person's plan that is at its limit, not the budget. */

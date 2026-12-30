@@ -9,3 +9,15 @@ export function useClock(ms: number): number {
   }, [ms]);
   return tick;
 }
+
+/** The time now, told again every so often while `ticks`. */
+export function useNow(ticks: boolean, everyMs = 15_000): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!ticks) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), everyMs);
+    return () => clearInterval(timer);
+  }, [ticks, everyMs]);
+  return now;
+}

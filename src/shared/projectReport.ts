@@ -7,7 +7,7 @@ import { isProblem, type SetupCheckId, type SetupState } from './setup';
 import { plural } from './text';
 
 /** What a line is about. */
-export type ReportAbout =
+type ReportAbout =
   | 'pages'
   | 'sign-in'
   | 'repository'
@@ -52,7 +52,7 @@ export type ReportFix =
 export type ReportState = SetupState | 'self-check' | 'fetching' | 'checking';
 
 /** What a need line is about, so the window can group the lines of one tool. */
-export type ReportNeed = {
+type ReportNeed = {
   /** The tool's display name (the table's, else as the page wrote it). */
   tool: string;
   /** Its id in `KNOWN_TOOLS`; null for a tool Shellie does not know. */
@@ -110,7 +110,7 @@ export const isNotChecked = (l: ReportLine): boolean =>
 /** A `copy` entry Shellie keeps the file or folder of on this computer. */
 export type KeptEntry = { entry: string; folder: boolean };
 
-export type ReportSummary = {
+type ReportSummary = {
   text: string;
   /** Whether the lines open by themselves: anything but "Ready". */
   open: boolean;
@@ -120,7 +120,7 @@ export type ReportSummary = {
 
 export const READY = 'Ready to work on this project.';
 /** Right after launch, while the setup check has not finished its first run. */
-export const CHECKING = 'Checking this computer…';
+const CHECKING = 'Checking this computer…';
 
 /**
  * The report in one line, from its parts in this order, only the parts that apply: the problems ("1 thing needs

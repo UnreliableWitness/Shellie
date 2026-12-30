@@ -1,7 +1,7 @@
 import { createReadStream } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
-import { lineTurn, type Turn } from '../brain/sessionDigest';
+import { lineTurn, type Turn } from './sessionDigest';
 
 /**
  * Claude Code transcripts read for the PR draft and the brain lessons without holding the file or parsing every line:

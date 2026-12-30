@@ -61,7 +61,7 @@ type RefusalKind =
   | 'changed'
   | 'write';
 
-export type SettingsResult = { ok: true } | { ok: false; reason: string };
+type SettingsResult = { ok: true } | { ok: false; reason: string };
 
 /** A refusal with its kind, for telemetry. */
 type KindedResult =

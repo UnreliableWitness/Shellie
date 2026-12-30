@@ -214,10 +214,10 @@ export function createBuildLive(d: {
 
   // The windows
 
-  const takeIn = (s: State, final = false): void => {
+  const takeIn = (s: State): void => {
     const { out } = s;
-    if (!out || (out.pending === '' && !final)) return;
-    const r = out.mask(out.pending, out.carry, final);
+    if (!out || out.pending === '') return;
+    const r = out.mask(out.pending, out.carry, false);
     out.pending = '';
     out.carry = r.carry;
     let from = 0;

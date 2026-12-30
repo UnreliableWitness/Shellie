@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
-export type DropdownItem = {
+type DropdownItem = {
   label: string;
   /** Marks the one that is chosen now (a brain). */
   current?: boolean;

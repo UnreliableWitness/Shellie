@@ -2,9 +2,14 @@ import { FIX_UNTESTED, fixSaid, isBuildKey } from '../../shared/botFix';
 import { FixBody } from '../components/bots/FixCards';
 import { COMMENT_ONLY } from '../../shared/botImplement';
 import { isPrKey, itemName } from '../../shared/botPr';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { blocksOf, botModelLabel, NEW_BOT } from '../../shared/bots';
-import type { BotPick, BotRunView, BotsView } from '../../shared/botView';
+import type {
+  BotPick,
+  BotRunDetail,
+  BotRunView,
+  BotsView,
+} from '../../shared/botView';
 import { api } from '../api';
 import { BotAvatar } from '../components/bots/BotAvatar';
 import {
@@ -23,7 +28,7 @@ import {
   UsedTip,
 } from '../components/bots/ImplementResult';
 import { BotBack, BotsLoading, botPage } from '../components/bots/BotsLoading';
-import { computerOf, nowLine } from '../components/bots/botWords';
+import { computerOf, goneWords, nowLine } from '../components/bots/botWords';
 import { botError, useBotActions } from '../components/bots/useBotActions';
 import { useBotsState, useTrackerWords } from '../components/bots/useBots';
 import { PageHeader } from '../components/ui';
@@ -132,13 +137,7 @@ export function BotTryScreen({
       <div className="page bots">
         <PageHeader inline title="Try a bot" before={back} />
         <div className="page-body">
-          <p>
-            {view.brain
-              ? 'This bot is not in the project’s brain any more.'
-              : view.brainOutdated
-                ? 'The project’s brain needs a newer Shellie, so its bots cannot be shown here.'
-                : 'The project has no brain any more, so it has no bots.'}
-          </p>
+          <p>{goneWords(view)}</p>
         </div>
       </div>
     );
@@ -158,6 +157,62 @@ type Picked = { id: number; repo: string | null };
 const pickedOf = (i: BotPick): Picked => ({ id: i.id, repo: i.repo ?? null });
 const samePick = (p: Picked | null, i: BotPick): boolean =>
   p !== null && p.id === i.id && p.repo === (i.repo ?? null);
+
+/** A try in a line: the item, the model, what it used and how long it took, then `more`. */
+const factsOf = (r: BotRunDetail, more: string | null = null): string =>
+  [
+    `on ${itemName(r.itemId, r.itemTitle, r.repo)}`,
+    botModelLabel(r.model),
+    r.tokens ? `${compact(r.tokens)} tokens` : null,
+    r.eur !== null ? eur(r.eur) : null,
+    r.endedAt ? duration(r.startedAt, r.endedAt) : null,
+    more,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+/** What can be done with a try that ended: its own first button (`children`), then the ones every try has. */
+function TryActions({
+  isDraft,
+  busy,
+  onAgain,
+  onJob,
+  onDiscard,
+  children,
+}: {
+  isDraft: boolean;
+  busy: boolean;
+  onAgain: () => void;
+  onJob: () => void;
+  /** Left out for a try that is not kept to be discarded. */
+  onDiscard?: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div className="actions bot-try-actions">
+      {children}
+      <button type="button" className="btn" disabled={busy} onClick={onAgain}>
+        Run again
+      </button>
+      <button type="button" className="btn" onClick={onJob}>
+        {isDraft ? 'Back to the draft' : 'Edit the job'}
+      </button>
+      {onDiscard && (
+        <>
+          <span className="grow" />
+          <button
+            type="button"
+            className="btn btn-ghost"
+            disabled={busy}
+            onClick={onDiscard}
+          >
+            Discard
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
 
 function Try({
   view,
@@ -310,7 +365,8 @@ function Try({
   }, [resultId]);
   // A newer run of the item has it: what this one would ask may be answered.
   const canPost = r !== null && isPostable(r) && !shown?.newer;
-  const took = r?.endedAt ? duration(r.startedAt, r.endedAt) : null;
+  const discard = (id: string) =>
+    void run(() => api().invoke('bot:dropTry', project, id));
 
   return (
     <div className="page bots">
@@ -536,18 +592,13 @@ function Try({
                   </strong>
                   <FixBody fix={r.fix} diff={r.fixDiff ?? ''} />
                 </div>
-                <p className="muted small bot-where">
-                  {[
-                    `on ${itemName(r.itemId, r.itemTitle, r.repo)}`,
-                    botModelLabel(r.model),
-                    r.tokens ? `${compact(r.tokens)} tokens` : null,
-                    r.eur !== null ? eur(r.eur) : null,
-                    took,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </p>
-                <div className="actions bot-try-actions">
+                <p className="muted small bot-where">{factsOf(r)}</p>
+                <TryActions
+                  isDraft={r.draft}
+                  busy={busy}
+                  onAgain={() => start(r.itemId, r.repo ?? null)}
+                  onJob={() => go(botPage(card.bot.id, 'job'))}
+                >
                   {r.fix.commit && (
                     <button
                       type="button"
@@ -557,22 +608,7 @@ function Try({
                       Go to the fix
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={busy}
-                    onClick={() => start(r.itemId, r.repo ?? null)}
-                  >
-                    Run again
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => go(botPage(card.bot.id, 'job'))}
-                  >
-                    {r.draft ? 'Back to the draft' : 'Edit the job'}
-                  </button>
-                </div>
+                </TryActions>
                 <p className="muted small">
                   {r.fix.commit
                     ? `The fix waits for you on the Bots page: push it, open it as a pull request, or discard it. ${FIX_UNTESTED}`
@@ -587,23 +623,23 @@ function Try({
                   saved={null}
                 />
                 <p className="muted small bot-where">
-                  {[
-                    `on ${itemName(r.itemId, r.itemTitle, r.repo)}`,
-                    botModelLabel(r.model),
-                    r.tokens ? `${compact(r.tokens)} tokens` : null,
-                    r.eur !== null ? eur(r.eur) : null,
-                    took,
+                  {factsOf(
+                    r,
                     r.read.length > 0 ? `opened ${r.read.length}` : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
+                  )}
                 </p>
                 {refused && (
                   <p role="alert" className="text-red">
                     {refused}
                   </p>
                 )}
-                <div className="actions bot-try-actions">
+                <TryActions
+                  isDraft={r.draft}
+                  busy={busy}
+                  onAgain={() => start(r.itemId, r.repo ?? null)}
+                  onJob={() => go(botPage(card.bot.id, 'job'))}
+                  onDiscard={() => discard(r.id)}
+                >
                   {!r.draft && r.wiki.change && (
                     <button
                       type="button"
@@ -614,33 +650,7 @@ function Try({
                       Save it in the wiki
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={busy}
-                    onClick={() => start(r.itemId, r.repo ?? null)}
-                  >
-                    Run again
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => go(botPage(card.bot.id, 'job'))}
-                  >
-                    {r.draft ? 'Back to the draft' : 'Edit the job'}
-                  </button>
-                  <span className="grow" />
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    disabled={busy}
-                    onClick={() =>
-                      void run(() => api().invoke('bot:dropTry', project, r.id))
-                    }
-                  >
-                    Discard
-                  </button>
-                </div>
+                </TryActions>
                 <p className="muted small">
                   {r.draft
                     ? 'This is what your draft would change. Save the draft for the team before the bot writes with it.'
@@ -702,16 +712,10 @@ function Try({
                 )}
                 {r.pr && <PrFindings findings={r.pr.findings} />}
                 <p className="muted small bot-where">
-                  {[
-                    `on ${itemName(r.itemId, r.itemTitle, r.repo)}`,
-                    botModelLabel(r.model),
-                    r.tokens ? `${compact(r.tokens)} tokens` : null,
-                    r.eur !== null ? eur(r.eur) : null,
-                    took,
+                  {factsOf(
+                    r,
                     r.read.length > 0 ? `opened ${r.read.length}` : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
+                  )}
                   {r.implement && (
                     <>
                       {' '}
@@ -724,7 +728,13 @@ function Try({
                     {refused}
                   </p>
                 )}
-                <div className="actions bot-try-actions">
+                <TryActions
+                  isDraft={r.draft}
+                  busy={busy}
+                  onAgain={() => start(r.itemId, r.repo ?? null)}
+                  onJob={() => go(botPage(card.bot.id, 'job'))}
+                  onDiscard={() => discard(r.id)}
+                >
                   {(r.implement ? canPost : !r.draft) && (
                     <button
                       type="button"
@@ -737,33 +747,7 @@ function Try({
                         : `Post it to ${itemName(r.itemId, r.itemTitle, r.repo)}`}
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="btn"
-                    disabled={busy}
-                    onClick={() => start(r.itemId, r.repo ?? null)}
-                  >
-                    Run again
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => go(botPage(card.bot.id, 'job'))}
-                  >
-                    {r.draft ? 'Back to the draft' : 'Edit the job'}
-                  </button>
-                  <span className="grow" />
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    disabled={busy}
-                    onClick={() =>
-                      void run(() => api().invoke('bot:dropTry', project, r.id))
-                    }
-                  >
-                    Discard
-                  </button>
-                </div>
+                </TryActions>
                 <p className="muted small">
                   {r.draft
                     ? 'This is what your draft would say. Save the draft for the team before the bot posts with it.'

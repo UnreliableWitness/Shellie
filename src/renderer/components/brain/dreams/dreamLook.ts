@@ -1,10 +1,10 @@
 import { create } from 'zustand';
-import type {
-  DreamProposal,
-  DreamResult,
-  DreamView,
+import {
+  isTaken,
+  type DreamProposal,
+  type DreamResult,
+  type DreamView,
 } from '../../../../shared/dreams';
-import { taken } from '../../dreams/dreamWords';
 
 /** One proposal of a dream, with the result it belongs to. */
 export type DreamItem = {
@@ -23,7 +23,7 @@ export const dreamItems = (
     const { result } = r.state;
     return result
       ? result.proposals
-          .filter((p) => p.target === target && !taken(result, p))
+          .filter((p) => p.target === target && !isTaken(result, p))
           .map((proposal) => ({
             // The commit too: a proposal that an ask changed is one to look at again.
             key: `${r.id}/${result.id}/${proposal.id}/${proposal.commit}`,

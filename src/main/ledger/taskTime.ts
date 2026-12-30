@@ -25,7 +25,7 @@ export const didWork = (t: WorkItemTask): boolean =>
   worked(t.time) || t.bookedSeconds !== null;
 
 /** Which tasks used AI in a period, and which of them had billable use: gathered while the ledger is walked. */
-export type TaskUse = { used: Set<string>; billable: Set<string> };
+type TaskUse = { used: Set<string>; billable: Set<string> };
 
 export const noUse = (): TaskUse => ({ used: new Set(), billable: new Set() });
 

@@ -1,9 +1,8 @@
 import type { Image, Link, Root, RootContent } from 'mdast';
 import { visit } from 'unist-util-visit';
-import { resolveRelative } from './linkify';
+import { hasScheme, resolveRelative } from '../../shared/docLinks';
 
 const PICTURE = /\.(png|jpe?g|gif|webp|svg|bmp)$/i;
-const hasScheme = (url: string) => /^[a-z][a-z0-9+.-]*:/i.test(url);
 
 /** The picture a link or image url points at, as a path in the brain; null for pages, web links and the rest. */
 function pictureOf(path: string, url: string): string | null {

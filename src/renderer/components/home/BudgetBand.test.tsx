@@ -12,12 +12,10 @@ import { installFakeApi } from '../../test-helpers/fakeApi';
 import { BudgetBand, modelColor } from './BudgetBand';
 
 const view = (o: Partial<BudgetView> = {}): BudgetView => ({
-  monthOffset: 0,
   startDay: '2026-10-01',
   endDay: '2026-10-31',
   budgetEur: 500,
   spentEur: 312,
-  daysElapsed: 19,
   daysInMonth: 31,
   forecastEur: 470,
   status: 'onTrack',
@@ -91,9 +89,7 @@ describe('BudgetBand', () => {
   it('hides today for a past month', async () => {
     installFakeApi({
       'budget:get': (_vendor, offset) =>
-        offset < 0
-          ? view({ monthOffset: offset, todayEur: 0, todayAllowanceEur: null })
-          : view(),
+        offset < 0 ? view({ todayEur: 0, todayAllowanceEur: null }) : view(),
     });
     const { container } = render(<BudgetBand vendor="claude" />);
     fireEvent.click(
@@ -276,7 +272,6 @@ describe('BudgetBand', () => {
         offset === 0
           ? view()
           : view({
-              monthOffset: offset,
               spentEur: 0,
               budgetEur: null,
               status: 'none',
@@ -360,7 +355,6 @@ describe('BudgetBand', () => {
       'budget:get': (_vendor, offset) =>
         offset < 0
           ? view({
-              monthOffset: offset,
               startDay: '2026-09-01',
               endDay: '2026-09-30',
               budgetEur: null,
@@ -377,7 +371,7 @@ describe('BudgetBand', () => {
 
   it('steps to the previous month and tracks it', async () => {
     const { calls, tracked } = installFakeApi({
-      'budget:get': (_vendor, offset) => view({ monthOffset: offset }),
+      'budget:get': () => view(),
     });
     render(<BudgetBand vendor="claude" />);
     fireEvent.click(

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { sameName } from '../../shared/text';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { workItemSection } from '../../shared/naming';
@@ -227,8 +228,7 @@ export function repoFolder(repo: string, taken: string[]): string {
   const base = repo.replace(/[^\w.-]+/g, '-').replace(/^[.-]+/, '') || 'repo';
   let name = base;
   // Folders that differ only in case are one folder on macOS and Windows.
-  const isTaken = (x: string) =>
-    taken.some((p) => p.toLowerCase() === x.toLowerCase());
+  const isTaken = (x: string) => taken.some((p) => sameName(p, x));
   for (let n = 2; isTaken(name); n += 1) name = `${base}-${n}`;
   return name;
 }

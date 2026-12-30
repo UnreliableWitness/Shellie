@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { oneLine } from '../../shared/text';
 import { BOT_COMMIT_PREFIX } from '../brain/brainCommits';
 import type { GitClient } from '../services/GitClient';
 import { committedBots, TEAM_PAUSE_FILE } from './committed';
@@ -67,8 +68,6 @@ export async function readTeamPause(
   if (!file) return null;
   return file.text === null ? UNREADABLE_PAUSE : parseTeamPause(file.text);
 }
-
-const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 
 /** Pauses the bots for the whole team (or resumes them with null), as one commit by the person. */
 export async function setTeamPause(

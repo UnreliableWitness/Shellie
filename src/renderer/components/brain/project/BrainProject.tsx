@@ -13,7 +13,7 @@ import type {
 import { ConfirmBar } from '../../ui/ConfirmBar';
 import { Failed, Loading, Stale } from '../../ui/LoadState';
 import { trackBrain } from '../brainActions';
-import { lastPart } from '../guide/TeamsParts';
+import { NotProposed } from './NotProposed';
 import { draftOf } from './partDraft';
 import { PartForm } from './PartForm';
 import { ProjectForm } from './ProjectForm';
@@ -63,7 +63,6 @@ export function BrainProject({
   agent = 'claude',
   hidden = false,
   showRepoId,
-  part,
   pageRows,
 }: {
   brainId: string;
@@ -85,8 +84,6 @@ export function BrainProject({
   hidden?: boolean;
   /** The repository (Settings › Repository) chosen and brought into view once, when the view opens. */
   showRepoId?: string;
-  /** The part (its page path) chosen when it is there: Home's "See how it fits in". */
-  part?: string;
   /** The brain's pages, when the screen has them: the chosen part lists the pages about it. */
   pageRows?: BrainPageRow[];
 }) {
@@ -127,7 +124,7 @@ export function BrainProject({
   const { report } = useProjectReport(shownOnce ? connectionId : null, brainId);
   // The part chosen (its page path); null until the map has parts. What shows beside the map: that part, or the
   // project's form (Change these).
-  const [chosen, setChosen] = useState<string | null>(part ?? null);
+  const [chosen, setChosen] = useState<string | null>(null);
   const [pane, setPane] = useState<'part' | 'project'>('part');
   // The parts chosen once: their detail stays mounted, hidden, so what it holds is kept.
   const [visited, setVisited] = useState<ReadonlySet<string>>(new Set());
@@ -141,12 +138,6 @@ export function BrainProject({
     text: string;
     go: () => void;
   } | null>(null);
-  useEffect(() => {
-    if (part) {
-      setChosen(part);
-      setPane('part');
-    }
-  }, [part]);
 
   const names = view ? repositoryNames(view.repositories) : new Map();
   const repositories = (view?.repositories ?? []).map((r) => ({
@@ -187,11 +178,9 @@ export function BrainProject({
   const shownRaw = onMap.map((r) => original.get(r.path)!);
   const links: Link[] = onMap.flatMap((r) => linksOf(shownRaw, r.path).outs);
   const now = mapOrder(mapParts, links);
-  const asked =
-    part ??
-    (showRepoId
-      ? repositories.find((r) => r.repoId === showRepoId)?.path
-      : undefined);
+  const asked = showRepoId
+    ? repositories.find((r) => r.repoId === showRepoId)?.path
+    : undefined;
   const flagged = new Set(mapParts.filter((p) => p.flag).map((p) => p.path));
   const choice = !view
     ? chosen
@@ -705,22 +694,7 @@ export function BrainProject({
         onChange={() => setPane('project')}
       />
 
-      {view.notProposed.length > 0 && (
-        <section className="brain-project-card" aria-label="Not proposed">
-          <h3>Not proposed</h3>
-          <p className="muted small">
-            These folders of the project could not be proposed.
-          </p>
-          <ul className="brain-project-not small">
-            {view.notProposed.map((n) => (
-              <li key={n.folder}>
-                <span>{lastPart(n.folder)}</span>
-                <span className="muted">{n.reason}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <NotProposed items={view.notProposed} />
     </div>
   );
 }

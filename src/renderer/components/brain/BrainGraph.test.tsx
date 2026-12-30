@@ -1,34 +1,19 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { BrainPageRow } from '../../../shared/brain';
 import { installMatchMedia } from '../../testColorScheme';
 import { BrainGraph } from './BrainGraph';
+import { pageRow } from '../../test-helpers/brainFixture';
 
-const row = (over: Partial<BrainPageRow> & { path: string }): BrainPageRow => ({
-  title: over.path,
-  summary: '',
-  type: 'other',
-  lastUpdated: null,
-  confidence: null,
-  verified: null,
-  changedSinceVerified: false,
-  sources: [],
-  linkedFrom: [],
-  pictures: [],
-  repositories: [],
-  repository: null,
-  ...over,
-});
 const rows = [
-  row({ path: 'wiki/account.md', title: 'Acme', type: 'account' }),
-  row({
+  pageRow({ path: 'wiki/account.md', title: 'Acme', type: 'account' }),
+  pageRow({
     path: 'wiki/db.md',
     title: 'Database',
     type: 'decision',
     linkedFrom: ['wiki/account.md'],
   }),
-  row({ path: 'wiki/hosting.md', title: 'Hosting', type: 'decision' }),
+  pageRow({ path: 'wiki/hosting.md', title: 'Hosting', type: 'decision' }),
 ];
 
 afterEach(installMatchMedia);
@@ -115,7 +100,7 @@ describe('BrainGraph', () => {
 
   it('says how many pages it leaves out of a big brain', () => {
     const many = Array.from({ length: 160 }, (_, i) =>
-      row({ path: `wiki/p${i}.md` }),
+      pageRow({ path: `wiki/p${i}.md` }),
     );
     render(<BrainGraph rows={many} newPaths={new Set()} onOpen={() => {}} />);
     expect(screen.getByText('150 of 160 pages · 0 links')).toBeInTheDocument();

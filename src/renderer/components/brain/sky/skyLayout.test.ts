@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { BrainBook, BrainPageRow } from '../../../../shared/brain';
 import { newPathsSince } from '../newPaths';
 import { CARD_HALF } from './skyCamera';
-import { partThreads, skyFacts, skyLayout, skyMatches } from './skyLayout';
+import { partThreads, skyLayout, skyMatches } from './skyLayout';
 
 const TODAY = Date.parse('2026-11-26');
 const row = (name: string, over: Partial<BrainPageRow> = {}): BrainPageRow => ({
@@ -164,10 +164,7 @@ describe('skyLayout', () => {
       partLinks: [],
       moreParts: 0,
       total: 0,
-    });
-    expect(skyFacts(s)).toEqual({
-      pages: 0,
-      links: 0,
+      apart: 0,
     });
   });
 
@@ -178,10 +175,8 @@ describe('skyLayout', () => {
       row('old', { lastUpdated: '2026-06-01' }),
       row('undated', { lastUpdated: null }),
     ]);
-    expect(skyFacts(s)).toEqual({
-      pages: 4,
-      links: 1,
-    });
+    expect(s.total).toBe(4);
+    expect(s.links).toHaveLength(1);
   });
 });
 
@@ -514,17 +509,16 @@ describe('skyLayout with repository pages', () => {
     expect(s.total).toBe(4);
   });
 
-  it('counts the pages in the middle in the figures as before', () => {
+  it('counts the pages in the middle apart from the stars', () => {
     const s = sky([
       project({ linkedFrom: [p('a')], lastUpdated: null }),
       repo('api', 'work', { linkedFrom: [p('project'), p('a'), p('b')] }),
       row('a', { linkedFrom: [p('b')], lastUpdated: '2026-06-01' }),
       row('b'),
     ]);
-    expect(skyFacts(s)).toEqual({
-      pages: 4,
-      links: 5,
-    });
+    expect(s.total).toBe(4);
+    expect(s.apart).toBe(2);
+    expect(s.stars).toHaveLength(2);
   });
 });
 

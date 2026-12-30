@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { hasSprints } from './trackers';
+import {
+  AZURE_WORDS,
+  GITHUB_WORDS,
+  hasSprints,
+  onTracker,
+  trackerWords,
+} from './trackers';
 
 const board = (iterationFieldId: string | null) => ({
   board: { iterationFieldId },
@@ -20,5 +26,15 @@ describe('hasSprints', () => {
       false,
     );
     expect(hasSprints({ provider: 'github', github: board(null) })).toBe(false);
+  });
+});
+
+describe('the words for a tracker', () => {
+  it('are GitHub’s for a GitHub project, and Azure DevOps’ for any other', () => {
+    expect(onTracker({ provider: 'github' })).toBe('on GitHub');
+    expect(onTracker({ provider: 'azure-devops' })).toBe('in Azure DevOps');
+    expect(onTracker({})).toBe('in Azure DevOps');
+    expect(trackerWords({ provider: 'github' })).toBe(GITHUB_WORDS);
+    expect(trackerWords(null)).toBe(AZURE_WORDS);
   });
 });

@@ -6,7 +6,8 @@ import { api, tryInvoke } from '../../api';
 import { onTerminalEvent } from '../../terminalEvents';
 import { useStore } from '../../store';
 import type { EnvironmentInfo } from '../../../shared/secrets';
-import { joinAnd, tabNames } from './environment';
+import { andList } from '../../../shared/text';
+import { tabNames } from './environment';
 
 const MINUTE = 60_000;
 
@@ -66,7 +67,7 @@ export function EnvironmentBand({
   if (!isGuarded(task.environment)) return null;
   const names = tabNames(tabs ?? []);
   const where =
-    names.length > 0 ? `in ${joinAnd(names)}` : 'for the tabs you open';
+    names.length > 0 ? `in ${andList(names)}` : 'for the tabs you open';
   const left =
     counting && task.environmentUntil
       ? ` · ${Math.max(1, Math.ceil((Date.parse(task.environmentUntil) - now()) / MINUTE))} min left`

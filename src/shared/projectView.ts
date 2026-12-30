@@ -10,7 +10,7 @@ import type {
 } from './projectPages';
 
 /** `there`: the page fits the form. `proposed`: there is no page; Shellie proposes these facts. `broken`: a page that does not fit. */
-export type ProjectPageState = 'there' | 'proposed' | 'broken';
+type ProjectPageState = 'there' | 'proposed' | 'broken';
 
 /** What this computer has of a repository: added by the person, discovered by Shellie, or none of its clones. */
 export type RepositoryHere = 'added' | 'discovered' | 'not-here';

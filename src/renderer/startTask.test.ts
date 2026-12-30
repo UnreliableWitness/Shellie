@@ -12,7 +12,6 @@ import { useStore } from './store';
 import { installFakeApi, noOverrides } from './test-helpers/fakeApi';
 
 const config = {
-  worktreeRoot: '/w',
   ...noOverrides,
   config: {
     base: 'main',

@@ -145,11 +145,6 @@ export class ImageCollector {
     return `${ASSETS_PLACEHOLDER}/${name}`;
   }
 
-  /** The path an already taken image is referenced by. */
-  ref(name: string): string {
-    return `${ASSETS_PLACEHOLDER}/${name}`;
-  }
-
   /** Counts a picture in a format the agent cannot view. */
   skip(ext: string): void {
     const key = ext.toLowerCase() || 'unknown';

@@ -515,7 +515,6 @@ describe('SetupScreen', () => {
             run: {},
             found: true,
           },
-          worktreeRoot: '/src/webshop.worktrees',
           ...noOverrides,
         }),
       });

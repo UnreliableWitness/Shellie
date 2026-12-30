@@ -1,6 +1,5 @@
+import { round6 } from '../../shared/text';
 import type { Rate, RateSnapshot, UsageEvent } from '../../shared/usage';
-
-export const round6 = (n: number): number => Math.round(n * 1e6) / 1e6;
 
 /** Names already normalized: pricing one request compares its model with every name of the rate table. */
 const normalized = new Map<string, string>();

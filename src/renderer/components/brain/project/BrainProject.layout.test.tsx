@@ -72,7 +72,6 @@ function setup(
     templatesVersion: 20,
     onOpenPage: vi.fn(),
     onUpdateSkills: vi.fn(),
-    part: over.part,
     showRepoId: over.showRepoId,
     pageRows: over.pageRows,
   };
@@ -122,16 +121,11 @@ describe('the Project screen: the map and the chosen part', () => {
     expect(await t2.chosen()).toEqual(['api']);
   });
 
-  it('opens on the part asked for from outside, by page or by repository', async () => {
+  it('opens on the part of the repository asked for from outside', async () => {
     const t = setup(projectView({ repositories: [kit, api, web] }), {
-      part: KIT,
-    });
-    expect(await t.chosen()).toEqual(['design-kit']);
-    document.body.innerHTML = '';
-    const t2 = setup(projectView({ repositories: [kit, api, web] }), {
       showRepoId: 'r-api',
     });
-    expect(await t2.chosen()).toEqual(['api']);
+    expect(await t.chosen()).toEqual(['api']);
   });
 
   it('keeps the chosen part when the view is read again, and moves to the next when it goes', async () => {

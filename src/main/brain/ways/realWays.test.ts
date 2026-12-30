@@ -16,7 +16,7 @@ import {
 import { claudeStreamResult, isClaudeResultLine } from '../../ask/steps';
 import { createPlatform } from '../../platform';
 import { GitClient } from '../../services/GitClient';
-import { runWithInput } from '../../services/prSummary';
+import { runWithInput } from '../../agents/run';
 import { answerJson } from '../project/relate';
 import { WAY_ADDED_MESSAGE, WAYS_USED_MESSAGE } from '../brainCommits';
 import { BrainJobRunner, brainJobEnv } from '../jobs';

@@ -1,7 +1,7 @@
 // The PR poller's reviewer (spec 5.3): one fresh-context review per head commit of each agent PR.
 // Read-only: the agent runs --restricted with read tools in a worktree of the PR head.
 import { execFile as execFileCb } from 'node:child_process';
-import { appendFileSync, mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -9,7 +9,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { canRunAgent, recordPause, recordRun } from './activity.mjs';
 import { budgetFor, loadActivity, saveActivity } from './activityStore.mjs';
 import { runClaude } from './claude.mjs';
-import { parseConfig, parseTrusted } from './config.mjs';
 import { carriedReview } from './carry.mjs';
 import { createGitHub, readTokenFile } from './github.mjs';
 import {
@@ -20,6 +19,7 @@ import {
 } from './review-io.mjs';
 import { runningTask } from './pr-decide.mjs';
 import { findStatusComment, parseStatus, renderStatus } from './state.mjs';
+import { REPOSITORY, loadConfig, loadTrusted, summary } from './start.mjs';
 
 const execFile = promisify(execFileCb);
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -278,22 +278,13 @@ function worktreeGit() {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const repo = process.env.GITHUB_REPOSITORY ?? 'UnreliableWitness/Shellie';
-  const config = parseConfig(
-    readFileSync(
-      new URL('../../.github/agents/config.yml', import.meta.url),
-      'utf8',
-    ),
-  );
-  const trusted = parseTrusted(
-    readFileSync(
-      new URL('../../.github/agents/trusted.yml', import.meta.url),
-      'utf8',
-    ),
-  );
-  const out = process.env.GITHUB_STEP_SUMMARY;
+  const config = loadConfig();
+  const trusted = loadTrusted();
   await runReview({
-    gh: createGitHub(repo, readTokenFile(process.env.AGENTS_GH_TOKEN_FILE)),
+    gh: createGitHub(
+      REPOSITORY,
+      readTokenFile(process.env.AGENTS_GH_TOKEN_FILE),
+    ),
     git: worktreeGit(),
     runAgent: (prompt, cwd) =>
       runClaude({
@@ -316,9 +307,6 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     trusted,
     mode: process.env.AGENTS_MODE ?? 'off',
     now: new Date(),
-    summary: (line) => {
-      console.log(line);
-      if (out) appendFileSync(out, `- ${line}\n`);
-    },
+    summary,
   });
 }

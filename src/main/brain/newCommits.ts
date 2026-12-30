@@ -140,10 +140,10 @@ export function commitsSince(
   return commits;
 }
 
-/** Whether a commit may have renamed a file under `folder/`: git's logs name such a file once, these commits twice. */
-export const mayRename = (c: LoggedCommit, folder: string): boolean => {
+/** Whether a commit may have renamed a wiki page: git's logs name such a file once, these commits twice. */
+export const mayRename = (c: LoggedCommit): boolean => {
   const has = (status: string) =>
-    c.files.some((f) => f.status === status && f.path.startsWith(`${folder}/`));
+    c.files.some((f) => f.status === status && f.path.startsWith('wiki/'));
   return has('D') && has('A');
 };
 

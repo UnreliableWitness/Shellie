@@ -9,7 +9,7 @@ import { botState, stateWords } from '../../../shared/botState';
 import type { BotCard, BotsView } from '../../../shared/botView';
 import type { BuildView } from '../../../shared/buildView';
 import { hhmm } from '../../format';
-import type { BotLine } from './botWords';
+import type { BotLine } from './botLine';
 import { holdsRepositoryWords, youHave } from './buildWords';
 
 /**
@@ -61,7 +61,7 @@ export function stateSays(v: BotsView, card: BotCard): string {
   return stateWords(state, card.bot.kind).says;
 }
 
-export type BuildLine = {
+type BuildLine = {
   tone: BotLine['tone'];
   text: string;
   /** The run whose page is the build's. */

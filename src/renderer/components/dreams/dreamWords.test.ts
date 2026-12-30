@@ -5,7 +5,6 @@ import {
   journalLine,
   KIND_LABEL,
   proposalLine,
-  shortDate,
   navLine,
   nowLine,
   repoStateLine,
@@ -303,14 +302,6 @@ describe('stepLine', () => {
     expect(stepLine('reading', null)).toBe('Reading sessions'));
   it('checks', () =>
     expect(stepLine('checking', 4)).toBe('Checking its own proposals'));
-});
-
-describe('shortDate', () => {
-  it.each([
-    ['2026-11-14', '14 Nov'],
-    ['2026-11-20T03:12:00', '20 Nov'],
-    ['last week', 'last week'],
-  ])('%s is %s', (s, words) => expect(shortDate(s)).toBe(words));
 });
 
 describe('proposalLine', () => {

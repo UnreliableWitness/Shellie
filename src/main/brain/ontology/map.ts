@@ -18,7 +18,7 @@ import {
   relationLine,
 } from '../../../shared/ontologySentences';
 import { readPages, type WikiPage } from '../pages';
-import { loadOntology, ontologyFiles, type OntologyProblem } from './modules';
+import { loadOntology, ontologyFiles } from './modules';
 import {
   EMPTY_RECORD,
   moduleFromProposal,
@@ -298,11 +298,9 @@ export function ontologyMapFrom(
 export async function ontologyMapOf(
   brainDir: string,
   state: MapState = NOTHING_READ,
-  /** An ontology to draw in place of the one on disk: a draft a person is writing. */
-  draft?: { ontology: Ontology; problems: OntologyProblem[] },
 ): Promise<OntologyMap> {
   try {
-    const { ontology, problems } = draft ?? (await loadOntology(brainDir));
+    const { ontology, problems } = await loadOntology(brainDir);
     const pages = await readPages(brainDir);
     return ontologyMapFrom(
       ontology,
