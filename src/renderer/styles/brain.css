@@ -1638,7 +1638,7 @@
   color: var(--muted);
 }
 
-/* The front page of a book: title and introduction, Continue reading, then the contents beside the graph. */
+/* The front page of a book: title and introduction, Continue reading, then the contents. */
 .brain-front {
   display: flex;
   flex-direction: column;
@@ -1676,12 +1676,6 @@
 }
 .brain-front-continue b {
   font-weight: 500;
-}
-.brain-front-cols {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
-  gap: 24px 48px;
-  align-items: start;
 }
 .brain-front-heading {
   margin: 0 0 8px;
@@ -1744,12 +1738,6 @@ button.brain-front-chapter:hover {
 .brain-front-count {
   white-space: nowrap;
   font-size: 0.9em;
-}
-/* A narrow reading column: the contents above the graph. */
-@container brain-reading (max-width: 820px) {
-  .brain-front-cols {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 .brain-dot {
   width: 6px;

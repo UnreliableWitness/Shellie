@@ -819,10 +819,6 @@ export function BrainScreen({
               sharedWarning={sharedWarning(brain.sharing)}
               conflicts={conflicts.open}
               onSettle={(id) => openSettle(id, 'read')}
-              onHome={() => {
-                setSettle(null);
-                choose('home');
-              }}
               onAdd={() => {
                 setSettle(null);
                 choose('add');

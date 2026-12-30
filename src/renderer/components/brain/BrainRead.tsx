@@ -14,7 +14,6 @@ import { BrainLongRead } from './BrainLongRead';
 import { BrainLongReads } from './BrainLongReads';
 import { BrainPage } from './BrainPage';
 import { BrainSearch } from './BrainSearch';
-import { SkyPreview } from './sky/SkyPreview';
 import { BrainTree, type TreeSpecial } from './BrainTreeView';
 import {
   backOfBook,
@@ -96,7 +95,7 @@ function ConflictLine({
 
 /**
  * The brain's Read view: a tree on the left (search on top), the open page in the middle with its rail, or Recent
- * changes, the log, or a landing of how the pages link, the pinned pages and what changed. Pages touched in the log after `since` get a dot.
+ * changes, the log, or a landing of the pinned pages and what changed. Pages touched in the log after `since` get a dot.
  * A new `openRequest` (another `n`) opens its page, as a link from the Add view does. Long reads has its own entry:
  * the list, and a reader for a long read or a letter; what is read is the reader's own mark, kept per brain.
  */
@@ -114,7 +113,6 @@ export function BrainRead({
   conflicts = [],
   onSettle,
   onAdd,
-  onHome,
 }: {
   brainId: string;
   /** The brain's name, the front page's title. */
@@ -133,8 +131,6 @@ export function BrainRead({
   canWrite?: boolean;
   /** The brain is shared: what removing a source cannot undo. */
   sharedWarning?: string | null;
-  /** Opens Home, from the sky on the front page; absent: no sky there. */
-  onHome?: () => void;
   /** Open conflicts: a page in one says so above it, with Settle. */
   conflicts?: BrainConflictRow[];
   onSettle?: (conflictId: string) => void;
@@ -364,8 +360,6 @@ export function BrainRead({
               newPaths={newPaths}
               continueAt={readContinue(brainId)}
               onOpen={open}
-              active={active}
-              onHome={onHome}
               longReads={
                 canWrite || reads.reads.length > 0
                   ? {
@@ -408,15 +402,6 @@ export function BrainRead({
                   </button>
                 )}
               </div>
-            )}
-            {onHome && (
-              <SkyPreview
-                rows={rows}
-                book={null}
-                newPaths={newPaths}
-                active={active}
-                onHome={onHome}
-              />
             )}
             {pinned.length > 0 && (
               <section className="brain-section" aria-label="Pinned">
