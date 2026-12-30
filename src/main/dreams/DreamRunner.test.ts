@@ -645,11 +645,11 @@ describe('DreamRunner', () => {
     await vi.waitFor(() => expect(existsSync(marker)).toBe(true), {
       timeout: 10_000,
     });
-    vi.advanceTimersByTime(30_000);
+    await vi.advanceTimersByTimeAsync(30_000);
     limited = true;
-    vi.advanceTimersByTime(29_000);
+    await vi.advanceTimersByTimeAsync(29_000);
     expect(r.running()).not.toBeNull();
-    vi.advanceTimersByTime(1_000);
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(await done).toEqual({ outcome: 'interrupted', why: 'limit' });
     expectNothingLeft();
     expect(store.journal()).toMatchObject([{ outcome: 'limit' }]);

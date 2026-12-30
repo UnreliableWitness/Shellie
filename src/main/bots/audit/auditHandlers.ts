@@ -353,9 +353,13 @@ export function createAuditHandlers(d: Deps): AuditHandlers {
     const repos = await t.items.newIn();
     const repo = repos?.find((r) => sameRepo(r, o.repo ?? '')) ?? null;
     if (repos && repo === null) throw new Error('Choose a repository for it.');
-    if (!(await typesOf(t)).types.includes(o.type))
+    const [{ types }, seenByAll] = await Promise.all([
+      typesOf(t),
+      publicOk ? null : isPublic(t, repo),
+    ]);
+    if (!types.includes(o.type))
       throw new Error('The project has no such type of work item.');
-    if (!publicOk && (await isPublic(t, repo)) === true)
+    if (seenByAll === true)
       throw new Error(
         'Everyone on the internet can read it there. Say that this is all right first.',
       );

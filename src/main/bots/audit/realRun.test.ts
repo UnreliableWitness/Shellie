@@ -149,7 +149,7 @@ describe.skipIf(!MODEL)('a real round of the Security auditor', () => {
         return {
           ...agent,
           call: async (o) => {
-            const before = usage();
+            const before = await usage();
             const at = Date.now();
             let failed: string | undefined;
             try {
@@ -158,7 +158,7 @@ describe.skipIf(!MODEL)('a real round of the Security auditor', () => {
               failed = String(e);
               throw e;
             } finally {
-              const after = usage();
+              const after = await usage();
               const call: Call = {
                 what: about,
                 read: o.goesOn ? 2 : 1,

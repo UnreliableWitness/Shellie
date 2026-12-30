@@ -39,6 +39,33 @@ beforeEach(async () => {
 });
 afterEach(() => fs.rm(dir, { recursive: true, force: true }));
 
+describe('a change that cannot be written', () => {
+  it('leaves everything as it was', async () => {
+    const s = await open();
+    await s.start('p1', run('r1'));
+    await s.itemFailed('p1', 7);
+    await s.modelFailed('p1', 'opencode/x', 'no answer');
+    // A folder in the place of the file: no write gets through.
+    await fs.rm(path.join(dir, 'bots.json'));
+    await fs.mkdir(path.join(dir, 'bots.json', 'x'), { recursive: true });
+    const refused = [
+      () => s.itemFailed('p1', 7),
+      () => s.itemFailed('p1', 8),
+      () => s.clearItem('p1', 7),
+      () => s.modelFailed('p1', 'opencode/x', 'no answer'),
+      () => s.clearModel('p1', 'opencode/x'),
+      () => s.finish('p1', 'r1', { endedAt: '2026-12-05T10:01:00Z' }),
+      () => s.start('p2', run('r2')),
+    ];
+    for (const change of refused) await expect(change()).rejects.toThrow();
+    expect(s.itemFailures('p1', 7)?.count).toBe(1);
+    expect(s.itemFailures('p1', 8)).toBeNull();
+    expect(s.modelSetup('p1', 'opencode/x').failures).toBe(1);
+    expect(s.run('p1', 'r1')?.endedAt).toBeNull();
+    expect(s.runs('p2')).toEqual([]);
+  });
+});
+
 describe('what a person started', () => {
   const wish = (id: string, itemId: number, repo: string | null = null) => ({
     id,

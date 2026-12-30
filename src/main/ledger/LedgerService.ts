@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { BudgetRecord, BudgetTokens } from '../../shared/budget';
-import { saysMore, storedVendorOf } from '../../shared/budget';
+import { saysMore, storedVendorOf, tokensOf } from '../../shared/budget';
 import type { AgentTool } from '../../shared/agentTools';
 import type { CostRecord } from '../../shared/ledger';
 import type { UsageEvent, UsageRecord } from '../../shared/usage';
@@ -31,6 +31,7 @@ import {
 } from './attribute';
 import type { LedgerStore } from './LedgerStore';
 import { priceRecord } from './price';
+import { shareValues } from '../usage/shareValues';
 import { dayKey } from '../../shared/time';
 
 type LedgerServiceDeps = {
@@ -187,13 +188,14 @@ export class LedgerService {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
     }
     let n = 0;
+    const share = shareValues<Input>(['s', 'c', 't', 'p', 'a']);
     for (const line of text.split('\n')) {
       if (++n % 2000 === 0) await tick();
       if (!line.trim()) continue;
       try {
         const i = JSON.parse(line) as Input;
         if (typeof i.id === 'string' && typeof i.s === 'string')
-          this.inputs.set(i.id, i);
+          this.inputs.set(i.id, share(i));
       } catch {
         // A torn line is skipped; the file is rewritten below.
       }
@@ -368,6 +370,28 @@ export class LedgerService {
     }
     const ctx = this.d.context();
     const developer = this.d.developer();
+    const billableVersion = this.d.billableVersion?.();
+    const sweepKey =
+      billableVersion === undefined
+        ? null
+        : JSON.stringify([ctx.key, developer, billableVersion]);
+    // The usage store gives all it has at every pass. One the ledger has already would come out as it is stored, as
+    // long as what it depends on is what it was (the same test as the sweep's below) and it has a price.
+    const isQuiet =
+      !this.firstPass &&
+      !this.repriceRates &&
+      !this.repriceEur &&
+      sweepKey !== null &&
+      sweepKey === this.lastSweepKey;
+    const isStored = (r: BudgetRecord): boolean => {
+      const prev = store.get(r.id);
+      return (
+        prev !== undefined &&
+        prev.costEur !== null &&
+        this.inputs.has(r.id) &&
+        tokensOf(r) <= tokensOf(prev)
+      );
+    };
     const out = new Map<string, CostRecord>();
     const fresh: Input[] = [];
     let n = 0;
@@ -375,7 +399,7 @@ export class LedgerService {
       ...claude.records,
       ...oc.records,
       ...codex.records,
-      ...extra,
+      ...(isQuiet ? extra.filter((r) => !isStored(r)) : extra),
     ]) {
       if (++n % WORK_CHUNK === 0) await tick();
       let input = this.inputs.get(r.id);
@@ -411,11 +435,6 @@ export class LedgerService {
     // Each step reads only the context, the developer and the billable flags, so with none of them changed
     // since the last sweep it would change nothing: skip it rather than walk every record every 30 s.
     const reattribute = ctx.key !== this.lastKey;
-    const billableVersion = this.d.billableVersion?.();
-    const sweepKey =
-      billableVersion === undefined
-        ? null
-        : JSON.stringify([ctx.key, developer, billableVersion]);
     const repriceRates = this.firstPass || this.repriceRates;
     const repriceEur = this.repriceEur;
     const repriceModels = this.repriceModels;

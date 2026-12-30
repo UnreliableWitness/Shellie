@@ -49,10 +49,9 @@ import {
   WAYS_LEARNED_MESSAGE,
   WAYS_USED_MESSAGE,
 } from './brainCommits';
+import { logArgs, parseLog, type LoggedCommit } from './newCommits';
 import { OUTSIDE_EDIT_MESSAGE } from './scrub';
 
-const RECORD = '\x1e';
-const FIELD = '\x1f';
 /** Commits read for one list: most are housekeeping, so many more than the entries kept. */
 const READ = 600;
 const ACTIVITY_LIMIT = 150;
@@ -183,23 +182,14 @@ function kindOf(subject: string, pages: boolean, sources: boolean): Kinded {
 
 /**
  * The last history read per brain folder, by the HEAD it was read at: most brain changes (a job queued or done, a
- * sync with nothing new) make no commit, so the long log is read again only when HEAD moved.
+ * sync with nothing new) make no commit, and when HEAD moved the commits since go in front of it. A list grown this way
+ * may hold entries from further back than the long read reaches.
  */
 const kept = keptAtHead<BrainActivityEntry[]>();
-
-/**
- * The last list made per brain folder and the HEAD it was made at, also after HEAD moved: when the new HEAD comes after
- * it, only the commits in between are read.
- */
-const last = new Map<
-  string,
-  { head: string; key: string; entries: BrainActivityEntry[] }
->();
 
 /** Drops the kept history of a brain folder (the brain was removed). */
 export function forgetBrainActivity(dir: string): void {
   kept.forget(dir);
-  last.delete(dir);
 }
 
 const copy = (entries: BrainActivityEntry[]) =>
@@ -220,95 +210,44 @@ export async function brainActivity(
 ): Promise<BrainActivityEntry[]> {
   const mine = o.installId ? `${o.installId}@install.shellie` : null;
   const limit = o.limit ?? ACTIVITY_LIMIT;
-  const key = `${limit} ${mine ?? ''}`;
   const entries = await kept
-    .get(git, dir, key, async (rev) => {
-      if (rev === 'HEAD') return readActivity(git, dir, rev, mine, limit);
-      const read = await readSince(git, dir, rev, key, mine, limit);
-      last.set(dir, { head: rev, key, entries: read });
-      return read;
-    })
+    .get(
+      git,
+      dir,
+      `${limit} ${mine ?? ''}`,
+      async (rev) =>
+        entriesOf(
+          parseLog(
+            await git.run(
+              dir,
+              logArgs(['--no-merges', '-n', String(READ), rev]),
+            ),
+          ),
+          mine,
+          limit,
+        ),
+      (had, commits) =>
+        [...entriesOf(commits, mine, limit), ...had].slice(0, limit),
+    )
     // No history to read (an empty repo, a missing folder), or git failed: nothing to show, nothing kept.
     .catch(() => []);
   return copy(entries);
 }
 
-/**
- * The history at `head`: the commits since the last list put in front of it when `head` comes after that list's HEAD,
- * else the long read. A list grown this way may hold entries from further back than the long read reaches.
- */
-async function readSince(
-  git: GitClient,
-  dir: string,
-  head: string,
-  key: string,
-  mine: string | null,
-  limit: number,
-): Promise<BrainActivityEntry[]> {
-  const was = last.get(dir);
-  if (!was || was.key !== key) return readActivity(git, dir, head, mine, limit);
-  if (was.head === head) return was.entries;
-  const after = await git
-    .run(dir, ['merge-base', '--is-ancestor', was.head, head])
-    .then(
-      () => true,
-      () => false,
-    );
-  if (!after) return readActivity(git, dir, head, mine, limit);
-  // A merge brings in commits that may be older than the ones kept: only a full read puts them in date order.
-  const merges = await git
-    .run(dir, ['rev-list', '--merges', '--count', `${was.head}..${head}`])
-    .then(
-      (n) => n.trim() !== '0',
-      () => true,
-    );
-  if (merges) return readActivity(git, dir, head, mine, limit);
-  const out = await git.run(dir, logArgs([`${was.head}..${head}`]));
-  return [...parseActivity(out, mine, limit), ...was.entries].slice(0, limit);
-}
-
-const logArgs = (range: string[]) => [
-  '-c',
-  'core.quotepath=false',
-  'log',
-  '--no-merges',
-  '--no-renames',
-  '--name-status',
-  // The body ends in a FIELD too: it can span lines, and the --name-status lines follow it.
-  `--format=${RECORD}%H${FIELD}%aI${FIELD}%aN${FIELD}%aE${FIELD}%s${FIELD}%b${FIELD}`,
-  ...range,
-  '--',
-];
-
-async function readActivity(
-  git: GitClient,
-  dir: string,
-  rev: string,
-  mine: string | null,
-  limit: number,
-): Promise<BrainActivityEntry[]> {
-  const out = await git.run(dir, logArgs(['-n', String(READ), rev]));
-  return parseActivity(out, mine, limit);
-}
-
-/** The entries in git log output, newest first, at most `limit`. */
-function parseActivity(
-  out: string,
+/** The entries the commits make, newest first, at most `limit`. */
+function entriesOf(
+  commits: readonly LoggedCommit[],
   mine: string | null,
   limit: number,
 ): BrainActivityEntry[] {
   const entries: BrainActivityEntry[] = [];
-  for (const record of out.split(RECORD)) {
+  for (const { id, at, who, email, subject, body, files } of commits) {
     if (entries.length >= limit) break;
-    const [id, at, who, email, subject, body, files] = record.split(FIELD);
-    if (!id || files === undefined) continue;
     const pages: { path: string; added: boolean }[] = [];
     let sources = false;
     // Azure files other than the overviews: a read that touched none only checked.
     let azure = 0;
-    for (const line of files.split('\n')) {
-      const [status, rel] = line.split('\t');
-      if (!rel) continue;
+    for (const { status, path: rel } of files) {
       if (rel.startsWith('sources/')) sources = true;
       if (isAzureFile(rel) && !rel.endsWith(`/${AZURE_OVERVIEW}`)) azure++;
       if (status !== 'D' && isPage(rel))

@@ -77,7 +77,7 @@ describe('limitRows', () => {
       },
       { all: true },
     );
-    const rows = limitRows({
+    const rows = await limitRows({
       limits,
       used,
       priced: (m) => m.startsWith('claude-code'),
@@ -150,7 +150,7 @@ describe('limitRows', () => {
       { ...facts, pagesOf, buildOf },
       { all: true },
     );
-    const rows = limitRows({
+    const rows = await limitRows({
       limits: all,
       used,
       priced: () => true,

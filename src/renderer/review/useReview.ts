@@ -13,6 +13,7 @@ import {
 } from '../../shared/workspaces';
 import { api } from '../api';
 import { errorMessage } from '../../shared/errors';
+import { whenSeen } from '../hooks/whenSeen';
 import { holdWatch } from './holdWatch';
 
 const POLL_MS = 5000;
@@ -28,7 +29,10 @@ const workspaceIds = (task: TaskView): string =>
     .map((w) => w.id)
     .join(',');
 
-/** Follows the task's worktrees (files and git dirs) while `visible`; polls when a watcher is not live. */
+/**
+ * Follows the task's worktrees (files and git dirs) while `visible`; polls when a watcher is not live. While the window
+ * is out of sight a change waits: each one runs git.
+ */
 function useWorktreeChanges(
   task: TaskView,
   visible: boolean,
@@ -40,12 +44,13 @@ function useWorktreeChanges(
   useEffect(() => {
     if (!visible || task.status !== 'ready' || task.worktreeMissing) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    const seen = whenSeen(() => latest.current());
     // Trailing: a burst of events refreshes once, SETTLE_MS after the last one.
     const soon = () => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         timer = null;
-        latest.current();
+        seen.run();
       }, SETTLE_MS);
     };
     const mine = (target: string) => parseDocsTarget(target).taskId === task.id;
@@ -59,12 +64,12 @@ function useWorktreeChanges(
       .filter(Boolean)
       .map((id) =>
         holdWatch('review:watch', reviewTarget(task.id, id), (live) => {
-          if (!live && !poll)
-            poll = setInterval(() => latest.current(), POLL_MS);
+          if (!live && !poll) poll = setInterval(seen.run, POLL_MS);
         }),
       );
     return () => {
       for (const off of offs) off();
+      seen.stop();
       for (const r of releases) r();
       if (poll) clearInterval(poll);
       if (timer) clearTimeout(timer);

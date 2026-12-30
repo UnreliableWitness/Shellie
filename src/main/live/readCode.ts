@@ -16,14 +16,87 @@ export type Code = {
   marks: Uint8Array;
   /** Files that are text but did not fit. */
   left: number;
+  /** Git's name for the text of each of `files`. */
+  ids: string[];
+  /** Something was left out for want of room: with more or less of it the answer is another. */
+  isFull: boolean;
+  /** Every text that was looked at, by git's name for it: its marks, or how many lines it has when it is left out. */
+  seen: Map<string, Uint8Array | number>;
 };
 
-/** The text files of a commit with their lines as marks, at most `room` of each. */
+/** What `git cat-file --batch` said of these, in their order; null for one that is not there. */
+async function blobsOf(
+  git: Git,
+  repo: string,
+  ids: readonly string[],
+): Promise<(Buffer | null)[]> {
+  const bytes = Buffer.from(
+    await git.run(repo, ['cat-file', '--batch'], {
+      input: ids.map((id) => `${id}\n`).join(''),
+      encoding: 'latin1',
+    }),
+    'latin1',
+  );
+  let at = 0;
+  return ids.map(() => {
+    const end = bytes.indexOf(10, at);
+    const size = / blob (\d+)$/.exec(bytes.toString('latin1', at, end))?.[1];
+    at = end + 1;
+    if (size === undefined) return null;
+    const text = bytes.subarray(at, at + Number(size));
+    at += Number(size) + 1;
+    return text;
+  });
+}
+
+/** How long a text waits for others that are asked at the same moment. */
+const TOGETHER_MS = 5;
+
+/** The lines of a text by git's name for it. Those asked at once are read by one git: each costs a start of it. */
+export function textReader(git: Git) {
+  type Ask = {
+    id: string;
+    done: (l: string[]) => void;
+    failed: (e: unknown) => void;
+  };
+  const waiting = new Map<string, Ask[]>();
+  const read = async (repo: string) => {
+    const asks = waiting.get(repo)!;
+    waiting.delete(repo);
+    try {
+      const texts = await blobsOf(
+        git,
+        repo,
+        asks.map((a) => a.id),
+      );
+      asks.forEach((a, i) => {
+        const text = texts[i];
+        if (text) a.done(linesOf(text.toString('utf8')));
+        else a.failed(new Error('This text is not there any more.'));
+      });
+    } catch (e) {
+      for (const a of asks) a.failed(e);
+    }
+  };
+  return (repo: string, id: string) =>
+    new Promise<string[]>((done, failed) => {
+      const asks = waiting.get(repo);
+      if (asks) return void asks.push({ id, done, failed });
+      waiting.set(repo, [{ id, done, failed }]);
+      setTimeout(() => void read(repo), TOGETHER_MS);
+    });
+}
+
+/**
+ * The text files of a commit with their lines as marks, at most `room` of each. `known`: `Code.seen` of an earlier
+ * commit; a text that is in it is not read again.
+ */
 export async function readCode(
   git: Git,
   repo: string,
   commit: string,
   room: { files: number; lines: number } = LIVE,
+  known: Code['seen'] = new Map(),
 ): Promise<Code> {
   const listed = (
     await git.run(repo, ['ls-tree', '-r', '-l', '-z', commit])
@@ -40,7 +113,9 @@ export async function readCode(
     else all.push({ id: id!, size: Number(size), path });
   }
   const files: Code['files'] = [];
-  const parts: Uint8Array[] = [];
+  const ids: string[] = [];
+  const seen: Code['seen'] = new Map();
+  let isFull = false;
   let lines = 0;
   /** A file did not fit in what was left. */
   let isTight = false;
@@ -52,6 +127,7 @@ export async function readCode(
       (isTight && room.lines - lines < LIVE.lines / 50)
     ) {
       left += all.length - i;
+      isFull = true;
       break;
     }
     const batch: typeof all = [];
@@ -59,43 +135,58 @@ export async function readCode(
       batch.push(all[i]!);
       size += all[i]!.size;
     }
-    const bytes = Buffer.from(
-      await git.run(repo, ['cat-file', '--batch'], {
-        input: batch.map((f) => `${f.id}\n`).join(''),
-        encoding: 'latin1',
-      }),
-      'latin1',
-    );
-    let at = 0;
+    const fresh = batch.filter((f) => {
+      const was = known.get(f.id);
+      if (was !== undefined) seen.set(f.id, was);
+      return was === undefined;
+    });
+    if (fresh.length > 0) {
+      const texts = await blobsOf(
+        git,
+        repo,
+        fresh.map((f) => f.id),
+      );
+      fresh.forEach((f, k) => {
+        const text = texts[k];
+        if (!text) throw new Error('Git does not have all of this commit.');
+        const own = text.subarray(0, 8000).includes(0)
+          ? []
+          : linesOf(text.toString('utf8'));
+        const isShown = own.length > 0 && own.length <= LIVE.fileLines;
+        seen.set(f.id, isShown ? lineMarks(own) : own.length);
+      });
+      await tick();
+    }
     for (const f of batch) {
-      at = bytes.indexOf(10, at) + 1;
-      const text = bytes.subarray(at, at + f.size);
-      at += f.size + 1;
-      if (text.subarray(0, 8000).includes(0)) continue;
-      const own = linesOf(text.toString('utf8'));
-      if (own.length === 0) continue;
-      if (
-        own.length > LIVE.fileLines ||
-        files.length >= room.files ||
-        lines + own.length > room.lines
-      ) {
+      const own = seen.get(f.id)!;
+      if (own === 0) continue;
+      if (typeof own === 'number') {
         left++;
-        isTight ||= own.length <= LIVE.fileLines;
         continue;
       }
-      files.push([f.path, own.length]);
-      parts.push(lineMarks(own));
-      lines += own.length;
+      const count = own.length / 4;
+      if (files.length >= room.files || lines + count > room.lines) {
+        left++;
+        isTight = isFull = true;
+        // Of its own, or it would hold on to all marks of an earlier commit.
+        seen.set(f.id, own.slice());
+        continue;
+      }
+      files.push([f.path, count]);
+      ids.push(f.id);
+      lines += count;
     }
-    await tick();
   }
   const marks = new Uint8Array(lines * 4);
   let to = 0;
-  for (const p of parts) {
-    marks.set(p, to);
-    to += p.length;
+  for (const id of ids) {
+    const own = seen.get(id) as Uint8Array;
+    marks.set(own, to);
+    // From here on a part of the whole: the marks are not kept twice.
+    seen.set(id, marks.subarray(to, to + own.length));
+    to += own.length;
   }
-  return { files, marks, left };
+  return { files, marks, left, ids, isFull, seen };
 }
 
 const BOT_NAME = /\[bot\]|\b(?:dependabot|renovate|github-actions)\b/i;

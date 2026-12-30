@@ -26,8 +26,39 @@ type ListRequest = Pick<ReadRequest, 'id' | 'file' | 'options'> & {
 type WorkRequest = Pick<ReadRequest, 'id' | 'file' | 'options'> & {
   work: readonly string[];
 };
-export type WorkerRequest = ReadRequest | ListRequest | WorkRequest;
-type WorkerResult = OpenCodeReadResult | FoundSession[] | WorkTurn[][];
+/** The reader's other questions, asked by name. */
+type Call =
+  | 'stampedDreams'
+  | 'sessionModels'
+  | 'writtenPaths'
+  | 'sessionIds'
+  | 'sessionTexts'
+  | 'sessionTurns'
+  | 'latestSession'
+  | 'turnsSince'
+  | 'sessionFolder'
+  | 'sessionTitled';
+type CallRequest = Pick<ReadRequest, 'id' | 'file' | 'options'> & {
+  call: Call;
+  args: readonly unknown[];
+};
+export type WorkerRequest =
+  | ReadRequest
+  | ListRequest
+  | WorkRequest
+  | CallRequest;
+type WorkerResult =
+  | OpenCodeReadResult
+  | FoundSession[]
+  | WorkTurn[][]
+  | ReturnType<OpenCodeReader[Call]>;
+
+/** A reader's questions, answered at once (a test's) or later (the worker's). A failed read throws or rejects. */
+export type OpenCodeAsk = {
+  [K in Call | 'dreamTokens']: (
+    ...args: Parameters<OpenCodeReader[K]>
+  ) => ReturnType<OpenCodeReader[K]> | Promise<ReturnType<OpenCodeReader[K]>>;
+};
 export type ReadReply =
   | { id: number; result: WorkerResult }
   | { id: number; error: string };
@@ -56,7 +87,13 @@ export function createReadHandler(
           ? reader.allSessions()
           : 'work' in m
             ? reader.sessionWork(m.work)
-            : reader.read(m.cursor, m.page);
+            : 'call' in m
+              ? (
+                  reader[m.call] as (
+                    ...args: readonly unknown[]
+                  ) => WorkerResult
+                )(...m.args)
+              : reader.read(m.cursor, m.page);
       return { id: m.id, result };
     } catch (e) {
       return { id: m.id, error: errorMessage(e) };
@@ -83,8 +120,37 @@ export class OpenCodeRemote {
 
   constructor(private readonly spawn: () => WorkerLike) {}
 
-  reader(file: string, options: ReaderOptions = {}) {
+  /**
+   * `here`: this process's own reader of the same file, for callers that must answer at once. It is told what the
+   * worker counted, so it opens the database only when OpenCode wrote since.
+   */
+  reader(file: string, options: ReaderOptions = {}, here?: OpenCodeReader) {
+    const call =
+      <K extends Call>(name: K) =>
+      (
+        ...args: Parameters<OpenCodeReader[K]>
+      ): Promise<ReturnType<OpenCodeReader[K]>> =>
+        this.ask((id) => ({ id, file, options, call: name, args }));
+    const stampedDreams = call('stampedDreams');
     return {
+      dreamTokens: async (
+        ...[since, until, prefix]: Parameters<OpenCodeReader['dreamTokens']>
+      ): Promise<ReturnType<OpenCodeReader['dreamTokens']>> => {
+        const kept = here?.keptDreams(since, until, prefix);
+        if (kept) return kept;
+        const read = await stampedDreams(since, until, prefix);
+        here?.keepDreams(since, until, prefix, read);
+        return read.value;
+      },
+      sessionModels: call('sessionModels'),
+      writtenPaths: call('writtenPaths'),
+      sessionIds: call('sessionIds'),
+      sessionTexts: call('sessionTexts'),
+      sessionTurns: call('sessionTurns'),
+      latestSession: call('latestSession'),
+      turnsSince: call('turnsSince'),
+      sessionFolder: call('sessionFolder'),
+      sessionTitled: call('sessionTitled'),
       read: (cursor: number, page?: ReadArgs[1]) =>
         this.ask<OpenCodeReadResult>((id) => ({
           id,

@@ -1,7 +1,7 @@
-import { spawn } from 'node:child_process';
 import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { Environment } from '../../shared/secrets';
+import { streamProgram } from '../platform/program';
 import type { GitClient } from '../services/GitClient';
 import { GIT_MISSING, gitCommand } from '../services/gitBinary';
 import type { LeakHit, LeakMatcher } from './LeakMatcher';
@@ -179,104 +179,97 @@ type DiffScan = {
  * `a/` and `b/` prefixes). Streamed, so a big diff does not hit a buffer limit. Rejects (without git's output) when
  * git fails, cannot start or does not finish within `timeoutMs`.
  */
-export function diffStreamHits(
+export async function diffStreamHits(
   worktree: string,
   args: string[],
   scan: DiffScan,
 ): Promise<string[]> {
   const name = `git ${args[0]}`;
-  return new Promise((resolve, reject) => {
-    const child = spawn(
-      scan.git ?? gitCommand(),
-      ['--no-optional-locks', '-c', 'core.quotepath=off', ...args],
-      {
-        cwd: worktree,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-        windowsHide: true,
-        stdio: ['ignore', 'pipe', 'ignore'],
-      },
-    );
-    const hits: string[] = [];
-    let stopped = false;
-    let settled = false;
-    const timer =
-      scan.timeoutMs === undefined
-        ? undefined
-        : setTimeout(() => {
-            if (settled) return;
-            settled = true;
-            child.kill();
-            reject(new Error(`${name} timed out`));
-          }, scan.timeoutMs);
-    timer?.unref?.();
-    child.on('exit', () => clearTimeout(timer));
-    let file: string | null = null;
-    let text = '';
-    let skip = false;
-    const check = () => {
-      if (!stopped && file !== null && text && scan.match(text)) {
-        if (!hits.includes(file)) hits.push(file);
-        if (!scan.all) {
-          stopped = settled = true;
-          clearTimeout(timer);
-          child.kill();
-          resolve(hits);
-        }
-      }
-      text = '';
-    };
-    const reader = new DiffReader(
-      (f, line) => {
-        if (skip) return;
-        file = f;
-        text += `${line}\n`;
-        if (text.length > SCAN_AT) {
-          const tail = text.slice(-KEEP);
-          check();
-          text = tail;
-        }
-      },
-      () => {
+  const enough = new AbortController();
+  const hits: string[] = [];
+  let failed: Error | null = null;
+  let stopped = false;
+  let file: string | null = null;
+  let text = '';
+  let skip = false;
+  const stop = () => {
+    stopped = true;
+    enough.abort();
+  };
+  const check = () => {
+    if (!stopped && file !== null && text && scan.match(text)) {
+      if (!hits.includes(file)) hits.push(file);
+      if (!scan.all) stop();
+    }
+    text = '';
+  };
+  const reader = new DiffReader(
+    (f, line) => {
+      if (skip) return;
+      file = f;
+      text += `${line}\n`;
+      if (text.length > SCAN_AT) {
+        const tail = text.slice(-KEEP);
         check();
-        file = null;
-      },
-    );
-    const line = (l: string) => {
-      if (!l.startsWith(COMMIT_MARK)) return reader.line(l);
+        text = tail;
+      }
+    },
+    () => {
       check();
       file = null;
-      if (!stopped) skip = scan.commit?.(l.slice(1)) === false;
-    };
-    let rest = '';
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk: string) => {
+    },
+  );
+  const line = (l: string) => {
+    if (!l.startsWith(COMMIT_MARK)) return reader.line(l);
+    check();
+    file = null;
+    if (!stopped) skip = scan.commit?.(l.slice(1)) === false;
+  };
+  let rest = '';
+  const take = (chunk: string) => {
+    if (stopped) return;
+    const lines = (rest + chunk).split('\n');
+    rest = lines.pop() ?? '';
+    for (const l of lines) {
+      line(l);
       if (stopped) return;
-      const lines = (rest + chunk).split('\n');
-      rest = lines.pop() ?? '';
-      for (const l of lines) {
-        line(l);
-        if (stopped) return;
-      }
-    });
-    child.on('error', (e: NodeJS.ErrnoException) => {
-      clearTimeout(timer);
-      if (settled) return;
-      settled = true;
-      // Node says ENOENT both when git is missing and when the folder it runs in is.
-      if (e.code === 'ENOENT' && existsSync(worktree))
-        return reject(new Error(GIT_MISSING));
-      reject(new Error(`${name} could not start`));
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      if (settled) return;
-      settled = true;
-      if (code !== 0) return reject(new Error(`${name} failed (${code})`));
-      line(rest);
-      check();
-      resolve(hits);
-    });
-  });
+    }
+  };
+  const end = await streamProgram(
+    {
+      command: scan.git ?? gitCommand(),
+      args: ['--no-optional-locks', '-c', 'core.quotepath=off', ...args],
+      cwd: worktree,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      timeoutMs: scan.timeoutMs,
+    },
+    {
+      signal: enough.signal,
+      onStdout: (chunk) => {
+        try {
+          take(chunk);
+        } catch (e) {
+          // A scan that broke has not checked the rest: it fails, never "nothing found".
+          failed = e instanceof Error ? e : new Error(String(e));
+          stop();
+        }
+      },
+    },
+  );
+  if (failed) throw failed;
+  if (stopped) return hits;
+  if (end.error)
+    // Node says ENOENT both when git is missing and when the folder it runs in is.
+    throw new Error(
+      end.error.code === 'ENOENT' && existsSync(worktree)
+        ? GIT_MISSING
+        : `${name} could not start`,
+    );
+  if (end.ended) throw new Error(`${name} timed out`);
+  if (end.code !== 0) throw new Error(`${name} failed (${end.code})`);
+  line(rest);
+  check();
+  return hits;
 }
 
 /**

@@ -23,7 +23,7 @@ import { forgivePr } from './pr/pr';
 import { forgiveMerged } from './merged/merged';
 import type { BuildTeller } from './implement/buildLive';
 import { heldHere, postedHere } from './implement/clear';
-import { lastBotChange } from './committed';
+import { lastBotChanges, type LastChange } from './committed';
 import { MEMBERS_UNREAD, membersNote, notTheTeams } from './fix/fix';
 import { marksIn } from './marks';
 import { botFigures, botJudged, isTry } from '../../shared/botFigures';
@@ -258,9 +258,9 @@ export type BotHandlerDeps = BuildHandlerNeeds & {
   /** Whether the project has a brain only a newer Shellie can use. */
   brainOutdated?: (connectionId: string) => boolean;
   /** Today's bot usage of the project on this computer. */
-  usage: (connectionId: string) => DreamUsage;
+  usage: (connectionId: string) => DreamUsage | Promise<DreamUsage>;
   /** Today's bot tokens on this computer over all projects. */
-  computerUsed?: () => Used;
+  computerUsed?: () => Used | Promise<Used>;
   /** The identity ids of the project's team members (cached); throws when they cannot be read. */
   teamMembers?: (connectionId: string) => Promise<Set<string>>;
   /** Only `bot:computerLimit` writes this computer's limit for all projects. */
@@ -552,13 +552,13 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     return bot;
   };
   /** The bot being made as its draft has it, under the id it would get; null when nothing is drafted. */
-  const madeBot = async (
-    project: string,
+  const madeFrom = (
+    draft: BotDraft | undefined,
     bots: BotPage[],
-    broken: { id: string }[] = [],
-  ): Promise<BotPage | null> => {
+    broken: { id: string }[],
+  ): BotPage | null => {
     const blank = blankBot(bots);
-    const text = fitted(await d.drafts.get(project, NEW_BOT), blank).text;
+    const text = fitted(draft, blank)?.text;
     if (!text) return null;
     return {
       ...blank,
@@ -571,6 +571,12 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       blocks: text.blocks ?? blank.blocks,
     };
   };
+  const madeBot = async (
+    project: string,
+    bots: BotPage[],
+    broken: { id: string }[] = [],
+  ): Promise<BotPage | null> =>
+    madeFrom(await d.drafts.get(project, NEW_BOT), bots, broken);
   const scheduler = (): Bots => {
     const b = d.bots();
     if (!b) throw new Error(BOT_REFUSALS.notStarted);
@@ -722,14 +728,15 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       ...(notFor ? { notFor } : {}),
     };
   };
-  const cardOf = async (
+  const cardOf = (
     c: Connection,
-    dir: string,
     s: BotsSettings,
     bot: BotPage,
     keeper: KeeperFile,
     draft: BotDraft | undefined,
-  ): Promise<BotCard> => {
+    /** Who changed its page last. */
+    changed: LastChange | null,
+  ): BotCard => {
     const project = c.id;
     const since = d.now() - WEEK_MS;
     const runs = d.store.runs(project).filter((r) => r.botId === bot.id);
@@ -775,9 +782,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       judged: botJudged(runs),
       practiceToday: shadowDone(d.store, project, bot.id, d.now()).today,
       ...lookOf(project, bot.id),
-      // The bot being made has no page, so nobody changed it.
-      changed:
-        bot.id === NEW_BOT ? null : await lastBotChange(d.git, dir, bot.id),
+      changed,
       ...(bot.kind === 'keeper'
         ? {
             keeper: {
@@ -855,6 +860,12 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     const c = connectionOf(project);
     const before = settingsOf(project);
     const going = d.bots()?.running() ?? null;
+    // Read beside the pages; waited for before what must be shown as it is now.
+    const using = Promise.all([
+      (async () => d.usage(project))(),
+      (async () => d.computerUsed?.() ?? { tokens: 0, eur: 0 })(),
+    ]);
+    using.catch(() => undefined);
     const pages = await pagesOf(project);
     const { brain, bots, broken } = pages;
     const read = brain ? pages : null;
@@ -866,31 +877,58 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         .bots()
         ?.dropBot(project, going.botId)
         .catch(() => undefined);
+    const [used, usedOnComputer] = await using;
     const s = settingsOf(project);
-    const runners = brain ? (await readRunners(brain.dir)).runners : [];
-    const paused = brain ? await readTeamPause(d.git, brain.dir) : null;
-    // A keeper file a newer Shellie wrote is shown as nothing, and said so.
-    const keeper = brain
-      ? await readKeeper(brain.dir).catch(() => null)
-      : emptyKeeper();
+    const builders = bots.filter((b) => b.kind === 'implementer');
+    // Beside each other: when the disk is busy, as after a start, each read in a row waits its turn again.
+    const [runners, paused, keeper, changes, past, uses, looks, reviewWays] =
+      await Promise.all([
+        brain ? readRunners(brain.dir).then((r) => r.runners) : [],
+        brain ? readTeamPause(d.git, brain.dir) : null,
+        // A keeper file a newer Shellie wrote is shown as nothing, and said so.
+        brain ? readKeeper(brain.dir).catch(() => null) : emptyKeeper(),
+        brain
+          ? lastBotChanges(
+              d.git,
+              brain.dir,
+              bots.map((b) => b.id),
+            )
+          : [],
+        d
+          .bots()
+          ?.past.view(project)
+          .catch(() => null),
+        brain && builders.length > 0 ? readUses(brain.dir).catch(() => []) : [],
+        looksOf(
+          brain?.dir ?? null,
+          builders.map((b) => b.id),
+          s.looks,
+        ),
+        brain && s.tidies.length === 0
+          ? beforeReview(brain.dir).catch(() => [])
+          : [],
+      ]);
     const file = keeper ?? emptyKeeper();
-    const proposals = brain
-      ? await Promise.all(
-          file.proposals
-            .filter((p) => p.state === 'open')
-            .map(async (p) => {
-              const page = await safePage(brain.dir, p.page).catch(() => null);
-              return {
-                ...p,
-                pageTitle:
-                  (page?.now && /^#\s+(.+)$/m.exec(page.now)?.[1].trim()) ||
-                  null,
-                itemUrl: urlOf(c, p.itemId, p.repo),
-                fits: page !== null && applyProposal(page.now, p) !== 'stale',
-              };
-            }),
-        )
-      : [];
+    const proposalsOf = async () =>
+      brain
+        ? Promise.all(
+            file.proposals
+              .filter((p) => p.state === 'open')
+              .map(async (p) => {
+                const page = await safePage(brain.dir, p.page).catch(
+                  () => null,
+                );
+                return {
+                  ...p,
+                  pageTitle:
+                    (page?.now && /^#\s+(.+)$/m.exec(page.now)?.[1].trim()) ||
+                    null,
+                  itemUrl: urlOf(c, p.itemId, p.repo),
+                  fits: page !== null && applyProposal(page.now, p) !== 'stale',
+                };
+              }),
+          )
+        : [];
     const auditor = bots.find(
       (b) => b.kind === 'auditor' && runsOn(b, d.installId),
     );
@@ -899,21 +937,24 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     const asked = tries.get(project);
     // Before the drafts: an ask that ends in between is still going here, never over with its draft from before.
     const asking = asks.get(project);
-    const drafts: Record<string, BotDraft> = await d.drafts
-      .all(project)
-      .catch(() => ({}));
+    const [drafts, proposals, audit] = await Promise.all([
+      d.drafts.all(project).catch((): Record<string, BotDraft> => ({})),
+      proposalsOf(),
+      auditor && audits ? auditCount(audits, project, auditor.id) : null,
+    ]);
     // The bot that is being made here: a card like any bot's, so the same page parts show it.
-    const made = brain ? await madeBot(project, bots, broken) : null;
+    const made = brain ? madeFrom(drafts[NEW_BOT], bots, broken) : null;
     const making: BotsView['making'] = brain
       ? {
-          ...(await cardOf(
+          ...cardOf(
             c,
-            brain.dir,
             s,
             { ...(made ?? blankBot(bots)), id: NEW_BOT },
             emptyKeeper(),
             undefined,
-          )),
+            // It has no page, so nobody changed it.
+            null,
+          ),
           ...(made ? { asId: made.id } : {}),
           state: 'not-on',
           draft: fitted(drafts[NEW_BOT], blankBot(bots)) ?? null,
@@ -936,37 +977,19 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         : null,
       brainOutdated: !brain && (d.brainOutdated?.(project) ?? false),
       settings: s,
-      past:
-        (await d
-          .bots()
-          ?.past.view(project)
-          .catch(() => null)) ?? NO_PAST,
+      past: past ?? NO_PAST,
       records: brain
         ? Object.fromEntries(
-            await Promise.all(
-              bots
-                .filter((b) => b.kind === 'implementer')
-                .map(async (b) => [
-                  b.id,
-                  kindRecords(
-                    await readUses(brain.dir).catch(() => []),
-                    s.opens[b.id] ?? [],
-                  ),
-                ]),
-            ),
+            builders.map((b) => [b.id, kindRecords(uses, s.opens[b.id] ?? [])]),
           )
         : {},
-      looks: await looksOf(
-        brain?.dir ?? null,
-        bots.filter((b) => b.kind === 'implementer').map((b) => b.id),
-        s.looks,
-      ),
+      looks,
       beforeReview: !brain
         ? []
         : s.tidies.length > 0
           ? // The setting of before, until the next build moves it into the brain.
             [TIDY_WORDS.when]
-          : (await beforeReview(brain.dir).catch(() => [])).map((w) => w.when),
+          : reviewWays.map((w) => w.when),
       euroLimitOffered: allPriced(s, bots, d.installId),
       wait:
         d.bots()?.status(project).wait ?? (s.enabled ? 'nothing-new' : 'off'),
@@ -986,8 +1009,8 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         : null,
       broken,
       bots: brain
-        ? await Promise.all(
-            bots.map((b) => cardOf(c, brain.dir, s, b, file, drafts[b.id])),
+        ? bots.map((b, i) =>
+            cardOf(c, s, b, file, drafts[b.id], changes[i] ?? null),
           )
         : [],
       runners: runners.map((r) => ({
@@ -1002,12 +1025,12 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           : null,
       tried: tried.get(project) ?? null,
       usage: {
-        tokens: d.usage(project).tokens,
-        eur: d.usage(project).eur,
+        tokens: used.tokens,
+        eur: used.eur,
         limit: s.limit,
       },
       computer: {
-        used: d.computerUsed?.() ?? { tokens: 0, eur: 0 },
+        used: usedOnComputer,
         limit: computerLimitOf(d.settings.get().bots),
       },
       modelCost: s.model ? modelCost(d.store.allRuns(), s.model) : null,
@@ -1054,9 +1077,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         .map((q) => ({ ...q, itemUrl: urlOf(c, q.itemId, q.repo) })),
       builds: builds.viewsOf(project),
       building: builds.buildingOf(project, bots),
-      ...(auditor && audits
-        ? { audit: await auditCount(audits, project, auditor.id) }
-        : {}),
+      ...(audit ? { audit } : {}),
       keeperUnreadable: keeper === null,
     };
   };

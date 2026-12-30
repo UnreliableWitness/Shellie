@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { Connection, Task, Workspace } from '../../shared/types';
 import { hasNoRepo, HOME_ID } from '../../shared/workspaces';
 import { OpenCodeReader, openCodeDbPath } from '../budget/openCode';
+import type { OpenCodeAsk } from '../budget/openCodeRemote';
 import { isFile, pathExists } from '../fsRetry';
 import { isInside, samePath } from '../paths';
 import { connectionForRemote } from '../services/azureRepos';
@@ -31,7 +32,7 @@ type WorkspaceDetectorDeps = {
   /** OpenCode's database (`openCodeDbPath()` by default). */
   openCodeDb?: () => string;
   /** Reads OpenCode's database; one on `openCodeDb` by default. */
-  openCodeReader?: OpenCodeReader;
+  openCodeReader?: Pick<OpenCodeAsk, 'writtenPaths'>;
   /** A quiet info notice in the notice corner. */
   notice: (message: string) => void;
   /** Telemetry; no paths or repo names. */
@@ -43,7 +44,7 @@ type Source = 'log' | 'branch' | 'manual';
 /** Finds other repos' worktrees a task worked in (Claude's session logs, OpenCode's database, the task branch) and joins them. */
 export class WorkspaceDetector {
   private readonly reader: SessionLogReader;
-  private openCode: OpenCodeReader | undefined;
+  private openCode: Pick<OpenCodeAsk, 'writtenPaths'> | undefined;
   private readonly scans = new Map<string, Promise<{ added: Workspace[] }>>();
   /**
    * Per task, the folders its OpenCode sessions were read for and the latest part update read, so a scan reads
@@ -193,7 +194,7 @@ export class WorkspaceDetector {
       this.openCode ??= new OpenCodeReader(
         (this.d.openCodeDb ?? openCodeDbPath)(),
       );
-      const read = this.openCode.writtenPaths(
+      const read = await this.openCode.writtenPaths(
         dirs,
         Date.parse(task.createdAt) || 0,
         last?.dirs === key ? last.watermark : 0,

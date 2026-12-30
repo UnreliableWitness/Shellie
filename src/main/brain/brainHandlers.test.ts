@@ -99,6 +99,14 @@ realGitFor(
   "writes the project's board into origin.json through brain:share",
   'has telemetry know both forms of the repo name before a share can fail with them',
 );
+// real git: these ask what new commits changed (newCommits.ts), a log the fake does not write
+realGitFor(
+  'accepting the only gap of a source leaves no picture finding for it',
+  'deciding on the ontology',
+  'tidyRetry gives the set-aside findings back to the next tidy',
+  'tidyTakeBack puts the pages back and sets their findings aside; a refusal is an error',
+  'working out how the repositories relate',
+);
 
 // Making a brain is setup here, not the subject (scaffold.test.ts runs the real one): copied from one made once.
 vi.mock('./scaffold', async (original) => {

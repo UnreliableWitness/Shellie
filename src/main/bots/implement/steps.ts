@@ -100,7 +100,7 @@ export type StepsDeps = {
   agent: Pick<ReturnType<typeof buildAgent>, 'run'>;
   usage: Pick<UsageStore, 'setBillable'>;
   /** The session OpenCode began for the call with this mark; null when there is none. */
-  sessionOfMark: (mark: string) => string | null;
+  sessionOfMark: (mark: string) => string | null | Promise<string | null>;
   brainOf: (project: string) => { dir: string } | null;
   /** The bot's job, in the team's words, as its page has it now. */
   jobOf: (project: string, bot: string) => Promise<string>;

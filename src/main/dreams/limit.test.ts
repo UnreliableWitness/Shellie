@@ -62,7 +62,7 @@ describe('usageToday', () => {
       })),
     })),
   });
-  it('asks for the window of the given time and prices per model', () => {
+  it('asks for the window of the given time and prices per model', async () => {
     const r = reader(
       {
         'p/a': { ...zero, inputTokens: 1 },
@@ -71,7 +71,7 @@ describe('usageToday', () => {
       3,
     );
     const price = vi.fn((_m: string, t: BudgetTokens) => t.inputTokens * 0.5);
-    const u = usageToday(r, price, at(20, 12, 0), 'p1');
+    const u = await usageToday(r, price, at(20, 12, 0), 'p1');
     expect(r.dreamTokens).toHaveBeenCalledWith(
       at(20, 0, 0),
       at(21, 0, 0),
@@ -79,16 +79,18 @@ describe('usageToday', () => {
     );
     expect(u).toEqual({ day: '2026-11-20', tokens: 3, eur: 1.5 });
   });
-  it('eur is null when a used model has no price; zero with no usage', () => {
+  it('eur is null when a used model has no price; zero with no usage', async () => {
     expect(
-      usageToday(
-        reader({ 'p/a': { ...zero, inputTokens: 1 } }, 1),
-        () => null,
-        1,
-        'p1',
+      (
+        await usageToday(
+          reader({ 'p/a': { ...zero, inputTokens: 1 } }, 1),
+          () => null,
+          1,
+          'p1',
+        )
       ).eur,
     ).toBeNull();
-    expect(usageToday(reader({}), () => null, 1, 'p1').eur).toBe(0);
+    expect((await usageToday(reader({}), () => null, 1, 'p1')).eur).toBe(0);
   });
 });
 
@@ -97,7 +99,7 @@ describe('pricing', () => {
     expect(hasPrice('anthropic/claude-sonnet-5-5')).toBe(true);
     expect(hasPrice('nobody/not-a-model-7')).toBe(false);
   });
-  it('a day of small requests has the price of small requests', () => {
+  it('a day of small requests has the price of small requests', async () => {
     // One request over 100K of input costs five times as much on this model.
     const t = { ...zero, inputTokens: 1_000_000 };
     const model = 'anthropic/claude-haiku-5-5';
@@ -105,14 +107,18 @@ describe('pricing', () => {
       priceEur(model, t, 150_000)! / 5,
       5,
     );
-    const day = (size: number) =>
-      usageToday(
-        { dreamTokens: () => ({ tokens: 1, requests: [{ model, t, size }] }) },
-        priceEur,
-        1,
-        'p1',
+    const day = async (size: number) =>
+      (
+        await usageToday(
+          {
+            dreamTokens: () => ({ tokens: 1, requests: [{ model, t, size }] }),
+          },
+          priceEur,
+          1,
+          'p1',
+        )
       ).eur;
-    expect(day(50_000)).toBe(priceEur(model, t, 50_000));
+    expect(await day(50_000)).toBe(priceEur(model, t, 50_000));
   });
   it('priceEur prices with the official table, null without a rate', () => {
     const t = { ...zero, inputTokens: 1_000_000 };
@@ -157,6 +163,7 @@ describe('limitChecks', () => {
     );
     const c = limitChecks({
       reader: { dreamTokens },
+      readerNow: { dreamTokens },
       priceEur: () => 0,
       dreamsWith: (p) =>
         p === 'none'
@@ -176,68 +183,105 @@ describe('limitChecks', () => {
     return { c, clock, dreamTokens };
   };
 
-  it('has no room without a brain', () => {
-    expect(make().c.hasRoom('none', true)).toBe(false);
-    expect(make().c.overLimitFor('none', at(20, 10, 0))).toBe(true);
+  it('has no room without a brain', async () => {
+    expect(await make().c.hasRoom('none', true)).toBe(false);
+    expect(await make().c.overLimitFor('none', at(20, 10, 0))).toBe(true);
   });
 
-  it('starts by itself while half of the day is left; one asked for may use the rest', () => {
+  it('starts by itself while half of the day is left; one asked for may use the rest', async () => {
     const using = (tokens: number) =>
       make({ brainUsed: () => ({ tokens, eur: 0 }) }).c;
     // With the 500 the dreams used, half of 1000 is gone.
-    expect(using(0).hasRoom('p1')).toBe(false);
-    expect(using(499).hasRoom('p1', true)).toBe(true);
-    expect(using(500).hasRoom('p1', true)).toBe(false);
-    expect(make({ projectsOf: () => ['p2'] }).c.hasRoom('p2')).toBe(true);
+    expect(await using(0).hasRoom('p1')).toBe(false);
+    expect(await using(499).hasRoom('p1', true)).toBe(true);
+    expect(await using(500).hasRoom('p1', true)).toBe(false);
+    expect(await make({ projectsOf: () => ['p2'] }).c.hasRoom('p2')).toBe(true);
   });
 
-  it('adds the brain, the dreams of every project of it, and what Claude Code reported', () => {
+  it('adds the brain, the dreams of every project of it, and what Claude Code reported', async () => {
     const { c } = make({
       brainUsed: (id) => ({ tokens: id === 'b1' ? 30 : 9999, eur: 0.5 }),
       reported: (p, day) =>
         p === 'p2' && day === '2026-11-20' ? { tokens: 7, eur: 1 } : NONE,
     });
     const all = { day: '2026-11-20', tokens: 537, eur: 1.5 };
-    expect(c.usage('p1')).toEqual(all);
-    expect(c.usage('p2')).toEqual(all);
+    expect(await c.usage('p1')).toEqual(all);
+    expect(await c.usage('p2')).toEqual(all);
     // Without the brain's own runs, which add these themselves.
     expect(c.dreamsToday('b1')).toEqual({ tokens: 507, eur: 1 });
   });
 
-  it('counts a Claude Code run while it runs, until it ended', () => {
+  it('counts a Claude Code run while it runs, until it ended', async () => {
     const { c, clock } = make();
     c.using('p1', { tokens: 600, eur: null });
-    expect(c.usage('p1')).toMatchObject({ tokens: 1100, eur: null });
-    expect(c.overLimitFor('p1', clock.t)).toBe(true);
+    expect(await c.usage('p1')).toMatchObject({ tokens: 1100, eur: null });
+    expect(await c.overLimitFor('p1', clock.t)).toBe(true);
     c.using('p1', null);
-    expect(c.usage('p1').tokens).toBe(500);
-    expect(c.overLimitFor('p1', clock.t)).toBe(false);
+    expect((await c.usage('p1')).tokens).toBe(500);
+    expect(await c.overLimitFor('p1', clock.t)).toBe(false);
   });
 
-  it('measures a run against the day it started in, also after midnight', () => {
+  it('measures a run against the day it started in, also after midnight', async () => {
     const { c, clock } = make({
       brainUsed: (_id, t) => ({ tokens: t < at(21, 0, 0) ? 500 : 0, eur: 0 }),
     });
     const startedAt = (clock.t = at(20, 23, 59));
-    expect(c.overLimitFor('p1', startedAt)).toBe(true);
+    expect(await c.overLimitFor('p1', startedAt)).toBe(true);
     clock.t = at(21, 0, 1);
-    expect(c.overLimitFor('p1', startedAt)).toBe(true); // still yesterday's day
-    expect(c.hasRoom('p1')).toBe(true); // a new dream sees zero
+    expect(await c.overLimitFor('p1', startedAt)).toBe(true); // still yesterday's day
+    expect(await c.hasRoom('p1')).toBe(true); // a new dream sees zero
   });
 
-  it('one that started by itself leaves the last fifth, one a person asked for does not', () => {
+  it('one that started by itself leaves the last fifth, one a person asked for does not', async () => {
     // The limit is 1 000 tokens; the dreams of p1 use 500 and the brain 300.
     const { c, clock } = make({
       brainUsed: () => ({ tokens: 300, eur: 0 }),
     });
-    expect(c.usage('p1').tokens).toBe(800);
-    expect(c.overLimitFor('p1', clock.t)).toBe(true);
-    expect(c.overLimitFor('p1', clock.t, true)).toBe(false);
+    expect((await c.usage('p1')).tokens).toBe(800);
+    expect(await c.overLimitFor('p1', clock.t)).toBe(true);
+    expect(await c.overLimitFor('p1', clock.t, true)).toBe(false);
   });
 
-  it('tokens pass through', () => {
+  it('waits for the figure, holds to the limit as it is then, and passes on a read that failed', async () => {
+    let read!: {
+      resolve: (tokens: number) => void;
+      reject: (e: Error) => void;
+    };
+    let perDay = 1000;
+    const { c } = make({
+      reader: {
+        dreamTokens: () =>
+          new Promise((resolve, reject) => {
+            read = {
+              resolve: (tokens) => resolve({ tokens, requests: [] }),
+              reject,
+            };
+          }),
+      },
+      projectsOf: () => ['p1'],
+      dreamsWith: () => ({
+        brainId: 'b1',
+        brainName: 'B',
+        model: 'x/y',
+        limit: { kind: 'tokens', perDay },
+      }),
+    });
+    const said = vi.fn();
+    const room = c.hasRoom('p1').then(said);
+    await new Promise((done) => setTimeout(done, 5));
+    expect(said).not.toHaveBeenCalled();
+    perDay = 500;
+    read.resolve(300);
+    await room;
+    expect(said).toHaveBeenCalledWith(false);
+    const failed = c.hasRoom('p1');
+    read.reject(new Error('database is locked'));
+    await expect(failed).rejects.toThrow('locked');
+  });
+
+  it('tokens pass through', async () => {
     const { c, dreamTokens } = make();
-    expect(c.tokens('p1', at(20, 0, 0), 2)).toBe(500);
+    expect(await c.tokens('p1', at(20, 0, 0), 2)).toBe(500);
     expect(dreamTokens).toHaveBeenLastCalledWith(
       at(20, 0, 0),
       2,

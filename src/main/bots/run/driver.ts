@@ -148,7 +148,9 @@ export type RunDeps = {
   usage: (
     since: number,
     until: number,
-  ) => { tokens: number; eur: number | null };
+  ) =>
+    | { tokens: number; eur: number | null }
+    | Promise<{ tokens: number; eur: number | null }>;
   wait: (ms: number) => Promise<void>;
   random: () => number;
   now: () => number;
@@ -369,7 +371,7 @@ async function end(
   // What the run cost is nice to know; a usage read that fails must not undo how the run ended.
   let used: { tokens: number | null; eur: number | null };
   try {
-    used = d.usage(Date.parse(run.startedAt), ended + 1);
+    used = await d.usage(Date.parse(run.startedAt), ended + 1);
   } catch {
     used = { tokens: null, eur: null };
   }

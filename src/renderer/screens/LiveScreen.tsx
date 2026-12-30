@@ -104,6 +104,10 @@ function LiveProject({ id, name }: { id: string; name: string }) {
     let isNow = true;
     /** Its figures are only asked while they are on the canvas. */
     let seesTraffic = true;
+    /** Branches cost some git each, so they too are only asked while they are on the canvas. */
+    let seesBranches = true;
+    let branchesAt = 0;
+    let branchesNow = () => undefined as void;
     let pulsedAt = 0;
     /** From now on, or from now again. */
     let pulseNow = () => undefined as void;
@@ -124,7 +128,11 @@ function LiveProject({ id, name }: { id: string; name: string }) {
               isNow = t.at === null;
               const isBack = t.seesTraffic && isNow && !seesTraffic;
               seesTraffic = t.seesTraffic && isNow;
+              const areBack = t.seesBranches && isNow && !seesBranches;
+              seesBranches = t.seesBranches && isNow;
               setTold(t);
+              if (areBack && Date.now() - branchesAt > BRANCHES_MS)
+                branchesNow();
               if (isBack && Date.now() - pulsedAt > FACTS_MS) pulseNow();
             },
             text: (repoId, path, branch) =>
@@ -212,12 +220,15 @@ function LiveProject({ id, name }: { id: string; name: string }) {
         every(FACTS_MS, async () => {
           try {
             const [read] = await Promise.all([
-              api().invoke('live:facts', id),
+              api().invoke('live:facts', id, false, facts?.stamp ?? null),
               askRunning(),
             ]);
             if (isOver) return;
-            facts = read;
-            setMissing(read.missing);
+            // Null: what is here is still all there is.
+            if (read) {
+              facts = read;
+              setMissing(read.missing);
+            }
             draw();
             if (!stopPulse) pulseNow();
           } catch (e) {
@@ -225,13 +236,26 @@ function LiveProject({ id, name }: { id: string; name: string }) {
           }
         }),
         () => stopPulse?.(),
-        every(BRANCHES_MS, async () => {
-          // They are only shown at Now.
-          if (!isNow) return;
-          const branches = await api().invoke('live:branches', id);
-          if (!isOver) made.setBranches(branches);
-        }),
+        () => stopBranches?.(),
       );
+      let stopBranches: (() => void) | null = null;
+      let isAsking = false;
+      branchesNow = () => {
+        stopBranches?.();
+        stopBranches = every(BRANCHES_MS, async () => {
+          // They are only shown at Now.
+          if (!seesBranches || isAsking) return;
+          isAsking = true;
+          branchesAt = Date.now();
+          try {
+            const branches = await api().invoke('live:branches', id);
+            if (!isOver) made.setBranches(branches);
+          } finally {
+            isAsking = false;
+          }
+        });
+      };
+      branchesNow();
     };
     void start().catch((e) => {
       if (!isOver) setState({ failed: errorMessage(e) });

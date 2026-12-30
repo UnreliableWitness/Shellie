@@ -411,6 +411,7 @@ function DocsPane({
   useEffect(() => {
     if (live !== false || !current) return;
     const id = window.setInterval(() => {
+      if (document.hidden) return;
       void (async () => {
         try {
           const r = await api().invoke('docs:read', tid, current);

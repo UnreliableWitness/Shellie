@@ -16,7 +16,7 @@ import { api } from '../../api';
 import { eur } from '../../format';
 import { useBrains } from '../../hooks/useBrains';
 import { useBudgetsToday } from '../../hooks/useBudgetsToday';
-import { useLiveQuery } from '../../hooks/useLiveQuery';
+import { useUnattended } from '../../hooks/useUnattended';
 import { useRoomToday } from '../../hooks/useRoomToday';
 import { activeConnection, useStore } from '../../store';
 import { track } from '../../telemetry';
@@ -305,11 +305,7 @@ export function WorkOrder() {
   const activeId = useStore((s) => activeConnection(s)?.id ?? null);
   const brains = useBrains().filter((b) => !b.archived);
   const agents = useAgents();
-  const usedUp = useLiveQuery(
-    () => api().invoke('budget:unattended'),
-    (refetch) => api().on('budget:changed', refetch),
-    [],
-  ).value?.usedUp;
+  const usedUp = useUnattended()?.usedUp;
 
   if (!now || !today || !settings)
     return <Loading text="Reading the budgets…" />;

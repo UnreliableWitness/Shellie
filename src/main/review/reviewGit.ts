@@ -104,35 +104,87 @@ const STATUS: Record<string, ReviewFileStatus> = {
   R: 'R',
 };
 
-export function parseNameStatus(
-  out: string,
-): { status: ReviewFileStatus; path: string; oldPath?: string }[] {
+type NameStatus = { status: ReviewFileStatus; path: string; oldPath?: string };
+
+export function parseNameStatus(out: string): NameStatus[] {
   const t = out.split('\0');
-  const rows: { status: ReviewFileStatus; path: string; oldPath?: string }[] =
-    [];
+  const rows: NameStatus[] = [];
   for (let i = 0; i < t.length;) {
     const code = t[i++];
     if (!code) continue;
-    const status = STATUS[code[0]] ?? 'M';
-    if (code[0] === 'R' || code[0] === 'C') {
-      const oldPath = t[i++];
-      const p = t[i++];
-      rows.push(
-        code[0] === 'R' ? { status, path: p, oldPath } : { status, path: p },
-      );
-    } else rows.push({ status, path: t[i++] });
+    const { row, next } = nameStatusAt(code, t, i);
+    rows.push(row);
+    i = next;
   }
   return rows;
 }
 
-export function parseNumstat(
+/** One entry of status `code`, whose one path (two for a rename or a copy) starts at `i`. */
+function nameStatusAt(
+  code: string,
+  t: string[],
+  i: number,
+): { row: NameStatus; next: number } {
+  const status = STATUS[code[0]] ?? 'M';
+  if (code[0] !== 'R' && code[0] !== 'C')
+    return { row: { status, path: t[i] }, next: i + 1 };
+  const row = { status, path: t[i + 1] };
+  return {
+    row: code[0] === 'R' ? { ...row, oldPath: t[i] } : row,
+    next: i + 2,
+  };
+}
+
+type Stat = { added: number; removed: number; binary: boolean };
+
+/**
+ * `diff -z --raw --no-abbrev --numstat`: every raw entry (`:<mode> <mode> <sha> <sha> <status>`, then its paths), and
+ * after them the numbers. `sha`: the blob on the new side, all zeros for the working tree.
+ */
+export function parseRawNumstat(
   out: string,
-): Map<string, { added: number; removed: number; binary: boolean }> {
+): { sha: string; file: NameStatus & Stat }[] {
   const t = out.split('\0');
-  const m = new Map<
-    string,
-    { added: number; removed: number; binary: boolean }
-  >();
+  const rows: { sha: string; row: NameStatus }[] = [];
+  let i = 0;
+  while (t[i]?.startsWith(':')) {
+    const [, , , sha, code] = t[i].split(' ');
+    const { row, next } = nameStatusAt(code, t, i + 1);
+    rows.push({ sha, row });
+    i = next;
+  }
+  const stats = parseNumstat(t.slice(i).join('\0'));
+  return rows.map(({ sha, row }) => ({
+    sha,
+    file: {
+      ...row,
+      ...(stats.get(row.path) ?? { added: 0, removed: 0, binary: false }),
+    },
+  }));
+}
+
+/** The range's changed files with their lines, from one diff. */
+const diffFiles = async (
+  git: GitClient,
+  worktree: string,
+  range: DiffRange,
+) => {
+  const refs = range.to === null ? [range.from] : [range.from, range.to];
+  return parseRawNumstat(
+    await git.run(worktree, [
+      ...DIFF,
+      '--raw',
+      '--no-abbrev',
+      '--numstat',
+      ...refs,
+      '--',
+    ]),
+  );
+};
+
+export function parseNumstat(out: string): Map<string, Stat> {
+  const t = out.split('\0');
+  const m = new Map<string, Stat>();
   for (let i = 0; i < t.length; i++) {
     const r = /^(\d+|-)\t(\d+|-)\t(.*)$/s.exec(t[i]);
     if (!r) continue;
@@ -177,53 +229,35 @@ async function untrackedStats(
   };
 }
 
+/** The blob ids of files as they are in the working tree; '' for one that cannot be hashed. */
 async function hashes(
   git: GitClient,
   worktree: string,
-  range: DiffRange,
   paths: string[],
 ): Promise<Map<string, string>> {
   const m = new Map<string, string>();
   for (const part of chunks(paths)) {
-    if (range.to === null) {
-      // Git hashes files only (through a link too): one that is gone or a folder now would fail the whole batch,
-      // and then again alone.
-      const isOne = await Promise.all(
-        part.map((p) => isFile(path.join(worktree, p))),
-      );
-      const files = part.filter((_, i) => isOne[i]);
-      if (files.length === 0) continue;
-      try {
-        const out = await git.run(worktree, ['hash-object', '--', ...files]);
-        out
-          .trim()
-          .split('\n')
-          .forEach((h, i) => m.set(files[i], h.trim()));
-      } catch {
-        // A file vanished or cannot be hashed: hash one by one, '' for the ones that fail.
-        for (const p of files) {
-          const h = await git
-            .run(worktree, ['hash-object', '--', p])
-            .then((o) => o.trim())
-            .catch(() => '');
-          m.set(p, h);
-        }
-      }
-    } else {
-      const out = await git.run(worktree, [
-        '-c',
-        'core.quotepath=off',
-        'ls-tree',
-        '-r',
-        '-z',
-        range.to,
-        '--',
-        ...part,
-      ]);
-      for (const entry of out.split('\0')) {
-        const tab = entry.indexOf('\t');
-        if (tab < 0) continue;
-        m.set(entry.slice(tab + 1), entry.slice(0, tab).split(' ')[2]);
+    // Git hashes files only (through a link too): one that is gone or a folder now would fail the whole batch,
+    // and then again alone.
+    const isOne = await Promise.all(
+      part.map((p) => isFile(path.join(worktree, p))),
+    );
+    const files = part.filter((_, i) => isOne[i]);
+    if (files.length === 0) continue;
+    try {
+      const out = await git.run(worktree, ['hash-object', '--', ...files]);
+      out
+        .trim()
+        .split('\n')
+        .forEach((h, i) => m.set(files[i], h.trim()));
+    } catch {
+      // A file vanished or cannot be hashed: hash one by one, '' for the ones that fail.
+      for (const p of files) {
+        const h = await git
+          .run(worktree, ['hash-object', '--', p])
+          .then((o) => o.trim())
+          .catch(() => '');
+        m.set(p, h);
       }
     }
   }
@@ -231,10 +265,10 @@ async function hashes(
 }
 
 /** The working tree's untracked files (none for a committed range); a nested repo shows as a folder with a trailing slash and has no diff. */
-async function untrackedPaths(
+export async function untrackedPaths(
   git: GitClient,
   worktree: string,
-  range: DiffRange,
+  range: DiffRange = { from: 'HEAD', to: null },
 ): Promise<string[]> {
   if (range.to !== null) return [];
   const out = await git.run(worktree, [
@@ -249,22 +283,40 @@ async function untrackedPaths(
   return out.split('\0').filter((p) => p && !p.endsWith('/'));
 }
 
+/**
+ * What git ignores: files, and with a trailing slash the folders a rule names, when nothing in them is tracked.
+ * (`ls-files --ignored --directory` also gives a folder that only happens to hold ignored files.)
+ */
+export const ignoredPaths = async (
+  git: GitClient,
+  worktree: string,
+): Promise<string[]> =>
+  (
+    await git.run(worktree, [
+      '--no-optional-locks',
+      'status',
+      '--porcelain=v1',
+      '-z',
+      '--no-renames',
+      '--untracked-files=all',
+      '--ignored=matching',
+    ])
+  )
+    .split('\0')
+    .filter((e) => e.startsWith('!! '))
+    .map((e) => e.slice(3));
+
 export async function listFiles(
   git: GitClient,
   worktree: string,
   range: DiffRange,
 ): Promise<ReviewFile[]> {
-  const refs = range.to === null ? [range.from] : [range.from, range.to];
-  const [ns, num, untracked] = await Promise.all([
-    git.run(worktree, [...DIFF, '--name-status', ...refs, '--']),
-    git.run(worktree, [...DIFF, '--numstat', ...refs, '--']),
+  const [diff, untracked] = await Promise.all([
+    diffFiles(git, worktree, range),
     untrackedPaths(git, worktree, range),
   ]);
-  const stats = parseNumstat(num);
-  const files: Omit<ReviewFile, 'hash'>[] = parseNameStatus(ns).map((r) => ({
-    ...r,
-    ...(stats.get(r.path) ?? { added: 0, removed: 0, binary: false }),
-  }));
+  const committed = new Map(diff.map((d) => [d.file.path, d.sha]));
+  const files: Omit<ReviewFile, 'hash'>[] = diff.map((d) => d.file);
   const untrackedStatsList = await Promise.all(
     untracked.map((p) => untrackedStats(worktree, p).catch(() => null)),
   );
@@ -295,7 +347,8 @@ export async function listFiles(
   const live = files
     .filter((f) => f.status !== 'D' && !gitlinks.has(f.path))
     .map((f) => f.path);
-  const h = await hashes(git, worktree, range, live);
+  // A committed range names its blobs itself.
+  const h = range.to === null ? await hashes(git, worktree, live) : committed;
   return files
     .map((f) => ({
       ...f,
@@ -308,22 +361,15 @@ export async function listFiles(
     .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
-/**
- * How many files `listFiles` lists for the range, without its stats, hashes or file reads:
- * the Changes badge only shows the number, and it refreshes on every worktree event.
- */
-export async function countFiles(
+/** The files that differ between `from` and the working tree, untracked ones not among them. */
+export const changedPaths = async (
   git: GitClient,
   worktree: string,
-  range: DiffRange,
-): Promise<number> {
-  const refs = range.to === null ? [range.from] : [range.from, range.to];
-  const [ns, untracked] = await Promise.all([
-    git.run(worktree, [...DIFF, '--name-status', ...refs, '--']),
-    untrackedPaths(git, worktree, range),
-  ]);
-  return parseNameStatus(ns).length + untracked.length;
-}
+  from: string,
+): Promise<string[]> =>
+  parseNameStatus(
+    await git.run(worktree, [...DIFF, '--name-status', from, '--']),
+  ).map((f) => f.path);
 
 export type ChangeCount = { files: number; added: number; removed: number };
 
@@ -336,19 +382,15 @@ export async function countChanges(
   worktree: string,
   range: DiffRange,
 ): Promise<ChangeCount> {
-  const refs = range.to === null ? [range.from] : [range.from, range.to];
-  const [ns, num, untracked] = await Promise.all([
-    git.run(worktree, [...DIFF, '--name-status', ...refs, '--']),
-    git.run(worktree, [...DIFF, '--numstat', ...refs, '--']),
+  const [diff, untracked] = await Promise.all([
+    diffFiles(git, worktree, range),
     untrackedPaths(git, worktree, range),
   ]);
-  const stats = parseNumstat(num);
   const c: ChangeCount = { files: 0, added: 0, removed: 0 };
-  for (const r of parseNameStatus(ns)) {
-    const s = stats.get(r.path);
+  for (const { file: f } of diff) {
     c.files++;
-    c.added += s?.added ?? 0;
-    c.removed += s?.removed ?? 0;
+    c.added += f.added;
+    c.removed += f.removed;
   }
   const untrackedStatsList = await Promise.all(
     untracked.map((p) => untrackedStats(worktree, p).catch(() => null)),

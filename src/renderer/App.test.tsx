@@ -133,7 +133,6 @@ describe('App', () => {
         'connections:list',
         'home:get',
         'pulse:get',
-        'pulse:get',
         'reading:get',
         'repos:list',
         'runs:pending',

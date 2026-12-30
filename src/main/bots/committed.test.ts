@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderBotPage, type BotPage } from '../../shared/bots';
 import { GitClient } from '../services/GitClient';
 import {
@@ -9,7 +9,7 @@ import {
   git as rawGit,
   makeRepo,
 } from '../test-helpers/gitRepo';
-import { lastBotChange } from './committed';
+import { committedBots, lastBotChanges } from './committed';
 import { readBotPages } from './pages';
 import { readTeamPause, setTeamPause } from './teamPause';
 
@@ -21,13 +21,13 @@ const bot = (id: string, job = 'Rate it.'): BotPage => ({
   since: '2026-12-05T09:00:00.000Z',
   job,
 });
-const VERBS = ['rev-parse', 'ls-tree', 'show', 'log', 'rev-list'];
+const VERBS = ['rev-parse', 'ls-tree', 'cat-file', 'show', 'log', 'rev-list'];
 let brain: string;
 let calls: string[];
 const git = {
-  run: (dir: string, args: string[]) => {
+  run: (...[dir, args, opts]: Parameters<GitClient['run']>) => {
     calls.push(args.find((a) => VERBS.includes(a)) ?? args.join(' '));
-    return real.run(dir, args);
+    return real.run(dir, args, opts);
   },
 };
 /** The git commands started since the last time this was asked. */
@@ -51,7 +51,7 @@ describe('what a brain has committed of its bots', () => {
     ]);
     expect(pages.bots.map((b) => b.id)).toEqual(['a', 'b']);
     expect(pause).toBeNull();
-    expect(started().sort()).toEqual(['ls-tree', 'show', 'show']);
+    expect(started()).toEqual(['ls-tree', 'cat-file']);
     await readBotPages(git, brain);
     await readTeamPause(git, brain);
     expect(started()).toEqual([]);
@@ -71,11 +71,56 @@ describe('what a brain has committed of its bots', () => {
     expect(await readBotPages(git, brain)).toEqual(first);
     expect(started()).toEqual(['ls-tree']);
   });
+  it('reads many pages with one git process, byte for byte', async () => {
+    const jobs = {
+      a: 'Één regel: prijs €5 🦉.',
+      b: 'Rate it.\n\nabc blob 12\nmore',
+      c: 'Rate it.',
+    };
+    for (const [id, job] of Object.entries(jobs))
+      commitFile(brain, `bots/${id}.md`, renderBotPage(bot(id, job)));
+    commitFile(brain, 'bots/d.md', '');
+    const { files } = await committedBots(git, brain);
+    expect(started()).toEqual(['ls-tree', 'cat-file']);
+    for (const [id, job] of Object.entries(jobs))
+      expect(files?.get(`bots/${id}.md`)?.text).toBe(
+        renderBotPage(bot(id, job)),
+      );
+    expect(files?.get('bots/d.md')?.text).toBe('');
+  });
+  it.each([
+    ['fails', () => Promise.reject(new Error('EBUSY'))],
+    ['is cut off', (out: Promise<string>) => out.then((t) => t.slice(0, -20))],
+  ])('asks page by page when that one %s', async (_how, answer) => {
+    const bad = {
+      run: (...a: Parameters<GitClient['run']>) =>
+        a[1].includes('cat-file') ? answer(git.run(...a)) : git.run(...a),
+    };
+    const pages = await readBotPages(bad, brain);
+    expect(pages).toMatchObject({ bots: [{ id: 'a' }, { id: 'b' }] });
+    expect(pages.failed).toBeUndefined();
+    expect(started()).toContain('show');
+  });
 });
 
 describe('who changed a bot last', () => {
-  const both = () =>
-    Promise.all(['a', 'b'].map((id) => lastBotChange(git, brain, id)));
+  it('finds the HEAD once, however many bots there are', async () => {
+    const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+    await lastBotChanges(git, brain, ids);
+    const reads = vi.spyOn(fs, 'readFile');
+    try {
+      await lastBotChanges(git, brain, ['a']);
+      const one = reads.mock.calls.length;
+      reads.mockClear();
+      await lastBotChanges(git, brain, ids);
+      expect(reads.mock.calls.length).toBe(one);
+    } finally {
+      reads.mockRestore();
+    }
+  });
+  const both = () => lastBotChanges(git, brain, ['a', 'b']);
+  const lastOfA = async (by: Parameters<typeof lastBotChanges>[0]) =>
+    (await lastBotChanges(by, brain, ['a']))[0];
   it('is asked once, and again only after a commit on a bot page', async () => {
     const first = await both();
     expect(first[0]).toMatchObject({ by: expect.any(String) });
@@ -111,8 +156,8 @@ describe('who changed a bot last', () => {
   });
   it('a failure is no answer that is kept', async () => {
     const failing = { run: () => Promise.reject(new Error('EBUSY')) };
-    expect(await lastBotChange(failing, brain, 'a')).toBeNull();
-    expect(await lastBotChange(git, brain, 'a')).not.toBeNull();
+    expect(await lastOfA(failing)).toBeNull();
+    expect(await lastOfA(git)).not.toBeNull();
   });
 
   it('a failure handed on to the next HEAD while it was under way is not kept either', async () => {
@@ -126,14 +171,14 @@ describe('who changed a bot last', () => {
               if (args.includes('rev-list')) moved = true;
             }),
     };
-    const one = lastBotChange(first, brain, 'a');
+    const one = lastOfA(first);
     await expect.poll(() => fail).toBeDefined();
     commitFile(brain, 'wiki/x.md', 'x');
-    const two = lastBotChange(first, brain, 'a');
+    const two = lastOfA(first);
     await expect.poll(() => moved).toBe(true);
     await new Promise((r) => setTimeout(r, 20));
     fail!(new Error('EBUSY'));
     await Promise.all([one, two]);
-    expect(await lastBotChange(git, brain, 'a')).not.toBeNull();
+    expect(await lastOfA(git)).not.toBeNull();
   });
 });

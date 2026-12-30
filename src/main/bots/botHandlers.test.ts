@@ -1462,10 +1462,10 @@ describe('an agent per bot', () => {
     git(brain!, 'commit', '--allow-empty', '-m', 'next');
     const real = new GitClient();
     const failing = Object.assign(Object.create(real), {
-      run: (dir: string, args: string[]) =>
+      run: (dir: string, args: string[], opts?: object) =>
         args.includes('ls-tree')
           ? Promise.reject(new Error('EBUSY'))
-          : real.run(dir, args),
+          : real.run(dir, args, opts),
     }) as GitClient;
     expect((await h({ git: failing })['bot:get'](P)).bots).toEqual([]);
     expect(botsOf(all, P)).toEqual(kept);
@@ -1481,9 +1481,9 @@ describe('what a view costs', () => {
     let started = 0;
     const real = new GitClient();
     const counting = Object.assign(Object.create(real), {
-      run: (dir: string, args: string[]) => {
+      run: (dir: string, args: string[], opts?: object) => {
         started += 1;
-        return real.run(dir, args);
+        return real.run(dir, args, opts);
       },
     }) as GitClient;
     const handlers = h({ git: counting });
@@ -1493,6 +1493,36 @@ describe('what a view costs', () => {
     expect(started).toBe(3);
     expect(await handlers['bot:get'](P)).toEqual(first);
     expect(started).toBe(3);
+  });
+  it('reads no more files for a project with more bots', async () => {
+    const handlers = h();
+    const filesOf = async () => {
+      await handlers['bot:get'](P);
+      const reads = vi.spyOn(fs.promises, 'readFile');
+      try {
+        const { bots } = await handlers['bot:get'](P);
+        return { bots: bots.length, reads: reads.mock.calls.length };
+      } finally {
+        reads.mockRestore();
+      }
+    };
+    const one = await filesOf();
+    for (const id of ['a', 'b', 'c', 'd'])
+      await saveBot(
+        { git: new GitClient(), person: { installId: 'i', name: 'Robin' } },
+        brain!,
+        {
+          id,
+          name: id,
+          kind: 'custom',
+          since: '2026-12-05T10:00:00.000Z',
+          job: 'Look.',
+          blocks: starterBlocks([]),
+        },
+      );
+    const five = await filesOf();
+    expect([one.bots, five.bots]).toEqual([1, 5]);
+    expect(five.reads).toBe(one.reads);
   });
   it('the team’s two questions to the tracker go out together', async () => {
     const asked: string[] = [];
@@ -1614,10 +1644,10 @@ describe('removing a bot from the project', () => {
     const kept = botsOf(all, P);
     const real = new GitClient();
     const failing = Object.assign(Object.create(real), {
-      run: (dir: string, args: string[]) =>
+      run: (dir: string, args: string[], opts?: object) =>
         args.includes('commit')
           ? Promise.reject(new Error('no commit'))
-          : real.run(dir, args),
+          : real.run(dir, args, opts),
     }) as GitClient;
     await expect(remove({ git: failing })).rejects.toThrow('no commit');
     expect(botsOf(all, P)).toEqual(kept);

@@ -141,6 +141,10 @@ export function takeBackTidy(
   });
 }
 
+const TIDIES: ReadonlySet<string> = new Set([
+  TIDY_MESSAGE,
+  TIDY_TAKEN_BACK_MESSAGE,
+]);
 type TidyCommit = { commit: string; subject: string; at: string; secs: number };
 /** The tidies and take backs since a day's start, per brain folder, by the HEAD they were read at. */
 const keptTidies = keptAtHead<TidyCommit[]>();
@@ -158,23 +162,44 @@ export async function lastTidy(
   // Read from the start of that day, so the log holds for every later moment of it; the exact time is judged below.
   const day = from.toISOString().slice(0, 10);
   const found = await keptTidies
-    .get(git, dir, day, async (rev) => {
-      const out = await git.run(dir, [
-        'log',
-        `--since=${day}T00:00:00Z`,
-        '--format=%H%x01%s%x01%cI%x01%ct',
-        '-E',
-        '--grep=^Brain: tidy( taken back)?$',
-        rev,
-        // Only one that changed a page: a tidy that fixed nothing (its log line only) has nothing to take back.
-        '--',
-        'wiki',
-      ]);
-      return out.split('\n').flatMap((line) => {
-        const [commit, subject, at, secs] = line.split('\u0001');
-        return secs ? [{ commit, subject, at, secs: Number(secs) }] : [];
-      });
-    })
+    .get(
+      git,
+      dir,
+      day,
+      async (rev) => {
+        const out = await git.run(dir, [
+          'log',
+          `--since=${day}T00:00:00Z`,
+          '--format=%H%x01%s%x01%cI%x01%ct',
+          '-E',
+          '--grep=^Brain: tidy( taken back)?$',
+          rev,
+          // Only one that changed a page: a tidy that fixed nothing (its log line only) has nothing to take back.
+          '--',
+          'wiki',
+        ]);
+        return out.split('\n').flatMap((line) => {
+          const [commit, subject, at, secs] = line.split('\u0001');
+          return secs ? [{ commit, subject, at, secs: Number(secs) }] : [];
+        });
+      },
+      (had, commits) => [
+        ...commits.flatMap((c) =>
+          TIDIES.has(c.subject) &&
+          c.files.some((f) => f.path.startsWith('wiki/'))
+            ? [
+                {
+                  commit: c.id,
+                  subject: c.subject,
+                  at: c.committedAt,
+                  secs: c.committedSecs,
+                },
+              ]
+            : [],
+        ),
+        ...had,
+      ],
+    )
     .catch(() => []);
   for (const { commit, subject, at, secs } of found) {
     if (secs < Math.floor(from.getTime() / 1000)) continue;
@@ -203,8 +228,8 @@ const lines = (out: string, sep = '\n') =>
     .filter(Boolean);
 
 /**
- * The accept found per brain folder, by the HEAD it was found at: most brain changes make no commit, so the whole
- * history is read again only when HEAD moved (as `brainActivity` keeps its log).
+ * The accept found per brain folder, by the HEAD it was found at: the whole history is read again only after another
+ * accept, edit or take back.
  */
 const keptAccept = keptAtHead<string | null>();
 
@@ -217,9 +242,23 @@ function acceptToTakeBack(
   dir: string,
 ): Promise<string | null> {
   return keptAccept
-    .get(git, dir, '', (rev) => readAcceptToTakeBack(git, dir, rev))
+    .get(
+      git,
+      dir,
+      '',
+      (rev) => readAcceptToTakeBack(git, dir, rev),
+      // Only a commit of these subjects changes it: seldom one.
+      (had, commits) =>
+        commits.some((c) => ACCEPTS.has(c.subject)) ? undefined : had,
+    )
     .catch(() => null);
 }
+
+const ACCEPTS: ReadonlySet<string> = new Set([
+  ONTOLOGY_ACCEPTED_MESSAGE,
+  ONTOLOGY_EDITED_MESSAGE,
+  ONTOLOGY_TAKEN_BACK_MESSAGE,
+]);
 
 async function readAcceptToTakeBack(
   git: Pick<GitClient, 'run'>,

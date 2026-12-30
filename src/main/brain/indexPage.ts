@@ -307,7 +307,11 @@ const withoutSources = (indexMd: string): string => {
 export async function rebuildIndex(
   brainDir: string,
   brainName: string,
-  o: { forPages?: boolean } = {},
+  o: {
+    forPages?: boolean;
+    /** Gets the pages the index was made from. */
+    onPages?: (pages: WikiPage[]) => void;
+  } = {},
 ): Promise<boolean> {
   const hasWiki = await fs.stat(path.join(brainDir, 'wiki')).then(
     (s) => s.isDirectory(),
@@ -322,6 +326,7 @@ export async function rebuildIndex(
     azureEntries(brainDir),
     knowsSources(brainDir).then((is) => (is ? sourceFiles(brainDir) : null)),
   ]);
+  o.onPages?.(pages);
   const next = renderIndex(
     title ?? `${brainName} brain`,
     intro,

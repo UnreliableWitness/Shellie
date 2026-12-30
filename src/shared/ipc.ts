@@ -968,10 +968,13 @@ export type Channels = {
     args: [connectionId: string, fresh?: boolean];
     result: LineView;
   };
-  /** What the live view of a project is made of. The tracker's part is kept a few minutes; `fresh` asks it again. */
+  /**
+   * What the live view of a project is made of. The tracker's part is kept a few minutes; `fresh` asks it again.
+   * `have`: the stamp of what the window has; null when that is still all there is to say, for it is some megabytes.
+   */
   'live:facts': {
-    args: [connectionId: string, fresh?: boolean];
-    result: LiveFacts;
+    args: [connectionId: string, fresh?: boolean, have?: string | null];
+    result: LiveFacts | null;
   };
   /**
    * What runs in an environment (`slug`; null: the one people use) as the project's brain knows it; null when it knows

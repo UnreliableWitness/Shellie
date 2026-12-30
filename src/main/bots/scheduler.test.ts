@@ -1620,6 +1620,32 @@ describe('the bot scheduler', () => {
       'Choose a model first',
     );
   });
+  it.each([
+    ['the project', 'hasRoom'],
+    ['this computer', 'computerHasRoom'],
+  ] as const)(
+    'starts nothing while what %s used is being read, nor when that fails',
+    async (_of, name) => {
+      candidates = [7];
+      let answer!: { yes: () => void; fail: () => void };
+      start({
+        [name]: () =>
+          new Promise<boolean>((resolve, reject) => {
+            answer = {
+              yes: () => resolve(true),
+              fail: () => reject(new Error('database is locked')),
+            };
+          }),
+      });
+      const failing = tick();
+      await new Promise((done) => setTimeout(done, 20));
+      expect(jobs).toEqual([]);
+      answer.fail();
+      await failing;
+      expect(jobs).toEqual([]);
+    },
+  );
+
   it('the limit reached during a run lets it finish and stops the next', async () => {
     candidates = [7, 8];
     results = [

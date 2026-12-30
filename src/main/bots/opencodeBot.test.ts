@@ -252,7 +252,7 @@ describe('the daily limit of bots', () => {
       };
     },
   });
-  it('counts only bot sessions of the project', () => {
+  it('counts only bot sessions of the project', async () => {
     const seen: string[] = [];
     const l = botLimit({
       reader: reader(1200, seen),
@@ -260,11 +260,11 @@ describe('the daily limit of bots', () => {
       now: () => at,
       priceEur: () => 0.01,
     });
-    expect(l.usage('c1')).toMatchObject({ tokens: 1200, eur: 0.01 });
+    expect(await l.usage('c1')).toMatchObject({ tokens: 1200, eur: 0.01 });
     expect(seen).toEqual(['Shellie bot c1:']);
-    expect(l.hasRoom('c1')).toBe(true);
+    expect(await l.hasRoom('c1')).toBe(true);
   });
-  it('adds what the Claude Code runs of the day reported', () => {
+  it('adds what the Claude Code runs of the day reported', async () => {
     const days: string[] = [];
     const l = botLimit({
       reader: reader(1200),
@@ -276,38 +276,45 @@ describe('the daily limit of bots', () => {
         return { tokens: 3800, eur: 0.2 };
       },
     });
-    expect(l.usage('c1')).toMatchObject({ day: '2026-12-05', tokens: 5000 });
-    expect(l.usage('c1').eur).toBeCloseTo(0.21);
-    expect(l.hasRoom('c1')).toBe(false);
+    expect(await l.usage('c1')).toMatchObject({
+      day: '2026-12-05',
+      tokens: 5000,
+    });
+    expect((await l.usage('c1')).eur).toBeCloseTo(0.21);
+    expect(await l.hasRoom('c1')).toBe(false);
     expect(days[0]).toBe('2026-12-05');
     // What one OpenCode run used is not the day's Claude Code count.
-    expect(l.between('c1', at, at + 1).tokens).toBe(1200);
+    expect((await l.between('c1', at, at + 1)).tokens).toBe(1200);
     // A Claude Code run without a known price leaves the day's euros unknown.
     expect(
-      botLimit({
-        reader: reader(0),
-        limit: () => null,
-        now: () => at,
-        priceEur: () => 0,
-        reported: () => ({ tokens: 10, eur: null }),
-      }).usage('c1').eur,
+      (
+        await botLimit({
+          reader: reader(0),
+          limit: () => null,
+          now: () => at,
+          priceEur: () => 0,
+          reported: () => ({ tokens: 10, eur: null }),
+        }).usage('c1')
+      ).eur,
     ).toBeNull();
   });
 
-  it('has no room at the limit, or without settings', () => {
+  it('has no room at the limit, or without settings', async () => {
     const at5000 = botLimit({
       reader: reader(5000),
       limit: () => ({ kind: 'tokens', perDay: 5000 }),
       now: () => at,
     });
-    expect(at5000.hasRoom('c1')).toBe(false);
+    expect(await at5000.hasRoom('c1')).toBe(false);
     expect(
-      botLimit({ reader: reader(0), limit: () => null, now: () => at }).hasRoom(
-        'c1',
-      ),
+      await botLimit({
+        reader: reader(0),
+        limit: () => null,
+        now: () => at,
+      }).hasRoom('c1'),
     ).toBe(false);
     expect(
-      botLimit({
+      await botLimit({
         reader: reader(9e9),
         limit: () => ({ kind: 'none' }),
         now: () => at,

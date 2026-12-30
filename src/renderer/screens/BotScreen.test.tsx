@@ -1101,6 +1101,27 @@ describe('its runs', () => {
     expect(callsOf(api.calls, 'bot:team')).toEqual([]);
   });
 
+  it('are read again when the view says something else, not for every event of the bots', async () => {
+    let view = botsView();
+    const api = show(view, {
+      'bot:get': () => structuredClone(view),
+      'bot:runs': () => ({ rows: [botRow()], more: false }),
+    });
+    const asks = (channel: string) =>
+      api.calls.filter((c) => c.channel === channel).length;
+    render(<BotScreen botId="triage" />);
+    await rows();
+    expect(asks('bot:runs')).toBe(1);
+    const gets = asks('bot:get');
+    act(() => api.emit('bot:changed', {}));
+    await waitFor(() => expect(asks('bot:get')).toBe(gets + 1));
+    await act(async () => undefined);
+    expect(asks('bot:runs')).toBe(1);
+    view = { ...view, runs: [botRow({ id: 'r9' }), ...view.runs] };
+    act(() => api.emit('bot:changed', {}));
+    await waitFor(() => expect(asks('bot:runs')).toBe(2));
+  });
+
   it('runs that cannot be read say so, with another try', async () => {
     let fail = true;
     show(botsView(), {

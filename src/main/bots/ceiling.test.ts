@@ -132,6 +132,43 @@ describe('a run held to what is left of the day', () => {
     ).toBe('free');
   });
 
+  it('a use that takes long to read is waited for, not asked for again beside it', async () => {
+    let asked = 0;
+    let answer!: (used: { tokens: number; eur: number }) => void;
+    const run = withCeiling({
+      room: { kind: 'tokens', left: 100 },
+      signal: live(),
+      everyMs: 5,
+      used: () => {
+        asked++;
+        return new Promise((resolve) => (answer = resolve));
+      },
+      run: endless,
+    });
+    run.catch(() => undefined);
+    await new Promise((done) => setTimeout(done, 50));
+    expect(asked).toBe(1);
+    answer({ tokens: 100, eur: 0 });
+    await expect(run).rejects.toBeInstanceOf(BotLimitReached);
+    expect(asked).toBe(1);
+  });
+
+  it('goes on after a use that could not be read, and looks again', async () => {
+    let asked = 0;
+    const run = withCeiling({
+      room: { kind: 'tokens', left: 100 },
+      signal: live(),
+      everyMs: 5,
+      used: () =>
+        ++asked < 3
+          ? Promise.reject(new Error('database is locked'))
+          : Promise.resolve({ tokens: 100, eur: 0 }),
+      run: endless,
+    });
+    await expect(run).rejects.toBeInstanceOf(BotLimitReached);
+    expect(asked).toBe(3);
+  });
+
   it('this computer’s limit for all projects: no start when it is used, and a stop that names it', async () => {
     let started = false;
     await expect(

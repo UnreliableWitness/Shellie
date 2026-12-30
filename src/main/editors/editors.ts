@@ -1,14 +1,11 @@
 // src/main/editors/editors.ts
-import { execFile as execFileCb } from 'node:child_process';
 import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import type { EditorId } from '../../shared/editors';
 import type { TelemetryProps } from '../../shared/telemetry';
 import type { Command } from '../platform/Platform';
+import { errorFrom, execProgram } from '../platform/program';
 import { which } from '../platform/which';
-
-const execFileAsync = promisify(execFileCb);
 
 /** Editor id → its executable. VS Code is `code`, started through the Platform's editor commands. */
 export type Installed = Partial<Record<EditorId, string>>;
@@ -53,9 +50,16 @@ export function timedExecFile(
 }
 
 export function systemDetectDeps(event?: TimingEvent): DetectDeps {
-  const run: DetectDeps['execFile'] = async (file, args) =>
-    (await execFileAsync(file, args, { windowsHide: true, timeout: 10000 }))
-      .stdout;
+  const run: DetectDeps['execFile'] = async (file, args) => {
+    const r = await execProgram({
+      command: file,
+      args,
+      env: process.env,
+      timeoutMs: 10000,
+    });
+    if (r.error) throw errorFrom(r.error);
+    return r.stdout;
+  };
   return {
     platform: process.platform,
     env: process.env,

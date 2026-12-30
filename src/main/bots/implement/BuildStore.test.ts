@@ -2,7 +2,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { handedBack, personHas, type Build } from '../../../shared/botBuild';
+import {
+  BuildSchema,
+  handedBack,
+  personHas,
+  type Build,
+} from '../../../shared/botBuild';
 import {
   aBuild,
   aCheck,
@@ -41,6 +46,29 @@ beforeEach(async () => {
 afterEach(() => fs.rm(dir, { recursive: true, force: true }));
 
 describe('BuildStore', () => {
+  it('reads a build once, not at every look', async () => {
+    const first = await open();
+    for (const id of ['b1', 'b2', 'b3'])
+      await first.save(aBuild({ id, state: 'taken-over', endedAt: null }));
+    await edit((f) => f.builds.push({ id: 'newer', state: 'dreaming' }));
+    const s = await open();
+    const parse = vi.spyOn(BuildSchema, 'safeParse');
+    try {
+      const look = () => [s.current(), s.all('p1').length, s.unreadable()];
+      look();
+      expect(parse).toHaveBeenCalledTimes(4);
+      for (let i = 0; i < 5; i++)
+        expect(look()).toEqual([null, 3, [{ project: null, taskId: null }]]);
+      expect(parse).toHaveBeenCalledTimes(4);
+      await s.save(aBuild({ id: 'b4' }));
+      expect(s.current()?.id).toBe('b4');
+      look();
+      // The new one alone.
+      expect(parse).toHaveBeenCalledTimes(5);
+    } finally {
+      parse.mockRestore();
+    }
+  });
   it('gives a build back as it was, after a restart', async () => {
     const test = aTest({ result: 'failed', exitCode: 1, failing: ['a'] });
     const build = aBuild({

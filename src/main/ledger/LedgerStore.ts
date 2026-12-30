@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { CostRecord } from '../../shared/ledger';
 import { tick } from '../async';
 import { monthFiles, writeAtomic } from '../fsRetry';
+import { shareValues } from '../usage/shareValues';
 import { serverRecord } from './serverRecord';
 
 /** `YYYY-MM` (UTC) of an ISO timestamp, or of now when it has no usable month. */
@@ -12,15 +13,17 @@ const monthOf = (iso: string): string => {
   return /^\d{4}-\d{2}$/.test(m) ? m : new Date().toISOString().slice(0, 7);
 };
 
+/** The value with the keys of every object in it sorted. */
+const sorted = (v: unknown): unknown => {
+  if (!v || typeof v !== 'object') return v;
+  if (Array.isArray(v)) return v.map(sorted);
+  const from = v as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(from).sort()) out[k] = sorted(from[k]);
+  return out;
+};
 /** JSON with sorted keys, so two equal records hash and compare equal whatever their key order. */
-const canonical = (v: unknown): string =>
-  JSON.stringify(v, (_k, x) =>
-    x && typeof x === 'object' && !Array.isArray(x)
-      ? Object.fromEntries(
-          Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
-        )
-      : x,
-  );
+const canonical = (v: unknown): string => JSON.stringify(sorted(v));
 
 /** How long sent marks may wait in memory before `sent.json` is written. */
 const SENT_WRITE_MS = 5000;
@@ -77,7 +80,9 @@ export class LedgerStore {
     const r = this.byId.get(id);
     if (!r) return undefined;
     const hash = hashOf(r);
-    this.hashes.set(id, hash);
+    const sent = this.sent[id];
+    // The same text once, for nearly every record.
+    this.hashes.set(id, sent === hash ? sent : hash);
     return hash;
   }
 
@@ -119,6 +124,19 @@ export class LedgerStore {
     this.hashes.clear();
     this.unsent = null;
     this.view = null;
+    const share = shareValues<CostRecord>(
+      [
+        'tool',
+        'provider',
+        'vendor',
+        'model',
+        'modelLabel',
+        'rateId',
+        'developer',
+        'shellieVersion',
+      ],
+      ['attribution'],
+    );
     for (const f of await monthFiles(this.dir)) {
       const text = await fs.readFile(path.join(this.dir, f), 'utf8');
       const lines = text.split('\n').filter((l) => l.trim());
@@ -130,6 +148,7 @@ export class LedgerStore {
           const rec = JSON.parse(line) as CostRecord;
           if (typeof rec.id !== 'string' || typeof rec.at !== 'string')
             throw new Error('bad');
+          share(rec);
           live.set(rec.id, rec);
           this.byId.set(rec.id, rec);
         } catch {

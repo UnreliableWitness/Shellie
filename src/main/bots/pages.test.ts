@@ -82,9 +82,11 @@ describe('bot pages in a brain', () => {
     commitFile(brain, 'bots/broken.md', 'no frontmatter');
     const calls: string[] = [];
     const counting = {
-      run: (dir: string, args: string[]) => {
-        calls.push(args.find((a) => ['ls-tree', 'show'].includes(a)) ?? '');
-        return git.run(dir, args);
+      run: (dir: string, args: string[], opts?: object) => {
+        calls.push(
+          args.find((a) => ['ls-tree', 'cat-file', 'show'].includes(a)) ?? '',
+        );
+        return git.run(dir, args, opts);
       },
     };
     const reads = () => calls.filter((c) => c !== '').length;
@@ -93,9 +95,10 @@ describe('bot pages in a brain', () => {
       bots: [bot],
       broken: [{ id: 'broken', reason: 'unreadable' }],
     });
-    expect(reads()).toBe(3);
+    // The list, and all pages together.
+    expect(reads()).toBe(2);
     expect(await readBotPages(counting, brain)).toEqual(first);
-    expect(reads()).toBe(3);
+    expect(reads()).toBe(2);
     commitFile(
       brain,
       'bots/broken.md',
@@ -106,7 +109,7 @@ describe('bot pages in a brain', () => {
       broken: [],
     });
     // The list again, and the one page that changed.
-    expect(reads()).toBe(5);
+    expect(reads()).toBe(4);
   });
   it('reads afresh each time when HEAD cannot be read', async () => {
     await saveBot({ git, person }, brain, bot);
@@ -116,10 +119,10 @@ describe('bot pages in a brain', () => {
     rawGit(brain, 'symbolic-ref', 'HEAD', 'refs/heads/alias');
     let reads = 0;
     const noHead = {
-      run: (dir: string, args: string[]) => {
+      run: (dir: string, args: string[], opts?: object) => {
         if (args.includes('rev-parse')) return Promise.reject(new Error('no'));
         if (args.includes('ls-tree')) reads += 1;
-        return git.run(dir, args);
+        return git.run(dir, args, opts);
       },
     };
     expect(await readBotPages(noHead, brain)).toEqual({
@@ -133,10 +136,10 @@ describe('bot pages in a brain', () => {
     await saveBot({ git, person }, brain, bot);
     let failLs = true;
     const flaky = {
-      run: (dir: string, args: string[]) =>
+      run: (dir: string, args: string[], opts?: object) =>
         failLs && args.includes('ls-tree')
           ? Promise.reject(new Error('EBUSY'))
-          : git.run(dir, args),
+          : git.run(dir, args, opts),
     };
     expect(await readBotPages(flaky, brain)).toEqual({
       bots: [],
@@ -153,10 +156,10 @@ describe('bot pages in a brain', () => {
     await saveBot({ git, person }, brain, bot);
     let failShow = true;
     const flaky = {
-      run: (dir: string, args: string[]) =>
+      run: (dir: string, args: string[], opts?: object) =>
         failShow && args.includes('show')
           ? Promise.reject(new Error('EBUSY'))
-          : git.run(dir, args),
+          : git.run(dir, args, opts),
     };
     expect(await readBotPages(flaky, brain)).toEqual({
       bots: [],
@@ -201,10 +204,10 @@ describe('removing a bot', () => {
   it('a commit that fails puts the page back', async () => {
     const text = await fs.readFile(file(), 'utf8');
     const failing = Object.assign(Object.create(git), {
-      run: (dir: string, args: string[]) =>
+      run: (dir: string, args: string[], opts?: object) =>
         args.includes('commit')
           ? Promise.reject(new Error('no commit'))
-          : git.run(dir, args),
+          : git.run(dir, args, opts),
     }) as GitClient;
     await expect(
       removeBot({ git: failing, person }, brain, 'triage'),

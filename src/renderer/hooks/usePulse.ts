@@ -1,11 +1,9 @@
 import type { PulseSnapshot } from '../../shared/pulse';
 import { api } from '../api';
-import { useLiveQuery } from './useLiveQuery';
+import { createSharedRead } from './createSharedRead';
 
-const load = () => api().invoke('pulse:get');
-const subscribe = (refetch: () => void) => api().on('pulse:changed', refetch);
-
-/** PR, CI and review status per task: read on mount and on every `pulse:changed`. Null until the first read. */
-export function usePulse(): PulseSnapshot | null {
-  return useLiveQuery(load, subscribe, []).value;
-}
+/** PR, CI and review status per task: read on mount and on every `pulse:changed`, once for all who show it. Null until the first read. */
+export const usePulse = createSharedRead<PulseSnapshot>({
+  load: () => api().invoke('pulse:get'),
+  changed: ['pulse:changed'],
+});

@@ -33,7 +33,7 @@ import { trackerName } from '../../shared/trackers';
 import { errorMessage } from '../../shared/errors';
 import type { AgentProbe } from '../../shared/agents';
 import type { Connection, Repo, Task } from '../../shared/types';
-import type { OpenCodeReader } from '../budget/openCode';
+import type { OpenCodeAsk } from '../budget/openCodeRemote';
 import type { OpencodeModelList } from '../dreams/models';
 import type { BotRuns } from '../ledger/attribute';
 import type { Platform } from '../platform/Platform';
@@ -206,7 +206,7 @@ export type StartBotsDeps = {
   >;
   run: typeof runWithInput;
   reader: Pick<
-    OpenCodeReader,
+    OpenCodeAsk,
     'dreamTokens' | 'sessionModels' | 'sessionFolder' | 'sessionTitled'
   >;
   trackers: { tracker(connectionId: string): Tracker };

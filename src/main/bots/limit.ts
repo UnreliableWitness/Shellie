@@ -5,7 +5,7 @@ import {
   type Used,
 } from '../../shared/dayLimit';
 import type { DreamLimit, DreamUsage } from '../../shared/dreams';
-import type { OpenCodeReader } from '../budget/openCode';
+import type { OpenCodeAsk } from '../budget/openCodeRemote';
 import { claudeModelOf } from '../../shared/bots';
 import { dayWindow, hasPrice, overLimit } from '../dreams/limit';
 import {
@@ -15,21 +15,25 @@ import {
 } from '../pricing/requests';
 import { botTitlePrefix } from './opencodeBot';
 
-type Reader = Pick<OpenCodeReader, 'dreamTokens'>;
+type Reader = Pick<OpenCodeAsk, 'dreamTokens'>;
 
 /** Whether a run with the model can be counted in euros. Claude's three families are all priced. */
 export const botModelPriced = (model: string): boolean =>
   claudeModelOf(model) !== null || hasPrice(model);
 
 /** What the sessions with the title used between two moments, priced the way the ledger prices a record. */
-function botUsage(
+async function botUsage(
   reader: Reader,
   priceEur: PriceEur,
   titlePrefix: string,
   since: number,
   until: number,
-): { tokens: number; eur: number | null } {
-  const { tokens, requests } = reader.dreamTokens(since, until, titlePrefix);
+): Promise<{ tokens: number; eur: number | null }> {
+  const { tokens, requests } = await reader.dreamTokens(
+    since,
+    until,
+    titlePrefix,
+  );
   return { tokens, eur: eurOf(requests, priceEur) };
 }
 
@@ -59,9 +63,9 @@ export function botLimit(deps: {
     /** `auditTitlePrefix` for the Security auditor's: nothing else here counts them. */
     prefixOf: (project: string) => string = botTitlePrefix,
   ) => botUsage(deps.reader, price, prefixOf(project), since, until);
-  const usage = (project: string): DreamUsage => {
+  const usage = async (project: string): Promise<DreamUsage> => {
     const w = dayWindow(deps.now());
-    const o = between(project, w.since, w.until);
+    const o = await between(project, w.since, w.until);
     const c = deps.reported?.(project, w.day);
     return {
       day: w.day,
@@ -72,23 +76,27 @@ export function botLimit(deps: {
     };
   };
   /** What the bots of all projects used today on this computer. */
-  const computerUsage = (): Used =>
-    (deps.computer?.projects() ?? []).reduce<Used>(
-      (n, p) => addUsed(n, usage(p)),
-      { tokens: 0, eur: 0 },
-    );
+  const computerUsage = async (): Promise<Used> =>
+    (
+      await Promise.all((deps.computer?.projects() ?? []).map(usage))
+    ).reduce<Used>(addUsed, { tokens: 0, eur: 0 });
   return {
     usage,
     computerUsage,
     /** False when the day's limit is reached, and when there is no limit to go by. */
-    hasRoom(project: string): boolean {
+    async hasRoom(project: string): Promise<boolean> {
+      if (deps.limit(project) === null) return false;
+      const used = await usage(project);
+      // As it is set now: a person can lower it while the use is read.
       const limit = deps.limit(project);
-      return limit !== null && !overLimit(limit, usage(project));
+      return limit !== null && !overLimit(limit, used);
     },
     /** False when this computer's limit for all projects is reached: every bot here stops for the day. */
-    computerHasRoom(): boolean {
-      const l = deps.computer?.limit();
-      return !l || usedOf(l, computerUsage()) < l.perDay;
+    async computerHasRoom(): Promise<boolean> {
+      if (!deps.computer) return true;
+      const used = await computerUsage();
+      const l = deps.computer.limit();
+      return usedOf(l, used) < l.perDay;
     },
     /** What one run used: only one bot runs at a time, so the bot sessions of its minutes are its own. */
     between,

@@ -6,7 +6,7 @@ import {
   type BotsAll,
 } from '../../shared/bots';
 import { addUsed, type Used } from '../../shared/dayLimit';
-import type { OpenCodeReader } from '../budget/openCode';
+import type { OpenCodeAsk } from '../budget/openCodeRemote';
 import { dayWindow } from '../dreams/limit';
 import type { Platform } from '../platform/Platform';
 import type { runWithInput } from '../services/prSummary';
@@ -72,7 +72,7 @@ export function projectCalls(
     logs: RunLogs;
     platform: Pick<Platform, 'opencodeCommand' | 'claudeCommand'>;
     run: typeof runWithInput;
-    reader: Pick<OpenCodeReader, 'sessionModels'>;
+    reader: Pick<OpenCodeAsk, 'sessionModels'>;
     /** Another command line than plain `claude` (a fake in tests). */
     claudeBase?: string;
     /** A line of a run's output, for the screens. */
@@ -91,11 +91,11 @@ export function projectCalls(
       ? limit.between(project, since, until, auditTitlePrefix)
       : limit.between(project, since, until);
   // What the run reported itself (Claude Code does, when it ends); else OpenCode's database, by the minutes.
-  const usage = (since: number, until: number) =>
-    reportedUse ?? between(since, until);
+  const usage = async (since: number, until: number) =>
+    reportedUse ?? (await between(since, until));
 
   /** What is left today of the own limit of the bot this run is of; null when it has none. */
-  const botRoom = (runId: string): Room | null => {
+  const botRoom = async (runId: string): Promise<Room | null> => {
     const run = store.run(project, runId);
     if (!run) return null;
     const { botId } = run;
@@ -104,7 +104,7 @@ export function projectCalls(
       // The day's count knows only runs that ended, and this one may have made a call before.
       return dayRoom(
         auditLimitOf(settings(), botId),
-        addUsed(today, usage(Date.parse(run.startedAt), Date.now())),
+        addUsed(today, await usage(Date.parse(run.startedAt), Date.now())),
       );
     const own = ownLimitOf(settings(), botId);
     return own && dayRoom(own, today);
@@ -137,15 +137,17 @@ export function projectCalls(
         const since = Date.now();
         // What the agent says it used as it goes (Claude Code); else OpenCode's database, by the minutes.
         let using: Used | null = null;
+        const today = apart ? null : await limit.usage(project);
+        const onComputer = apart ? null : await limit.computerUsage();
+        const bot = await botRoom(o.runId);
         const r = await withCeiling({
           // The limit as it is set, also for a try on a computer whose bots are not switched on.
-          room: apart ? null : roomLeft(settings().limit, limit.usage(project)),
+          room: today && roomLeft(settings().limit, today),
           // And this computer's limit for all projects, which every run and try is held to as well.
-          computer: apart
-            ? null
-            : dayRoom(computerLimitOf(d.settings()), limit.computerUsage()),
+          computer:
+            onComputer && dayRoom(computerLimitOf(d.settings()), onComputer),
           // And the bot's own limit, on top of both.
-          bot: botRoom(o.runId),
+          bot,
           signal: o.signal,
           used: () => using ?? between(since, Date.now()),
           run: (signal) =>

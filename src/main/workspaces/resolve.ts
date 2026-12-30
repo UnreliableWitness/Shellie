@@ -50,6 +50,27 @@ export async function resolveCandidate(
 
 const SCAN_CONCURRENCY = 8;
 
+const isGone = (e: unknown) =>
+  ['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '');
+
+const readTrimmed = async (...file: string[]) =>
+  (await fs.readFile(path.join(...file), 'utf8')).trim();
+
+/**
+ * The git folder of the repository at `repoPath`, also when that is one of its linked worktrees (a scan meets those
+ * beside the registered repos). Null for a submodule and anything unusual.
+ */
+async function sharedGitDir(repoPath: string): Promise<string | null> {
+  const dotGit = path.join(repoPath, '.git');
+  if ((await fs.stat(dotGit)).isDirectory()) return dotGit;
+  const own = /^gitdir: (.+)$/.exec(await readTrimmed(dotGit))?.[1];
+  if (!own) return null;
+  const gitDir = path.resolve(repoPath, own);
+  const common = path.resolve(gitDir, await readTrimmed(gitDir, 'commondir'));
+  // Git names the main checkout after it; a bare repository's folder has another name.
+  return path.basename(common) === '.git' ? common : null;
+}
+
 /**
  * The repo's checkouts on `branch`, the main one first, from the files git keeps: `.git/HEAD` for the main checkout,
  * `.git/worktrees/<name>/HEAD` and `gitdir` for each linked worktree. Saves a `git worktree list` for each of the
@@ -59,23 +80,24 @@ export async function checkoutsOn(
   repoPath: string,
   branch: string,
 ): Promise<string[] | null> {
-  const gitDir = path.join(repoPath, '.git');
-  const read = async (...file: string[]) =>
-    (await fs.readFile(path.join(gitDir, ...file), 'utf8')).trim();
   const want = `ref: refs/heads/${branch}`;
   try {
-    // A `.git` file (a worktree or submodule as the repo) or anything unusual: let git answer.
-    if (!(await fs.stat(gitDir)).isDirectory()) return null;
+    const gitDir = await sharedGitDir(repoPath);
+    if (gitDir === null) return null;
     const out: string[] = [];
-    const head = await read('HEAD');
+    const head = await readTrimmed(gitDir, 'HEAD');
     // A reftable keeps the branches elsewhere and leaves this in HEAD.
     if (head === 'ref: refs/heads/.invalid') return null;
     if (head === want) {
       // Settings that make it bare or put its files elsewhere: git knows what that means.
-      if (/^\s*(bare\s*=\s*true|worktree\s*=)/im.test(await read('config')))
+      if (
+        /^\s*(bare\s*=\s*true|worktree\s*=)/im.test(
+          await readTrimmed(gitDir, 'config'),
+        )
+      )
         return null;
       // Git names its worktrees by their real path.
-      out.push(await fs.realpath(repoPath));
+      out.push(await fs.realpath(path.dirname(gitDir)));
     }
     let names: string[];
     try {
@@ -85,11 +107,18 @@ export async function checkoutsOn(
       throw e;
     }
     for (const name of names) {
-      const at = path.join('worktrees', name);
-      if ((await read(at, 'HEAD')) !== want) continue;
-      // `<worktree>/.git`, or relative to the folder it is in.
-      const dotGit = await read(at, 'gitdir');
-      out.push(path.dirname(path.resolve(gitDir, at, dotGit)));
+      const at = path.join(gitDir, 'worktrees', name);
+      let dotGit: string;
+      try {
+        if ((await readTrimmed(at, 'HEAD')) !== want) continue;
+        // `<worktree>/.git`, or relative to the folder it is in.
+        dotGit = await readTrimmed(at, 'gitdir');
+      } catch (e) {
+        // What a removal left behind (Windows keeps a folder that is in use): git does not list it either.
+        if (isGone(e)) continue;
+        throw e;
+      }
+      if (dotGit) out.push(path.dirname(path.resolve(at, dotGit)));
     }
     return out;
   } catch {

@@ -393,7 +393,7 @@ export function opencodeCli(d: {
   platform: Pick<Platform, 'opencodeCommand'>;
   git: { run: (cwd: string, args: string[]) => Promise<unknown> };
   /** The folder a session belongs to; null when OpenCode does not have it. */
-  sessionFolder: (id: string) => string | null;
+  sessionFolder: (id: string) => string | null | Promise<string | null>;
   /** The names of the remotes in the task's worktrees. */
   remotes: (task: Task) => Promise<string[]>;
   env: NodeJS.ProcessEnv;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   BotCard,
   BotRunRow,
@@ -39,7 +39,7 @@ function useOwnRuns(
   project: string,
   botId: string,
   failed: boolean,
-  stamp: unknown,
+  stamp: string,
 ) {
   const [got, setGot] = useState<(Own & { failed: boolean }) | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -186,11 +186,17 @@ export function RunList({
   const isAuditor = card.bot.kind === 'auditor';
   const { tracker } = trackerWords(view);
   const [filter, setFilter] = useState<Filter>('here');
+  // Every event of the bots brings a new view: the runs are read again only when it says something else. The step of a
+  // running run is told apart from that.
+  const stamp = useMemo(
+    () => JSON.stringify({ ...view, running: view.running?.runId }),
+    [view],
+  );
   const { own, error, retry, more } = useOwnRuns(
     project,
     botId,
     filter === 'failed',
-    view.runs,
+    stamp,
   );
   const [team, setTeam] = useState<Team | null>(null);
   const live = useRef(true);

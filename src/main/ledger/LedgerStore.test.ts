@@ -1,4 +1,5 @@
 import { botCostSending } from './serverRecord';
+import { createHash } from 'node:crypto';
 import { existsSync, promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -54,6 +55,49 @@ const lines = async (f: string) =>
     .filter((l) => l.trim());
 
 describe('LedgerStore', () => {
+  it('keeps what loaded records have in common once, and saves them as they were', async () => {
+    const attribution = {
+      level: 'repo',
+      organization: 'https://dev.azure.com/acme',
+      project: 'Shop',
+      repo: 'web',
+    } as const;
+    const before = new LedgerStore(dir);
+    await before.upsert([
+      rec('a', { attribution }),
+      rec('b', { attribution: { ...attribution } }),
+      rec('c', { attribution: { ...attribution, repo: 'api' } }),
+    ]);
+    const after = new LedgerStore(dir);
+    await after.load();
+    expect(after.all()).toEqual(before.all());
+    expect(after.get('b')!.attribution).toBe(after.get('a')!.attribution);
+    expect(after.get('c')!.attribution).not.toBe(after.get('a')!.attribution);
+    expect(await after.upsert(before.all())).toEqual([]);
+  });
+
+  it('hashes a record as versions before did, so nothing is sent again', async () => {
+    const s = new LedgerStore(dir);
+    const r = rec('a', {
+      attribution: { level: 'repo', repo: 'web', project: 'P' } as never,
+    });
+    await s.upsert([r]);
+    await s.markSent([r]);
+    await s.flushSent();
+    const sent = JSON.parse(
+      await fs.readFile(path.join(dir, 'sent.json'), 'utf8'),
+    );
+    const keys = (_k: string, v: unknown) =>
+      v && typeof v === 'object'
+        ? Object.fromEntries(
+            Object.entries(v).sort(([x], [y]) => (x < y ? -1 : 1)),
+          )
+        : v;
+    expect(sent.a).toBe(
+      createHash('sha1').update(JSON.stringify(r, keys)).digest('hex'),
+    );
+  });
+
   beforeEach(() => {
     botCostSending.on = true;
   });

@@ -13,7 +13,7 @@ export function agentCall(
     platform: Pick<Platform, 'opencodeCommand' | 'claudeCommand'>;
     /** It MUST kill the process when `signal` aborts (`runWithInput` does). */
     run: typeof runWithInput;
-    sessionModels: (sessionId: string) => string[];
+    sessionModels: (sessionId: string) => string[] | Promise<string[]>;
     /** Another command line than plain `claude` (a fake in tests). */
     claudeBase?: string;
     /**

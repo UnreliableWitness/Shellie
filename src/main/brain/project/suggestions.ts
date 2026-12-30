@@ -16,11 +16,12 @@ import {
   RELATIONS_DISMISSED_MESSAGE,
   RELATIONS_SUGGESTED_MESSAGE,
 } from '../brainCommits';
+import { keptAtHead } from '../atHead';
 import { findSecrets } from '../secrets';
 import { withBrainGit } from '../gitMutex';
 import { commitPaths, putBytes, readOrNull } from '../ontology/hooks';
 import { absPath } from '../paths';
-import { headText } from '../projectGuard';
+import { touches } from '../newCommits';
 
 type Git = Pick<GitClient, 'run'>;
 
@@ -78,9 +79,14 @@ async function lastTouch(
   rev: string,
 ): Promise<{ subject: string; parents: string[] } | null> {
   const out = (
-    await git
-      .run(dir, ['log', '-1', '--format=%s%x00%P', rev, '--', RELATIONS_FILE])
-      .catch(() => '')
+    await git.run(dir, [
+      'log',
+      '-1',
+      '--format=%s%x00%P',
+      rev,
+      '--',
+      RELATIONS_FILE,
+    ])
   ).trim();
   if (!out) return null;
   const [subject, parents = ''] = out.split('\0');
@@ -109,9 +115,20 @@ async function fromShellie(
   return true;
 }
 
-/** The file's text in the last commit; null when it has none. */
-const committedText = (git: Git, dir: string): Promise<string | null> =>
-  headText(git, dir, RELATIONS_FILE);
+/** The file's text per brain folder, by the HEAD it was read at; null when it has none, or not from Shellie. */
+const kept = keptAtHead<string | null>();
+
+async function trustedText(
+  git: Git,
+  dir: string,
+  rev: string,
+): Promise<string | null> {
+  // Told apart from git failing, which is not kept.
+  if (!(await git.run(dir, ['ls-tree', rev, '--', RELATIONS_FILE])).trim())
+    return null;
+  if (!(await fromShellie(git, dir, rev))) return null;
+  return git.run(dir, ['show', `${rev}:${RELATIONS_FILE}`]);
+}
 
 /**
  * The suggestions waiting in the brain, as the last commit has them and only when Shellie committed them
@@ -122,8 +139,16 @@ export async function readSuggestions(
   dir: string,
   now: Date = new Date(),
 ): Promise<RelationsFile | null> {
-  const text = await committedText(git, dir);
-  if (text === null || !(await fromShellie(git, dir))) return null;
+  const text = await kept
+    .get(
+      git,
+      dir,
+      '',
+      (rev) => trustedText(git, dir, rev),
+      (had, commits) =>
+        commits.some((c) => touches(c, RELATIONS_FILE)) ? undefined : had,
+    )
+    .catch(() => null);
   return parseSuggestions(text, now);
 }
 

@@ -31,6 +31,7 @@ import {
 } from '../../shared/shelliePages';
 import { isWayPage } from '../../shared/ways';
 import { brainCoverage, pictureFindings } from './pictures';
+import { mayRename, type LoggedCommit } from './newCommits';
 import { listSources } from './sources';
 import { readState } from './state';
 import { lastTidy } from './takeBack';
@@ -131,6 +132,23 @@ async function committedEdits(
   return [...found];
 }
 
+/** `committedEdits` after the new commits, from what it was before them; undefined when git has to tell. */
+function editsAfter(
+  had: string[],
+  commits: LoggedCommit[],
+): string[] | undefined {
+  const sync = commits.findIndex((c) => isSyncCommit(c.subject));
+  const edits = (sync < 0 ? commits : commits.slice(0, sync)).filter(
+    (c) => !isBrainCommit(c.subject),
+  );
+  if (edits.some((c) => mayRename(c, 'wiki'))) return undefined;
+  const found = new Set(sync < 0 ? had : []);
+  for (const c of edits)
+    for (const { path: file } of c.files)
+      if (file.startsWith('wiki/')) found.add(file);
+  return [...found];
+}
+
 /**
  * Files under wiki/ changed by commits other than Shellie's since the last /sync commit (or the whole history when
  * there is none), plus uncommitted changes there. Outside edits a job start commits ('Edited outside a capture')
@@ -139,7 +157,13 @@ async function committedEdits(
 export async function outsideEdits(brainDir: string, git: GitClient) {
   const [committed, uncommitted] = await Promise.all([
     keptEdits
-      .get(git, brainDir, '', (rev) => committedEdits(brainDir, git, rev))
+      .get(
+        git,
+        brainDir,
+        '',
+        (rev) => committedEdits(brainDir, git, rev),
+        editsAfter,
+      )
       .catch(() => []),
     uncommittedWikiEdits(brainDir, git),
   ]);
@@ -224,6 +248,8 @@ export async function brainHealth(
   queueHeld = false,
   /** What the project page is checked against: the brain's connection. */
   project: ProjectCheckFacts = { connection: null },
+  /** The pages when the caller has just read them. */
+  given?: WikiPage[],
 ): Promise<BrainHealth> {
   const [{ state, error }, saved] = await Promise.all([
     readState(brainDir),
@@ -237,7 +263,7 @@ export async function brainHealth(
   const [sources, edits, pages, indexMd, tidyFile, last] = await Promise.all([
     listSources(brainDir, state).catch(() => []),
     outsideEdits(brainDir, git),
-    readPages(brainDir).catch(() => []),
+    given ?? readPages(brainDir).catch(() => []),
     fs.readFile(path.join(brainDir, 'index.md'), 'utf8').catch(() => null),
     readTidy(brainDir),
     lastTidy(git, brainDir, now),

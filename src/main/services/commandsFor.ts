@@ -7,7 +7,12 @@ import {
   type Commands,
   type Gate,
 } from '../../shared/commandsGate';
-import { PAGE_COMMAND_KEYS } from '../../shared/repoConfig';
+import {
+  PAGE_COMMAND_KEYS,
+  pageCommandsOf,
+  type PageCommands,
+} from '../../shared/repoConfig';
+import { isPageUnread, type PageSettingsRead } from '../projects/pageSettings';
 import type { EffectiveConfig } from './effectiveConfig';
 import { safeEvent } from '../telemetry/helpers';
 import { loadShellieFile, shellieDefaults } from './ShellieConfig';
@@ -131,6 +136,49 @@ async function fileNowOf(
   }
 }
 
+/** The gate's answer for the commands on the page; a "nothing changed" accept is stored the first time it is met. */
+async function gateOf(
+  repo: Repo,
+  page: PageCommands,
+  d: Pick<CommandsForDeps, 'accept' | 'loadFile' | 'autoAccepted'>,
+): Promise<Gate> {
+  const accepted = repo.acceptedCommands ?? null;
+  // The file is only compared while nothing is accepted yet.
+  const fileNow = accepted
+    ? null
+    : await fileNowOf(repo.path, d.loadFile ?? loadShellieFile);
+  const { autoAccept, ...gate } = commandsGate({
+    page,
+    accepted,
+    fileNow,
+    overrides: repo.overrides ?? {},
+  });
+  if (autoAccept)
+    // A store that cannot be written now is tried again on the next read; the commands are accepted either way.
+    await d
+      .accept(repo.id, autoAccept)
+      .then((stored) => {
+        if (stored) safeEvent(() => d.autoAccepted?.());
+      })
+      .catch(() => undefined);
+  return gate;
+}
+
+/**
+ * Only the gate `commandsFor` gives (leniently), for the list of what waits for a person: it is asked for every
+ * repository each time the brain changes, and does not need Shellie's defaults, for which git is asked.
+ */
+export async function shownGateOf(
+  repo: Repo,
+  d: Pick<CommandsForDeps, 'accept' | 'loadFile' | 'autoAccepted'> & {
+    pageSettings: (repo: Repo) => Promise<PageSettingsRead>;
+  },
+): Promise<{ gate: Gate }> {
+  const page = await d.pageSettings(repo);
+  if (!page || isPageUnread(page)) return { gate: { state: 'file' } };
+  return { gate: await gateOf(repo, pageCommandsOf(page), d) };
+}
+
 export async function commandsFor(
   repo: Repo,
   d: CommandsForDeps,
@@ -148,26 +196,7 @@ export async function commandsFor(
       },
     };
   const overrides = repo.overrides ?? {};
-  const accepted = repo.acceptedCommands ?? null;
-  // The file is only compared while nothing is accepted yet.
-  const fileNow = accepted
-    ? null
-    : await fileNowOf(repo.path, d.loadFile ?? loadShellieFile);
-  const gate = commandsGate({
-    page: config.pageCommands,
-    accepted,
-    fileNow,
-    overrides,
-  });
-  if (gate.autoAccept)
-    // A store that cannot be written now is tried again on the next read; the commands are accepted either way.
-    await d
-      .accept(repo.id, gate.autoAccept)
-      .then((stored) => {
-        if (stored) safeEvent(() => d.autoAccepted?.());
-      })
-      .catch(() => undefined);
-  const { autoAccept: _, ...plain } = gate;
+  const gate = await gateOf(repo, config.pageCommands, d);
   const use =
     gate.state === 'accepted' || gate.state === 'waiting' ? gate.use : null;
   const defaults = await (d.defaults ?? ((p) => shellieDefaults(p, true)))(
@@ -189,7 +218,7 @@ export async function commandsFor(
   }
   return {
     config: out,
-    gate: plain,
+    gate,
     commands: use
       ? { setup: out.setup, run: out.run, apm: out.apm ?? null }
       : null,

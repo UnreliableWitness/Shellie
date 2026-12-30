@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { whenSeen } from './whenSeen';
 
 /** For a read that main never reports changes to: read once, again on `reload`. */
 export const NO_SUBSCRIBE = (): (() => void) => () => undefined;
@@ -9,6 +10,7 @@ export const NO_SUBSCRIBE = (): (() => void) => () => undefined;
  * `subscribe` returns its unsubscribe. With `throttleMs`, refetches within that window run once, at its end.
  * `error` is true when the last load failed (the value keeps its last reading); `reload` loads again, keeping the
  * value it has until the new one comes. An answer to a request older than the latest one is ignored.
+ * A change while the window is out of sight is read once, when it shows again.
  * A read that took the place of one waiting for a change, and failed, is followed by one more.
  * `reread` is `reload` for who waits for it: it resolves once no read is left to answer, whether or not it failed.
  */
@@ -71,10 +73,11 @@ export function useLiveQuery<T>(
         });
       return last;
     };
-    const changed = () => {
+    const seen = whenSeen(() => {
       if (running > 0) again = true;
       else void run();
-    };
+    });
+    const changed = seen.run;
     const refetch = throttleMs
       ? () => {
           timer ??= setTimeout(() => {
@@ -97,6 +100,7 @@ export function useLiveQuery<T>(
       live = false;
       runRef.current = null;
       if (timer) clearTimeout(timer);
+      seen.stop();
       off();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `deps` names what `load` and `subscribe` read

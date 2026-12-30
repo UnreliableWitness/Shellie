@@ -1079,6 +1079,8 @@ function run(c: Ctx): string {
         '--numstat',
         '--shortstat',
         '--name-only',
+        '--raw',
+        '--no-abbrev',
         '--cached',
         '--quiet',
         '--exit-code',
@@ -1131,13 +1133,30 @@ function run(c: Ctx): string {
             return z ? `${st}\0${n}\0` : `${st}\t${n}\n`;
           })
           .join('');
-      if (opts.includes('--numstat'))
-        return files
+      const numstat = () =>
+        files
           .map((n) => {
             const d = lineDiff(a.get(n), b.get(n));
             return `${d.add}\t${d.del}\t${n}${z ? '\0' : '\n'}`;
           })
           .join('');
+      if (opts.includes('--raw')) {
+        // The one form Changes asks: blob names are only known on the committed side.
+        if (!z || !opts.includes('--numstat') || !opts.includes('--no-abbrev'))
+          throw new Unknown('raw form');
+        const none = '0'.repeat(40);
+        const sha = (t?: string) => (t === undefined ? none : blobSha(t));
+        return (
+          files
+            .map((n) => {
+              const st = a.has(n) ? (b.has(n) ? 'M' : 'D') : 'A';
+              const to = revs.length === 1 && !revs[0].includes('..');
+              return `:100644 100644 ${sha(a.get(n))} ${to ? none : sha(b.get(n))} ${st}\0${n}\0`;
+            })
+            .join('') + numstat()
+        );
+      }
+      if (opts.includes('--numstat')) return numstat();
       throw new Unknown('diff output');
     }
     case 'status': {
@@ -1691,6 +1710,22 @@ function run(c: Ctx): string {
       if (rest[0] === 'list') return '';
       throw new Unknown('stash form');
     case 'cat-file': {
+      // Blobs by their id, as its callers ask for them: in and out byte for byte (`latin1`).
+      if (rest[0] === '--batch' && rest.length === 1) {
+        const texts = new Map<string, string>();
+        for (const k of c.repo.commits.values())
+          for (const text of k.tree.values()) texts.set(blobSha(text), text);
+        return (c.input ?? '')
+          .split('\n')
+          .filter(Boolean)
+          .map((id) => {
+            const text = texts.get(id);
+            if (text === undefined) return `${id} missing\n`;
+            const bytes = Buffer.from(text, 'utf8');
+            return `${id} blob ${bytes.length}\n${bytes.toString('latin1')}\n`;
+          })
+          .join('');
+      }
       if (rest[0] !== '-e') throw new Unknown('cat-file form');
       const [rev, file] = rest[1].split(':');
       const k = commitOf(c, rev || 'HEAD');

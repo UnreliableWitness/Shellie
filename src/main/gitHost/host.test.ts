@@ -52,7 +52,7 @@ describe('createGitHost', () => {
     await settle();
     expect(posted.filter((m) => m.t !== 'ready')).toEqual([
       { t: 'started', n: 1, ms: 70 },
-      { t: 'done', n: 1, stdout: 'out' },
+      { t: 'done', n: 1, result: 'out' },
     ]);
   });
 

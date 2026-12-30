@@ -348,6 +348,7 @@ import {
   opencodeSessionTurns as opencodeTaskTurns,
 } from '../sessions/taskSessions';
 import { claudeSessionIds, hasTab, opencodeDirs } from '../sessions/taskTabs';
+import type { OpenCodeAsk } from '../budget/openCodeRemote';
 import { taskWork } from '../brain/ways/taskWork';
 import type { WorkToLearn } from '../brain/ways/WaysQueue';
 import { claudeBrainUse } from '../brain/taskUse';
@@ -467,7 +468,7 @@ export type Services = {
   /** The sessions of the Implementer's builds in a task, never learned from; absent: none. */
   buildSessions?: (taskId: string) => string[];
   /** OpenCode's session ids in these folders since a time, Shellie's own runs left out; absent in most tests. */
-  opencodeSessionIds?: (dirs: readonly string[], since: number) => string[];
+  opencodeSessionIds?: OpenCodeAsk['sessionIds'];
   /** The brain's own Claude terminal (main); absent in most tests. */
   brainTerminals?: ReturnType<typeof createBrainTerminals>;
   /**
@@ -714,17 +715,13 @@ export type Services = {
   codexSession?: AgentLaunchDeps['codexSession'];
   codexProfile?: AgentLaunchDeps['codexProfile'];
   /** What was said in the top-level OpenCode sessions in `dirs` since `since` (epoch ms), oldest first (main); none when absent. */
-  opencodeSessionTexts?: (dirs: readonly string[], since: number) => Turn[][];
+  opencodeSessionTexts?: OpenCodeAsk['sessionTexts'];
   /** The OpenCode session in `dirs` updated last, created since `since` (main); none when absent. */
-  opencodeLatestSession?: (
-    dirs: readonly string[],
-    since: number,
-  ) => { id: string; updatedAt: number } | null;
+  opencodeLatestSession?: OpenCodeAsk['latestSession'];
   /** One OpenCode session's turns from `since` (epoch ms) on (main); none when absent. */
-  opencodeTurnsSince?: (
-    sessionId: string,
-    since: number,
-  ) => (Turn & { at?: number | null })[];
+  opencodeTurnsSince?: OpenCodeAsk['turnsSince'];
+  /** What OpenCode wrote in these folders (main); absent in tests, where the database is read here. */
+  opencodeWrittenPaths?: OpenCodeAsk['writtenPaths'];
   /** Where Claude Code saved a session id's transcript (default: looks in ~/.claude/projects). */
   claudeSessionFile?: (sessionId: string) => string | null;
   /** Runs a command with stdin and a time limit (default: runWithInput); tests stub Claude Code's print mode. */
@@ -1471,7 +1468,7 @@ export function createHandlers(s: Services): Handlers {
     signIn: 'signIn' in brain ? brain.signIn : undefined,
     github: 'github' in brain ? brain.github : undefined,
     githubConnect: s.githubConnect,
-    rasterize: createRasterizer({ platform: s.platform, run: runWithInput }),
+    rasterize: createRasterizer({ platform: s.platform, run: runAgent }),
     git: s.git,
     runner: brain.runner,
     terminals: s.brainTerminals,
@@ -2529,7 +2526,7 @@ export function createHandlers(s: Services): Handlers {
     let opencode: string[] = [];
     if (s.opencodeSessionIds && hasTab(task, 'opencode'))
       try {
-        opencode = s.opencodeSessionIds(
+        opencode = await s.opencodeSessionIds(
           opencodeDirs(task),
           Date.parse(task.createdAt) || 0,
         );
@@ -3082,6 +3079,9 @@ export function createHandlers(s: Services): Handlers {
       repos: s.repos,
       connections: () => s.connections.list(),
       projectsDir: () => claudeProjectsDir(),
+      ...(s.opencodeWrittenPaths
+        ? { openCodeReader: { writtenPaths: s.opencodeWrittenPaths } }
+        : {}),
       notice: (message) => s.broadcast('notice', { level: 'info', message }),
       event: (n, p) => tel.event(n, p),
     });
@@ -3133,6 +3133,7 @@ export function createHandlers(s: Services): Handlers {
     repoName: (id) => s.repos.repoName(id),
     collapseOf: async (wt) => (await s.loadConfig(wt)).reviewCollapse ?? [],
     leakMatcher: diffMatcher,
+    watcher: docsWatcher,
     onLeak: (task, environment) => {
       // Changes is read again on every file change: once per task and environment per launch.
       const key = `${task.id}\0${environment}`;
@@ -3159,7 +3160,10 @@ export function createHandlers(s: Services): Handlers {
 
   /** What was said in the task's Claude Code and OpenCode sessions, oldest session first, Shellie's own PR requests left out. */
   const taskTurns = async (task: Task): Promise<Turn[]> =>
-    [...(await claudeSessionTurns(task)), ...opencodeSessionTurns(task)].flat();
+    [
+      ...(await claudeSessionTurns(task)),
+      ...(await opencodeSessionTurns(task)),
+    ].flat();
 
   /**
    * The headless writer of a PR draft (#111): Claude Code in print mode, else OpenCode when Claude Code is not there,
@@ -3324,7 +3328,7 @@ export function createHandlers(s: Services): Handlers {
           };
         }
         const latest =
-          s.opencodeLatestSession?.(folderPaths(cwd), since) ?? null;
+          (await s.opencodeLatestSession?.(folderPaths(cwd), since)) ?? null;
         return {
           ...base,
           transcript: null,
@@ -3427,7 +3431,7 @@ export function createHandlers(s: Services): Handlers {
               // Looked up at each read: /new in the tab moves it to another session.
               return async () => {
                 const session =
-                  s.opencodeLatestSession?.(dirs, since)?.id ??
+                  (await s.opencodeLatestSession?.(dirs, since))?.id ??
                   tab.opencodeSession;
                 return session
                   ? (s.opencodeTurnsSince?.(session, from) ?? [])
@@ -5967,8 +5971,8 @@ export function createHandlers(s: Services): Handlers {
       linesRunning.set(connectionId, line);
       return line;
     },
-    'live:facts': (connectionId, fresh) =>
-      live.facts(connectionId, fresh === true),
+    'live:facts': (connectionId, fresh, have) =>
+      live.newer(connectionId, fresh === true, have ?? null),
     'live:running': async (connectionId, slug) =>
       (await s.running?.running(connectionId, slug)) ?? null,
     'live:pulse': async (connectionId, slug) =>

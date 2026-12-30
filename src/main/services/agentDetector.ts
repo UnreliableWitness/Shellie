@@ -1,4 +1,3 @@
-import { execFile } from 'node:child_process';
 import {
   AGENT_IDS,
   type AgentId,
@@ -7,6 +6,7 @@ import {
 } from '../../shared/agents';
 import { isOpencodeModel } from '../../shared/brain';
 import type { Command, Platform } from '../platform/Platform';
+import { errorFrom, execProgram } from '../platform/program';
 
 export type ProbeRunner = (
   cmd: Command,
@@ -22,31 +22,25 @@ const PROBE_TIMEOUT_MS = 5000;
  * an aborted `signal` or more output than `maxBuffer` rejects. `stderr` is returned too, for callers that read it. `maxBuffer` raises Node's
  * 1 MB limit on the output.
  */
-export const runProbe: ProbeRunner = (cmd, timeoutMs, opts) =>
-  new Promise((resolve, reject) => {
-    execFile(
-      cmd.command,
-      cmd.args,
-      {
-        timeout: timeoutMs,
-        windowsHide: true,
-        env: { ...process.env, ...cmd.env },
-        signal: opts?.signal,
-        ...(opts?.maxBuffer ? { maxBuffer: opts.maxBuffer } : {}),
-      },
-      (err, stdout, stderr) => {
-        const errOut = String(stderr ?? '');
-        if (!err) return resolve({ code: 0, stdout, stderr: errOut });
-        const e = err as NodeJS.ErrnoException & { killed?: boolean };
-        // More output than `maxBuffer`: the child is killed too, but it is no timeout.
-        if (e.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return reject(err);
-        const out = String(stdout ?? '');
-        if (e.killed) return resolve({ code: -1, stdout: out, stderr: errOut });
-        if (typeof e.code !== 'number') return reject(err);
-        resolve({ code: e.code, stdout: out, stderr: errOut });
-      },
-    );
-  });
+export const runProbe: ProbeRunner = async (cmd, timeoutMs, opts) => {
+  const { error, stdout, stderr } = await execProgram(
+    {
+      command: cmd.command,
+      args: cmd.args,
+      env: { ...process.env, ...cmd.env },
+      timeoutMs,
+      ...(opts?.maxBuffer ? { maxBuffer: opts.maxBuffer } : {}),
+    },
+    opts?.signal,
+  );
+  if (!error) return { code: 0, stdout, stderr };
+  // More output than `maxBuffer`: the child is killed too, but it is no timeout.
+  if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER')
+    throw errorFrom(error);
+  if (error.killed) return { code: -1, stdout, stderr };
+  if (typeof error.code !== 'number') throw errorFrom(error);
+  return { code: error.code, stdout, stderr };
+};
 
 const NOT_FOUND: AgentProbe = { found: false, version: null, path: null };
 const TIMED_OUT: AgentProbe = { ...NOT_FOUND, timedOut: true };

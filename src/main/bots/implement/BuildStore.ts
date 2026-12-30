@@ -45,11 +45,26 @@ const FileSchema = z.looseObject({
 });
 type BuildFile = z.infer<typeof FileSchema>;
 
-function readBuild(raw: unknown): Build | null {
+function parseBuild(raw: unknown): Build | null {
   const b = BuildSchema.safeParse(raw).data;
   if (!b) return null;
   // An older Shellie ends a build and knows nothing of a person who has it.
   return isEnded(b) ? steerOver(b, b.endedAt ?? b.startedAt) : b;
+}
+
+/**
+ * What was read of each build in the file. A save puts a new one in the place of the old and changes none, so each is
+ * read once and not at every look at the lane.
+ */
+const parsed = new WeakMap<object, Build | null>();
+function readBuild(raw: unknown): Build | null {
+  // What is no object is no build.
+  if (typeof raw !== 'object' || raw === null) return null;
+  const had = parsed.get(raw);
+  if (had !== undefined) return had;
+  const b = parseBuild(raw);
+  parsed.set(raw, b);
+  return b;
 }
 
 type Fields = Record<string, unknown>;
@@ -188,7 +203,8 @@ export class BuildStore {
       path.join(dataDir, 'bots', 'builds.json'),
       FileSchema,
       () => ({ version: 1, builds: [], used: null, practised: null }),
-      undefined,
+      // It is written with every message of an agent.
+      0,
       // A save replaces a build whole and changes none in place.
       (f) => ({ ...f }),
     );

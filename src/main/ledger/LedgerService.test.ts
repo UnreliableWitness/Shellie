@@ -691,6 +691,37 @@ describe('LedgerService', () => {
     expect(s.store.get('cc:m1')!.developer).toBe('dev@example.com');
   });
 
+  it('does not work out again what the usage store gives at every pass, until something it depends on changed', async () => {
+    const usage = [
+      usageRec({ id: 'priced', model: 'claude-sonnet-5-5' }),
+      usageRec({ id: 'unpriced', model: 'nobody-priced' }),
+    ];
+    const s = setup({ usage, versioned: true });
+    s.state.tasks = [task1];
+    const given = () => {
+      const ids = s.upsert.mock.calls.flatMap(([rs]) => rs.map((r) => r.id));
+      s.upsert.mockClear();
+      return ids;
+    };
+    await s.svc.pass();
+    expect(given()).toEqual(['cp:priced', 'cp:unpriced']);
+    await s.svc.pass();
+    // Without a price it is tried again: a rate may have come.
+    expect(given()).toEqual(['cp:unpriced']);
+    usage.push(usageRec({ id: 'new', model: 'claude-sonnet-5-5' }));
+    await s.svc.pass();
+    expect(given()).toEqual(['cp:unpriced', 'cp:new']);
+    s.state.notBillable.add('t1/CP');
+    s.state.billableVersion++;
+    await s.svc.pass();
+    expect(given()).toHaveLength(3);
+    expect(s.store.get('cp:priced')!.billable).toBe(false);
+    // A larger copy of one it has.
+    usage[0] = { ...usage[0], outputTokens: 900 };
+    await s.svc.pass();
+    expect(s.store.get('cp:priced')!.outputTokens).toBe(900);
+  });
+
   it('sends OpenCode task usage to the Usage tab once', async () => {
     const oc = rec({
       id: 'oc:o1',

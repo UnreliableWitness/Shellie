@@ -15,7 +15,7 @@ import {
   makeRepo,
 } from '../test-helpers/gitRepo';
 import { testTask } from '../test-helpers/task';
-import { lastEdit, pageOf, rangesOf } from './branches';
+import { changedIn, lastEdit, pageOf, rangesOf } from './branches';
 import { createLive, type LiveDeps } from './live';
 import { pullIn, readCode } from './readCode';
 
@@ -190,6 +190,146 @@ describe('live facts', () => {
     run.mockRestore();
   });
 
+  /** The git commands of one step, by name. */
+  const asked = async (step: () => Promise<unknown>) => {
+    const run = vi.spyOn(client, 'run');
+    await step();
+    const all = run.mock.calls.map((c) => c[1].find((a) => a[0] !== '-')!);
+    run.mockRestore();
+    return all;
+  };
+
+  it('is the same reading until something of it changed, however late it is', async () => {
+    // Not over midnight, which is another day for the calendar.
+    let now = new Date(2026, 11, 30, 12).getTime();
+    deps.now = () => now;
+    const pulls = [
+      aPr({
+        createdAt: new Date(
+          now - LIVE.days * 86_400_000 + 3_600_000,
+        ).toISOString(),
+      }),
+    ];
+    deps.tracker = () => ({
+      pulls: { open: async () => pulls, closed: async () => [] },
+      builds: { failedBuilds: async () => [] },
+      repos: { whoAmI: async () => ({ user: 'Ann', uniqueName: null }) },
+    });
+    const live = createLive(deps);
+    const { stamp } = (await live.newer('c1', false, null))!;
+    now += 6 * 60_000;
+    expect(await live.newer('c1', false, stamp)).toBeNull();
+    // The pull request is of before the days that are shown.
+    now += 60 * 60_000;
+    const later = (await live.newer('c1', false, stamp))!;
+    expect(later.stamp).not.toBe(stamp);
+    pulls.push(aPr({ id: 8 }));
+    now += 6 * 60_000;
+    expect(await live.newer('c1', false, later.stamp)).toMatchObject({
+      pulls: [{ id: 7 }, { id: 8 }],
+    });
+  });
+
+  it('reads only what is new when the default branch moved', async () => {
+    commitFile(dir, 'a.ts', 'one\ntwo\n');
+    commitFile(dir, 'b.ts', 'b\n');
+    const live = createLive(deps);
+    await live.facts('c1');
+    commitFile(dir, 'b.ts', 'b\nmore\n');
+    const run = vi.spyOn(client, 'run');
+    const after = await live.facts('c1');
+    const read = run.mock.calls.filter((c) => c[1][0] === 'cat-file');
+    run.mockRestore();
+    expect(read.map((c) => c[2]!.input!.trim().split('\n').length)).toEqual([
+      1,
+    ]);
+    const anew = await createLive(deps).facts('c1');
+    expect(after.repos).toEqual(anew.repos);
+  });
+
+  it('leaves a repository alone when another one moved', async () => {
+    const other = makeRepo();
+    deps.place = () => ({
+      id: 'c1',
+      project: 'Shop',
+      repos: [repoAt(dir), repoAt(other, { id: 'r2', name: 'mail' })],
+    });
+    const live = createLive(deps);
+    await live.facts('c1');
+    commitFile(other, 'new.ts', 'x\n');
+    const all = await asked(() => live.facts('c1'));
+    expect(all.filter((c) => c === 'ls-tree')).toHaveLength(1);
+    const again = await live.facts('c1');
+    expect(new Set(again.repos.map((r) => r.name))).toEqual(
+      new Set(['shop', 'mail']),
+    );
+  });
+
+  it('gives the same for texts it knows, also when not all fits', async () => {
+    commitFile(dir, 'a.ts', 'a\n'.repeat(5));
+    commitFile(dir, 'b.ts', 'b\n'.repeat(9));
+    commitFile(dir, 'c.txt', 'x\0y\n');
+    commitFile(dir, 'd.ts', 'd\n'.repeat(2));
+    let known = (await readCode(client, dir, 'HEAD')).seen;
+    for (const room of [
+      { files: 9, lines: 8 },
+      { files: 2, lines: 99 },
+      { files: 9, lines: 17 },
+      { files: 9, lines: 99 },
+    ]) {
+      const { seen, ...kept } = await readCode(
+        client,
+        dir,
+        'HEAD',
+        room,
+        known,
+      );
+      const { seen: _, ...without } = await readCode(client, dir, 'HEAD', room);
+      expect(kept).toEqual(without);
+      known = seen;
+    }
+  });
+
+  it('reads the texts that are asked at once with one git', async () => {
+    commitFile(dir, 'a.ts', '\uFEFFé\r\ntwo\n');
+    commitFile(dir, 'b.ts', 'b\n');
+    const live = createLive(deps);
+    await live.facts('c1');
+    const run = vi.spyOn(client, 'run');
+    const texts = await Promise.all(
+      ['b.ts', 'a.ts', 'README.md', 'b.ts'].map((p) =>
+        live.text('c1', 'r1', p),
+      ),
+    );
+    expect(run).toHaveBeenCalledTimes(1);
+    run.mockRestore();
+    expect(texts).toEqual([['b'], ['é', 'two'], ['# test'], ['b']]);
+  });
+
+  it('tries a repository that could not be read again later', async () => {
+    let now = new Date(2026, 11, 30, 12).getTime();
+    deps.now = () => now;
+    const live = createLive(deps);
+    const real = client.run.bind(client);
+    const run = vi
+      .spyOn(client, 'run')
+      .mockImplementation((c, a, o) =>
+        a[0] === 'ls-tree' ? Promise.reject(new Error('held')) : real(c, a, o),
+      );
+    expect(await live.facts('c1')).toMatchObject({
+      repos: [],
+      missing: ['shop could not be read.'],
+    });
+    run.mockRestore();
+    now += 60_000;
+    expect((await live.facts('c1')).repos).toHaveLength(0);
+    now += 11 * 60_000;
+    expect(await live.facts('c1')).toMatchObject({
+      repos: [{ name: 'shop' }],
+      missing: [],
+    });
+  });
+
   it('gives the text of a file it shows and of no other', async () => {
     const live = createLive(deps);
     expect(await live.text('c1', 'r1', 'README.md')).toBeNull();
@@ -267,6 +407,82 @@ describe('live branches', () => {
     expect(all[0]).toMatchObject({ who: 'you', pages: [] });
   });
 
+  it('asks git once about a worktree in which nothing changed, and sees every change', async () => {
+    const t = task();
+    const wt = t.worktreePath!;
+    deps.tasks = () => [t];
+    deps.builds = async () => [aBuild({ taskId: t.id, state: 'running' })];
+    const live = createLive(deps);
+    /** What this look asked of git, and that it saw what a first look sees. */
+    const look = async () => {
+      const run = vi.spyOn(client, 'run');
+      const seen = await live.branches('c1');
+      const gits = run.mock.calls.map((c) => c[1][0]);
+      run.mockRestore();
+      const [anew] = await createLive(deps).branches('c1');
+      expect(seen[0]?.files).toEqual(anew?.files);
+      expect(seen[0]?.pages.map((p) => p.path)).toEqual(
+        anew?.pages.map((p) => p.path),
+      );
+      return gits;
+    };
+    await look();
+    expect(await look()).toEqual(['status']);
+    // As long as before: only when it was written says that it changed.
+    fs.writeFileSync(path.join(wt, 'a.ts'), 'one\nTWO\nTHREE\n');
+    expect(await look()).toEqual(['status', 'diff', 'diff']);
+    fs.writeFileSync(path.join(wt, 'new file.ts'), 'n1\nn2\nn3\n');
+    expect(await look()).toHaveLength(3);
+    fs.rmSync(path.join(wt, 'new file.ts'));
+    expect(await look()).toHaveLength(3);
+    git(wt, 'add', '-A');
+    expect(await look()).toHaveLength(3);
+    git(wt, 'commit', '-qm', 'done');
+    expect(await look()).toContain('merge-base');
+    expect(await look()).toEqual(['status']);
+    commitFile(dir, 'late.ts', 'x\n');
+    git(wt, 'merge', '-q', 'main', '-m', 'in');
+    expect(await look()).toContain('merge-base');
+    commitFile(dir, 'late.ts', 'y\n');
+    expect(await look()).toContain('merge-base');
+  });
+
+  it('does not keep where a branch left its base when git could not say', async () => {
+    const t = { ...task(), baseSha: git(dir, 'rev-parse', 'HEAD').trim() };
+    deps.tasks = () => [t];
+    let now = Date.now();
+    deps.now = () => now;
+    const live = createLive(deps);
+    const real = client.run.bind(client);
+    const run = vi
+      .spyOn(client, 'run')
+      .mockImplementation((c, a, o) =>
+        a[0] === 'merge-base'
+          ? Promise.reject(new Error('held'))
+          : real(c, a, o),
+      );
+    expect(await live.branches('c1')).toHaveLength(1);
+    now += 20_000;
+    run.mockClear();
+    await live.branches('c1');
+    expect(run.mock.calls.map((c) => c[1][0])).toContain('merge-base');
+    run.mockRestore();
+  });
+
+  it('is one look when it is asked again meanwhile', async () => {
+    const t = task();
+    deps.tasks = () => [t];
+    const live = createLive(deps);
+    const run = vi.spyOn(client, 'run');
+    const [a, b] = await Promise.all([
+      live.branches('c1'),
+      live.branches('c1'),
+    ]);
+    expect(run.mock.calls.filter((c) => c[1][0] === 'status')).toHaveLength(1);
+    run.mockRestore();
+    expect(a).toBe(b);
+  });
+
   it('reads each file of a branch once per look', async () => {
     const t = task();
     fs.writeFileSync(path.join(t.worktreePath!, 'other.ts'), 'o1\n');
@@ -276,7 +492,9 @@ describe('live branches', () => {
     const [b] = await createLive(deps).branches('c1');
     const files = read.mock.calls
       .map((c) => String(c[0]))
-      .filter((f) => f.startsWith(t.worktreePath!));
+      .filter(
+        (f) => f.startsWith(t.worktreePath!) && path.basename(f) !== '.git',
+      );
     read.mockRestore();
     expect(b!.pages.map((p) => p.path)).toEqual([
       'a.ts',
@@ -293,6 +511,29 @@ describe('live branches', () => {
 });
 
 describe('the words of git', () => {
+  it('names the changed files of a status, with spaces and in a conflict', () => {
+    const o = '0'.repeat(40);
+    expect(
+      changedIn(
+        [
+          `1 .M N... 100644 100644 100644 ${o} ${o} a b.ts`,
+          `u UU N... 100644 100644 100644 100644 ${o} ${o} ${o} c d.ts`,
+          '? new\nline.ts',
+          '',
+        ].join('\0'),
+      ),
+    ).toEqual([
+      { path: 'a b.ts', isUntracked: false },
+      { path: 'c d.ts', isUntracked: false },
+      { path: 'new\nline.ts', isUntracked: true },
+    ]);
+    // A repository inside it, and words it does not know.
+    expect(
+      changedIn(`1 .M SC.. 160000 160000 160000 ${o} ${o} sub\0`),
+    ).toBeNull();
+    expect(changedIn('2 R. what\0')).toBeNull();
+  });
+
   it('finds the number of a pull request in a title', () => {
     expect(pullIn('A change (#12)')).toBe(12);
     expect(pullIn('Merged PR 345: A change')).toBe(345);

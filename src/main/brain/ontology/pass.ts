@@ -43,6 +43,7 @@ import {
   unsafePage,
   wikiPages,
 } from './hooks';
+import { mayRename } from '../newCommits';
 import { readPages } from '../pages';
 import { hasOwnModule, loadOntology } from './modules';
 import { readProposal, readRecord } from './proposal';
@@ -152,31 +153,56 @@ const NOT_A_JOB: ReadonlySet<string> = new Set([
   WAY_CHANGED_MESSAGE,
 ]);
 
-/** The counts of `pagesChangedByJobs` per brain folder, by the HEAD and time they were counted for. */
-const keptChanged = keptAtHead<number>();
+/** The pages of `pagesChangedByJobs` per brain folder, by the HEAD and time they were found for. */
+const keptChanged = keptAtHead<ReadonlySet<string>>();
 
 /**
  * Wiki pages that commits of jobs (`Brain: …`, the ontology's own left out) created or changed since `at`. The
- * scheduler asks on every check: the history is read again only when HEAD moved.
+ * scheduler asks on every check: after the first one only the new commits are read.
  */
-export function pagesChangedByJobs(
+export async function pagesChangedByJobs(
   git: Pick<GitClient, 'run'>,
   dir: string,
   at: string | null,
 ): Promise<number> {
   // In seconds since the epoch: no time zone or date format for git to read wrong.
   const from = at ? Math.floor(Date.parse(at) / 1000) : NaN;
-  return keptChanged.get(git, dir, String(from), (rev) =>
-    countChangedByJobs(git, dir, from, rev),
+  const pages = await keptChanged.get(
+    git,
+    dir,
+    String(from),
+    (rev) => readChangedByJobs(git, dir, from, rev),
+    (had, commits) => {
+      const jobs = commits.filter(
+        (c) =>
+          isJobCommit(c.subject) &&
+          (!Number.isFinite(from) || c.committedSecs >= from),
+      );
+      return jobs.some((c) => mayRename(c, 'wiki'))
+        ? undefined
+        : new Set([
+            ...had,
+            ...jobs.flatMap((c) =>
+              c.files.map((f) => f.path).filter(isJobPage),
+            ),
+          ]);
+    },
   );
+  return pages.size;
 }
 
-async function countChangedByJobs(
+const isJobCommit = (subject: string) =>
+  subject.startsWith('Brain:') &&
+  !subject.startsWith(ONTOLOGY_PREFIX) &&
+  !NOT_A_JOB.has(subject);
+const isJobPage = (f: string) => f.startsWith('wiki/') && f.endsWith('.md');
+
+async function readChangedByJobs(
   git: Pick<GitClient, 'run'>,
   dir: string,
   from: number,
   rev: string,
-): Promise<number> {
+): Promise<Set<string>> {
   const out = await git.run(dir, [
     '-c',
     'core.quotePath=false',
@@ -191,16 +217,10 @@ async function countChangedByJobs(
   const pages = new Set<string>();
   for (const chunk of out.split('\0')) {
     const [subject = '', ...files] = chunk.split('\n');
-    if (
-      !subject.startsWith('Brain:') ||
-      subject.startsWith(ONTOLOGY_PREFIX) ||
-      NOT_A_JOB.has(subject)
-    )
-      continue;
-    for (const f of files)
-      if (f.startsWith('wiki/') && f.endsWith('.md')) pages.add(f);
+    if (!isJobCommit(subject)) continue;
+    for (const f of files) if (isJobPage(f)) pages.add(f);
   }
-  return pages.size;
+  return pages;
 }
 
 /**

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { ontologyReady, waysReady, type BrainView } from '../../shared/brain';
 import { api } from '../api';
+import { answerSince } from '../hooks/brainAnswers';
+import { whenSeen } from '../hooks/whenSeen';
 import { useBots } from '../components/bots/useBots';
 import { keeperOpen } from '../components/brain/sources/sourcesModel';
 import type { BrainNeeds } from './needsYou';
@@ -13,35 +15,36 @@ type Counted = Pick<BrainNeeds, 'conflicts' | 'structure' | 'links'> & {
   shown: number;
 };
 
-/** One brain's open questions, from the calls its own page makes; a call that fails counts as nothing. */
-async function count(b: BrainView): Promise<Counted> {
+/**
+ * One brain's open questions, from the calls its own page makes: what that page asked since the brain's last change
+ * (`changedAt`) is not asked again. A call that fails counts as nothing.
+ */
+async function count(b: BrainView, changedAt: number): Promise<Counted> {
   const or = <T>(p: Promise<T>, none: T) => p.catch(() => none);
   const [conflicts, structure, links, ways, lessons] = await Promise.all([
     or(
-      api()
-        .invoke('brain:conflicts', b.id)
-        .then((c) => c.open.length),
+      answerSince('brain:conflicts', b.id, changedAt).then(
+        (c) => c.open.length,
+      ),
       0,
     ),
     ontologyReady(b)
       ? or(
-          api()
-            .invoke('brain:ontology:status', b.id)
-            .then((s) => s.proposalWaits),
+          answerSince('brain:ontology:status', b.id, changedAt).then(
+            (s) => s.proposalWaits,
+          ),
           false,
         )
       : false,
     or(
-      api()
-        .invoke('brain:links:view', b.id)
-        .then((v) => v.unsure.length),
+      answerSince('brain:links:view', b.id, changedAt).then(
+        (v) => v.unsure.length,
+      ),
       0,
     ),
-    waysReady(b) ? or(api().invoke('brain:ways:count', b.id), 0) : 0,
+    waysReady(b) ? or(answerSince('brain:ways:count', b.id, changedAt), 0) : 0,
     or(
-      api()
-        .invoke('brain:lessons:list', b.id)
-        .then((l) => l.length),
+      answerSince('brain:lessons:list', b.id, changedAt).then((l) => l.length),
       0,
     ),
   ]);
@@ -50,7 +53,8 @@ async function count(b: BrainView): Promise<Counted> {
 
 /**
  * What the given brains (the project in front's) ask, for the one list: counted when they are first seen and again
- * a moment after one of them changes. The Brain keeper's part comes from the project's bots, which the nav reads too.
+ * a moment after one of them changes, or once the window shows again. The Brain keeper's part comes from the project's
+ * bots, which the nav reads too.
  */
 export function useBrainNeeds(
   brains: BrainView[],
@@ -66,25 +70,37 @@ export function useBrainNeeds(
   useEffect(() => {
     let live = true;
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
+    const changedAt = new Map<string, number>();
+    const due = new Set<string>();
     const read = (id: string) => {
       const b = list.current.find((x) => x.id === id);
       if (!b) return;
-      void count(b).then((c) => {
+      // No change heard of it here: nothing tells whether another's answer is from before one, so it is asked.
+      void count(b, changedAt.get(id) ?? performance.now()).then((c) => {
         if (live) setCounted((was) => ({ ...was, [id]: c }));
       });
     };
     for (const id of ids ? ids.split('\n') : []) read(id);
+    const seen = whenSeen(() => {
+      for (const id of due) read(id);
+      due.clear();
+    });
     const off = api().on('brain:changed', ({ brainId }) => {
       if (!list.current.some((b) => b.id === brainId)) return;
+      changedAt.set(brainId, performance.now());
       clearTimeout(timers.get(brainId));
       timers.set(
         brainId,
-        setTimeout(() => read(brainId), SETTLE_MS),
+        setTimeout(() => {
+          due.add(brainId);
+          seen.run();
+        }, SETTLE_MS),
       );
     });
     return () => {
       live = false;
       off();
+      seen.stop();
       for (const t of timers.values()) clearTimeout(t);
     };
   }, [ids]);
