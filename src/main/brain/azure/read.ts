@@ -88,6 +88,8 @@ type Deps = {
   index?: { brainName: string; jobRunning: () => boolean } | null;
   /** Asks the logs, for the environments whose traffic is read. Absent: no traffic (the brain's skills are too old). */
   fetcher?: typeof fetch;
+  /** Apps, databases and the like have a page without a log telling of them (`resourcePagesReady`). */
+  resourcePages?: boolean;
 };
 
 /** A file a read wrote for a resource: frontmatter with an ARM `id` and a `type`. A hand-written note is none. */
@@ -193,12 +195,14 @@ async function writeAndCommit(
   const own = new Set([...plan.writes.keys(), ...plan.removes]);
   // The pages of what runs, from the figures that are in the folder now. Here and not earlier: a person may have said
   // something on them while Azure was read. When they fail, the figures are still kept.
-  if (d.fetcher)
+  if (d.fetcher || d.resourcePages)
     try {
       for (const p of await writeRunningPages(
         d.brainDir,
         d.config,
         at.slice(0, 10),
+        undefined,
+        { resources: d.resourcePages === true },
       ))
         own.add(p);
     } catch (e) {

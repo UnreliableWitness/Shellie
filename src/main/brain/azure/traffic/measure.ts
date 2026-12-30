@@ -5,6 +5,7 @@ import type {
   Measured,
   MeasuredService,
   ServiceTraffic,
+  SystemKind,
   Target,
 } from './model';
 import { targetKey } from './model';
@@ -132,6 +133,38 @@ const only = <T>(list: readonly T[]): T | null =>
   list.length === 1 ? list[0] : null;
 
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+const kindOf = (r: KnownResource) => systemKind(r, '', '');
+/**
+ * What a resource is called: as short as it can be while no other of its kind here has that name. `had` is what each
+ * was called before, by its file.
+ */
+export function nameOfResource(
+  r: KnownResource,
+  resources: readonly KnownResource[],
+  environment: string,
+  had: ReadonlyMap<string, { name: string; kind: SystemKind }>,
+): string {
+  const before = had.get(r.file);
+  if (before && before.kind === kindOf(r)) return before.name;
+  const taken = new Set(
+    [...had.values()]
+      .filter((t) => t.kind === kindOf(r))
+      .map((t) => t.name.toLowerCase()),
+  );
+  const alike = resources.filter((x) => kindOf(x) === kindOf(r));
+  const ways: ((x: KnownResource) => string)[] = [
+    (x) => plainName(x.name.split('/').at(-1) ?? x.name, environment),
+    (x) => plainName(x.name, environment),
+    (x) => x.name,
+  ];
+  const way = ways.find(
+    (w) =>
+      !taken.has(w(r).toLowerCase()) &&
+      alike.filter((x) => same(w(x), w(r))).length === 1,
+  );
+  return way ? way(r) : r.file.replace(/\.md$/, '');
+}
 
 /**
  * What the logs of an environment say, put together: each service with its routes and what it calls. `known` is what the
@@ -312,8 +345,6 @@ export function measure(o: {
   const runsIn = (file: string) =>
     only([...services.values()].filter((s) => s.file === file));
 
-  /** What a resource is called: as short as it can be while no other of its kind here has that name. */
-  const kindOf = (r: KnownResource) => systemKind(r, '', '');
   /** What each was called before, by its file: a page and what points at it hang on that name. */
   const had = new Map(
     o.known
@@ -322,27 +353,8 @@ export function measure(o: {
         to.is === 'system' && to.file ? [[to.file, to] as const] : [],
       ),
   );
-  const resourceName = (r: KnownResource): string => {
-    const before = had.get(r.file);
-    if (before && before.kind === kindOf(r)) return before.name;
-    const taken = new Set(
-      [...had.values()]
-        .filter((t) => t.kind === kindOf(r))
-        .map((t) => t.name.toLowerCase()),
-    );
-    const alike = o.resources.filter((x) => kindOf(x) === kindOf(r));
-    const ways: ((x: KnownResource) => string)[] = [
-      (x) => plainName(x.name.split('/').at(-1) ?? x.name, o.environment),
-      (x) => plainName(x.name, o.environment),
-      (x) => x.name,
-    ];
-    const way = ways.find(
-      (w) =>
-        !taken.has(w(r).toLowerCase()) &&
-        alike.filter((x) => same(w(x), w(r))).length === 1,
-    );
-    return way ? way(r) : r.file.replace(/\.md$/, '');
-  };
+  const resourceName = (r: KnownResource) =>
+    nameOfResource(r, o.resources, o.environment, had);
   const systemOf = (
     host: string,
     what: string,

@@ -58,9 +58,8 @@ export function ServiceRepositories({ brain }: { brain: BrainView }) {
         Services and their code{' '}
         <HelpTip label="Services and their code">
           <p>
-            A service is something of the project that runs and logs to
-            Application Insights. Azure does not say which repository its code
-            is in, so a person does.
+            A service is something of the project that runs in Azure. Azure does
+            not say which repository its code is in, so a person does.
           </p>
           <p>
             Shellie picks a repository when its name fits. It is only kept once

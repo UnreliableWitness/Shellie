@@ -17,6 +17,7 @@ import {
   readsTraffic,
   type ServicesView,
 } from '../../../../shared/running';
+import { fileCache, mapAtOnce } from '../../fileCache';
 import { readPages } from '../../pages';
 import { absPath } from '../../paths';
 import { parseOverview } from '../render';
@@ -25,11 +26,20 @@ import type { ServiceTraffic } from './model';
 import {
   answerOf,
   isRunningPage,
+  namesOnPages,
   runningPages,
   type CodeAnswer,
   type RunningEnvironment,
+  type System,
 } from './pages';
-import { resourcesOf } from './resources';
+import { nameOfResource } from './measure';
+import {
+  isApp,
+  resourcesOf,
+  systemKind,
+  systemsOf,
+  type KnownResource,
+} from './resources';
 import { suggestRepository } from './suggest';
 
 /** What runs, as it is in a brain's folder. */
@@ -76,11 +86,87 @@ export async function readTrafficDir(
   return out;
 }
 
-/** Every environment that has services in the brain, also one that is not read any more. */
+const resources = fileCache<KnownResource | null>();
+
+/** The resources an environment's folder has, each read again only when its file changed. */
+async function resourcesIn(dir: string): Promise<KnownResource[]> {
+  const files = (await names(dir)).filter((n) => n !== AZURE_OVERVIEW);
+  const read = await mapAtOnce(files, (name) =>
+    ifThere(
+      resources.read(
+        path.join(dir, name),
+        (text) => resourcesOf(new Map([[name, text]]))[0] ?? null,
+      ),
+    ),
+  );
+  return read.flatMap((r) => r ?? []);
+}
+
+/**
+ * The apps and systems of an environment by their files, and its services with every call to such an app as one to a
+ * service: an app that logs nothing is one all the same.
+ */
+function withResources(
+  services: ReadonlyMap<string, ServiceTraffic>,
+  all: readonly KnownResource[],
+  environment: string,
+  onPages: ReadonlyMap<string, System>,
+): Pick<RunningEnvironment, 'services' | 'apps' | 'systems'> {
+  const had = new Map(onPages);
+  for (const { to } of [...services.values()].flatMap((s) => s.calls))
+    if (to.is === 'system' && to.file)
+      had.set(to.file, { name: to.name, kind: to.kind });
+  const nameOf = (r: KnownResource) => nameOfResource(r, all, environment, had);
+  const claimed = new Set([...services.values()].map((s) => s.file));
+  const apps = new Map(
+    all
+      .filter((r) => isApp(r) && !claimed.has(r.file))
+      .map((r) => [r.file, { name: nameOf(r), resource: r.name }]),
+  );
+  // `shop` in the log and the app `shop-dev`: one service has one name in all environments, so these are one too.
+  const homes = new Map<string, string>();
+  for (const [name, s] of services) {
+    const like = [...apps].filter(
+      ([, a]) => a.name.toLowerCase() === s.service.toLowerCase(),
+    );
+    if (s.file || like.length !== 1) continue;
+    homes.set(name, like[0][0]);
+    apps.delete(like[0][0]);
+  }
+  return {
+    services: new Map(
+      [...services].map(([file, s]) => [
+        file,
+        {
+          ...s,
+          file: s.file ?? homes.get(file) ?? null,
+          calls: s.calls.map((c) => {
+            const app =
+              c.to.is === 'system' && c.to.file ? apps.get(c.to.file) : null;
+            return app
+              ? { ...c, to: { is: 'service' as const, name: app.name } }
+              : c;
+          }),
+        },
+      ]),
+    ),
+    apps,
+    systems: new Map(
+      systemsOf(all).map((r) => [
+        r.file,
+        { name: nameOf(r), kind: systemKind(r, '', '') },
+      ]),
+    ),
+  };
+}
+
+/** Every environment that has something running in the brain, also one that is not read any more. */
 async function environmentsOf(
   brainDir: string,
   config: AzureConfig,
   broken: string[],
+  existing: ReadonlyMap<string, string>,
+  o: Resources,
 ): Promise<RunningEnvironment[]> {
   const root = path.join(brainDir, AZURE_DIR);
   const slugs = (
@@ -94,17 +180,21 @@ async function environmentsOf(
   const out: RunningEnvironment[] = [];
   for (const slug of slugs.sort((a, b) => at(a) - at(b) || (a < b ? -1 : 1))) {
     const services = await readTrafficDir(brainDir, slug, broken);
-    if (!services.size) continue;
+    const all = o.resources ? await resourcesIn(path.join(root, slug)) : [];
     const env = config.environments[at(slug)];
     const overview = env
       ? null
       : await textOf(path.join(root, slug, AZURE_OVERVIEW));
-    out.push({
-      name: env?.name ?? (overview && parseOverview(overview)?.name) ?? slug,
+    const name =
+      env?.name ?? (overview && parseOverview(overview)?.name) ?? slug;
+    const found = {
+      name,
       slug,
       live: env !== undefined && readsTraffic(env),
-      services,
-    });
+      read: env !== undefined,
+      ...withResources(services, all, name, namesOnPages(existing, slug)),
+    };
+    if (services.size || found.apps.size || found.systems.size) out.push(found);
   }
   return out;
 }
@@ -120,7 +210,14 @@ type OnDisk = {
   repositories: { page: string; name: string; title: string }[];
 };
 
-async function load(brainDir: string, config: AzureConfig): Promise<OnDisk> {
+/** Whether the apps, databases and the like that no log told of have a page too: not in a brain with older skills. */
+type Resources = { resources: boolean };
+
+async function load(
+  brainDir: string,
+  config: AzureConfig,
+  o: Resources,
+): Promise<OnDisk> {
   const existing = new Map<string, string>();
   const foreign: string[] = [];
   for (const name of await names(absPath(brainDir, 'wiki'))) {
@@ -146,7 +243,7 @@ async function load(brainDir: string, config: AzureConfig): Promise<OnDisk> {
     });
   const broken: string[] = [];
   return {
-    environments: await environmentsOf(brainDir, config, broken),
+    environments: await environmentsOf(brainDir, config, broken, existing, o),
     broken,
     existing,
     foreign,
@@ -155,7 +252,7 @@ async function load(brainDir: string, config: AzureConfig): Promise<OnDisk> {
 }
 
 /**
- * Writes the pages of what runs from the figures in the folder, and returns the paths it wrote or removed. Call under
+ * Writes the pages of what runs from the figures and the resources in the folder, and returns the paths it wrote or removed. Call under
  * the brain's git lock: a person's answer given meanwhile is on a page, and is read here.
  */
 export async function writeRunningPages(
@@ -163,6 +260,7 @@ export async function writeRunningPages(
   config: AzureConfig,
   today: string,
   answers?: ReadonlyMap<string, CodeAnswer>,
+  o: Resources = { resources: true },
 ): Promise<string[]> {
   // A brain without a wiki has no pages to put them beside.
   const hasWiki = await fs.stat(absPath(brainDir, 'wiki')).then(
@@ -173,6 +271,7 @@ export async function writeRunningPages(
   const { environments, existing, foreign, broken, repositories } = await load(
     brainDir,
     config,
+    o,
   );
   if (!environments.length && !existing.size) return [];
   const { writes, removes } = runningPages({
@@ -195,20 +294,17 @@ export async function servicesView(
   brainDir: string,
   config: AzureConfig,
 ): Promise<ServicesView> {
-  const { environments, existing, repositories } = await load(brainDir, config);
+  const { environments, existing, repositories } = await load(
+    brainDir,
+    config,
+    { resources: true },
+  );
   const images = new Map<string, Map<string, string[]>>();
   for (const env of environments) {
     const dir = path.join(brainDir, AZURE_DIR, env.slug);
-    const files = new Map<string, string>();
-    for (const file of new Set(
-      [...env.services.values()].flatMap((s) => s.file ?? []),
-    )) {
-      const text = await textOf(path.join(dir, file));
-      if (text !== null) files.set(file, text);
-    }
     images.set(
       env.slug,
-      new Map(resourcesOf(files).map((r) => [r.file, r.images])),
+      new Map((await resourcesIn(dir)).map((r) => [r.file, r.images])),
     );
   }
   const services = [...existing]
@@ -216,11 +312,18 @@ export async function servicesView(
     .flatMap(([page, text]) => {
       // The page's own words for its sources say which figures are its.
       const here = environments.flatMap((env) =>
-        [...env.services]
-          .filter(([file]) =>
-            text.includes(`${AZURE_DIR}/${env.slug}/${TRAFFIC_DIR}/${file}`),
-          )
-          .map(([, s]) => ({ env, s })),
+        [
+          ...[...env.services].map(([file, s]) => ({
+            env,
+            at: `${TRAFFIC_DIR}/${file}`,
+            s: { service: s.service, logged: s.logged, file: s.file },
+          })),
+          ...[...env.apps].map(([file, a]) => ({
+            env,
+            at: file,
+            s: { service: a.name, logged: a.resource, file },
+          })),
+        ].filter(({ at }) => text.includes(`- ${AZURE_DIR}/${env.slug}/${at}`)),
       );
       if (!here.length) return [];
       return [

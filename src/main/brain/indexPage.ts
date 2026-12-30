@@ -125,7 +125,10 @@ const PROJECT_INDEX_HEADING =
   '## Project and repositories (changed by a person, through Shellie)';
 
 /** The heading of index.md's list of what runs: the services, then the systems they use. */
-export const RUNNING_INDEX_HEADING =
+const RUNNING_INDEX_HEADING =
+  '## What runs (read from Azure, not written by anyone)';
+/** The same in a brain whose skills are older than that. */
+const OLD_RUNNING_HEADING =
   '## What runs (measured by Application Insights, not written by anyone)';
 
 /** The heading of the Azure environments in the index of a brain whose skills do not know the list of sources. */
@@ -205,7 +208,7 @@ export function renderIndex(
     );
   if (running.length)
     out.push(
-      RUNNING_INDEX_HEADING,
+      sources ? RUNNING_INDEX_HEADING : OLD_RUNNING_HEADING,
       '',
       ...running
         .sort((a, b) =>
