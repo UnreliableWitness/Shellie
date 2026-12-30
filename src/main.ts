@@ -285,7 +285,11 @@ import {
   latestCodexSession,
 } from './main/budget/codexSessions';
 import { CodexProfiles, endedTasks } from './main/services/codexProfile';
-import { OpenCodeReader, openCodeDbPath } from './main/budget/openCode';
+import {
+  OpenCodeReader,
+  dreamReadReporter,
+  openCodeDbPath,
+} from './main/budget/openCode';
 import { OpenCodeRemote, type WorkerLike } from './main/budget/openCodeRemote';
 import { CostSender } from './main/costServer/CostSender';
 import { CostServerStore } from './main/costServer/CostServerStore';
@@ -1659,7 +1663,14 @@ async function boot(): Promise<void> {
         'brain',
       );
     // OpenCode's sessions: a brain terminal's, a task's, a dream's and a bot's.
-    const openCodeSessions = new OpenCodeReader(openCodeDbPath());
+    const openCodeSessions = new OpenCodeReader(openCodeDbPath(), {
+      // How long the dream token check held main, and how large the database was (#758).
+      onDreamRead: dreamReadReporter(
+        (props, measurements) =>
+          telemetry.event('opencode.dreamTokens', props, measurements),
+        () => process.uptime() * 1000,
+      ),
+    });
     /** The project's brain on this computer that a dream may use; an archived or newer one is none. */
     const projectBrain = (connectionId: string | null) => {
       const b = taskBrainOf(brains, connectionId, null, (id) =>

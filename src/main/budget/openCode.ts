@@ -116,6 +116,62 @@ function fingerprint(file: string): string {
   return `${part(file)}|${part(`${file}-wal`)}`;
 }
 
+/** The bytes of the database and its write-ahead log together. */
+function dbBytes(file: string): number {
+  const size = (f: string) => {
+    try {
+      return statSync(f).size;
+    } catch {
+      return 0;
+    }
+  };
+  return size(file) + size(`${file}-wal`);
+}
+
+/** One `dreamTokens` read that opened the database: how long it held the caller, the files' bytes and the rows read. */
+export type DreamRead = { ms: number; bytes: number; rows: number };
+
+/** A read this long is reported: as long as one `main.stall` reports. */
+const SLOW_DREAM_READ_MS = 1000;
+/** At most this many reads are reported in one launch. */
+const DREAM_READS_MAX = 20;
+
+/** The database's size in MB as a coarse bucket, never the exact number. */
+export function dbSizeBucket(bytes: number): string {
+  const mb = bytes / (1024 * 1024);
+  if (mb < 10) return '<10';
+  if (mb < 100) return '10-100';
+  if (mb < 1000) return '100-1000';
+  return '>1000';
+}
+
+/**
+ * The `onDreamRead` that sends `opencode.dreamTokens` (#758): the launch's first read and every slow one, so a cold or
+ * locked database at startup shows apart from a large one. `uptimeMs`: how long the app has run.
+ */
+export function dreamReadReporter(
+  send: (
+    props: Record<string, string | number | boolean>,
+    measurements: Record<string, number>,
+  ) => void,
+  uptimeMs: () => number,
+): (read: DreamRead) => void {
+  let sent = 0;
+  return (read) => {
+    if (sent >= DREAM_READS_MAX) return;
+    if (sent > 0 && read.ms < SLOW_DREAM_READ_MS) return;
+    sent++;
+    send(
+      {
+        size: dbSizeBucket(read.bytes),
+        rows: read.rows,
+        firstMinute: uptimeMs() < 60_000,
+      },
+      { durationMs: Math.round(read.ms) },
+    );
+  };
+}
+
 /** Whether the database's `session` table has `parent_id` (subagents); older databases have flat sessions. */
 const hasParentId = (db: DatabaseSync) =>
   (db.prepare('PRAGMA table_info(session)').all() as { name: string }[]).some(
@@ -166,8 +222,12 @@ export class OpenCodeReader {
 
   constructor(
     private readonly file: string,
-    /** First read (cursor 0) starts here, epoch ms: the same window as the transcripts. */
-    private readonly opts: { since?: number } = {},
+    private readonly opts: {
+      /** First read (cursor 0) starts here, epoch ms: the same window as the transcripts. */
+      since?: number;
+      /** Told of every `dreamTokens` read that opened the database; a memo hit tells nothing. */
+      onDreamRead?: (read: DreamRead) => void;
+    } = {},
   ) {}
 
   /**
@@ -587,6 +647,7 @@ export class OpenCodeReader {
       requests: v.requests.map((r) => ({ ...r, t: { ...r.t } })),
     });
     if (kept?.fingerprint === fp) return copy(kept.value);
+    const began = performance.now();
     const db = new DatabaseSync(this.file, { readOnly: true, timeout: 2000 });
     try {
       const rows = db
@@ -598,6 +659,11 @@ export class OpenCodeReader {
         session_id: string;
         data: string;
       }[];
+      this.opts.onDreamRead?.({
+        ms: performance.now() - began,
+        bytes: dbBytes(this.file),
+        rows: rows.length,
+      });
       for (const r of rows) {
         const rec = parseOpenCodeMessage(r.id, r.session_id, r.data);
         if (!rec) continue;
