@@ -3117,9 +3117,10 @@ async function boot(): Promise<void> {
                 .list()
                 .filter((r) => r.connectionId === id)
                 .map(async (r) => {
-                  const url = await registeredRemoteUrl(r.path).catch(
-                    () => null,
-                  );
+                  const url = await registeredRemoteUrl(
+                    r.path,
+                    AbortSignal.timeout(10_000),
+                  ).catch(() => null);
                   const name = remoteRepoName(url ?? '') ?? r.name;
                   return [name.toLowerCase(), r.id] as const;
                 }),

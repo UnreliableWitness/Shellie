@@ -1,3 +1,4 @@
+import { isWorse, type LivePulse } from '../../shared/liveRunning';
 import type { LiveBranch } from '../../shared/liveView';
 import { Camera, clamp, mix, smooth, TAN, type Spot } from './camera';
 import {
@@ -11,17 +12,18 @@ import {
 } from './gear';
 import { CHAR, sheetFor, type Rect, type Sheet } from './layout';
 import { ROW, writeRows } from './letters';
-import { drawLid, LID_WIDTH, lidHeight } from './lids';
+import { drawLid, lidSize } from './lids';
 import { Births, lineMarksOf } from './births';
 import type {
   Moment,
+  Pane,
   Scene,
   SceneEvent,
   SceneSheet,
   Stream,
   Tone,
 } from './scene';
-import { along, routes, type Way } from './ways';
+import { along, type Way } from './ways';
 
 export type LiveTold = {
   status: string;
@@ -36,6 +38,10 @@ export type LiveTold = {
   /** A bot writes on this computer now, and can be followed. */
   canFollow: boolean;
   following: boolean;
+  /** Figures of what runs are on the canvas, so they are worth asking for. */
+  seesTraffic: boolean;
+  /** The service in the middle of which nobody said where its code is. */
+  codeOf: string | null;
 };
 export type LiveHandlers = {
   told: (t: LiveTold) => void;
@@ -97,19 +103,27 @@ type Moving = Sheet & {
   text: number;
 };
 type Lid = {
-  key: string;
-  rect: Rect;
-  canvas: HTMLCanvasElement;
-  texture: GPUTexture;
-  uniform: GPUBuffer;
-  group: GPUBindGroup;
-  isBlock: boolean;
+  pane: Pane;
+  /** What it is drawn with, made when it is first seen. */
+  made: {
+    canvas: HTMLCanvasElement;
+    texture: GPUTexture;
+    uniform: GPUBuffer;
+    group: GPUBindGroup;
+  } | null;
+  /** What is on it. */
+  said: string;
   alpha: number;
   y: number;
 };
 type Pulse = { from: number; way: Way; color: Color; bad: boolean };
 
 const PAGE_LIFT = 44;
+/** Calls run over the code; what goes on with the code itself runs under them, on the ground. */
+const CALL_HEIGHT = 14;
+/** How fast a call goes, and at most one so often on a line, in seconds: more than that nobody can count. */
+const CALL_SPEED = 120;
+const CALL_EVERY = 0.7;
 const isMoving = (s: SceneSheet | Moving): s is Moving => 'branch' in s;
 const clock = () => performance.now();
 const sumOf = (bytes: Uint8Array) =>
@@ -121,6 +135,9 @@ export class LiveEngine {
   private readonly births = new Births();
   private scene: Scene | null = null;
   private branches: LiveBranch[] = [];
+  private pulse: LivePulse | null = null;
+  /** Calls are on their way over the canvas. */
+  private isBusy = false;
   private moving: Moving[] = [];
   private lids: Lid[] = [];
   private pulses: Pulse[] = [];
@@ -170,6 +187,7 @@ export class LiveEngine {
   private frame = 0;
   private last = clock();
   private lidAt = 0;
+  private seesTraffic = false;
   private toldAt = 0;
   private told = '';
   private isGone = false;
@@ -232,7 +250,11 @@ export class LiveEngine {
     };
     this.build(scene);
     this.size();
-    if (!before) Object.assign(c, this.home());
+    // Another environment is another place.
+    if (!before || before.place !== scene.place) {
+      this.stop();
+      Object.assign(c, this.home());
+    }
     const at =
       was === null ? scene.span : clamp(was - scene.start, 0, scene.span);
     this.wall = scene.clock.toWall(at);
@@ -241,6 +263,13 @@ export class LiveEngine {
     else if (this.atNow) this.wall = scene.clock.length;
     this.neighbours.clear();
     this.showBranches();
+  }
+
+  /** What goes on in the environment; null when that is not known. */
+  setPulse(pulse: LivePulse | null): void {
+    this.pulse = pulse;
+    this.lidAt = 0;
+    this.wake();
   }
 
   setBranches(branches: LiveBranch[]): void {
@@ -345,9 +374,9 @@ export class LiveEngine {
 
   private clearScene(): void {
     for (const b of this.buffers) b.destroy();
-    for (const l of this.lids) {
-      l.texture.destroy();
-      l.uniform.destroy();
+    for (const { made } of this.lids) {
+      made?.texture.destroy();
+      made?.uniform.destroy();
     }
     this.buffers = [];
     this.lids = [];
@@ -363,7 +392,8 @@ export class LiveEngine {
     const fixed = scene.sheets.length;
     this.movingAt = fixed;
     const folders = scene.blocks.flatMap((b) => b.folders);
-    this.sheetCount = fixed + MOVING_SHEETS + folders.length + 2;
+    this.sheetCount =
+      fixed + MOVING_SHEETS + folders.length + scene.plates.length;
     this.sheetData = new Float32Array(this.sheetCount * SHEET);
     this.lineCount = scene.marks.length / 4;
     const lines = new Uint32Array((this.lineCount + MOVING_LINES) * 2);
@@ -415,20 +445,8 @@ export class LiveEngine {
       );
     let i = fixed + MOVING_SHEETS;
     for (const f of folders) plate(i++, f.rect, f.depth * 0.8, f.depth);
-    plate(i++, scene.below, 0.8, 1);
-    const [first, end] = [scene.blocks[0]?.rect, scene.blocks.at(-1)?.rect];
-    if (first && end)
-      plate(
-        i,
-        [
-          first[0] - 22,
-          first[1] - 46,
-          end[0] + end[2] - first[0] + 44,
-          scene.z[1] - first[1] + 68,
-        ],
-        0,
-        0,
-      );
+    for (const p of scene.plates)
+      plate(i++, p.rect, p.deep ? 0.8 : 0, p.deep ? 1 : 0);
     this.sheetBuffer = this.buffer(this.sheetData, USE.storage);
     this.lineBuffer = this.buffer(lines, USE.storage);
     this.textBuffer = this.buffer(text, USE.storage);
@@ -444,10 +462,13 @@ export class LiveEngine {
       ],
     });
 
-    for (const b of scene.blocks)
-      this.lids.push(this.newLid(b.key, b.rect, true));
-    for (const c of scene.cards)
-      this.lids.push(this.newLid(c.key, c.rect, false));
+    this.lids = scene.panes.map((pane) => ({
+      pane,
+      made: null,
+      said: '',
+      alpha: pane.look === 'routes' ? 0 : 1,
+      y: 13,
+    }));
     this.gatherPulses(scene);
   }
 
@@ -480,10 +501,9 @@ export class LiveEngine {
     );
   }
 
-  private newLid(key: string, rect: Rect, isBlock: boolean): Lid {
+  private makeLid({ look, rect }: Pane): NonNullable<Lid['made']> {
     const canvas = document.createElement('canvas');
-    canvas.width = LID_WIDTH;
-    canvas.height = lidHeight(rect);
+    [canvas.width, canvas.height] = lidSize(look, rect);
     const texture = this.device.createTexture({
       size: [canvas.width, canvas.height],
       format: 'rgba8unorm',
@@ -501,21 +521,11 @@ export class LiveEngine {
         { binding: 1, resource: texture.createView() },
       ],
     });
-    return {
-      key,
-      rect,
-      canvas,
-      texture,
-      uniform,
-      group,
-      isBlock,
-      alpha: 1,
-      y: 13,
-    };
+    return { canvas, texture, uniform, group };
   }
 
   private gatherPulses(scene: Scene): void {
-    const way = routes(scene);
+    const { way } = scene;
     const tracks = new Map<string, Way>();
     for (const s of scene.streams) {
       const walls = s.events.map((e) => scene.clock.toWall(e.t));
@@ -772,6 +782,7 @@ export class LiveEngine {
       last: (of) => last(of, Infinity),
       fresh: (of) => (this.playing ? last(of, FRESH) : null),
       branches: this.atNow && !this.playing ? this.branches : null,
+      pulse: this.atNow && !this.playing ? this.pulse : null,
     };
   }
 
@@ -808,17 +819,13 @@ export class LiveEngine {
     this.depth = this.device.createTexture({ ...o, format: 'depth32float' });
     const s = this.scene;
     if (!s) return;
-    const was = c.whole;
-    this.all = c.toSee([
-      ...s.blocks.map((b) => b.rect),
-      ...s.cards.map((k) => k.rect),
-      s.below,
-    ]);
-    c.whole = this.all.d;
+    const was = this.all.d;
+    this.all = c.toSee(s.home);
+    c.whole = c.toSee([...s.home, ...s.cards.map((k) => k.rect), s.below]).d;
     if (c.d === was) Object.assign(c, this.home());
   }
 
-  /** From where all of it is seen. */
+  /** From where it opens. */
   private all: Spot = { x: 0, z: 0, d: 2000 };
 
   private home(): Spot {
@@ -990,6 +997,7 @@ export class LiveEngine {
       this.following ||
       this.asking.size > 0 ||
       this.births.areFresh ||
+      this.isBusy ||
       now < this.awakeUntil
     )
       this.frame = requestAnimationFrame(this.tick);
@@ -1324,6 +1332,7 @@ export class LiveEngine {
           a: 0.6,
         });
       }
+    this.layCalls(now);
     const pieces = this.camera.d < 500 ? 14 : 7;
     for (const [k, p] of this.pulses.entries()) {
       if (p.from > this.wall) break;
@@ -1372,6 +1381,86 @@ export class LiveEngine {
     }
   }
 
+  /** Who calls whom: a line each, thicker the more it is used, and at Now a pulse for each call there was. */
+  private layCalls(now: number): void {
+    this.isBusy = false;
+    const { scene } = this;
+    if (!scene) return;
+    // Close to the code they would lie across it.
+    const near = smooth(150, 260, this.camera.d);
+    if (near <= 0.01) return;
+    const pulse = this.atNow && !this.playing ? this.pulse : null;
+    for (const c of scene.calls) {
+      const n = pulse?.calls[c.key];
+      const isBad = n !== undefined && isWorse(n, c.usual);
+      const isStill = c.usual.quiet || n?.times === 0;
+      const color: Color = isBad ? RED : [0.4, 0.5, 0.6];
+      const a = near * (isStill ? 0.28 : 0.72);
+      const wide = 1 + Math.log10(1 + c.usual.perDay) * 0.55;
+      const { points } = c.way;
+      const line = (
+        p: readonly [number, number],
+        q: readonly [number, number],
+        more: number,
+        strong: number,
+      ) =>
+        this.strip(p, q, {
+          y: CALL_HEIGHT,
+          wide: wide * more,
+          px: 1.1 * more,
+          cap: 7,
+          color,
+          a: Math.min(1, a * strong),
+        });
+      for (let k = 1; k < points.length; k++)
+        line(points[k - 1]!, points[k]!, 1, 1);
+      // The end that is called.
+      const { length } = c.way;
+      line(along(c.way, length - 9), along(c.way, length), 2.6, 1.3);
+      if (!pulse || !n || n.times === 0 || this.o.calm) continue;
+      this.isBusy = true;
+      const every = Math.max(
+        CALL_EVERY,
+        (pulse.to - pulse.from) / Math.max(1, n.times),
+      );
+      const fails = n.failed / n.times;
+      const turn = now / 1000 / every + (length % 7) / 7;
+      const first = Math.floor(turn);
+      for (let k = 0; ; k++) {
+        const head = (turn - first + k) * every * CALL_SPEED;
+        if (head > length + TAIL) break;
+        // As many of them red as calls fail, spread evenly.
+        const id = first - k;
+        const isRed = Math.floor((id + 1) * fails) > Math.floor(id * fails);
+        for (let q = 0; q < 5; q++) {
+          const [s0, s1] = [
+            head - (TAIL * 0.7 * q) / 5,
+            head - (TAIL * 0.7 * (q + 1)) / 5,
+          ];
+          if (s0 <= 0 || s1 >= length) continue;
+          this.strip(along(c.way, s1), along(c.way, s0), {
+            y: CALL_HEIGHT + 0.4,
+            wide: isRed ? 5 : 3.4,
+            px: isRed ? 3.6 : 2.6,
+            cap: 7,
+            color: isRed ? RED : PALE,
+            a: near * (1 - q / 5) ** 1.5,
+          });
+        }
+      }
+    }
+  }
+
+  /** How much of a sheet over a point is still there: what lies under it is not named through it. */
+  private veil(x: number, z: number): number {
+    return this.lids.reduce((most, { pane, alpha }) => {
+      const [px, pz, w, h] = pane.rect;
+      return x >= px && x < px + w && z >= pz && z < pz + h
+        ? Math.max(most, alpha)
+        : most;
+    }, 0);
+  }
+
   private draw(scene: Scene, now: number, dt: number): void {
     const c = this.camera;
     const { queue } = this.device;
@@ -1391,32 +1480,60 @@ export class LiveEngine {
     const moment = this.moment(scene);
     const isLidTime = now - this.lidAt > 200;
     if (isLidTime) this.lidAt = now;
+    let seesTraffic = false;
     for (const l of this.lids) {
-      const [x, z, w, h] = l.rect;
+      const { key, look, rect, name, stays } = l.pane;
+      const [x, z, w, h] = rect;
       const q = c.project(x + w / 2, 6, z + h / 2);
       const wide = q ? c.pixels(q[2], Math.max(w, h)) : 1e4;
-      l.alpha = l.isBlock
-        ? 1 - smooth(0.5, 0.8, wide / Math.max(Math.min(c.w, c.h), 520))
-        : 1;
-      l.y = mix(13, 24, 1 - l.alpha);
+      const size = wide / Math.max(Math.min(c.w, c.h), 520);
+      const gone = smooth(0.5, look === 'service' ? 0.72 : 0.8, size);
+      l.alpha =
+        look === 'routes'
+          ? smooth(0.5, 0.72, size) * (stays ? 1 : 1 - smooth(1.3, 1.9, size))
+          : stays
+            ? 1
+            : 1 - gone;
+      // Over a service they lie above what is on a branch; the pages of a bot stay above them.
+      l.y =
+        look === 'service'
+          ? 33
+          : look === 'routes'
+            ? 30
+            : look === 'small'
+              ? 9
+              : mix(13, 24, 1 - l.alpha);
+      const isSeen =
+        q === null ||
+        (q[0] > -wide &&
+          q[0] < c.w + wide &&
+          q[1] > -wide &&
+          q[1] < c.h + wide);
+      const isTraffic = look === 'service' || look === 'routes';
+      if (isTraffic && isSeen && l.alpha > 0.02) seesTraffic = true;
+      if (l.alpha <= 0.02 || !isSeen) continue;
+      l.made ??= this.makeLid(l.pane);
       const isBad =
-        l.key === 'failed' && moment.fresh((s) => s.to === 'failed') !== null;
-      if (isLidTime && l.alpha > 0.02) {
-        drawLid(l.canvas, scene.lid(l.key, moment), {
-          name: l.isBlock
-            ? null
-            : scene.cards.find((k) => k.key === l.key)!.name,
-          isBad,
-          font: this.o.font,
-        });
-        this.upload(l.canvas, l.texture);
+        key === 'failed'
+          ? moment.fresh((s) => s.to === 'failed') !== null
+          : look === 'service' && scene.isBad(key, moment);
+      if (isLidTime || l.said === '') {
+        const lid = scene.lid(key, moment);
+        const said = JSON.stringify([lid, isBad]);
+        // Most say the same as a moment ago.
+        if (said !== l.said) {
+          l.said = said;
+          drawLid(l.made.canvas, lid, { look, name, isBad, font: this.o.font });
+          this.upload(l.made.canvas, l.made.texture);
+        }
       }
       queue.writeBuffer(
-        l.uniform,
+        l.made.uniform,
         0,
-        new Float32Array([x, z, w, h, l.y, l.alpha * 0.9, isBad ? 1 : 0, 0]),
+        new Float32Array([x, z, w, h, l.y, l.alpha * 0.94, isBad ? 1 : 0, 0]),
       );
     }
+    this.seesTraffic = seesTraffic;
     this.layStrips(now);
     queue.writeBuffer(
       this.gear.strips,
@@ -1477,8 +1594,8 @@ export class LiveEngine {
     pass.draw(6, this.stripCount);
     pass.setPipeline(this.gear.lids);
     for (const l of this.lids) {
-      if (l.alpha <= 0.01) continue;
-      pass.setBindGroup(1, l.group);
+      if (l.alpha <= 0.02 || !l.made) continue;
+      pass.setBindGroup(1, l.made.group);
       pass.draw(6);
     }
     pass.end();
@@ -1630,14 +1747,29 @@ export class LiveEngine {
       }
     }
     for (const b of scene.blocks) {
-      const lid = this.lids.find((l) => l.key === b.key)!;
-      const [x, z, w] = b.rect;
-      const q = c.project(x + w / 2, lid.y, z);
+      const lid = this.lids.find((l) => l.pane.key === b.key);
+      const [x, z, w, h] = b.rect;
+      // Under services it is named at its foot: above stand they.
+      const q = lid
+        ? c.project(x + w / 2, lid.y, z)
+        : c.project(x + w / 2, 1, z + h);
       if (!q) continue;
       const wide = c.pixels(q[2], w);
-      this.put(g, b.name, q[0], q[1] - 16, clamp(wide * 0.085, 14, 22), {
-        a: 1 - smooth(0.75, 1.3, wide / Math.max(c.w, c.h)),
-      });
+      const a = 1 - smooth(0.75, 1.3, wide / Math.max(c.w, c.h));
+      if (lid)
+        this.put(g, b.name, q[0], q[1] - 16, clamp(wide * 0.085, 14, 22), {
+          a,
+        });
+      else if (wide > 90)
+        this.put(g, `Code of ${b.name}`, q[0], q[1] + 12, 13, {
+          a,
+          color: QUIET,
+          weight: 400,
+        });
+    }
+    for (const n of scene.notes) {
+      const q = c.project(n.x, 1, n.z);
+      if (q && c.d > 330) this.put(g, n.text, q[0], q[1], 15);
     }
     const [bx, bz, bw, bh] = scene.below;
     if (c.d > 330) {
@@ -1658,7 +1790,6 @@ export class LiveEngine {
       z < first.rect[1] + PAGE[1] + 30;
     if (c.d < 560)
       for (const b of scene.blocks) {
-        const lid = this.lids.find((l) => l.key === b.key)!;
         const list = b.folders.flatMap((f) => {
           if (f.depth < 2 || isVeiled(f.rect)) return [];
           const [x, z, w, h] = f.rect;
@@ -1673,7 +1804,14 @@ export class LiveEngine {
           .toSorted((a, z) => z.small - a.small)
           .slice(0, 24))
           this.put(g, f.name, q[0], q[1], clamp(small / 9, 13, 24), {
-            a: 0.95 * smooth(46, 70, small) * (1 - lid.alpha),
+            a:
+              0.95 *
+              smooth(46, 70, small) *
+              (1 -
+                this.veil(
+                  f.rect[0] + f.rect[2] / 2,
+                  f.rect[1] + f.rect[3] / 2,
+                )),
             weight: 400,
           });
       }
@@ -1708,7 +1846,7 @@ export class LiveEngine {
       const file = sheet;
       where = file.kind === 'tile' ? file.label : file.path;
     } else if (c.d < 520) {
-      const b = scene.blocks.find(
+      const b = [...scene.services, ...scene.blocks].find(
         ({ rect: [x, z, w, h] }) =>
           c.x >= x && c.x < x + w && c.z >= z && c.z < z + h,
       );
@@ -1726,6 +1864,17 @@ export class LiveEngine {
       playing: this.playing,
       canFollow: this.moving.some((m) => m.page !== null),
       following: this.following,
+      seesTraffic: this.seesTraffic,
+      codeOf:
+        scene.services.find(
+          ({ code, rect: [x, z, w, h] }) =>
+            c.d < 420 &&
+            code.is === 'unknown' &&
+            c.x >= x &&
+            c.x < x + w &&
+            c.z >= z &&
+            c.z < z + h,
+        )?.name ?? null,
     };
     const text = JSON.stringify(told);
     if (text === this.told) return;

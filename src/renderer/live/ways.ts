@@ -1,10 +1,9 @@
 import { TOP, type Rect } from './layout';
-import type { Scene } from './scene';
 
-type Point = [x: number, z: number];
+export type Point = [x: number, z: number];
 export type Way = { points: Point[]; at: number[]; length: number };
 
-const wayOf = (list: Point[]): Way => {
+export const wayOf = (list: Point[]): Way => {
   const points = list.filter(
     (p, i) => i === 0 || p[0] !== list[i - 1]![0] || p[1] !== list[i - 1]![1],
   );
@@ -31,9 +30,12 @@ export function along(w: Way, far: number): Point {
 }
 
 /** Ways between blocks, cards and what is below, straight and around the blocks, by one rule for every project. */
-export function routes(
-  scene: Pick<Scene, 'blocks' | 'cards' | 'below' | 'lane'>,
-): (from: string, to: string, tile: Rect | null) => Way | null {
+export function routes(scene: {
+  blocks: readonly { key: string; rect: Rect }[];
+  cards: readonly { key: string; rect: Rect }[];
+  below: Rect;
+  lane: number;
+}): (from: string, to: string, tile: Rect | null) => Way | null {
   const blocks = scene.blocks.map((b) => b.rect);
   const first = blocks[0];
   const last = blocks.at(-1);

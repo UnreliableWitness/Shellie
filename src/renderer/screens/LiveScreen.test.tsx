@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { LivePulse, LiveRunning } from '../../shared/liveRunning';
 import type { LiveBranch, LiveFacts } from '../../shared/liveView';
 import type { LiveTold } from '../live/engine';
 import type { Connection } from '../../shared/types';
@@ -13,6 +14,7 @@ const drawn = vi.hoisted(() => ({
   fails: null as Error | null,
   asked: [] as string[],
   branches: [] as unknown[],
+  pulses: [] as unknown[],
   on: null as null | { told: (t: unknown) => void; lost: () => void },
 }));
 vi.mock('../live/engine', () => {
@@ -30,6 +32,7 @@ vi.mock('../live/engine', () => {
         drawn.on = on;
         return {
           setScene: () => say('scene')(),
+          setPulse: (p: unknown) => drawn.pulses.push(p),
           setBranches: (b: unknown) => drawn.branches.push(b),
           follow: say('follow'),
           showAll: say('all'),
@@ -55,11 +58,14 @@ const told: LiveTold = {
   playing: false,
   canFollow: false,
   following: false,
+  seesTraffic: true,
+  codeOf: null,
 };
 const open = (over: FakeHandlers = {}) => {
   const { calls } = installFakeApi({
     'live:facts': async () => facts(),
     'live:branches': async () => [] as LiveBranch[],
+    'live:running': async () => null,
     ...over,
   });
   return {
@@ -78,7 +84,13 @@ const hide = (isHidden: boolean) => {
 };
 
 beforeEach(() => {
-  Object.assign(drawn, { fails: null, asked: [], branches: [], on: null });
+  Object.assign(drawn, {
+    fails: null,
+    asked: [],
+    branches: [],
+    pulses: [],
+    on: null,
+  });
   useStore.setState({ connections: [project], connectionId: 'c1' });
   window.matchMedia ??= (() => ({ matches: false })) as never;
 });
@@ -218,5 +230,119 @@ describe('LiveScreen', () => {
     const before = count('live:facts');
     await vi.advanceTimersByTimeAsync(130_000);
     expect(count('live:facts')).toBe(before);
+  });
+
+  describe('with something that runs', () => {
+    const runs = (over: Partial<LiveRunning> = {}): LiveRunning => ({
+      stamp: over.slug ?? 'prod',
+      brainId: 'b1',
+      environments: [
+        { slug: 'dev', name: 'dev' },
+        { slug: 'prod', name: 'prod' },
+      ],
+      slug: 'prod',
+      name: 'prod',
+      asks: true,
+      services: [],
+      systems: [],
+      missing: ['It shows 24 of 30.'],
+      ...over,
+    });
+    const from = new Date(2026, 11, 30, 10, 5).getTime() / 1000;
+    const pulse = (over: Partial<LivePulse> = {}): LivePulse => ({
+      slug: 'prod',
+      from,
+      to: from + 600,
+      services: {},
+      routes: {},
+      calls: {},
+      problem: null,
+      ...over,
+    });
+    beforeEach(() => localStorage.clear());
+
+    it('says of when the figures are, and keeps to the environment that was chosen', async () => {
+      const { calls } = installFakeApi({
+        'live:facts': async () => facts(),
+        'live:branches': async () => [] as LiveBranch[],
+        'live:running': async (_id, slug) =>
+          runs(slug ? { slug, name: slug } : {}),
+        'live:pulse': async (_id, slug) => pulse({ slug }),
+      });
+      const { unmount } = render(<LiveScreen />);
+      await shown();
+      expect(
+        await screen.findByText('Figures of 10:05 to 10:15.'),
+      ).toBeInTheDocument();
+      expect(drawn.pulses.at(-1)).toMatchObject({ slug: 'prod' });
+      await userEvent.selectOptions(
+        screen.getByRole('combobox', { name: 'Environment' }),
+        'dev',
+      );
+      await waitFor(() =>
+        expect(drawn.pulses.at(-1)).toMatchObject({ slug: 'dev' }),
+      );
+      unmount();
+      render(<LiveScreen />);
+      await waitFor(() =>
+        expect(
+          calls.filter((c) => c.channel === 'live:running').at(-1)!.args,
+        ).toEqual(['c1', 'dev']),
+      );
+    });
+
+    it('asks for no figures without a yes, and says where to give it', async () => {
+      const { count } = open({
+        'live:running': async () => runs({ asks: false }),
+      });
+      await shown();
+      expect(screen.getByText(/is not read here/)).toBeInTheDocument();
+      expect(count('live:pulse')).toBe(0);
+      const go = vi.fn();
+      useStore.setState({ go });
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Read its traffic' }),
+      );
+      expect(go).toHaveBeenCalledWith({
+        kind: 'brain',
+        brainId: 'b1',
+        focus: 'sources',
+        source: 'azure',
+      });
+    });
+
+    it('says why there are no figures and draws none', async () => {
+      open({
+        'live:running': async () => runs(),
+        'live:pulse': async () =>
+          pulse({ problem: 'This computer is not signed in to Azure.' }),
+      });
+      await shown();
+      expect(
+        await screen.findByText(/not signed in to Azure/),
+      ).toBeInTheDocument();
+      expect(drawn.pulses.at(-1)).toBeNull();
+    });
+
+    it('offers to say whose code a service is, from close by', async () => {
+      open({
+        'live:running': async () => runs(),
+        'live:pulse': async () => pulse(),
+      });
+      await shown({ codeOf: 'orders' });
+      expect(
+        screen.getByRole('button', { name: 'Say where the code of orders is' }),
+      ).toBeInTheDocument();
+    });
+
+    it('shows the code when what runs cannot be read', async () => {
+      open({
+        'live:running': async () => {
+          throw new Error('held');
+        },
+      });
+      await shown();
+      expect(screen.queryByText(/Figures/)).toBeNull();
+    });
   });
 });
