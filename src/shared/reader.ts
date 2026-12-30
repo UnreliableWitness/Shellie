@@ -269,8 +269,6 @@ export function mergeMarks(a: ReaderMarkSet, b: ReaderMarkSet): ReaderMarkSet {
   }
   return out;
 }
-export const sameMarks = (a: ReaderMarkSet, b: ReaderMarkSet) =>
-  mergeMarks(a, b) === a && mergeMarks(b, a) === b;
 
 type Marked = { path: string; hash: string };
 /** Read is said of one text: a long read brought up to date is unread again. */

@@ -3,7 +3,12 @@ import ReactMarkdown, { type Components } from 'react-markdown';
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import rehypeSlug from 'rehype-slug';
 import remarkGfm from 'remark-gfm';
-import { decodeAnchor, hasScheme, isWeb, resolveRelative } from './links';
+import {
+  decodeAnchor,
+  hasScheme,
+  isWeb,
+  resolveRelative,
+} from '../../../src/shared/docLinks';
 
 // As in Shellie's MarkdownView: ids are not prefixed by the sanitizer, so footnote links find their notes.
 const schema = { ...defaultSchema, clobberPrefix: '' };

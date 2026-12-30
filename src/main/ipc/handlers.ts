@@ -1,12 +1,10 @@
 import { codexModels } from '../services/codexModels';
-import type { LineView } from '../../shared/line';
 import { captureOffText, USAGE_PORT_SECTION } from '../../shared/usage';
 import { codexHome } from '../budget/codexSessions';
 import type { LimitRow } from '../../shared/limitsView';
 import { agentRoom } from '../budget/agentRoom';
 import { z } from 'zod';
-import { readRemote, REMOTE_READS_AT_ONCE } from '../projects/remotes';
-import { repointRepo } from '../projects/repoint';
+import { createRepoHandlers } from '../projects/repoHandlers';
 import { isInstallPage } from '../setup/installPages';
 import {
   AGENTS_SECTION,
@@ -19,14 +17,12 @@ import {
   noProjectHandlers,
   type ProjectHandlers,
 } from '../projects/projectHandlers';
-import { connectionInUse } from '../projects/connectionInUse';
 import {
   isInsideWorkspaces,
   taskRepositoryFolderName,
 } from '../projects/projectFolder';
 import { taskFileOf } from '../docs/worktreeFiles';
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -36,33 +32,14 @@ import {
   type Environment,
   type EnvironmentInfo,
   isGuarded,
-  LEAK_IN_BRANCH,
-  LEAK_UNCHECKED,
-  type SecretScope,
-  type SecretsStatus,
   type SecretView,
 } from '../../shared/secrets';
 import { LeakMatcher } from '../secrets/LeakMatcher';
 import { LeakWatch } from '../secrets/LeakWatch';
 import type { RunHub, RunSpec } from '../secrets/RunHub';
-import { branchLeaks } from '../secrets/leakScan';
-import { discoveredMeasurements } from '../secrets/telemetry';
 import { type ExpiryTimers, scheduleExpiry } from '../secrets/expiry';
-import { DiscoveryHold, discoverSecrets } from '../secrets/discover';
-import {
-  cleanAll,
-  cleanWorktree,
-  computeStatus,
-  holdingSources,
-  storedNames,
-  trackedIn,
-} from '../secrets/status';
-import { denyRulesFor } from '../secrets/deny';
-import {
-  buildImportPlan,
-  importSecrets,
-  importSources,
-} from '../secrets/importPlan';
+import { discoverSecrets } from '../secrets/discover';
+import { createSecretHandlers } from '../secrets/secretHandlers';
 import {
   givenToFor,
   holdsSecrets as holdsSecretsFor,
@@ -79,7 +56,6 @@ import type {
   Handlers,
   PendingUpdate,
   WhatsNew,
-  GithubAuth,
 } from '../../shared/ipc';
 import { renderBranch } from '../../shared/naming';
 import {
@@ -101,8 +77,6 @@ import {
   type UseTarget,
 } from '../workspaces/useRepository';
 import type {
-  Connection,
-  ConnectionInput,
   DiscardChecks,
   DiscardedCleanup,
   DiscardWorkspaceCheck,
@@ -111,21 +85,17 @@ import type {
   PendingCleanup,
   Repo,
   NewTerminal,
-  RepoOverrides,
   Task,
   TaskSummary,
   TerminalDef,
   Workspace,
-  WorkItemTypeMeta,
   WorkspaceAction,
   WorkspaceCheck,
 } from '../../shared/types';
 import { EnvironmentSchema } from '../../shared/types';
 import type { ProjectRepository } from '../../shared/proposedRepository';
-import type { PageState } from '../../shared/ipc';
-import { isPageUnread, type PageSettingsRead } from '../projects/pageSettings';
+import type { PageSettingsRead } from '../projects/pageSettings';
 import {
-  configBaseOf,
   copyLists,
   PageSettingsUnread,
   type EffectiveConfig,
@@ -137,7 +107,6 @@ import {
   setupWaitOf,
   setupWaits,
 } from '../services/commandsFor';
-import { fieldsWaiting } from '../../shared/commandsGate';
 import {
   activeHome,
   activeWorkspaces,
@@ -155,21 +124,19 @@ import {
 } from '../../shared/workspaces';
 import { plural } from '../../shared/text';
 import { pathExists } from '../fsRetry';
-import { folderPaths, samePath, toRel, worktreeRoot } from '../paths';
+import { localFilesOf } from '../projects/localFiles';
+import { samePath } from '../paths';
 import type { BudgetService } from '../budget/BudgetService';
 import { BUDGETS, VENDORS, type Vendor } from '../../shared/budget';
 import type { UnattendedView } from '../../shared/unattended';
 import {
-  CostServerError,
-  hello as costServerHello,
-} from '../costServer/client';
-import type { CostSender } from '../costServer/CostSender';
-import type { CostServerStore } from '../costServer/CostServerStore';
+  createCostServerHandlers,
+  type CostServerDeps,
+} from '../costServer/costServerHandlers';
 import {
   createReaderHandlers,
   type ReaderHandlerDeps,
 } from '../reader/readerHandlers';
-import { type CostServerStatus, validServerUrl } from '../../shared/costServer';
 import { HomeService } from '../home/HomeService';
 import { TaskPulseService } from '../pulse/TaskPulseService';
 import type { PulseSnapshot } from '../../shared/pulse';
@@ -178,7 +145,6 @@ import {
   ReadingService,
   type ReadingWorkItem,
 } from '../reading/ReadingService';
-import { itemKey } from '../../shared/itemKey';
 import {
   billableEurByTask,
   costConnectionOf,
@@ -210,13 +176,6 @@ import { refreshPath } from '../setup/refreshPath';
 import { probeGit, type ProbeDeps } from '../setup/probes';
 import { createSetupCheck } from '../setup/SetupCheck';
 import { createSetupFixes, isSetupTerminal } from '../setup/SetupFixes';
-import { inspectCopyEntries } from '../services/envFiles';
-import {
-  configDiffYaml,
-  configFileFor,
-  shellieDefaults,
-} from '../services/ShellieConfig';
-import { insideDir } from '../services/SetupRunner';
 import { createEditorHandlers } from '../editors/editorHandlers';
 import {
   detectEditors,
@@ -231,7 +190,7 @@ import { createDocsHandlers } from '../docs/docsHandlers';
 import { SessionDocs } from '../docs/sessionDocs';
 import type { AttentionHub } from '../attention/AttentionHub';
 import type { ActivityTracker } from '../time/ActivityTracker';
-import { baselineKey, createTimeHandlers } from '../time/timeHandlers';
+import { baselineKeyOf, createTimeHandlers } from '../time/timeHandlers';
 import { closestMeasure } from '../time/closestMeasure';
 import type { TimeStore } from '../time/TimeStore';
 import type { Command, Platform } from '../platform/Platform';
@@ -247,36 +206,25 @@ import {
 import type { CostRecord } from '../../shared/ledger';
 import type { RecordLookup } from '../ledger/LedgerService';
 import { workItemsCsv, type WorkItemTask } from '../ledger/workItemsCsv';
-import { buildLine, tookKey, type LineHere, type LineRead } from '../line/line';
-import { LINE_KEEP_MS, readLine } from '../line/readLine';
+import type { LineHere } from '../line/line';
+import { createLineHandlers } from '../line/lineHandlers';
 import { createLive } from '../live/live';
 import type { Running } from '../live/running';
 import { remoteRepoName } from '../bots/startBots';
-import { readUse } from '../brain/ways/store';
-import { projectBrainOf } from '../../shared/brain';
-import { botItemKey } from '../../shared/botTracker';
-import { installPart, workKey } from '../../shared/ways';
 import type { CostReportQuery } from '../../shared/costReport';
 import { homeRepoName } from '../ledger/attribute';
 import { workItemTasks } from '../ledger/workItemTasks';
 import { runWork } from '../ledger/runHours';
 import type { BuildOf } from '../budget/buildSessions';
 import { withoutBuilds, type AgentRun } from '../time/AgentRuns';
-import { AdoClient, AdoError } from '../services/AdoClient';
+import { createConnectionHandlers } from '../trackers/connectionHandlers';
 import { TrackerError } from '../trackers/TrackerError';
 import { createGithubReposOf } from '../trackers/github/reposOf';
-import { githubRepos } from '../trackers/github/repos';
-import { connectProbe } from '../github/connectProbe';
 import type { ConnectSignIn } from '../github/connectSignIn';
 import type { TrackerRegistry } from '../trackers/TrackerRegistry';
-import {
-  TokenUnavailableError,
-  type ConnectionStore,
-} from '../services/ConnectionStore';
-import { PR_DESCRIPTION_MAX, targetBranch } from '../services/azureRepos';
+import type { ConnectionStore } from '../services/ConnectionStore';
 import { GitAuthError, type GitClient } from '../services/GitClient';
 import type { RepoRegistry } from '../services/RepoRegistry';
-import { inspectRepo } from '../services/repoInspect';
 import {
   planSteps,
   type SetupPlan,
@@ -292,18 +240,8 @@ import { usageCsv } from '../usage/csv';
 import type { SettingsStore } from '../usage/SettingsStore';
 import { NoopTelemetry, type Telemetry } from '../telemetry/AppInsightsClient';
 import { changedKeys } from '../telemetry/helpers';
-import { telemetryEnv } from '../usage/telemetryEnv';
-import {
-  prOpencodeArgs,
-  prOpencodeEnv,
-  PR_STYLE_FILE,
-  PR_SUMMARY_ENV,
-  PR_SUMMARY_TIMEOUT_MS,
-  prSummaryFlags,
-  prSummaryPrompt,
-  tidySummary,
-} from '../services/prSummary';
-import { claudeResult, programMissing, runWithInput } from '../agents/run';
+import { tidySummary } from '../services/prSummary';
+import { runWithInput } from '../agents/run';
 import type { UsageReceiver } from '../usage/UsageReceiver';
 import type { UsageStore } from '../usage/UsageStore';
 import type { ColorScheme, ThemeChoice } from '../../shared/theme';
@@ -338,10 +276,6 @@ import {
 } from '../brain/context';
 import type { Turn } from '../sessions/sessionDigest';
 import {
-  lastAgentTurnAt as lastClaudeTurnAt,
-  readClaudeTurns,
-} from '../sessions/claudeTranscript';
-import {
   claudeSessionTurns as claudeTaskTurns,
   opencodeSessionTurns as opencodeTaskTurns,
 } from '../sessions/taskSessions';
@@ -351,33 +285,16 @@ import { taskWork } from '../brain/ways/taskWork';
 import type { WorkToLearn } from '../brain/ways/WaysQueue';
 import { claudeBrainUse } from '../brain/taskUse';
 import { useTokens } from '../../shared/brainUse';
-import { askTab } from '../prDraft/askTab';
-import {
-  pickSendTab,
-  pickTab,
-  tabVerdict,
-  type TabCandidate,
-} from '../prDraft/pickTab';
+import { pickSendTab } from '../prDraft/pickTab';
+import { createTaskWriter } from '../prDraft/taskWriter';
 import { sendAnswer } from '../brain/sendAnswer';
-import {
-  PrDrafts,
-  type HeadlessResult,
-  type PickResult,
-} from '../prDraft/PrDrafts';
-import { opencodeResultWithSession } from '../brain/opencodeResult';
+import { PrDrafts } from '../prDraft/PrDrafts';
 import type { TabActivity } from '../attention/TabActivity';
-import { prRequestLine, prRequestText } from '../prDraft/protocol';
 import { addSource } from '../brain/sources';
 import { type Brain, type BrainJobKind, waysReady } from '../../shared/brain';
-import { limiter, withTimeout } from '../async';
-import { dreamPrDescription, dreamPrTitle } from '../../shared/dreams';
-import {
-  dreamRefusal,
-  noDreams,
-  type DreamApi,
-  type DreamSent,
-  type DreamToSend,
-} from '../dreams/dreamHandlers';
+import { serialByKey, withTimeout } from '../async';
+import { noDreams, type DreamApi } from '../dreams/dreamHandlers';
+import { createDreamPullHandlers } from '../dreams/sendDream';
 import {
   type AgentLaunchDeps,
   createAgentLaunch,
@@ -396,23 +313,10 @@ import {
   LeakError,
   type OpenedPull,
   prFailedProps,
-  prHeading,
 } from '../tasks/taskPulls';
 import { type TaskBuilds, type TaskServices } from '../tasks/taskServices';
 import { createTaskSetup } from '../tasks/taskSetup';
 import { throttleByKey } from './throttleByKey';
-import {
-  deletesFolder,
-  removalCheck,
-  removalRefusal,
-  removalFiles,
-  removalSeenRefusal,
-  removeLocalFiles,
-  removeWorktreeFolder,
-  type RemovalDeps,
-} from '../projects/repoRemoval';
-import { localFilesOf, rootOf } from '../projects/localFiles';
-import { ShownWork } from '../projects/workAtRisk';
 
 export { itemKeyOf };
 
@@ -682,14 +586,7 @@ export type Services = {
   /** Resolves once the ledger has loaded its stored records (readers wait for it after a launch). */
   ledgerReady?: () => Promise<void>;
   /** Settings › Cost server: the saved connection and the background sender; absent in tests that don't care. */
-  costServer?: {
-    store: Pick<CostServerStore, 'get' | 'set' | 'clear' | 'setBudgets'>;
-    sender: Pick<CostSender, 'onConnected' | 'onDisconnected' | 'status'>;
-    /** Defaults to the real client's `hello`. */
-    hello?: typeof costServerHello;
-    /** A fresh ledger pass, so stored records carry the saved email before the sender starts over. */
-    ledgerPass?: () => Promise<void>;
-  };
+  costServer?: CostServerDeps;
   /** Settings › User › Phone: the phone reading site's connection and push; absent in tests that don't care. */
   reader?: ReaderHandlerDeps;
   /**
@@ -704,8 +601,6 @@ export type Services = {
   onReading?: (
     reading: Pick<ReadingService, 'forPhone' | 'brainChanged'>,
   ) => void;
-  /** How long Finish waits after closing terminals so the last telemetry batch arrives (main 2500, tests 0). */
-  finishFlushMs: number;
   /** App telemetry (usage, errors, timings); see docs/telemetry.md. Defaults to sending nothing. */
   telemetry?: Telemetry;
   /** Adds values telemetry must scrub from now on, such as the project and repo of a remote. */
@@ -799,14 +694,6 @@ export async function recoverInterruptedTasks(
   return changed;
 }
 
-/** What Settings › Cost server says when `hello` fails. */
-const COST_SERVER_ERRORS: Record<CostServerError['kind'], string> = {
-  network: "Can't reach the server.",
-  auth: 'The server refused the key.',
-  rejected: "That address isn't a Shellie cost server.",
-  server: 'The server had a problem. Try again later.',
-};
-
 /** Clears connection links that point at connections which no longer exist. Returns how many were cleared. */
 export async function pruneDanglingConnectionLinks(
   repos: RepoRegistry,
@@ -822,9 +709,6 @@ export async function pruneDanglingConnectionLinks(
   }
   return cleared;
 }
-
-const NO_ORGANIZATION =
-  'Azure DevOps has no organization with that name. Check the organization URL.';
 
 export function createHandlers(s: Services): Handlers {
   const tel = s.telemetry ?? NoopTelemetry;
@@ -892,10 +776,6 @@ export function createHandlers(s: Services): Handlers {
     const error = await openPath(absPath);
     if (error) throw new Error(error);
   };
-  const connectionsChanged = () =>
-    s.broadcast('connections:changed', s.connections.list());
-  const discovery = new DiscoveryHold();
-  const statusRuns = new Map<string, Promise<SecretsStatus>>();
   /**
    * The repository's config with setup, run and apm as they may run on this computer (the commands gate): every
    * reader that runs them takes them from here, never from `loadConfig` alone.
@@ -921,41 +801,6 @@ export function createHandlers(s: Services): Handlers {
   /** The same for what is only shown: none when they cannot be read (the settings themselves say why). */
   const shownCopyOf = (repoPath: string) =>
     copyOf(repoPath).catch(() => [] as string[]);
-  /** Whether a repository's settings are in its project; `folder` for one that is not added yet. */
-  const pageStateOf = async (
-    of: { repo: Repo } | { folder: string; connectionId: string | null },
-  ): Promise<PageState> => {
-    const repo: Repo =
-      'repo' in of
-        ? of.repo
-        : {
-            id: `folder:${of.folder}`,
-            name: path.basename(of.folder),
-            path: of.folder,
-            baseBranch: '',
-            connectionId: of.connectionId,
-            configFound: false,
-            discovered: false,
-            managed: false,
-            overrides: {},
-          };
-    const read = (await s.pageSettings?.(repo)) ?? null;
-    if (read === null) return { state: 'none' };
-    return isPageUnread(read)
-      ? { state: 'unreadable', reason: read.unreadable }
-      : { state: 'settings', base: read.baseBranch ?? null };
-  };
-  /** `repos:pageStates` reads each repository's remote: a few at a time. */
-  const pageStatesAtOnce = limiter(REMOTE_READS_AT_ONCE);
-  /** Open (not done) tasks' worktrees of a repo that still exist, with the task id. */
-  const openWorktrees = (repoId: string) =>
-    s.store.state.tasks
-      .filter((t) => t.status !== 'done')
-      .flatMap((t) =>
-        activeWorkspaces(t)
-          .filter((w) => w.repoId === repoId && existsSync(w.worktreePath))
-          .map((w) => ({ taskId: t.id, worktreePath: w.worktreePath })),
-      );
   const now = s.now ?? Date.now;
   /** The environment a new task gets from its repo: Development or Test, whatever the secrets file says. */
   const repoDefaultOf = (repoId: string): Environment => {
@@ -968,17 +813,6 @@ export function createHandlers(s: Services): Handlers {
       now() + s.settings.get().secrets.productionMinutes * 60_000,
     ).toISOString();
   const reposChanged = () => s.broadcast('repos:changed', s.repos.list());
-  /** What a repository's removal reads: its tasks, the open terminals' folders, git. */
-  const removalDeps = (): RemovalDeps => ({
-    root: s.dataRoot ?? '',
-    git: s.git,
-    tasks: () => s.store.state.tasks,
-    terminalCwds: () => s.terminals.cwds(),
-    busy: (repo) => s.repoBusy?.(repo) ?? null,
-    copySources: copyOf,
-  });
-  /** What the removal questions showed, so a confirm is compared with the folder as it is then. */
-  const shownRemovals = new ShownWork();
 
   const discoverDeps = {
     git: s.git,
@@ -986,19 +820,6 @@ export function createHandlers(s: Services): Handlers {
   };
   /** The secret files and values in a folder (a repo's main checkout or a worktree). */
   const discover = (folder: string) => discoverSecrets(folder, discoverDeps);
-  /** Discovers a repo's secrets and holds them (names and values stay in main) for the import step. */
-  const discoverAndHold = async (repoId: string) => {
-    const r = await discover(s.repos.get(repoId).path);
-    tel.event(
-      'secrets.discovered',
-      undefined,
-      discoveredMeasurements(r.found, r.skipped),
-    );
-    return {
-      held: discovery.hold(repoId, r.found, r.skipped),
-      skipped: r.skipped,
-    };
-  };
   /** The values found in files git tracks in the repo's main checkout (leak watch does not alert on them). */
   const trackedValues = async (repoId: string) => {
     const r = await discover(s.repos.get(repoId).path);
@@ -1038,77 +859,33 @@ export function createHandlers(s: Services): Handlers {
     }
     return m;
   };
-  const secretsChanged = () => {
-    leakWatch.invalidate();
-    diffMatchers.clear();
-    // A status being computed now may predate the change: the next call starts again.
-    statusRuns.clear();
-    s.broadcast('secrets:changed', null);
-  };
-
-  /** Work item types per connection, with icons, for the session. A failed load is not kept, so the next call retries. */
-  const typesCache = new Map<string, Promise<WorkItemTypeMeta[]>>();
-  /** The types already fetched, by connection: a new task's summary names the real In Progress state from them. */
-  const typesKnown = new Map<string, WorkItemTypeMeta[]>();
-  const dropTypes = (connectionId: string) => {
-    typesCache.delete(connectionId);
-    typesKnown.delete(connectionId);
-  };
-
-  /** A single sign-on refusal names the connection's owner and the page that authorises the token. */
-  const hinted = (connectionId: string, e: TrackerError): TrackerError => {
-    const owner = s.connections.find(connectionId)?.github?.owner;
-    if (e.hint !== 'sso' || !owner) return e;
-    const url =
-      /https:\/\/github\.com\/\S+/.exec(e.message)?.[0] ??
-      `https://github.com/orgs/${encodeURIComponent(owner)}/sso`;
-    return new TrackerError(
-      e.kind,
-      `Authorise this token for ${owner}: ${url}`,
-      e.status,
-      e.hint,
-    );
-  };
-
-  /** Runs an Azure DevOps call for a connection; a rejected token flips the status so Settings and the footer turn red. */
-  const withConnection = async <T>(
-    connectionId: string,
-    run: () => Promise<T>,
-  ): Promise<T> => {
-    let result: T;
-    try {
-      result = await run();
-    } catch (e) {
-      // Single sign-on or a missing scope: the token is fine, the connection keeps its status.
-      if (e instanceof TrackerError && e.hint) throw hinted(connectionId, e);
-      const status =
-        (e instanceof TrackerError && e.kind === 'unauthorized') ||
-        e instanceof TokenUnavailableError
-          ? 'unauthorized'
-          : e instanceof TrackerError && e.kind === 'unreachable'
-            ? 'unreachable'
-            : null;
-      if (status) {
-        try {
-          await s.connections.setStatus(connectionId, status);
-          connectionsChanged();
-        } catch {
-          // The connection may be gone; keep the original error.
-        }
-      }
-      throw e;
-    }
-    // A working call proves the token is fine again; heal a stale red status (of a connection still there).
-    const current = s.connections.find(connectionId);
-    if (current && current.status !== 'ok')
-      try {
-        await s.connections.setStatus(connectionId, 'ok');
-        connectionsChanged();
-      } catch {
-        // Status bookkeeping must never fail a successful call.
-      }
-    return result;
-  };
+  const {
+    handlers: connectionHandlers,
+    withConnection,
+    hinted,
+    verifyConnection,
+    checkBeforeSave,
+    saveConnection,
+    forgetMadeConnection,
+    typesKnown,
+  } = createConnectionHandlers({
+    connections: s.connections,
+    trackers: () => s.trackers,
+    repos: s.repos,
+    tasks: () => s.store.state.tasks,
+    brains: () => brain.store,
+    setupCheck: () => setupCheck,
+    settings: s.settings,
+    dreams,
+    builds: s.builds,
+    projects: s.projects,
+    projectGone: s.projectGone,
+    githubConnect: s.githubConnect,
+    githubFetch: s.githubFetch,
+    telemetry: tel,
+    broadcast: (event, payload) => s.broadcast(event, payload),
+    reposChanged,
+  });
 
   const probes: ProbeDeps = {
     platform: s.platform,
@@ -1212,151 +989,6 @@ export function createHandlers(s: Services): Handlers {
           tel.event('home.failed', { kind: f.kind });
       },
     });
-
-  /**
-   * A connection's sign-in was saved or proved good: the setup check's line for it is probed again (once the check has
-   * run), so the setup list and the project reports that read it say so without a Check again.
-   */
-  const signInChanged = (connectionId: string) => {
-    if (!setupCheck.cached()) return;
-    void setupCheck.recheck(`ado:${connectionId}`).catch(() => undefined);
-  };
-
-  const verifyConnection = async (
-    connectionId: string,
-  ): Promise<Connection> => {
-    const c = s.connections.get(connectionId);
-    const { user, uniqueName } = await withConnection(connectionId, () =>
-      s.trackers.tracker(connectionId).repos.probe(c.project),
-    );
-    const updated = await s.connections.setStatus(
-      connectionId,
-      'ok',
-      user,
-      uniqueName,
-    );
-    connectionsChanged();
-    signInChanged(connectionId);
-    return updated;
-  };
-
-  /** A GitHub connect call's client for its token; throws for a fine-grained or missing token. */
-  const githubProbe = async (auth: GithubAuth) => {
-    let token: string | null;
-    if ('connectionId' in auth) {
-      const c = s.connections.get(auth.connectionId);
-      if (c.provider !== 'github')
-        throw new TrackerError('http', 'This is not a GitHub project.');
-      token = await s.connections.token(c.id);
-    } else if ('pat' in auth) {
-      token = auth.pat.trim();
-      if (!token)
-        throw new TrackerError('http', 'Enter a personal access token');
-    } else {
-      token = s.githubConnect?.token() ?? null;
-      if (!token)
-        throw new TrackerError('unauthorized', 'Sign in with GitHub first.');
-    }
-    return { token, probe: connectProbe(token, s.githubFetch ?? fetch) };
-  };
-
-  /** The account a new connection's token signs in as, checked with a throwaway client before anything is written. */
-  const checkConnection = async (
-    input: ConnectionInput,
-  ): Promise<{ user: string; uniqueName: string | null }> => {
-    if (input.provider === 'github') {
-      // assertCanSave has made sure of the block.
-      const gh = input.github!;
-      const { client } = connectProbe(input.pat.trim(), s.githubFetch ?? fetch);
-      return githubRepos(client, {
-        ...gh,
-        repos: async () => [],
-      }).probe('');
-    }
-    const organizationUrl = s.connections.normalizeUrl(
-      input.organizationUrl,
-      input.provider,
-    );
-    const probe = new AdoClient(organizationUrl, async () => input.pat.trim());
-    return probe.verify(input.project.trim()).catch((e: unknown) => {
-      // A 404 says which of the two is not there by its route: say that in words, not the route.
-      if (e instanceof AdoError && e.status === 404)
-        throw new AdoError(
-          e.kind,
-          e.path,
-          e.path.includes('/_apis/projects/')
-            ? `Azure DevOps has no project named "${input.project.trim()}" in that organization. Check the name.`
-            : NO_ORGANIZATION,
-          404,
-        );
-      throw e;
-    });
-  };
-
-  /** Everything a save refuses, writing nothing: the store's own refusals, then the token's account. */
-  const checkBeforeSave = async (input: ConnectionInput) => {
-    await s.connections.assertCanSave(input);
-    return checkConnection(input);
-  };
-
-  /**
-   * Removes a connection a join made a moment ago, when the join failed after, unless something uses it by now: a
-   * repository, a task, a brain, its bots' settings or a fetch. True when it was removed.
-   */
-  const forgetMadeConnection = async (id: string): Promise<boolean> => {
-    const fetchStates = s.projects?.['project:fetchStates'];
-    const used = await connectionInUse(id, {
-      repos: s.repos.list(),
-      tasks: s.store.state.tasks,
-      brains: brain.store.list(),
-      botProjects: s.settings.get().bots.projects,
-      fetchStates: fetchStates && ((c) => fetchStates(c)),
-    });
-    if (used) return false;
-    await s.connections.remove(id);
-    s.trackers.invalidate(id);
-    dropTypes(id);
-    connectionsChanged();
-    s.projectGone?.(id, 'connection');
-    return true;
-  };
-
-  /**
-   * `way`: how a GitHub token was come by, for telemetry; absent when a saved token is kept. Also the save of a
-   * connection made from a project page (`connectionForProject`, with `checkBeforeSave` for its dry run).
-   */
-  const saveConnection = async (
-    input: ConnectionInput,
-    way?: 'sign-in' | 'token',
-  ): Promise<Connection> => {
-    // Verify with a throwaway client before anything is written, so a bad token never lands on disk.
-    const { user, uniqueName } = await checkBeforeSave(input);
-    const saved = await s.connections.save(input);
-    s.trackers.invalidate(saved.id);
-    dropTypes(saved.id);
-    // The unique name is what "assign to me" writes on start; without it a new connection never assigns.
-    const verified = await s.connections.setStatus(
-      saved.id,
-      'ok',
-      user,
-      uniqueName,
-    );
-    connectionsChanged();
-    signInChanged(saved.id);
-    tel.event('connection.saved', {
-      connections: s.connections.list().length,
-      provider: saved.provider,
-      ...(way && { way }),
-    });
-    // A tracker after all: the earlier No-tracker choice no longer holds.
-    if (s.settings.get().onboarding.tracker === 'none')
-      await s.settings.update((cur) =>
-        cur.onboarding.tracker === 'none'
-          ? { ...cur, onboarding: { ...cur.onboarding, tracker: null } }
-          : cur,
-      );
-    return verified;
-  };
 
   // Azure DevOps and github.com links: items, pull requests, sign-in and token pages, Shellie's own release pages (#132);
   // and exactly the install pages Shellie names itself (a repository's tools, the setup check's vendors).
@@ -1630,81 +1262,6 @@ export function createHandlers(s: Services): Handlers {
   });
   const { targetOf: prTargetOf, contextOf: prContext } = pulls;
 
-  /**
-   * Sends a dream's branch (`dream:pr`): the secret check a task's push gets, the push, and a published pull request
-   * to the repo's PR target, or only the push where Shellie can make none. Every failure is a fixed phrase: git's and
-   * Azure DevOps' own errors may name branches, repos and paths.
-   */
-  const sendDream = async (
-    repoId: string,
-    ready: DreamToSend,
-    pushAnyway: boolean,
-  ): Promise<DreamSent> => {
-    if (!pushAnyway) {
-      const matcher = LeakMatcher.from(s.secrets.allValues([repoId]));
-      if (!matcher.empty) {
-        let leak: Environment | null;
-        try {
-          leak = await branchLeaks(ready.worktreePath, ready.baseSha, matcher);
-        } catch {
-          // Never with the error: git's output could hold the lines it was reading.
-          throw dreamRefusal(`${LEAK_UNCHECKED}; not pushed`);
-        }
-        if (leak !== null) {
-          tel.event('secrets.leakDetected', {
-            where: 'push',
-            environment: leak,
-          });
-          throw dreamRefusal(`${LEAK_IN_BRANCH}; not pushed`);
-        }
-      }
-    }
-    try {
-      await s.git
-        .push(ready.worktreePath, 'origin', ready.branch)
-        // An earlier try pushed the branch and the kept proposals changed since: the rebuilt branch has new commits.
-        // It is the dream's own branch, so it replaces what that try pushed (never what someone else pushed since).
-        .catch(() =>
-          s.git.push(ready.worktreePath, 'origin', ready.branch, {
-            forceWithLease: true,
-          }),
-        );
-    } catch (e) {
-      console.error('[dreams] the dream branch was not pushed', e);
-      throw dreamRefusal('Could not push the branch');
-    }
-    const { connection, remotes, availability } = await prTargetOf(repoId);
-    if (!availability.available || !availability.target || !connection)
-      return { as: 'pushed' };
-    try {
-      const { project, repo: repoName } = availability.target;
-      const pulls = s.trackers.tracker(connection.id).pulls;
-      const repo = { place: project, name: repoName };
-      const existing = await pulls.findOpen(repo, ready.branch);
-      const pr =
-        existing ??
-        (await pulls.create(repo, {
-          source: ready.branch,
-          // The repo's PR target, as a dream branches from it.
-          target: targetBranch(
-            await configBaseOf(s.loadConfig, ready.repoPath),
-            remotes,
-          ),
-          title: dreamPrTitle(ready.kept.map((p) => p.title)),
-          description: dreamPrDescription(ready.kept, PR_DESCRIPTION_MAX),
-          item: null,
-          // The owner reviewed the proposals in Shellie, and a dream has no Finish page to publish from.
-          isDraft: false,
-        }));
-      tel.event(existing ? 'pr.linked' : 'pr.created');
-      return { as: 'pr', pr: { id: pr.id, url: pr.url } };
-    } catch (e) {
-      if (e instanceof PageSettingsUnread) throw dreamRefusal(e.message);
-      console.error('[dreams] the pull request was not created', e);
-      throw dreamRefusal('Could not create the pull request');
-    }
-  };
-
   /** The tracker of a connection; null for one that is gone, so callers skip that entry and never guess Azure DevOps. */
   const providerOfConnectionOrNull = (id: string) =>
     s.connections.find(id)?.provider ?? null;
@@ -1765,12 +1322,14 @@ export function createHandlers(s: Services): Handlers {
           .tracker(target.connectionId)
           .items.estimate(itemKeyOf(task, connection)),
       );
-      if (e.originalEstimate === null && e.remainingWork !== null)
+      const key = baselineKeyOf(task, target.connectionId, provider);
+      if (
+        key !== null &&
+        e.originalEstimate === null &&
+        e.remainingWork !== null
+      )
         await s.time.recordBaseline(
-          baselineKey(
-            target.connectionId,
-            itemKey(provider, task.workItem.project, task.workItem.id),
-          ),
+          key,
           e.remainingWork + (e.completedWork ?? 0),
         );
     } catch {
@@ -1788,16 +1347,6 @@ export function createHandlers(s: Services): Handlers {
     ...s.receiver.status,
     copilot: s.copilot.stats,
   });
-  const costServerStatus = (): CostServerStatus =>
-    s.costServer?.sender.status() ?? {
-      connected: false,
-      url: null,
-      email: null,
-      lastSentAt: null,
-      waiting: 0,
-      error: null,
-      budgets: null,
-    };
 
   /** Applies a change to the stored terminal list of a task (never from a stale snapshot). */
   const updateTerminals = async (
@@ -2221,20 +1770,6 @@ export function createHandlers(s: Services): Handlers {
       fromMs: Date.parse(q.from),
       toMs: Date.parse(q.to),
     });
-  /** What the tracker said of each project's line and the line's figures, kept `LINE_KEEP_MS`. */
-  const lineReads = new Map<
-    string,
-    {
-      read: LineRead;
-      triage: boolean;
-      /** The project's tasks and its builds' pull counts the figures were worked out for. */
-      key: string;
-      took: LineHere['took'];
-      changes: Map<string, number>;
-    }
-  >();
-  /** A read under way, by project: Home and the Overview may ask at once. */
-  const linesRunning = new Map<string, Promise<LineView>>();
   const live = createLive({
     git: s.git,
     place: (id) => {
@@ -2258,117 +1793,6 @@ export function createHandlers(s: Services): Handlers {
     builds: async (id) => (await s.lineBots?.(id))?.builds ?? [],
     now,
   });
-  const lineOf = async (
-    connectionId: string,
-    fresh: boolean,
-  ): Promise<LineView> => {
-    const c = s.connections.find(connectionId);
-    if (!c) throw new Error('This project is no longer connected.');
-    const github = c.provider === 'github';
-    const bots = (await s.lineBots?.(c.id)) ?? {
-      builds: [],
-      runs: [],
-      triage: false,
-    };
-    const repos = s.repos.list();
-    const tasks = s.store.state.tasks.filter(
-      (t) => taskConnectionId(t, repos) === c.id,
-    );
-    const key = JSON.stringify([
-      tasks.map((t) => t.id),
-      bots.builds.map((b) => [b.taskId, b.pulls.length]),
-    ]);
-    let kept = lineReads.get(c.id);
-    const old =
-      !kept ||
-      fresh ||
-      kept.triage !== bots.triage ||
-      now() - Date.parse(kept.read.readAt) >= LINE_KEEP_MS;
-    if (!kept || old || kept.key !== key) {
-      const read =
-        kept && !old
-          ? kept.read
-          : await readLine(s.trackers.tracker(c.id), {
-              place: c.project,
-              github,
-              triage: bots.triage,
-              now: now(),
-            });
-      kept = {
-        read,
-        triage: bots.triage,
-        key,
-        ...(await lineFigures(c, tasks, bots.builds)),
-      };
-      lineReads.set(c.id, kept);
-    }
-    const { read, took, changes } = kept;
-    return buildLine(read, {
-      github,
-      place: c.project,
-      tasks,
-      ...bots,
-      took,
-      changes,
-      urlOf: (id, repo) => {
-        try {
-          return s.trackers
-            .tracker(c.id)
-            .items.link(botItemKey(c.project, repo, id));
-        } catch {
-          return null;
-        }
-      },
-    });
-  };
-  /**
-   * The cost of each of a project's items, whenever spent, and the changes each build was asked for: the line's
-   * figures, kept with its tracker read since the report walks the whole ledger.
-   */
-  const lineFigures = async (
-    c: Connection,
-    tasks: Task[],
-    builds: LineHere['builds'],
-  ) => {
-    // All that was ever spent on an item, whenever: its own figure, not a period's.
-    const q: CostReportQuery = {
-      from: new Date(0).toISOString(),
-      to: new Date(now() + 60_000).toISOString(),
-      groupBy: 'project',
-      billableOnly: false,
-    };
-    const rep = costReport(
-      (await ledger()) ?? [],
-      q,
-      reportNames(),
-      costTasks(q),
-      await costRuns(q),
-    );
-    const took: LineHere['took'] = new Map();
-    for (const p of rep.rows)
-      for (const row of p.children) {
-        const [organization, project, id] = row.key.split('\u0000');
-        if (organization === c.organizationUrl && /^\d+$/.test(id))
-          took.set(tookKey(project, Number(id)), row);
-      }
-    const home = projectBrainOf(brain.store.list(), c.id, c.project);
-    const changes = new Map<string, number>();
-    const install = s.brain?.installId;
-    if (home && install)
-      await Promise.all(
-        builds.map(async (b) => {
-          const task = tasks.find((t) => t.id === b.taskId);
-          if (!task || b.pulls.length === 0) return;
-          const use = await readUse(
-            home.path,
-            workKey(task),
-            installPart(install),
-          ).catch(() => null);
-          if (typeof use?.rounds === 'number') changes.set(task.id, use.rounds);
-        }),
-      );
-    return { took, changes };
-  };
   /** Asks where to save a CSV and writes it; null when the dialog is cancelled. */
   const saveCsv = async (name: string, text: string) => {
     // The byte order mark: Excel on Windows reads the file as UTF-8 only with it (accents in titles and names).
@@ -2668,7 +2092,7 @@ export function createHandlers(s: Services): Handlers {
     productionUntil,
     repoDefaultOf,
     recordBaseline,
-    typesKnown: (id) => typesKnown.get(id) ?? null,
+    typesKnown,
     editor: () => s.settings.get().editor,
     dreams: dreams.taskLink,
     projectFolder: async (id) => (await s.projectFolder?.(id)) ?? null,
@@ -2710,8 +2134,8 @@ export function createHandlers(s: Services): Handlers {
     here: t.path !== '',
   });
 
-  /** Per task, the `shellie use` running now: uses of one task run one after another. */
-  const useQueue = new Map<string, Promise<unknown>>();
+  /** Uses of one task run one after another. */
+  const useInTurn = serialByKey();
 
   /**
    * `shellie use`: the task's worktree of the repository `pick` chooses from the project's, made in the task folder on
@@ -2728,18 +2152,8 @@ export function createHandlers(s: Services): Handlers {
     via: 'agent' | 'button',
     out: (line: string) => void,
     signal?: AbortSignal,
-  ): Promise<UseResult> => {
-    const before = useQueue.get(taskId) ?? Promise.resolve();
-    const run = before
-      .catch(() => {})
-      .then(() => useNow(taskId, pick, via, out, signal));
-    const tail = run.catch(() => {});
-    useQueue.set(taskId, tail);
-    void tail.then(() => {
-      if (useQueue.get(taskId) === tail) useQueue.delete(taskId);
-    });
-    return run;
-  };
+  ): Promise<UseResult> =>
+    useInTurn(taskId, () => useNow(taskId, pick, via, out, signal));
 
   type UseResult = { path: string; already: boolean; setupTab?: string };
 
@@ -3170,186 +2584,35 @@ export function createHandlers(s: Services): Handlers {
       ...(await opencodeSessionTurns(task)),
     ].flat();
 
-  /**
-   * The headless writer of a PR draft (#111): Claude Code in print mode, else OpenCode when Claude Code is not there,
-   * from the work item (task.md), what was said in the task's sessions, the commits and the diff. Stored secret
-   * values are sent as [NAME] and the agent may not read the worktree's secret files.
-   */
-  const prHeadless = async (
-    taskId: string,
-    workspaceId: string,
-    signal: AbortSignal,
-  ): Promise<HeadlessResult> => {
-    const task = taskById(taskId);
-    const w = workspaceById(task, workspaceId);
-    const [changes, style, workItem, turns, deny] = await Promise.all([
-      s.git.branchChanges(w.worktreePath, w),
-      fs
-        .readFile(path.join(w.worktreePath, PR_STYLE_FILE), 'utf8')
-        .catch(() => null),
-      fs.readFile(taskFile(task), 'utf8').catch(() => null),
-      taskTurns(task),
-      existsSync(w.worktreePath)
-        ? launch.worktreeDenyTargets(w.worktreePath)
-        : Promise.resolve([] as string[]),
-    ]);
-    if (!changes)
-      return {
-        error: 'Where the branch started is unknown',
-        reason: 'no-base',
-        agent: null,
-      };
-    const matcher = diffMatcher(task);
-    const prompt = matcher.mask(
-      prSummaryPrompt({
-        heading: prHeading(task),
-        ...changes,
-        workItem,
-        turns,
-        style,
-      }),
-      '',
-      true,
-    ).text;
-    const reasonOf = (error: string) =>
-      /timed out/.test(error) ? 'timeout' : 'failed';
-    if (signal.aborted)
-      return { error: 'Skipped', reason: 'skipped', agent: null };
-    // Claude Code unless detection already said it is missing; a run that finds no claude goes on to OpenCode.
-    if (agentsCache?.agents.claude.found !== false) {
-      try {
-        const settings =
-          deny.length > 0
-            ? (s.claudeThemeSettings?.({ deny: denyRulesFor(deny) }) ?? null)
-            : null;
-        const out = await runAgent(
-          s.platform.claudeCommand(null, [
-            ...prSummaryFlags(s.settings.get().prSummaryModel ?? 'sonnet'),
-            ...(settings ? ['--settings', settings] : []),
-          ]),
-          {
-            cwd: w.worktreePath,
-            input: prompt,
-            timeoutMs: PR_SUMMARY_TIMEOUT_MS,
-            signal,
-            // The run's cost is the task's, like its Claude Code tabs.
-            env: {
-              ...telemetryEnv(
-                task.id,
-                s.settings.get().receiverPort,
-                s.usageDir,
-                'pr-summary',
-              ),
-              ...PR_SUMMARY_ENV,
-            },
-          },
-        );
-        return { text: claudeResult(out), agent: 'claude' };
-      } catch (e) {
-        if (!programMissing(e))
-          return {
-            error: errorMessage(e),
-            reason: reasonOf(errorMessage(e)),
-            agent: 'claude',
-          };
-      }
-    }
-    if (signal.aborted)
-      return { error: 'Skipped', reason: 'skipped', agent: null };
-    try {
-      const out = await runAgent(
-        s.platform.opencodeCommand(undefined, prOpencodeArgs()),
-        {
-          cwd: w.worktreePath,
-          input: prompt,
-          timeoutMs: PR_SUMMARY_TIMEOUT_MS,
-          signal,
-          env: prOpencodeEnv({}, deny),
-        },
-      );
-      return { text: opencodeResultWithSession(out).result, agent: 'opencode' };
-    } catch (e) {
-      if (programMissing(e))
-        return {
-          error: 'Neither Claude Code nor OpenCode was found',
-          reason: 'no-agent',
-          agent: null,
-        };
-      return {
-        error: errorMessage(e),
-        reason: reasonOf(errorMessage(e)),
-        agent: 'opencode',
-      };
-    }
-  };
-
-  let prRequestCount = 0;
-  type AgentTab = TabCandidate & {
-    cwd: string;
-    transcript: string | null;
-    opencodeSession: string | null;
-  };
-  /**
-   * The task's Claude Code and OpenCode tabs that run and are not paused, each with its folder, its session and when
-   * its agent last answered: what picking a tab to type into starts from (the PR draft, a brain's answer). None
-   * without tab activity (tests).
-   */
-  const agentTabs = async (task: Task): Promise<AgentTab[]> => {
-    const activity = s.tabActivity;
-    if (!activity) return [];
-    const since = Date.parse(task.createdAt) || 0;
-    // The cheap checks first: only a tab that runs and is not paused has its session read, all at once.
-    const tabs = task.terminals.filter(
-      (def) =>
-        (def.kind === 'claude' || def.kind === 'opencode') &&
-        s.terminals.isRunning(def.id) &&
-        !leakWatch.isPaused(def.id),
-    );
-    return Promise.all(
-      tabs.map(async (def): Promise<AgentTab> => {
-        const kind = def.kind as 'claude' | 'opencode';
-        const cwd = workspaceById(
-          task,
-          def.workspaceId ?? HOME_ID,
-        ).worktreePath;
-        const base = {
-          id: def.id,
-          label: def.label,
-          kind,
-          running: true,
-          paused: false,
-          activity: activity.view(def.id),
-          cwd,
-        };
-        if (kind === 'claude') {
-          const transcript = def.sessionId ? sessionFile(def.sessionId) : null;
-          return {
-            ...base,
-            transcript,
-            opencodeSession: null,
-            lastAgentTurnAt: transcript
-              ? await lastClaudeTurnAt(transcript)
-              : null,
-          };
-        }
-        const latest =
-          (await s.opencodeLatestSession?.(folderPaths(cwd), since)) ?? null;
-        return {
-          ...base,
-          transcript: null,
-          opencodeSession: latest?.id ?? null,
-          lastAgentTurnAt: latest?.updatedAt ?? null,
-        };
-      }),
-    );
-  };
+  const taskWriter = createTaskWriter({
+    git: s.git,
+    platform: s.platform,
+    repos: s.repos,
+    settings: s.settings,
+    terminals: s.terminals,
+    usageDir: s.usageDir,
+    attention: s.attention,
+    tabActivity: () => s.tabActivity,
+    claudeSettings: (o) => s.claudeThemeSettings?.(o) ?? null,
+    opencodeLatestSession: s.opencodeLatestSession,
+    opencodeTurnsSince: s.opencodeTurnsSince,
+    claudeFound: () => agentsCache?.agents.claude.found,
+    runAgent,
+    taskById,
+    taskFile,
+    taskTurns,
+    diffMatcher,
+    paused: (id) => leakWatch.isPaused(id),
+    worktreeDenyTargets: (p) => launch.worktreeDenyTargets(p),
+    sessionFile,
+  });
 
   /** Hands a brain's answer to the task's agent tab (sendAnswer): only a tab that waits at an empty prompt is typed into. */
   const sendBrainAnswer = (taskId: string, question: string, answer: string) =>
     sendAnswer(
       {
         pick: async () =>
-          pickSendTab(await agentTabs(taskById(taskId)), Date.now()),
+          pickSendTab(await taskWriter.agentTabs(taskById(taskId)), Date.now()),
         nextFile: async (cwd) => {
           for (let n = 1; ; n++) {
             const rel = `.shellie/brain-answer-${n}.md`;
@@ -3374,107 +2637,9 @@ export function createHandlers(s: Services): Handlers {
       answer,
     );
 
-  /**
-   * The task's agent tab to ask for a PR draft, and how to ask it; else why none. A tab qualifies when it runs, is
-   * not paused, its session has an agent turn from the last hour, and it waits at an empty prompt (pickTab).
-   */
-  const prPick = async (
-    taskId: string,
-    workspaceId: string,
-  ): Promise<PickResult> => {
-    const task = taskById(taskId);
-    const activity = s.tabActivity;
-    if (!activity) return { reason: 'no-tab' };
-    const prWs = workspaceById(task, workspaceId);
-    const since = Date.parse(task.createdAt) || 0;
-    type Found = AgentTab;
-    const found = await agentTabs(task);
-    const picked = pickTab(found, Date.now());
-    if ('reason' in picked) return picked;
-    const tab = picked.tab as Found;
-    const n = ++prRequestCount;
-    const rel = `.shellie/pr-request-${n}.md`;
-    const abs = path.join(tab.cwd, rel);
-    const style = await fs
-      .readFile(path.join(prWs.worktreePath, PR_STYLE_FILE), 'utf8')
-      .catch(() => null);
-    const line = prRequestLine(rel);
-    return {
-      tab: { id: tab.id, label: tab.label },
-      agent: tab.kind,
-      ask: (signal, onBlocked) =>
-        askTab(
-          {
-            line,
-            writeRequest: async () => {
-              await fs.mkdir(path.dirname(abs), { recursive: true });
-              await fs.writeFile(
-                abs,
-                prRequestText({
-                  repo: s.repos.repoName(prWs.repoId),
-                  branch: prWs.branch,
-                  base: prWs.baseRef ?? null,
-                  worktree: prWs.worktreePath,
-                  style,
-                }),
-              );
-            },
-            removeRequest: () =>
-              fs.rm(abs, { force: true }).catch(() => undefined),
-            begin: async () => {
-              if (tab.kind === 'claude' && tab.transcript) {
-                const file = tab.transcript;
-                const size = await fs
-                  .stat(file)
-                  .then((st) => st.size)
-                  .catch(() => 0);
-                return async () =>
-                  (await readClaudeTurns(file, { fromByte: size })).turns;
-              }
-              const from = Date.now() - 1000;
-              const dirs = folderPaths(tab.cwd);
-              // Looked up at each read: /new in the tab moves it to another session.
-              return async () => {
-                const session =
-                  (await s.opencodeLatestSession?.(dirs, since))?.id ??
-                  tab.opencodeSession;
-                return session
-                  ? (s.opencodeTurnsSince?.(session, from) ?? [])
-                  : [];
-              };
-            },
-            canType: () =>
-              tabVerdict(
-                {
-                  ...tab,
-                  running: s.terminals.isRunning(tab.id),
-                  paused: leakWatch.isPaused(tab.id),
-                  activity: activity.view(tab.id),
-                },
-                Date.now(),
-              ) === 'ok',
-            type: (data) => s.terminals.write(tab.id, data),
-            mute: () => s.attention?.muteNextDone?.(tab.id),
-            unmute: () => s.attention?.unmute?.(tab.id),
-            onState: (listener) =>
-              activity.onState((id, state) => {
-                if (id === tab.id) listener(state);
-              }),
-            alive: () => s.terminals.isRunning(tab.id),
-            onBlocked,
-            setTimer: (fn, ms) => {
-              const t = setTimeout(fn, ms);
-              return () => clearTimeout(t);
-            },
-          },
-          signal,
-        ),
-    };
-  };
-
   const prDrafts = new PrDrafts({
-    pick: prPick,
-    headless: prHeadless,
+    pick: taskWriter.pick,
+    headless: taskWriter.headless,
     finish: (taskId, _ws, text) => {
       const tidied = tidySummary(text);
       return tidied
@@ -3610,7 +2775,7 @@ export function createHandlers(s: Services): Handlers {
     summaryOf,
     removeEmpty: (taskId) => removeEmpty(taskId),
     addHours: (taskId, worked) =>
-      s.time.addAgent(taskId, 'claude-code', worked),
+      s.time.addAgent(taskId, 'claude-code', [worked]),
     leaks: leakWatch,
   });
 
@@ -4369,21 +3534,15 @@ export function createHandlers(s: Services): Handlers {
     ...dreams.handlers,
     ...(s.bots ?? noBotHandlers()),
     ...(s.projects ?? noProjectHandlers()),
-    'dream:prTarget': async (repoId) => {
-      const { availability } = await prTargetOf(repoId);
-      return {
-        available: availability.available,
-        reason: availability.reason,
-      };
-    },
-    'dream:pr': async (repoId, pushAnyway) => {
-      const sent = await dreams.publish(repoId, (ready) =>
-        sendDream(repoId, ready, pushAnyway === true),
-      );
-      return sent.as === 'pr'
-        ? { kind: 'pr', id: sent.pr.id, url: sent.pr.url }
-        : { kind: 'pushed', branch: sent.branch };
-    },
+    ...createDreamPullHandlers({
+      publish: dreams.publish,
+      git: s.git,
+      secrets: s.secrets,
+      tracker: (id) => s.trackers.tracker(id),
+      prTargetOf: pulls.targetOf,
+      loadConfig: (p, o) => s.loadConfig(p, o),
+      telemetry: tel,
+    }),
     ...createReaderHandlers(s.reader),
     ...createDocsHandlers({
       taskById,
@@ -4420,208 +3579,43 @@ export function createHandlers(s: Services): Handlers {
       providerOf: providerOfConnectionOrNull,
       projectOf: (task) => {
         const repos = s.repos.list();
-        const id = taskConnectionId(task, repos);
         return (
-          s.connections.list().find((c) => c.id === id)?.project ??
+          s.connections.find(taskConnectionId(task, repos))?.project ??
           repos.find((r) => r.id === task.repoId)?.name ??
           null
         );
       },
       tracker: s.tracker,
     }),
-    'repos:list': async () => s.repos.list(),
-    'repos:githubNames': async (connectionId) =>
-      s.connections.find(connectionId)?.provider === 'github'
-        ? githubReposOf(connectionId)
-        : [],
-    'repos:inspect': async (folder) => {
-      const r = await inspectRepo(folder, {
-        git: s.git,
-        connections: s.connections.list(),
-      });
-      // One discovery: the count only (names and values stay here); a failure just shows nothing.
-      const secretsFound = await discover(folder)
-        .then(
-          (d) =>
-            new Set(d.found.filter((f) => f.secretLike).map((f) => f.name))
-              .size,
-        )
-        .catch(() => 0);
-      tel.event('repo.inspected', {
-        remote: r.remote?.provider ?? 'none',
-        linked: r.remote?.connectionId != null,
-        lockfile: r.facts.lockfile ?? 'none',
-        dotnet: r.facts.dotnet.length > 0,
-        devScript: r.facts.devScript !== null,
-        apm: r.facts.apm,
-        existingConfig: r.facts.existing !== null,
-        secrets: secretsFound > 0,
-      });
-      return { ...r, secretsFound };
-    },
-    'repos:pageState': (folder, connectionId) =>
-      pageStateOf({ folder, connectionId }),
-    'repos:pageStates': async () => {
-      const states = await Promise.all(
-        s.repos
-          .list()
-          .map(
-            async (r) =>
-              [
-                r.id,
-                await pageStatesAtOnce(() => pageStateOf({ repo: r })),
-              ] as const,
-          ),
-      );
-      return Object.fromEntries(
-        states.filter(([, now]) => now.state !== 'none'),
-      );
-    },
-    'repos:add': async (folder, options) => {
-      // Shellie does not read the file of a repository whose settings are in the project: it writes none either.
-      if (options?.writeConfig !== undefined) {
-        const now = await pageStateOf({
-          folder,
-          connectionId: options.connectionId ?? null,
-        });
-        if (now.state === 'unreadable') throw new Error(now.reason);
-        if (now.state === 'settings')
-          throw new Error(
-            `${path.basename(folder)}'s settings come from the project. Shellie does not write a .shellie.yml for it.`,
-          );
-      }
-      // A new repo inherits its project's on-start options until it gets its own.
-      const repo = await s.repos.add(folder, options);
-      reposChanged();
-      tel.event('repo.added', {
-        repos: s.repos.list().length,
-        wroteConfig: options?.writeConfig !== undefined,
-      });
-      return repo;
-    },
-    'repos:removeCheck': async (id) =>
-      removalCheck(removalDeps(), s.repos.get(id), shownRemovals),
-    'repos:remove': async (id, options) => {
-      const repo = s.repos.find(id);
-      const root = s.dataRoot;
-      const deletes = !!repo && !!root && deletesFolder(root, repo);
-      if (repo && root && deletes) {
-        // Shellie's copy goes only when the person confirmed what it loses, and nothing works in it now.
-        if (options?.deleteFolder !== true)
-          throw new Error(
-            `Removing ${repo.name} deletes Shellie’s copy of it. Confirm it first.`,
-          );
-        const d = removalDeps();
-        const refusal = removalRefusal(d, repo);
-        if (refusal) throw new Error(refusal);
-        // What the folder holds now against what the person saw; a removal that stopped half way was confirmed then.
-        if (!repo.removing) {
-          const seen = await removalSeenRefusal(
-            d,
-            repo,
-            shownRemovals,
-            options.seen,
-          );
-          if (seen) throw new Error(seen);
-        }
-        // A running dream works in the clone's git: it ends before anything is deleted.
-        if (!(await dreams.stopFor(repo.id).catch(() => false)))
-          throw new Error(
-            `A dream running on ${repo.name} did not stop. Try again in a moment.`,
-          );
-        await s.repos.remove(id, {
-          deleteFolder: true,
-          root,
-          alsoDelete: async () => {
-            await removeWorktreeFolder(root, repo);
-            await removeLocalFiles(root, repo);
-          },
-        });
-      } else await s.repos.remove(id);
-      reposChanged();
-      tel.event('repo.removed', { deletedCopy: deletes });
-      // Its dreams go with it: a running dream, an open result, its dream settings and state. Never fails the removal.
-      if (repo)
-        await dreams
-          .repoRemoved(repo)
-          .catch((e: unknown) =>
-            console.error(
-              '[dreams] a removed repo’s dreams were not cleared',
-              e,
-            ),
-          );
-    },
-    'repos:dismissKept': async (id) => {
-      await s.repos.dismissKept(id);
-      reposChanged();
-    },
-    'repos:acceptRemote': async (id, identity) => {
-      const repoId = z.string().min(1).max(200).parse(id);
-      const accepted = z.string().min(1).max(500).nullable().parse(identity);
-      if (accepted !== null) {
-        const r = s.repos.list().find((x) => x.id === repoId);
-        if (!r) throw new Error('That repository is no longer in Shellie.');
-        // Only the address the folder has now, read through main's shared remote cache: a stale screen confirms nothing.
-        const now = await readRemote(
-          {
-            remoteUrl:
-              s.brain && 'remoteUrl' in s.brain && s.brain.remoteUrl
-                ? s.brain.remoteUrl
-                : (p) => s.git.remoteUrl(p, 'origin'),
-          },
-          r.path,
-        );
-        if (!now.ok || now.identity !== accepted)
-          throw new Error(
-            `The folder of ${r.name} no longer has that address. Check again, then answer for the address it has now.`,
-          );
-      }
-      const repo = await s.repos.setAcceptedRemote(repoId, accepted);
-      reposChanged();
-      return repo;
-    },
-    'repos:usePath': async (id, folder, o) => {
-      const repoId = z.string().min(1).max(200).parse(id);
-      const picked = z.string().min(1).max(4000).parse(folder);
-      const acceptFork = z
-        .string()
-        .min(1)
-        .max(500)
-        .optional()
-        .parse(o?.acceptFork);
-      const before = s.repos.find(repoId);
-      const result = await repointRepo(
-        {
-          repo: (x) => s.repos.find(x),
-          tasks: () => s.store.state.tasks,
-          remote: (f) =>
-            readRemote(
-              {
-                remoteUrl:
-                  s.brain && 'remoteUrl' in s.brain && s.brain.remoteUrl
-                    ? s.brain.remoteUrl
-                    : (p) => s.git.remoteUrl(p, 'origin'),
-              },
-              f,
-            ),
-          pageIdentity: async (r) => (await s.repoPageIdentity?.(r)) ?? null,
-          repoint: (x, f) => s.repos.repoint(x, f),
-          accept: (x, i) => s.repos.setAcceptedRemote(x, i),
-        },
-        repoId,
-        picked,
-        { acceptFork },
-      );
-      if (result.ok) reposChanged();
-      // What Shellie kept for its own copy stays where it is: said, never deleted unasked.
-      const keptIn = result.ok && before ? localFilesOf(before) : null;
-      const files = keptIn ? await removalFiles(before!) : [];
-      tel.event('repo.usePath', { ok: result.ok });
-      return keptIn && files.length > 0
-        ? { ok: true, kept: { folder: keptIn, files } }
-        : result;
-    },
-    'repos:pickFolder': () => s.pickFolder(),
+    ...createRepoHandlers({
+      repos: s.repos,
+      connections: s.connections,
+      git: s.git,
+      secrets: s.secrets,
+      tasks: () => s.store.state.tasks,
+      terminalCwds: () => s.terminals.cwds(),
+      editors,
+      dreams,
+      dataRoot: s.dataRoot,
+      repoBusy: s.repoBusy,
+      repoPageIdentity: s.repoPageIdentity,
+      pageSettings: s.pageSettings,
+      remoteUrl:
+        s.brain?.remoteUrl ?? ((p: string) => s.git.remoteUrl(p, 'origin')),
+      githubReposOf,
+      loadConfig: (p, o) => s.loadConfig(p, o),
+      commandsFor,
+      copyOf,
+      shownCopyOf,
+      discover,
+      pickFolder: s.pickFolder,
+      pickFile: s.pickFile,
+      opensFolders: !!s.openPath,
+      openFolder,
+      revealFile,
+      telemetry: tel,
+      reposChanged,
+    }),
     'agents:detect': (force) => detectAgentsCached(!!force),
     'setup:check': (force) => {
       // A forced check (Check again) also finds an installer added meanwhile.
@@ -4658,50 +3652,6 @@ export function createHandlers(s: Services): Handlers {
         : { message: 'A model cannot be tested now' };
       return failure ? { ok: false, message: failure.message } : { ok: true };
     },
-    'repos:config': async (repoId) => {
-      // A repo kept in Shellie only (no file) starts from the base branch it was added with when that still exists,
-      // else the detected default; refresh corrects a stale stored value (#120) before the merge uses it.
-      const repo = s.repos.get(repoId).configFound
-        ? s.repos.get(repoId)
-        : await s.repos.refresh(repoId);
-      // New task, quick start, the run tabs and the palette offer only the commands that may run here.
-      const {
-        config: gated,
-        gate,
-        defaults,
-      } = await commandsFor(repo, {
-        lenient: true,
-      });
-      const {
-        sources,
-        file,
-        fileError,
-        pageUnread,
-        fromPage,
-        pageCommands,
-        page,
-        ...config
-      } = gated;
-      return {
-        config,
-        worktreeRoot: worktreeRoot(repo.path),
-        sources,
-        file,
-        fileError,
-        ...(pageUnread && { pageUnread }),
-        ...(fromPage &&
-          page &&
-          pageCommands &&
-          defaults && {
-            page: {
-              settings: page,
-              commands: pageCommands,
-              defaults,
-              waits: fieldsWaiting(gate, repo.overrides),
-            },
-          }),
-      };
-    },
 
     'tasks:folderPreview': (repoId, connectionId, slug) =>
       taskSetup.folderPreview(repoId, connectionId, slug),
@@ -4730,7 +3680,6 @@ export function createHandlers(s: Services): Handlers {
               branch: '',
               ahead: 0,
               behind: 0,
-              hasUpstream: false,
               files: [],
             };
           throw e;
@@ -5228,431 +4177,25 @@ export function createHandlers(s: Services): Handlers {
     'terminals:exitCode': async (id) => s.terminals.exitCode(id),
     'terminals:reportScheme': async (id, scheme) =>
       s.terminals.reportScheme(id, scheme === 'dark' ? 'dark' : 'light'),
-    'secrets:list': async (scope) =>
-      s.secrets.list(
-        scope === 'all' ? 'all' : ({ repoId: scope } as SecretScope),
-      ),
-    'secrets:save': async (input) => {
-      const saved = await s.secrets.save(input);
-      secretsChanged();
-      return saved;
-    },
-    'secrets:delete': async (id) => {
-      await s.secrets.delete(id);
-      secretsChanged();
-    },
-    'secrets:reveal': async (id, env) => s.secrets.reveal(id, env),
-    'secrets:importPlan': async (repoId) => {
-      const { skipped } = await discoverAndHold(repoId);
-      const held = discovery.entries(repoId);
-      return {
-        rows: buildImportPlan(held, s.secrets.plainValues(repoId)),
-        sources: importSources(held),
-        skipped,
-      };
-    },
-    'secrets:forget': async (repoId) => discovery.drop(repoId),
-    'secrets:import': async (request) => {
-      const repo = s.repos.get(request.repoId);
-      // Broadcast even after a failure part-way: some secrets may have been saved.
-      try {
-        const result = await importSecrets(request, {
-          hold: discovery,
-          store: s.secrets,
-          git: s.git,
-          repoPath: repo.path,
-          worktrees: async () => {
-            const copy = await shownCopyOf(repo.path);
-            return s.store.state.tasks
-              .filter((t) => t.status !== 'done')
-              .flatMap((t) => activeWorkspaces(t))
-              .filter((w) => w.repoId === repo.id && existsSync(w.worktreePath))
-              .map((w) => ({ worktreePath: w.worktreePath, copy }));
-          },
-        });
-        tel.event(
-          'secrets.imported',
-          {
-            environments: ENVIRONMENTS.filter((e) =>
-              request.picks.some((p) => p.env === e),
-            ).join(','),
-            rewriteWorktreeCopies: request.rewriteWorktreeCopies === true,
-          },
-          {
-            values: result.values,
-            worktreesRewritten: result.worktreesRewritten,
-            filesChanged: result.filesChanged.length,
-          },
-        );
-        return result;
-      } finally {
-        secretsChanged();
-      }
-    },
-    'secrets:status': (repoId) => {
-      // Several screens ask at once (the manager, a task bar per task): one computation answers them all.
-      const running = statusRuns.get(repoId);
-      if (running) return running;
-      const run = (async (): Promise<SecretsStatus> => {
-        // A removed repo's id can still be on a screen (tasks keep it): nothing to show, and no error notice.
-        const repo = s.repos.find(repoId);
-        if (!repo)
-          return { state: 'empty', reasons: [], given: [], secrets: 0 };
-        return computeStatus({
-          repoId,
-          repoPath: repo.path,
-          rootOf: (entry) => rootOf(repo, entry),
-          copy: await shownCopyOf(repo.path),
-          store: s.secrets,
-          git: s.git,
-          userSecretsDir: discoverDeps.userSecretsDir,
-          worktrees: openWorktrees(repoId),
-        });
-      })().finally(() => {
-        if (statusRuns.get(repoId) === run) statusRuns.delete(repoId);
-      });
-      statusRuns.set(repoId, run);
-      return run;
-    },
-    'secrets:cleanWorktrees': async (repoId, taskId) => {
-      const repo = s.repos.get(repoId);
-      const copy = await copyOf(repo.path);
-      const names = storedNames(s.secrets, repoId);
-      const cleaned = await cleanAll(
-        openWorktrees(repoId).filter(
-          (w) => taskId === undefined || w.taskId === taskId,
-        ),
-        (p) => cleanWorktree(p, copy, names, s.git),
-      );
-      try {
-        // Only the cleaned tasks' secret tabs start again, now without the old file next to them.
-        for (const id of cleaned) {
-          const task = s.store.state.tasks.find((t) => t.id === id);
-          if (!task) continue;
-          try {
-            await respawnSecretTabs(
-              task,
-              'development',
-              'The worktree was cleaned',
-            );
-          } catch (e) {
-            console.error('[secrets] could not restart a cleaned task', e);
-          }
-        }
-      } finally {
-        tel.event(
-          'secrets.worktreesCleaned',
-          { from: taskId === undefined ? 'secrets' : 'task' },
-          { count: cleaned.length },
-        );
-        secretsChanged();
-      }
-      return cleaned;
-    },
-    'secrets:repoDefault': async (repoId) => repoDefaultOf(repoId),
-    'secrets:setRepoDefault': async (repoId, env) => {
-      await s.secrets.setRepoDefault(repoId, env);
-      secretsChanged();
-    },
-    'connections:list': async () => s.connections.list(),
-    'connections:save': (input) =>
-      saveConnection(input, input.provider === 'github' ? 'token' : undefined),
-    'connections:update': async (id, patch) => {
-      const updated = await s.connections.patch(id, patch);
-      connectionsChanged();
-      return updated;
-    },
-    'connections:probe': async (input) => {
-      const stored = input.connectionId
-        ? s.connections.get(input.connectionId)
-        : null;
-      // A GitHub project has no project list to pick from: its own probe says who the token is.
-      if (stored?.provider === 'github') {
-        // A refused token marks the project, as verifying it does.
-        const who = await withConnection(stored.id, () =>
-          s.trackers.tracker(stored.id).repos.probe(''),
-        );
-        return { ...who, projects: [], canListProjects: false };
-      }
-      // A stored token only ever goes to its own organization, whatever URL came with it.
-      const organizationUrl = input.connectionId
-        ? s.connections.get(input.connectionId).organizationUrl
-        : s.connections.normalizeUrl(input.organizationUrl);
-      const pat = input.connectionId
-        ? await s.connections.token(input.connectionId)
-        : (input.pat ?? '').trim();
-      if (!pat) throw new Error('Enter a personal access token');
-      const client = new AdoClient(organizationUrl, async () => pat);
-      try {
-        // A 404 on the sign-in call means the organization itself is not there: say that, not the API route.
-        const who = await client.whoAmI().catch((e: unknown) => {
-          if (e instanceof AdoError && e.status === 404)
-            throw new AdoError(e.kind, e.path, NO_ORGANIZATION, 404);
-          throw e;
-        });
-        let projects: { id: string; name: string }[] = [];
-        let canListProjects = true;
-        try {
-          projects = await client.projects();
-        } catch (e) {
-          if (!(
-            e instanceof AdoError &&
-            (e.status === 401 || e.status === 403)
-          ))
-            throw e;
-          canListProjects = false;
-        }
-        return { ...who, projects, canListProjects };
-      } catch (e) {
-        tel.event('connection.probeFailed', {
-          status: e instanceof AdoError ? (e.status ?? 0) : 0,
-        });
-        throw e;
-      }
-    },
-    'connections:saveMany': async (input) => {
-      const organizationUrl = input.connectionId
-        ? s.connections.get(input.connectionId).organizationUrl
-        : s.connections.normalizeUrl(input.organizationUrl, input.provider);
-      const pat = input.connectionId
-        ? await s.connections.token(input.connectionId)
-        : (input.pat ?? '');
-      const known = new Set(
-        s.connections
-          .list()
-          .filter((c) => c.organizationUrl === organizationUrl)
-          .map((c) => c.project.toLowerCase()),
-      );
-      const saved: Connection[] = [];
-      for (const raw of input.projects) {
-        const project = raw.trim();
-        if (!project || known.has(project.toLowerCase())) continue;
-        known.add(project.toLowerCase());
-        saved.push(
-          await saveConnection({
-            organizationUrl,
-            project,
-            pat,
-            provider: input.provider,
-            workItemOnStart: input.workItemOnStart,
-          }),
-        );
-      }
-      return saved;
-    },
-    'connections:remove': async (id) => {
-      s.connections.get(id);
-      // A build could not tell its item any more how it ended.
-      const build = await s.builds?.whyNotDisconnect(id);
-      if (build) throw new Error(build);
-      for (const r of s.repos.list())
-        if (r.connectionId === id) await s.repos.setConnection(r.id, null);
-      const archived = await brain.store.archiveByConnection(id);
-      await s.connections.remove(id);
-      s.projectGone?.(id, 'connection');
-      s.trackers.invalidate(id);
-      dropTypes(id);
-      connectionsChanged();
-      reposChanged();
-      // The project's dream setup goes with it.
-      await dreams.projectsChanged();
-      for (const brainId of archived) s.broadcast('brain:changed', { brainId });
-      tel.event('connection.removed');
-    },
-    'connections:verify': async (id) => verifyConnection(id),
-    'github:connect:start': async () => {
-      if (!s.githubConnect)
-        throw new Error(
-          "Shellie's GitHub sign-in is not set up in this build. Paste a token instead.",
-        );
-      return s.githubConnect.start();
-    },
-    'github:connect:cancel': async () => s.githubConnect?.cancel(),
-    'github:connect:openPage': async () => s.githubConnect?.openPage(),
-    'github:connect:probe': async (auth) =>
-      (await githubProbe(auth)).probe.owners(),
-    'github:connect:boards': async (auth, owner) =>
-      (await githubProbe(auth)).probe.boards(owner),
-    'github:connect:save': async (input) => {
-      const { auth, board, ownerKind, workItemOnStart } = input;
-      const owner = input.owner.trim();
-      if (!/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(owner))
-        throw new Error('Choose the GitHub owner from the list.');
-      const { token, probe } = await githubProbe(auth);
-      const ofOwner = (c: Connection) =>
-        c.provider === 'github' &&
-        c.github?.owner.toLowerCase() === owner.toLowerCase();
-      const ofBoard = (c: Connection) =>
-        ofOwner(c) &&
-        (c.github?.board?.number ?? null) === (board?.number ?? null);
-      // Changing the board keeps the stored token; Update token replaces it. Either way the owner stays.
-      const ownId = 'connectionId' in auth ? auth.connectionId : input.tokenFor;
-      const own = ownId === undefined ? null : s.connections.get(ownId);
-      if (own && !ofOwner(own))
-        throw new Error(
-          'A project keeps its owner. Connect a new project for another owner.',
-        );
-      const id = own?.id;
-      // One project per owner and board: another would silently take over its token and on-start settings.
-      if (s.connections.list().some((c) => c.id !== id && ofBoard(c)))
-        throw new Error('This board is already connected.');
-      // Another account's token would save, then fail on every call: it must reach the project's owner.
-      if (input.tokenFor !== undefined && !('connectionId' in auth)) {
-        const { owners } = await probe.owners();
-        if (!owners.some((o) => o.login.toLowerCase() === owner.toLowerCase()))
-          throw new TrackerError(
-            'unauthorized',
-            `This token cannot reach ${owner}. Sign in as an account that can.`,
-          );
-      }
-      const saved = await saveConnection(
-        {
-          id,
-          provider: 'github',
-          organizationUrl: `https://github.com/${owner}`,
-          project: board?.title ?? owner,
-          pat: token,
-          github: { owner, ownerKind, board },
-          workItemOnStart,
-        },
-        'signIn' in auth ? 'sign-in' : 'pat' in auth ? 'token' : undefined,
-      );
-      // A project is saved: the sign-in lets go of any token it holds.
-      s.githubConnect?.forget();
-      return saved;
-    },
-    'repos:setConnection': async (repoId, connectionId) => {
-      if (connectionId !== null) s.connections.get(connectionId);
-      const repo = await s.repos.setConnection(repoId, connectionId);
-      reposChanged();
-      // A repo dreams for its own project only.
-      await dreams.projectsChanged();
-      tel.event('repo.connectionLinked', { linked: connectionId !== null });
-      return repo;
-    },
-    'repos:setWorkItemOnStart': async (repoId, settings) => {
-      const repo = await s.repos.setWorkItemOnStart(repoId, settings);
-      reposChanged();
-      return repo;
-    },
-    'repos:clearWorkItemOnStart': async (repoId) => {
-      const repo = await s.repos.clearWorkItemOnStart(repoId);
-      reposChanged();
-      return repo;
-    },
-    'repos:setAgentCommands': async (repoId, commands) => {
-      const repo = await s.repos.setAgentCommands(repoId, commands);
-      reposChanged();
-      return repo;
-    },
-    'repos:setOverride': async (repoId, key, value) => {
-      const repo = await s.repos.setOverride(
-        repoId,
-        key,
-        value as RepoOverrides[typeof key] | null,
-      );
-      reposChanged();
-      tel.event('settings.repoOverride', { key, reset: value === null });
-      return repo;
-    },
-    'repos:copyEntries': async (repoId) => {
-      // Read-only, like secrets:status: a removed repo answers empty.
-      const repo = s.repos.find(repoId);
-      if (!repo) return { entries: [], suggestions: [] };
-      const copy = await shownCopyOf(repo.path);
-      const result = await inspectCopyEntries(repo.path, copy, {
-        git: s.git,
-        rootOf: (entry) => rootOf(repo, entry),
-        secretFiles: async (repoPath) => {
-          const tracked = await trackedIn(s.git, repoPath);
-          if (!tracked) return [];
-          return (
-            await holdingSources(
-              repoPath,
-              (entry) => rootOf(repo, entry),
-              copy,
-              storedNames(s.secrets, repoId),
-              tracked,
-            )
-          ).files;
-        },
-      });
-      const counts: Record<string, number> = {};
-      for (const e of result.entries)
-        counts[e.state] = (counts[e.state] ?? 0) + 1;
-      tel.event('settings.copyEntries', undefined, {
-        ...counts,
-        suggestions: result.suggestions.length,
-      });
-      return result;
-    },
-    'repos:reveal': async (repoId, rel) => {
-      const repo = s.repos.get(repoId);
-      // A copied file of a clone Shellie keeps may be in its local folder.
-      const target =
-        rel === null ? repo.path : insideDir(await rootOf(repo, rel), rel);
-      if (target === null) throw new Error('That path is outside the repo');
-      if (rel === null && s.openPath) {
-        await openFolder(target);
-        return;
-      }
-      revealFile(target);
-    },
-    'repos:pickFile': async (repoId) => {
-      const repo = s.repos.get(repoId);
-      const picked = await s.pickFile(repo.path);
-      if (picked === null) return null;
-      // Both resolved, so a repo reached through a symlink still matches what the dialog returns.
-      const real = (p: string) => fs.realpath(p).catch(() => p);
-      const root = await real(repo.path);
-      const rel = toRel(root, await real(picked));
-      if (!rel || insideDir(root, rel) === null)
-        throw new Error('Pick a file inside the repo');
-      return rel;
-    },
-    'repos:openConfigFile': async (repoId) => {
-      const repo = s.repos.get(repoId);
-      const file = await configFileFor(repo.path);
-      if (!file) throw new Error(`${repo.name}: no .shellie.yml to open`);
-      try {
-        await editors.openFile(repo.id, repo.path, file);
-      } catch {
-        await openFolder(file);
-      }
-    },
-    'repos:createConfigFile': async (repoId) => {
-      const repo = await s.repos.refresh(repoId);
-      const effective = await s.loadConfig(repo.path, { lenient: true });
-      if (effective.pageUnread) throw new Error(effective.fileError ?? '');
-      // Written to the file, the page's commands would count as this computer's own and be accepted unseen.
-      if (effective.fromPage)
-        throw new Error(
-          `${repo.name}'s settings are in the project. Shellie does not read .shellie.yml for it.`,
-        );
-      const text = configDiffYaml(
-        effective,
-        await shellieDefaults(repo.path, false, s.git),
-      );
-      try {
-        await fs.writeFile(path.join(repo.path, '.shellie.yml'), text, {
-          flag: 'wx',
-        });
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code === 'EEXIST')
-          throw new Error(`${repo.name}: .shellie.yml already exists`);
-        throw e;
-      }
-      await s.repos.clearOverrides(repoId);
-      const saved = await s.repos.refresh(repoId);
-      reposChanged();
-      tel.event('settings.repoOverride', { key: 'all', reset: true });
-      return saved;
-    },
-    'repos:setDiscovered': async (repoId, discovered) => {
-      const repo = await s.repos.setDiscovered(repoId, discovered);
-      reposChanged();
-      return repo;
-    },
+    ...createSecretHandlers({
+      secrets: s.secrets,
+      repos: s.repos,
+      git: s.git,
+      tasks: () => s.store.state.tasks,
+      userSecretsDir: discoverDeps.userSecretsDir,
+      discover,
+      copyOf,
+      shownCopyOf,
+      repoDefaultOf,
+      respawnSecretTabs,
+      valuesChanged: () => {
+        leakWatch.invalidate();
+        diffMatchers.clear();
+      },
+      telemetry: tel,
+      broadcast: (event, payload) => s.broadcast(event, payload),
+    }),
+    ...connectionHandlers,
     'tasks:scanWorkspaces': async (taskId) => {
       // Finish, setup and Reopen work from the task's workspace list; it must not change under them.
       if (taskById(taskId).status !== 'ready') return [];
@@ -5748,90 +4291,6 @@ export function createHandlers(s: Services): Handlers {
         return pr;
       }
     },
-    'workItems:currentIteration': async (connectionId) => {
-      const c = s.connections.get(connectionId);
-      return withConnection(connectionId, async () => {
-        const sprints = s.trackers.tracker(connectionId).sprints;
-        return sprints ? sprints.current(c.project) : null;
-      });
-    },
-    'workItems:search': async (connectionId, search) => {
-      const c = s.connections.get(connectionId);
-      tel.event('workItems.search', {
-        scope: search.scope,
-        hasText: search.text.trim().length > 0,
-        screen: search.screen,
-      });
-      return withConnection(connectionId, async () => {
-        const client = s.trackers.tracker(connectionId);
-        const iteration =
-          search.scope === 'sprint' && client.sprints
-            ? await client.sprints.current(c.project)
-            : null;
-        if (search.scope === 'sprint' && !iteration) return [];
-        return client.items.search({
-          place: c.project,
-          scope: search.scope,
-          text: search.text,
-          iterationPath: iteration?.path ?? null,
-        });
-      });
-    },
-    'workItems:sprint': async (connectionId, iterationId, team) => {
-      const c = s.connections.get(connectionId);
-      return withConnection(connectionId, async () => {
-        const sprints = s.trackers.tracker(connectionId).sprints;
-        return sprints
-          ? sprints.sprint(c.project, iterationId, team)
-          : { iteration: null, rows: [] };
-      });
-    },
-    'workItems:iterations': async (connectionId) => {
-      const c = s.connections.get(connectionId);
-      return withConnection(connectionId, async () => {
-        const sprints = s.trackers.tracker(connectionId).sprints;
-        return sprints ? sprints.list(c.project) : [];
-      });
-    },
-    'workItems:types': async (connectionId) => {
-      const c = s.connections.get(connectionId);
-      let hit = typesCache.get(connectionId);
-      if (!hit) {
-        const client = s.trackers.tracker(connectionId);
-        hit = withConnection(connectionId, () =>
-          client.items.types(c.project),
-        ).then((types) =>
-          Promise.all(
-            types.map(async ({ iconUrl, ...t }) => ({
-              ...t,
-              icon: iconUrl ? await client.items.icon(iconUrl) : null,
-            })),
-          ),
-        );
-        typesCache.set(connectionId, hit);
-        const fetched = hit;
-        hit.then(
-          (types) => {
-            if (typesCache.get(connectionId) === fetched)
-              typesKnown.set(connectionId, types);
-          },
-          () => {},
-        );
-        hit.catch(() => {
-          if (typesCache.get(connectionId) === hit) dropTypes(connectionId);
-        });
-      }
-      return hit;
-    },
-    'workItems:get': async (connectionId, id, project) => {
-      const c = s.connections.get(connectionId);
-      const n = Number(id);
-      if (!Number.isInteger(n) || n < 1) return null;
-      const [item] = await withConnection(connectionId, () =>
-        s.trackers.tracker(connectionId).items.list(project ?? c.project, [n]),
-      );
-      return item ?? null;
-    },
     'shell:openExternal': async (url) => {
       if (!allowedExternal(url))
         throw new Error(`Opening ${url} is not allowed`);
@@ -5870,59 +4329,11 @@ export function createHandlers(s: Services): Handlers {
         throw new Error('That budget is not known');
       await s.unattended?.goOn(vendor, on);
     },
-    'costServer:status': async () => costServerStatus(),
-    'costServer:connect': async (c) => {
-      const cs = s.costServer;
-      if (!cs) throw new Error('The cost server is not available');
-      const conn = {
-        url: c.url.trim(),
-        email: c.email.trim(),
-        key: c.key.trim(),
-      };
-      // An empty key keeps the saved one (it never goes to the renderer), but only for the same server.
-      const saved = conn.key ? null : cs.store.get();
-      if (saved && saved.url === conn.url) conn.key = saved.key;
-      // The error is the attempt's: the old connection (still saved) is not shown as fine next to it.
-      const failed = (error: string): CostServerStatus => ({
-        ...cs.sender.status(),
-        connected: false,
-        error,
-      });
-      // The client does not check the address, and the key must never go to plain http elsewhere.
-      if (!validServerUrl(conn.url)) return failed('Use an https:// address.');
-      if (!conn.email) return failed('Enter your email.');
-      if (!conn.key) return failed('Enter the company key.');
-      let answer: Awaited<ReturnType<typeof costServerHello>>;
-      try {
-        answer = await (cs.hello ?? costServerHello)(conn);
-      } catch (err) {
-        const kind = err instanceof CostServerError ? err.kind : 'network';
-        tel.event('costServer.connectFailed', { kind });
-        return failed(COST_SERVER_ERRORS[kind]);
-      }
-      try {
-        await cs.store.set(conn);
-      } catch (err) {
-        return failed(errorMessage(err));
-      }
-      await cs.store.setBudgets(answer.budgets);
-      await cs.ledgerPass?.();
-      await cs.sender.onConnected();
-      tel.event('costServer.connected');
-      const st = costServerStatus();
-      s.broadcast('costServer:changed', st);
-      return st;
-    },
-    'costServer:disconnect': async () => {
-      const cs = s.costServer;
-      if (!cs) throw new Error('The cost server is not available');
-      await cs.store.clear();
-      cs.sender.onDisconnected();
-      tel.event('costServer.disconnected');
-      const st = costServerStatus();
-      s.broadcast('costServer:changed', st);
-      return st;
-    },
+    ...createCostServerHandlers({
+      costServer: s.costServer,
+      telemetry: tel,
+      broadcast: (event, payload) => s.broadcast(event, payload),
+    }),
     'reading:get': () => reading.list(),
     'pulse:get': () => pulse.get(),
     'pulse:refresh': () => pulse.refresh(),
@@ -5966,16 +4377,20 @@ export function createHandlers(s: Services): Handlers {
       );
     },
     'usage:receiverStatus': async () => receiverStatus(),
-    'line:get': async (connectionId, fresh) => {
-      if (fresh === true) return lineOf(connectionId, true);
-      const running = linesRunning.get(connectionId);
-      if (running) return running;
-      const line = lineOf(connectionId, false).finally(() =>
-        linesRunning.delete(connectionId),
-      );
-      linesRunning.set(connectionId, line);
-      return line;
-    },
+    ...createLineHandlers({
+      connections: s.connections,
+      repos: () => s.repos.list(),
+      tasks: () => s.store.state.tasks,
+      brains: () => brain.store.list(),
+      installId: s.brain?.installId,
+      tracker: (id) => s.trackers.tracker(id),
+      lineBots: s.lineBots,
+      ledger,
+      reportNames,
+      costTasks,
+      costRuns,
+      now,
+    }),
     'live:facts': (connectionId, fresh, have) =>
       live.newer(connectionId, fresh === true, have ?? null),
     'live:running': async (connectionId, slug) =>

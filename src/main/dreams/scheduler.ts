@@ -18,6 +18,7 @@ import {
   type DreamsWith,
 } from '../../shared/dreams';
 import type { AppSettings } from '../../shared/usage';
+import { serial as makeSerial } from '../async';
 import { pathExists, removeTree } from '../fsRetry';
 import { isInside, sameFolder, samePath } from '../paths';
 import { configFlags, type GitClient } from '../services/GitClient';
@@ -179,12 +180,7 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
   /** The projects whose wrong-model switch-off the dream store could not record: it holds for this session. */
   const offUnrecorded = new Set<string>();
   // Decisions, Dream now and the sweep run one after another, never side by side.
-  let chain: Promise<unknown> = Promise.resolve();
-  const serial = <T>(fn: () => Promise<T>): Promise<T> => {
-    const p = chain.then(fn);
-    chain = p.catch(() => undefined);
-    return p;
-  };
+  const serial = makeSerial();
   const unsubscribe = d.store.onChange(() => material.clear());
 
   const hasRoom = async (project: string, asked: boolean): Promise<boolean> => {

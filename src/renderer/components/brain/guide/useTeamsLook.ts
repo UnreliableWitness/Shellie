@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TeamsLook } from '../../../../shared/brainShare';
+import { errorMessage } from '../../../../shared/errors';
 import { api } from '../../../api';
 
 const EVERY_MS = 3000;
@@ -66,8 +67,7 @@ export function useTeamsLook(active: boolean): {
             setError(null);
           },
           (e: unknown) => {
-            if (run.current?.live === true)
-              setError(e instanceof Error ? e.message : String(e));
+            if (run.current?.live === true) setError(errorMessage(e));
           },
         )
         .finally(() => {

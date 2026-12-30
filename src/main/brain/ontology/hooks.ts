@@ -9,6 +9,7 @@ import { keptAtHead } from '../atHead';
 import { listedPages, ONTOLOGY_RECORD_MESSAGE } from '../brainCommits';
 import { withBrainGit } from '../gitMutex';
 import { mayRename } from '../newCommits';
+import { statusPaths } from '../share/gitUtil';
 import { listPageFiles, splitFrontmatter } from '../pages';
 import { absPath, JOB_OUTPUT } from '../paths';
 import { shellieKindOf } from '../projectGuard';
@@ -77,7 +78,7 @@ export async function pagesAddedSince(
       String(secs),
       (rev) => readPagesAddedSince(git, dir, secs, rev),
       (had, commits) =>
-        commits.some((c) => mayRename(c, 'wiki'))
+        commits.some((c) => mayRename(c))
           ? undefined
           : new Set([
               ...had,
@@ -134,18 +135,15 @@ const within = (scope: readonly string[]) => (p: string) =>
 
 /** The paths git sees changed in the working tree, untracked files one by one. */
 export async function changedPaths(git: Git, dir: string): Promise<string[]> {
-  return (
+  return statusPaths(
     await git.run(dir, [
       'status',
       '--porcelain',
       '-z',
       '--no-renames',
       '--untracked-files=all',
-    ])
-  )
-    .split('\0')
-    .filter((e) => e.length > 3)
-    .map((e) => e.slice(3));
+    ]),
+  );
 }
 
 /** Every file under `ontology/`, brain-relative with forward slashes. */

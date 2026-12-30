@@ -1,3 +1,5 @@
+import { escapeRegExp } from './text';
+
 /**
  * The work item tags bots read and write. Azure DevOps keeps tags as one string, `a; b`, and matches
  * them whatever their case; people type them by hand, so nothing here trusts case or spacing.
@@ -99,8 +101,6 @@ export const customTags = (id: string): KindTags => ({
   failed: `${id}-check-failed`,
 });
 
-const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 /**
  * A kind's claim, done and failed tags, and what is done with them. A claim is two tags: the kind's claim tag
  * (`triaging`), and a mark no other claim has (`triaging-3fa9c1`). The mark is what makes the claim safe: of two
@@ -108,7 +108,7 @@ const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  * "nothing to change"); with a mark each, it refuses one.
  */
 export function tagOps(t: KindTags) {
-  const mark = new RegExp(`^${escaped(t.claim)}-[0-9a-f]{6}$`, 'i');
+  const mark = new RegExp(`^${escapeRegExp(t.claim)}-[0-9a-f]{6}$`, 'i');
   const claimMark = (token: string) => `${t.claim}-${token}`;
   const withoutClaim = (tags: string[]) =>
     without(tags, t.claim).filter((x) => !mark.test(x.trim()));

@@ -9,13 +9,13 @@ import { api, tryInvoke } from '../../../api';
 import { useStore } from '../../../store';
 import { trackBrain, trackBrainAdd } from '../brainActions';
 import { addedOf, guessType, type AddedSource } from '../useBrainDrop';
+import { useComposerDraft } from './draft';
 import {
   EMPTY_DRAFT,
   draftIsEmpty,
-  useComposerDraft,
   type DraftFile,
   type DraftMail,
-} from './draft';
+} from './draftStorage';
 import { fileKind, isEditorText, titleFor } from './text';
 
 /**

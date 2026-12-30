@@ -6,7 +6,8 @@ import {
 } from '@fluentui/react-icons';
 import { useEffect, useRef, useState } from 'react';
 import type { BrainView, SourceType } from '../../../../shared/brain';
-import { local } from '../../../localStorage';
+import { andList, plural } from '../../../../shared/text';
+import { readText, writeStored } from '../../../localStorage';
 import { trackBrain } from '../brainActions';
 import { STEPS } from '../HowItWorks';
 import { AddedNotes } from '../PendingFiles';
@@ -35,25 +36,12 @@ const VIEW_KEY = 'shellie.brain.editorView';
 const ASK_WORDS = 20;
 
 const readView = (): EditorView => {
-  try {
-    const v = local()?.getItem(VIEW_KEY);
-    if (v === 'write' || v === 'split' || v === 'preview') return v;
-  } catch {
-    // A convenience only.
-  }
+  const v = readText(VIEW_KEY);
+  if (v === 'write' || v === 'split' || v === 'preview') return v;
   return typeof window !== 'undefined' && window.innerWidth >= 1200
     ? 'split'
     : 'write';
 };
-
-const count = (n: number, one: string, many: string) =>
-  n === 1 ? `1 ${one}` : `${n} ${many}`;
-
-/** a / a and b / a, b and c. */
-const joined = (parts: string[]) =>
-  parts.length < 2
-    ? (parts[0] ?? '')
-    : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
 
 /**
  * What goes in, in words: the text (or its title), the mails, and the files. A mail's ticked attachments are named
@@ -66,13 +54,12 @@ function what(
   attachments: number,
 ): string {
   const parts = text !== null ? [text] : [];
-  if (mails) parts.push(count(mails, 'mail', 'mails'));
+  if (mails) parts.push(plural(mails, 'mail'));
   const onlyMails = mails > 0 && text === null && files === 0;
-  if (onlyMails && attachments)
-    parts.push(count(attachments, 'attachment', 'attachments'));
+  if (onlyMails && attachments) parts.push(plural(attachments, 'attachment'));
   else if (files + attachments || (!mails && text === null))
-    parts.push(count(files + attachments, 'file', 'files'));
-  return joined(parts);
+    parts.push(plural(files + attachments, 'file'));
+  return andList(parts);
 }
 
 /** Add, Add text, Add 2 files, Add text and 1 file, Add 1 mail and 2 attachments, Add text, 1 mail and 2 files. */
@@ -159,11 +146,7 @@ export function Composer({
   const changeView = (v: EditorView) => {
     setView(v);
     trackBrain('editor-view');
-    try {
-      local()?.setItem(VIEW_KEY, v);
-    } catch {
-      // A convenience only.
-    }
+    writeStored(VIEW_KEY, v);
   };
   const add = async () => {
     if (nothing || busy) return;

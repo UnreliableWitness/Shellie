@@ -499,16 +499,10 @@ function OntologyTagging({
 }
 
 /** A folded list of findings in plain words. */
-function Sentences({
-  label,
-  findings,
-}: {
-  label: string;
-  findings: BrainFinding[];
-}) {
+function Sentences({ findings }: { findings: BrainFinding[] }) {
   return (
     <details className="brain-tidy-list">
-      <summary className="small">{label}</summary>
+      <summary className="small">Show them</summary>
       <ul className="small">
         {findings.slice(0, MAX_SHOWN).map((f, i) => (
           <li key={`${f.kind}:${f.page}:${i}`}>{findingSentence(f)}</li>
@@ -671,7 +665,7 @@ function Tidying({
           </button>
         </div>
       )}
-      {n > 0 && <Sentences label="Show them" findings={tidy.fixable} />}
+      {n > 0 && <Sentences findings={tidy.fixable} />}
     </div>
   );
 }
@@ -707,7 +701,7 @@ function SetAside({
           Try again
         </button>
       </div>
-      <Sentences label="Show them" findings={findings} />
+      <Sentences findings={findings} />
     </div>
   );
 }

@@ -1,4 +1,5 @@
-import { ExtraCalls, at, cleaned, isObj, signInText, str } from './common';
+import { isRecord } from '../../../../shared/guards';
+import { ExtraCalls, at, cleaned, signInText, str } from './common';
 import type { DeepReader, SummaryLine } from './types';
 
 /** Newest non-preview Microsoft.Web version (`az provider show -n Microsoft.Web`, 2026-12-12). */
@@ -46,7 +47,7 @@ export const siteReader: DeepReader = {
       add('Sign-in', signInText(x.authSettings, true));
 
     const web = at(x.webConfig, 'properties');
-    if (isObj(web)) {
+    if (isRecord(web)) {
       const kind = str(top.kind)?.toLowerCase();
       const os =
         typeof p.reserved === 'boolean'
@@ -90,7 +91,7 @@ export const siteReader: DeepReader = {
           ? 'HTTPS only'
           : 'HTTP allowed'
         : undefined;
-    const tls = isObj(web) ? str(web.minTlsVersion) : undefined;
+    const tls = isRecord(web) ? str(web.minTlsVersion) : undefined;
     add(
       'HTTPS',
       [https, tls ? `minimum TLS ${tls}` : undefined]

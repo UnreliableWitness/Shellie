@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { plural } from '../../../../shared/text';
 import type { ColorScheme } from '../../../../shared/theme';
+import { reducedMotion } from '../../../colorScheme';
 import { BrainGraph } from '../BrainGraph';
 import { GRAPH_MAX_NODES } from '../pageGraph';
 import { whenIdleAfterPaint } from './afterPaint';
@@ -41,13 +42,6 @@ export type SkyControls = {
 
 type SceneModule = { SkyScene: typeof SkyScene };
 const loadSkyScene = (): Promise<SceneModule> => import('./SkyScene');
-
-function reducedMotion() {
-  return (
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
-}
 
 /** The parts that go with `at`, itself included. */
 function partsWith(sky: Sky, at: SkyPick): number[] {
@@ -348,7 +342,7 @@ function SkyFlat({
   const lit =
     matches ??
     (selected?.kind === 'part' ? sky.parts[selected.index].links : null);
-  const pages = sky.total - (sky.apart?.ages.length ?? 0);
+  const pages = sky.total - sky.apart;
   return (
     <div
       className="sky-flat"

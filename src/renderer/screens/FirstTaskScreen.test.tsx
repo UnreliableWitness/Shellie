@@ -170,7 +170,6 @@ describe('FirstTaskScreen', () => {
     const { calls, tracked } = open({
       'home:refresh': () => home(part('c1', [item('412', 'Date shows wrong')])),
       'repos:config': () => ({
-        worktreeRoot: '/w',
         ...noOverrides,
         config: {
           base: 'main',

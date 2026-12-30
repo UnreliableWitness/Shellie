@@ -8,48 +8,14 @@
 //      a pipeline definition for it, and queues a build: how a failed build, its timeline and the failed step's log
 //      read. The definition and the branch are deleted again.
 // Exits 0 only when G1 had one winner in every round.
-import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { connect, json, pause } from './client.mjs';
 
-const [orgUrl, project, service, flag] = process.argv.slice(2);
-if (!orgUrl || !project || !service) {
-  console.error(
-    'Usage: node tools/ado/build-claim-check.mjs <organizationUrl> <project> <keychain-service> [--pipeline]',
-  );
-  process.exit(64);
-}
-const pat = execFileSync(
-  'security',
-  ['find-generic-password', '-a', 'shellie', '-s', service, '-w'],
-  { encoding: 'utf8' },
-).trim();
-const auth = `Basic ${Buffer.from(`:${pat}`).toString('base64')}`;
-const p = encodeURIComponent(project);
+const { call, orgUrl, authorization, p, rest } = connect(' [--pipeline]');
+const [flag] = rest;
 const API = 'api-version=7.1';
 const ZERO = '0'.repeat(40);
 
-const call = async (path, init = {}) => {
-  const res = await fetch(`${orgUrl}${path}`, {
-    ...init,
-    headers: {
-      authorization: auth,
-      accept: 'application/json',
-      ...(init.body ? { 'content-type': 'application/json' } : {}),
-      ...init.headers,
-    },
-  });
-  let text = await res.text();
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  let body = null;
-  try {
-    body = text === '' ? null : JSON.parse(text);
-  } catch {
-    body = { unreadable: text.slice(0, 400) };
-  }
-  return { status: res.status, body };
-};
-const json = (method, body) => ({ method, body: JSON.stringify(body) });
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const short = (v) => JSON.stringify(v).slice(0, 500);
 
 const repo = (await call(`/${p}/_apis/git/repositories?${API}`)).body.value[0];
@@ -169,7 +135,7 @@ if (flag === '--pipeline') {
         const id = queued.body.id;
         let b = queued.body;
         for (let i = 0; i < 60 && b.status !== 'completed'; i += 1) {
-          await wait(10_000);
+          await pause(10_000);
           b = (await call(`/${p}/_apis/build/builds/${id}?${API}`)).body;
         }
         console.log(
@@ -187,7 +153,7 @@ if (flag === '--pipeline') {
         if (failed) {
           const log = await fetch(
             `${orgUrl}/${p}/_apis/build/builds/${id}/logs/${failed.log.id}?${API}`,
-            { headers: { authorization: auth, accept: 'text/plain' } },
+            { headers: { authorization, accept: 'text/plain' } },
           );
           console.log(`G3 log: http ${log.status}`);
           console.log((await log.text()).split('\n').slice(-14).join('\n'));

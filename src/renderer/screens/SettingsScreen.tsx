@@ -5,6 +5,7 @@ import { api, tryInvoke } from '../api';
 import { ShownCategory } from '../components/settings/SettingRow';
 import { SettingsSearchProvider } from '../components/settings/settingsSearch';
 import { PageHeader, Pivots } from '../components/ui';
+import { readText, writeStored } from '../localStorage';
 import { activeConnection, type Screen, useStore } from '../store';
 import { track } from '../telemetry';
 import { ProjectScope } from './settings/ProjectScope';
@@ -27,21 +28,6 @@ type SettingsLink = Extract<Screen, { kind: 'settings' }>;
 const SCOPE_KEY = 'shellie.settings.scope';
 const REPO_KEY = 'shellie.settings.repoId';
 const CONNECTION_KEY = 'shellie.settings.connectionId';
-function readPref(key: string): string | null {
-  try {
-    return window.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function writePref(key: string, value: string): void {
-  try {
-    window.localStorage.setItem(key, value);
-  } catch {
-    // a per-viewer convenience only
-  }
-}
 
 /**
  * Where a deep link opens: a repo or a `repo-*` section is the Repository scope; a project or a `project-*`
@@ -60,7 +46,7 @@ function linkScope(link: SettingsLink | null): Scope | null {
 }
 
 function initialScope(link: SettingsLink | null): Scope {
-  const stored = readPref(SCOPE_KEY);
+  const stored = readText(SCOPE_KEY);
   return linkScope(link) ?? (isScope(stored) ? stored : 'user');
 }
 
@@ -91,7 +77,7 @@ export function SettingsScreen() {
 
   const [picked, setScope] = useState<Scope>(() => initialScope(link));
   const [repoId, setRepoId] = useState<string | null>(
-    () => linkRepo(link) ?? readPref(REPO_KEY),
+    () => linkRepo(link) ?? readText(REPO_KEY),
   );
   // Settings-local: picking a project here never switches the nav's project, and a nav switch while Settings
   // is open does not move it. Opens on the deep link's project, else the active one, else the remembered one.
@@ -99,7 +85,7 @@ export function SettingsScreen() {
     () =>
       linkConnection(link, repos) ??
       activeConnection(useStore.getState())?.id ??
-      readPref(CONNECTION_KEY) ??
+      readText(CONNECTION_KEY) ??
       connections[0]?.id ??
       null,
   );
@@ -145,12 +131,12 @@ export function SettingsScreen() {
   const looseRepos = repos.filter((r) => !linked(r));
   const shownRepos = [...projectRepos, ...looseRepos];
   const repo = shownRepos.find((r) => r.id === repoId) ?? shownRepos[0] ?? null;
-  useEffect(() => writePref(SCOPE_KEY, picked), [picked]);
+  useEffect(() => writeStored(SCOPE_KEY, picked), [picked]);
   useEffect(() => {
-    if (repo) writePref(REPO_KEY, repo.id);
+    if (repo) writeStored(REPO_KEY, repo.id);
   }, [repo]);
   useEffect(() => {
-    if (connection) writePref(CONNECTION_KEY, connection.id);
+    if (connection) writeStored(CONNECTION_KEY, connection.id);
   }, [connection]);
 
   const switchScope = (next: Scope) => {

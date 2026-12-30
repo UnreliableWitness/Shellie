@@ -28,7 +28,6 @@ const webshop: Repo = {
   },
 };
 const config = {
-  worktreeRoot: '/src/webshop.worktrees',
   ...noOverrides,
   config: {
     base: 'main',

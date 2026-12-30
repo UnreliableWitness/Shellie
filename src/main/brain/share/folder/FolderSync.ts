@@ -8,6 +8,7 @@ import path from 'node:path';
 import type { Brain, BrainJob, BrainSharing } from '../../../../shared/brain';
 import { isFolderHome } from '../../../../shared/brainShare';
 import { errorMessage } from '../../../../shared/errors';
+import { serialByKey } from '../../../async';
 import { samePath } from '../../../paths';
 import type { OneDriveState } from '../../../platform/Platform';
 import { TICK_MS } from '../../scheduler';
@@ -55,7 +56,6 @@ import { gitDirOf, refuseHeld, scrubUnfinished } from './scrubMarker';
 import { folderOfBrain } from './teams';
 import { afterWorkingDay } from './workingDay';
 
-export { LOOK_MS, WAIT_SAY_MS } from './waits';
 const SEND_DELAY_MS = 2000;
 
 export type FolderSyncDeps = Omit<
@@ -105,7 +105,7 @@ type Asked = { lockHeld?: boolean; byHand?: boolean };
 export class FolderSync {
   private readonly now: () => Date;
   /** One sync at a time per brain. */
-  private readonly chains = new Map<string, Promise<unknown>>();
+  private readonly serial = serialByKey();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly last = new Map<string, Last>();
   /** Per brain its git dir, and the one its worktrees share; known once it was made ready in this run of the app. */
@@ -148,16 +148,6 @@ export class FolderSync {
         root: this.roots.get(id) ?? '',
       }
     );
-  }
-
-  private serial<T>(id: string, fn: () => Promise<T>): Promise<T> {
-    const run = (this.chains.get(id) ?? Promise.resolve()).then(fn);
-    const tail = run.catch(() => undefined);
-    this.chains.set(id, tail);
-    void tail.then(() => {
-      if (this.chains.get(id) === tail) this.chains.delete(id);
-    });
-    return run;
   }
 
   /**

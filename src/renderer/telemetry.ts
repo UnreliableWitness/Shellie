@@ -23,8 +23,8 @@ function trackMeasured(
   send({ type: 'event', name, props, measurements });
 }
 
-export function trackScreen(name: string, props?: TelemetryProps): void {
-  send({ type: 'pageView', name, props });
+export function trackScreen(name: string): void {
+  send({ type: 'pageView', name });
 }
 
 function trackError(error: unknown, props?: TelemetryProps): void {
@@ -152,10 +152,7 @@ export function installStallTracking(): void {
  * Sends `renderer.longTasks` every 10 minutes, and when the page hides, if the main thread stalled.
  * Call once at startup; does nothing where the browser does not report long tasks (tests).
  */
-export function installLongTaskTracking(
-  target: Window = window,
-  intervalMs = 10 * 60_000,
-): void {
+export function installLongTaskTracking(): void {
   if (
     typeof PerformanceObserver === 'undefined' ||
     !PerformanceObserver.supportedEntryTypes?.includes('longtask')
@@ -169,6 +166,6 @@ export function installLongTaskTracking(
     const m = tasks.take();
     if (m) trackMeasured('renderer.longTasks', m);
   };
-  target.setInterval(report, intervalMs);
-  target.addEventListener('pagehide', report);
+  window.setInterval(report, 10 * 60_000);
+  window.addEventListener('pagehide', report);
 }

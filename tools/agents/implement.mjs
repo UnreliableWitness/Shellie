@@ -6,7 +6,6 @@
 import { execFile as execFileCb } from 'node:child_process';
 import {
   appendFileSync,
-  existsSync,
   mkdirSync,
   readFileSync,
   writeFileSync,
@@ -18,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { canRunAgent, recordPause, recordRun } from './activity.mjs';
 import { budgetFor, loadActivity, saveActivity } from './activityStore.mjs';
 import { runClaude } from './claude.mjs';
-import { isTrusted, parseConfig, parseTrusted } from './config.mjs';
+import { isTrusted } from './config.mjs';
 import { createGitHub, readTokenFile, setOutputs } from './github.mjs';
 import { downloadImages, imageLines, imageUrls } from './images.mjs';
 import { pickForImplement } from './pick.mjs';
@@ -32,7 +31,19 @@ import {
   validateImplementResult,
   verifyBundle,
 } from './publish-checks.mjs';
-import { findStatusComment, parseStatus, renderStatus } from './state.mjs';
+import {
+  dataWith,
+  findStatusComment,
+  parseStatus,
+  renderStatus,
+} from './state.mjs';
+import {
+  REPOSITORY,
+  loadConfig,
+  loadTrusted,
+  readJson,
+  summary,
+} from './start.mjs';
 
 const execFile = promisify(execFileCb);
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -243,7 +254,7 @@ export async function runPick({
 }
 
 const TAGS = /<(\/?)(issue|comment|spec)\b/gi;
-const data = (text) => String(text ?? '').replace(TAGS, '&lt;$1$2');
+const data = dataWith(TAGS);
 
 /** @param {NonNullable<Awaited<ReturnType<typeof runPick>>>} task */
 export function buildImplementPrompt(task) {
@@ -708,26 +719,8 @@ export async function runAgentJob({
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const step = process.argv[2];
-  const repo = process.env.GITHUB_REPOSITORY ?? 'UnreliableWitness/Shellie';
-  const config = parseConfig(
-    readFileSync(
-      new URL('../../.github/agents/config.yml', import.meta.url),
-      'utf8',
-    ),
-  );
-  const trusted = parseTrusted(
-    readFileSync(
-      new URL('../../.github/agents/trusted.yml', import.meta.url),
-      'utf8',
-    ),
-  );
-  const out = process.env.GITHUB_STEP_SUMMARY;
-  const summary = (line) => {
-    console.log(line);
-    if (out) appendFileSync(out, `- ${line}\n`);
-  };
-  const readJson = (file) =>
-    existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
+  const config = loadConfig();
+  const trusted = loadTrusted();
   if (step === 'pick') {
     // the owner's order on the project board; without the token, or if the board cannot be read, the old order
     const rank = await boardRank(
@@ -736,7 +729,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       summary(`board order not read: ${e.message}`);
       return new Map();
     });
-    const gh = createGitHub(repo, process.env.AGENTS_GH_TOKEN);
+    const gh = createGitHub(REPOSITORY, process.env.AGENTS_GH_TOKEN);
     const task = await runPick({
       rank,
       gh,
@@ -783,13 +776,17 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   } else if (step === 'publish') {
     const task = readJson(join(workDir(), 'task.json'));
     const token = process.env.AGENTS_GH_TOKEN;
-    const gh = createGitHub(repo, token);
+    const gh = createGitHub(REPOSITORY, token);
     const published = await runPublish({
       gh,
       config,
       task,
       result: readJson(join(workDir(), 'result', 'result.json')),
-      git: bundleGit(join(workDir(), 'result', 'branch.bundle'), repo, token),
+      git: bundleGit(
+        join(workDir(), 'result', 'branch.bundle'),
+        REPOSITORY,
+        token,
+      ),
       now: new Date(),
       summary,
     });

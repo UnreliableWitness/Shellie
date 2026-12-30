@@ -6,6 +6,7 @@
  * in the brain is put back and its answer refused; in a repository folder (the person's own) a change during the pass is
  * only detected and refuses the answer, never put back: it may be the person's own work.
  */
+import { asRecord } from '../../../shared/guards';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -33,14 +34,13 @@ import type { TelemetryProps } from '../../../shared/telemetry';
 import type { GitClient } from '../../services/GitClient';
 import { mapLimit } from '../../async';
 import { opencodeConfigFiles, opencodeRulePatterns } from '../ask';
+import { answerJobs } from '../answerJobs';
 import { withBrainGit } from '../gitMutex';
 import type { JobRights } from '../jobs';
 import {
   commitPaths,
   putBytes,
-  restore,
   snapshot,
-  touchedPaths,
   type Snapshot,
 } from '../ontology/hooks';
 import { absPath, JOB_OUTPUT } from '../paths';
@@ -187,15 +187,11 @@ const plain = (v: unknown, max: number): unknown =>
         .trim()
         .slice(0, max)
     : v;
-const obj = (v: unknown): Record<string, unknown> | null =>
-  v && typeof v === 'object' && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : null;
 const list = (v: unknown, max: number): unknown[] =>
   Array.isArray(v) ? v.slice(0, max) : [];
 /** `{value, reason}` with both made plain; anything else as it is (the schema judges it). */
 const choice = (v: unknown, max: number): unknown => {
-  const o = obj(v);
+  const o = asRecord(v);
   return o
     ? { value: plain(o.value, max), reason: plain(o.reason, MAX_REASON) }
     : v;
@@ -207,12 +203,12 @@ const choice = (v: unknown, max: number): unknown => {
  * name and a version range (or reads like a command) left out. The schema then judges the shape.
  */
 export function plainAnswer(raw: unknown): unknown {
-  const top = obj(raw);
+  const top = asRecord(raw);
   if (!top) return raw;
   return {
     format: top.format,
     repositories: list(top.repositories, 100).map((r) => {
-      const e = obj(r);
+      const e = asRecord(r);
       if (!e) return r;
       return {
         repository: e.repository,
@@ -221,7 +217,7 @@ export function plainAnswer(raw: unknown): unknown {
         summary: choice(e.summary ?? null, MAX_SUMMARY),
         needs: list(e.needs, 20)
           .map((n) => {
-            const o = obj(n);
+            const o = asRecord(n);
             return o
               ? {
                   tool: plain(o.tool, 40),
@@ -231,7 +227,7 @@ export function plainAnswer(raw: unknown): unknown {
               : n;
           })
           .filter((n) => {
-            const o = obj(n);
+            const o = asRecord(n);
             return (
               !!o &&
               typeof o.tool === 'string' &&
@@ -242,7 +238,7 @@ export function plainAnswer(raw: unknown): unknown {
             );
           }),
         relations: list(e.relations, 40).map((x) => {
-          const o = obj(x);
+          const o = asRecord(x);
           return o
             ? {
                 relation: o.relation,
@@ -358,21 +354,12 @@ export function createRelateHooks(d: {
 }) {
   const now = d.now ?? (() => new Date());
   const configs = d.opencodeConfigs ?? ((dir) => opencodeConfigFiles(dir));
-  const before = new Map<string, Before>();
-  const current = new Map<string, string>();
-  // job id -> what its kept file holds, for telemetry when it ends.
-  const kept = new Map<string, TelemetryProps>();
-
-  /**
-   * Puts back what the run changed of what a job may write in the brain (as the other jobs' guards do: a person's
-   * change elsewhere, or a git setting Shellie's sync wrote meanwhile, is left alone). True when it changed anything.
-   */
-  const putBack = async (b: Before): Promise<boolean> => {
-    const touched = await touchedPaths(d.git, b.brain);
-    if (touched.paths.length)
-      await restore(d.git, b.brain, touched, new Set(), STASH);
-    return touched.paths.length > 0;
-  };
+  const jobs = answerJobs<Before>({
+    git: d.git,
+    kind: 'relate',
+    stash: STASH,
+    notPrepared: 'The pass was not prepared.',
+  });
 
   /** Whether any repository folder changed during the pass: detected only, never put back. */
   const folderChanged = async (b: Before): Promise<boolean> => {
@@ -386,8 +373,12 @@ export function createRelateHooks(d: {
     return changed;
   };
 
-  const keep = async (job: BrainJob, b: Before, message: string) => {
-    if (await putBack(b)) throw new Error(BRAIN_CHANGED);
+  const keep = async (
+    job: BrainJob,
+    b: Before,
+    message: string,
+  ): Promise<TelemetryProps> => {
+    if (await jobs.putBack(b)) throw new Error(BRAIN_CHANGED);
     if (await folderChanged(b)) throw new Error(FOLDER_CHANGED);
     // The whole answer is checked first: nothing of an answer that holds a secret is read further, kept or shown.
     const inAnswer = findSecrets(job.result ?? '')[0];
@@ -417,12 +408,12 @@ export function createRelateHooks(d: {
     // The answer may quote what the agent read: it is not kept beyond the checked file.
     if (useful.length)
       job.result = `Suggestions for ${useful.length} ${useful.length === 1 ? 'repository' : 'repositories'}.`;
-    kept.set(job.id, {
+    return {
       action: 'suggested',
       repositories: b.input.length,
       read: b.input.filter((r) => r.folder !== null).length,
       suggested: useful.length,
-    });
+    };
   };
 
   return {
@@ -443,7 +434,7 @@ export function createRelateHooks(d: {
           return { dir, config, print: await fingerprint(d.git, dir, config) };
         },
       );
-      before.set(job.id, {
+      jobs.set(job, {
         brain,
         folders,
         input,
@@ -454,47 +445,23 @@ export function createRelateHooks(d: {
           opencodePermission: relateOpencodePermission(input, own),
         },
       });
-      current.set(job.brainId, job.id);
       return undefined;
     },
 
     /** The rights of a prepared relate job: reading only. Undefined for any other job. */
-    rights: (job: BrainJob): JobRights | undefined =>
-      job.kind === 'relate' ? before.get(job.id)?.rights : undefined,
+    rights: jobs.rights,
 
     /** The relate job's commit, with its checks; a throw fails the job (what the run changed was put back). */
-    commit: (job: BrainJob, message: string): Promise<void> => {
-      const b = before.get(job.id);
-      if (!b) return Promise.reject(new Error('The pass was not prepared.'));
-      return withBrainGit(b.brain.dir, async () => {
-        try {
-          await keep(job, b, message);
-        } catch (e) {
-          // A refused answer may quote what the agent read: it is not kept.
-          job.result = null;
-          throw e;
-        } finally {
-          before.delete(job.id);
-        }
-      });
-    },
+    commit: (job: BrainJob, message: string): Promise<void> =>
+      jobs.commit(job, (b) => keep(job, b, message)),
 
     /** Puts back what the brain's relate run being executed changed (it was stopped or failed); nothing otherwise. */
-    discard: async (brainId: string): Promise<void> => {
-      const id = current.get(brainId);
-      const b = id ? before.get(id) : undefined;
-      if (!id || !b) return;
-      before.delete(id);
-      await withBrainGit(b.brain.dir, () => putBack(b));
-    },
+    discard: jobs.discard,
 
     /** Forgets the job; for a relate job that was kept, what `brain.project` is told (counts only), else null. */
     afterJob: (job: BrainJob): TelemetryProps | null => {
       if (job.kind !== 'relate') return null;
-      before.delete(job.id);
-      if (current.get(job.brainId) === job.id) current.delete(job.brainId);
-      const props = kept.get(job.id) ?? null;
-      kept.delete(job.id);
+      const props = jobs.forget(job);
       return job.status === 'done' ? props : null;
     },
   };

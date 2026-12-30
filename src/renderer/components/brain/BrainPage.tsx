@@ -1,5 +1,5 @@
 import { Failed, Loading } from '../ui/LoadState';
-import React, { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   BrainJob,
   BrainPageRow,
@@ -12,7 +12,7 @@ import { plural } from '../../../shared/text';
 import { api } from '../../api';
 import { useStore } from '../../store';
 import { MarkdownView } from '../docs/MarkdownView';
-import { bodyWithoutLead, writtenSummary } from './pageBody';
+import { bodyWithoutLead, titleOf, writtenSummary } from './pageBody';
 import { trackBrain } from './brainActions';
 import { PageTags } from './PageCards';
 import { PageRail, type RailHeading } from './PageRail';
@@ -31,6 +31,37 @@ import { VerifiedBar } from './VerifiedBar';
 import { stripFrontmatter } from '../../../shared/readParts';
 
 const NOTHING_SHOWN: ReadonlySet<string> = new Set();
+
+/** The pages or sources a page names, as chips that open them; nothing without any. */
+function PageChips({
+  label,
+  paths,
+  nameOf,
+  onOpen,
+}: {
+  label: string;
+  paths: string[];
+  nameOf: (path: string) => string;
+  onOpen: (path: string) => void;
+}) {
+  if (paths.length === 0) return null;
+  return (
+    <div className="brain-chips">
+      <span className="muted small">{label}</span>
+      {paths.map((p) => (
+        <button
+          key={p}
+          type="button"
+          className="tag tag-muted brain-chip"
+          title={p}
+          onClick={() => onOpen(p)}
+        >
+          {nameOf(p)}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 /**
  * One page or source of the brain, presented: a bar with back and forward, a header from its frontmatter (sources
@@ -142,7 +173,6 @@ export function BrainPage({
       ?.scrollIntoView?.({ block: 'start' });
 
   const details = rail && text !== null && !!readControls?.details;
-  const titleOf = (p: string) => rows.find((r) => r.path === p)?.title ?? p;
 
   const root = path.split('/')[0];
   const crumbs =
@@ -252,40 +282,24 @@ export function BrainPage({
         <header className="brain-page-head">
           <h2>{row.title}</h2>
           {row.summary && <p className="brain-page-lead">{row.summary}</p>}
-          {!rail && <PageTags row={row} />}
-          {!rail && row.sources.length > 0 && (
-            <div className="brain-chips">
-              <span className="muted small">Sources</span>
-              {row.sources.map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  className="tag tag-muted brain-chip"
-                  title={s}
-                  onClick={() => onOpen(s)}
-                >
-                  {sourceLabel(s)}
-                </button>
-              ))}
-            </div>
+          {!rail && (
+            <>
+              <PageTags row={row} />
+              <PageChips
+                label="Sources"
+                paths={row.sources}
+                nameOf={sourceLabel}
+                onOpen={onOpen}
+              />
+              <PageChips
+                label="Linked from"
+                paths={row.linkedFrom}
+                nameOf={(p) => titleOf(rows, p)}
+                onOpen={onOpen}
+              />
+              {verifiedBar}
+            </>
           )}
-          {!rail && row.linkedFrom.length > 0 && (
-            <div className="brain-chips">
-              <span className="muted small">Linked from</span>
-              {row.linkedFrom.map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  className="tag tag-muted brain-chip"
-                  title={p}
-                  onClick={() => onOpen(p)}
-                >
-                  {titleOf(p)}
-                </button>
-              ))}
-            </div>
-          )}
-          {!rail && verifiedBar}
         </header>
       )}
       {text !== null && !row && source && (
@@ -362,7 +376,7 @@ export function BrainPage({
         <PageRail
           headings={headings}
           row={row}
-          titleOf={titleOf}
+          titleOf={(p) => titleOf(rows, p)}
           onOpen={onOpen}
           onJump={jump}
           verified={verifiedBar}

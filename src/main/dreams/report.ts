@@ -29,18 +29,18 @@ const normalise = (p: string): string =>
 
 const line = (max: number) => z.string().max(max).transform(oneLine);
 
+/** Relative, whichever system wrote it, and never above its folder. */
+const isRepoRelative = (f: string): boolean =>
+  !f.startsWith('/') &&
+  !f.startsWith('\\') &&
+  !/^[A-Za-z]:/.test(f) &&
+  !f.split(/[\\/]/).includes('..');
+
 const FileSchema = z
   .string()
   .min(1)
   .max(500)
-  .refine(
-    (f) =>
-      !f.startsWith('/') &&
-      !f.startsWith('\\') &&
-      !/^[A-Za-z]:/.test(f) &&
-      !f.split(/[\\/]/).includes('..'),
-    'a repo-relative path without ..',
-  )
+  .refine(isRepoRelative, 'a repo-relative path without ..')
   .transform(normalise);
 
 const EvidenceSchema = z.object({
@@ -70,14 +70,7 @@ const BrainPageSchema = line(500).refine(
 
 /** A page of the brain, or a file of the repo (what the code shows): relative, no `..`. */
 const ClaimPageSchema = line(500)
-  .refine(
-    (f) =>
-      !f.startsWith('/') &&
-      !f.startsWith('\\') &&
-      !/^[A-Za-z]:/.test(f) &&
-      !f.split(/[\\/]/).includes('..'),
-    'a brain page or a repo-relative path without ..',
-  )
+  .refine(isRepoRelative, 'a brain page or a repo-relative path without ..')
   .transform(normalise);
 
 const claim = <P extends z.ZodTypeAny>(page: P) =>

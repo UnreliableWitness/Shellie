@@ -1,5 +1,5 @@
-import { useCallback, useState, type ReactNode } from 'react';
-import { PopupMenu } from '../ui/PopupMenu';
+import type { ReactNode } from 'react';
+import { PopupMenu, usePopup } from '../ui/PopupMenu';
 import { TEXT_SIZES } from './textSize';
 
 /** What the Read view lets a reader set from the bar above a page. */
@@ -23,9 +23,7 @@ function TextSize({
   size: number;
   onSize: (px: number) => void;
 }) {
-  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
-  const [open, setOpen] = useState(false);
-  const close = useCallback(() => setOpen(false), []);
+  const { anchor, setAnchor, open, setOpen, close } = usePopup();
   return (
     <>
       <button

@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { Brain } from '../../shared/brain';
 import type { SetupEvent, SetupStepDef } from '../../shared/types';
+import { serialByKey } from '../async';
 import { pathExists } from '../fsRetry';
 import { isInside } from '../paths';
 import { entrySegments } from '../copyEntry';
@@ -383,38 +384,31 @@ function terminalsDetail(label: string | null, commands: string[]): string {
     .join(', ');
 }
 
-/** Adds a pattern to the repository's .git/info/exclude (shared by all worktrees) if it is not there yet. */
+const excludeLock = serialByKey();
+/** What git must not see of a worktree. */
+const EXCLUDED = '.shellie/';
+
+/** Adds `.shellie/` to the repository's .git/info/exclude (shared by all worktrees) if it is not there yet. */
 export async function ensureExcluded(
   git: GitClient,
   repoPath: string,
-  pattern: string,
 ): Promise<void> {
   const common = await git.commonDir(repoPath);
   const file = path.join(common, 'info', 'exclude');
   await fs.mkdir(path.dirname(file), { recursive: true });
   // Serialise check-then-append per file within this process; appending (never rewriting) keeps other writers' lines.
-  const previous = excludeLocks.get(file) ?? Promise.resolve();
-  const current = previous.then(async () => {
+  await excludeLock(file, async () => {
     let text = '';
     try {
       text = await fs.readFile(file, 'utf8');
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
     }
-    if (text.split('\n').some((l) => l.trim() === pattern)) return;
+    if (text.split('\n').some((l) => l.trim() === EXCLUDED)) return;
     const sep = text.length === 0 || text.endsWith('\n') ? '' : '\n';
-    await fs.appendFile(file, `${sep}${pattern}\n`, 'utf8');
+    await fs.appendFile(file, `${sep}${EXCLUDED}\n`, 'utf8');
   });
-  const tail = current.catch(() => {});
-  excludeLocks.set(file, tail);
-  try {
-    await current;
-  } finally {
-    if (excludeLocks.get(file) === tail) excludeLocks.delete(file);
-  }
 }
-
-const excludeLocks = new Map<string, Promise<void>>();
 
 /** Rewrites copied env and JSON files (a file, or those in a copied folder) without the stored secret names. */
 async function stripCopied(
@@ -659,7 +653,7 @@ export class SetupRunner {
         );
         // A task folder's task.md is outside every repository: nothing for git to ignore.
         if (!plan.noRepo && isInside(plan.worktreePath, plan.taskFilePath))
-          await ensureExcluded(this.git, plan.repoPath, '.shellie/');
+          await ensureExcluded(this.git, plan.repoPath);
         log('wrote .shellie/task.md');
         return;
       case 'brain': {

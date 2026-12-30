@@ -20,7 +20,7 @@ const VIEW: PageLinksView = {
   unsure: [],
   reasons: {},
 };
-const OFFER = { pages: 58, repositories: 4, tokens: 100_000, euros: 0.2 };
+const OFFER = { pages: 58, repositories: 4, tokens: 100_000 };
 const LAST = {
   id: 'p1',
   linked: 24,

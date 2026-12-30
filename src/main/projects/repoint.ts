@@ -8,6 +8,7 @@ import {
   repositoryDisplayName,
   readRepositoryPage,
 } from '../../shared/projectPages';
+import { errorMessage } from '../../shared/errors';
 import { remoteIdentity } from '../../shared/remoteIdentity';
 import { usesRepo } from '../../shared/workspaces';
 import { sameName } from './projectTracker';
@@ -102,7 +103,7 @@ export async function repointRepo(
   try {
     await d.repoint(repoId, folder);
   } catch (e) {
-    return { ok: false, reason: e instanceof Error ? e.message : String(e) };
+    return { ok: false, reason: errorMessage(e) };
   }
   if (forked) await d.accept(repoId, now.identity).catch(() => undefined);
   return { ok: true };

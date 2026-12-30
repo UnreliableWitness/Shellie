@@ -32,6 +32,12 @@ export const PR_GENRE = 'shellie-bot';
 /** Failed runs of a pull request's version after which the bots leave it alone. */
 export const PR_FAILURES = 3;
 
+/** Whose computer wrote a status: "checked · Anna Peeters’s computer" gives "Anna Peeters". */
+export const personOf = (description: string): string | null => {
+  const m = /·\s*(.+?)[’']s computer\s*$/.exec(description);
+  return m ? m[1].trim() : null;
+};
+
 export type PrState = {
   done: boolean;
   failures: number;

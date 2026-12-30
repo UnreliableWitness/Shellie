@@ -1,5 +1,5 @@
 import { Bot16Regular, ChevronDown12Regular } from '@fluentui/react-icons';
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { AGENT_IDS, AGENT_LABELS, type AgentId } from '../../shared/agents';
 import { startName, type StartableBot } from '../../shared/botStart';
 import type { BotTarget } from '../../shared/botTracker';
@@ -14,7 +14,7 @@ import {
 } from '../../shared/roomToday';
 import { api } from '../api';
 import { eur } from '../format';
-import { PopupMenu } from './ui';
+import { PopupMenu, usePopup } from './ui';
 
 /**
  * A Start button with a chevron next to it: a menu of the installed agents, the ones ticked in Settings marked as the
@@ -57,8 +57,7 @@ export function StartAgentMenu({
   /** The Start button; left out in a row that says what a bot does. */
   children?: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
-  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const { anchor, setAnchor, open, setOpen, close } = usePopup();
   const [found, setFound] = useState<AgentId[] | null>(null);
   const [defaults, setDefaults] = useState<DefaultTerminals | null>(null);
   /** The models of the agents outside the order. */
@@ -66,7 +65,6 @@ export function StartAgentMenu({
   /** The bots with why one cannot now; null until that was asked. */
   const [asked, setAsked] = useState<StartableBot[] | null>(null);
   const [room, setRoom] = useState<RoomToday | null>(null);
-  const close = useCallback(() => setOpen(false), []);
   const { connectionId, item } = bots ?? {};
   const { itemId, repo } = item ?? {};
   const hasBots = (bots?.known.length ?? 0) > 0;

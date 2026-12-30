@@ -4,7 +4,12 @@ import {
   type BrainJob,
   type BrainSourceRow,
 } from '../../../../shared/brain';
-import { captureInFlight, waitingSources, type WaitReason } from '../waiting';
+import { captureInFlight, waitingSources } from '../waiting';
+
+type WaitReason = {
+  kind: 'queued' | 'running' | 'failed' | 'paused' | 'stopped' | 'none';
+  text: string;
+};
 
 /** One line of Activity: a source with its newest job (or none), or a job without a source. */
 export type ActivityRow = {

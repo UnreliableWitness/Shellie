@@ -1,5 +1,6 @@
+import { isRecord } from '../../../../shared/guards';
 import { parseResourceFile } from '../render';
-import { at, isObj, lastSegment, objects, str } from '../readers/common';
+import { at, lastSegment, objects, str } from '../readers/common';
 import type { SystemKind } from './model';
 
 /** A resource of the environment as its file says it, for finding which one a call went to. */
@@ -52,13 +53,13 @@ export function hostsOf(props: unknown): string[] {
   const walk = (v: unknown, depth: number) => {
     if (depth > 6) return;
     if (Array.isArray(v)) v.forEach((x) => walk(x, depth + 1));
-    if (!isObj(v)) return;
+    if (!isRecord(v)) return;
     for (const [k, x] of Object.entries(v)) {
       const key = k.toLowerCase();
       if (HOST_FIELDS.has(key)) {
         if (Array.isArray(x)) x.forEach(add);
         else add(x);
-      } else if (key === 'primaryendpoints' && isObj(x))
+      } else if (key === 'primaryendpoints' && isRecord(x))
         Object.values(x).forEach(add);
       else if (key === 'customdomains') objects(x).forEach((c) => add(c.name));
       else walk(x, depth + 1);

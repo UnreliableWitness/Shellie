@@ -13,7 +13,6 @@ import { cleanLine } from './cleanLine';
  * reads, and nothing here can be made to do more: there is no way in for a query or an address of the bot's own.
  */
 export const LOOK_QUESTIONS = ['errors', 'failed-requests', 'slow'] as const;
-export type LookQuestion = (typeof LOOK_QUESTIONS)[number];
 
 export const LOOK_LIMITS = { hours: 24 * 14, rows: 15, word: 60, frames: 8 };
 

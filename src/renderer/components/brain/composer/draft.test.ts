@@ -1,8 +1,8 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useStore } from '../../../store';
-import { EMPTY_DRAFT, draftIsEmpty, useComposerDraft } from './draft';
-import { DRAFT_KEY } from './draftStorage';
+import { useComposerDraft } from './draft';
+import { DRAFT_KEY, draftIsEmpty, EMPTY_DRAFT } from './draftStorage';
 
 beforeEach(() => {
   localStorage.clear();

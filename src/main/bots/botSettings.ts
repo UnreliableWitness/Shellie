@@ -34,11 +34,12 @@ export const lacksPrice = (
   (bot?.kind === 'auditor' ? auditLimitOf(s, bot.id) : s.limit).kind ===
     'eur' && !botModelPriced(model);
 
-/** Whether every bot that is on here has a model with a price, so its euros can be counted. */
+/** Whether the bot's model has a price, so its euros can be counted. */
 export const pricedIn = (s: BotsSettings, botId: string): boolean => {
   const model = botModelOf(s, botId);
   return model !== null && botModelPriced(model);
 };
+/** The same for every bot that is on here. */
 export const allPriced = (
   s: BotsSettings,
   bots: BotPage[],
@@ -47,7 +48,4 @@ export const allPriced = (
   bots
     // The project's limit does not hold the Security auditor.
     .filter((b) => b.kind !== 'auditor' && stateOf(s, b, installId) === 'on')
-    .every((b) => {
-      const model = botModelOf(s, b.id);
-      return model !== null && botModelPriced(model);
-    });
+    .every((b) => pricedIn(s, b.id));

@@ -424,8 +424,6 @@ export function createBrainAzure(d: BrainAzureDeps) {
 
   return {
     status,
-    /** The environment folders that hold an overview (files only; no `az`). */
-    overviews: (id: string) => overviewsOf(brainOf(id).path),
     choices,
     save,
     services,

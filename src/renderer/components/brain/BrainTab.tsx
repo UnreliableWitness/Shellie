@@ -10,7 +10,8 @@ import type { TerminalDef } from '../../../shared/types';
 import { api } from '../../api';
 import { useBrainChanged } from '../../hooks/useBrains';
 import { openPiece } from '../../hooks/useReadingFeed';
-import { type AskVia, useStore } from '../../store';
+import { useStore } from '../../store';
+import type { AskVia } from '../../store/askSlice';
 import { track } from '../../telemetry';
 import { useReadsForTask } from '../reading/BeforeYouStart';
 import { brainAskKey } from '../../../shared/askProgress';
@@ -298,7 +299,7 @@ export function BrainTab({
                 onToggle={(e) => setAllOpen(e.currentTarget.open)}
               >
                 <summary>All pages ({rows.length})</summary>
-                {allOpen && <PageSections rows={rows} compact onOpen={open} />}
+                {allOpen && <PageSections rows={rows} onOpen={open} />}
               </details>
             )}
           </section>

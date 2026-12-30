@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { BrainRunSchema, type BrainRun } from '../../shared/brainRuns';
+import { serialByKey } from '../async';
 import { readTextIfExists, writeAtomic } from '../fsRetry';
 
 /** How many days of runs the log keeps. */
@@ -16,7 +17,7 @@ const PLAIN_ID = /^[\w-]+$/;
 export class RunLog {
   private readonly dir: string;
   private readonly now: () => Date;
-  private readonly tails = new Map<string, Promise<void>>();
+  private readonly queue = serialByKey();
   /** Bumped by `remove`: an append queued under an older number is dropped. */
   private readonly generation = new Map<string, number>();
   private readonly pruned = new Map<string, number>();
@@ -35,18 +36,6 @@ export class RunLog {
 
   private file(brainId: string): string {
     return path.join(this.dir, `${brainId}.jsonl`);
-  }
-
-  private queue<T>(brainId: string, fn: () => Promise<T>): Promise<T> {
-    const run = (this.tails.get(brainId) ?? Promise.resolve()).then(fn);
-    this.tails.set(
-      brainId,
-      run.then(
-        () => undefined,
-        () => undefined,
-      ),
-    );
-    return run;
   }
 
   private cutoff(): number {

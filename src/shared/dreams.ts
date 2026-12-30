@@ -2,8 +2,8 @@ import { z } from 'zod';
 import type { DayLimit } from './dayLimit';
 import { BOT_AGENT_LABELS, botAgentOf, botModelName } from './agentModel';
 import { ConflictClaimSchema } from './brain';
-import { oneLine, plural } from './text';
-import { spacedNumber } from './text';
+import { isRecord } from './guards';
+import { oneLine, plural, spacedNumber } from './text';
 
 /** The title every dream session carries, so the job and its sessions can be told apart from normal work. */
 export const DREAM_JOB_TITLE = 'Shellie dream';
@@ -111,9 +111,7 @@ export const defaultDreaming = (): DreamingSettings => ({
  */
 export const DreamingAllSchema = z.preprocess(
   (raw) => {
-    if (raw === null || typeof raw !== 'object' || Array.isArray(raw))
-      return raw;
-    if ('projects' in raw) return raw;
+    if (!isRecord(raw) || 'projects' in raw) return raw;
     // The old shape: one block for the whole app. One that does not parse is dreaming off.
     const old = DreamingSettingsSchema.safeParse(raw);
     return { projects: {}, legacy: old.success ? old.data : null };

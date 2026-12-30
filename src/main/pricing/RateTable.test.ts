@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Rate, UsageEvent } from '../../shared/usage';
 import { OFFICIAL_RATES } from './officialRates';
-import { normalizeModel, priceEvent, round6, selectRate } from './RateTable';
+import { normalizeModel, priceEvent, selectRate } from './RateTable';
 
 const ev = (over: Partial<UsageEvent> = {}): UsageEvent => ({
   id: 'r1',
@@ -151,9 +151,6 @@ describe('priceEvent', () => {
       rateId: null,
       rate: null,
     });
-  });
-  it('rounds to 6 decimals', () => {
-    expect(round6(0.1234567)).toBe(0.123457);
   });
   it('prices a Copilot model by its normalised name', () => {
     const rates: Rate[] = [

@@ -7,7 +7,7 @@ import type { TrackerProvider } from '../../shared/trackers';
 import type { Task } from '../../shared/types';
 import { defaultSettings } from '../../shared/usage';
 import { TimeStore } from './TimeStore';
-import { createTimeHandlers } from './timeHandlers';
+import { baselineKeyOf, createTimeHandlers } from './timeHandlers';
 
 const NOW = Date.parse('2026-10-16T12:00:00Z');
 
@@ -104,6 +104,19 @@ async function setup(
   return { h, time, focused };
 }
 
+describe('baselineKeyOf', () => {
+  const task = {
+    workItem: { id: '12', project: 'acme/shop' },
+  } as unknown as Parameters<typeof baselineKeyOf>[0];
+  it('is the item on its connection, and null when one of the two is not known', () => {
+    expect(baselineKeyOf(task, 'c1', 'azure-devops')).toBe('c1:12');
+    expect(baselineKeyOf(task, 'c1', 'github')).toBe('c1:acme/shop#12');
+    expect(baselineKeyOf(task, null, 'azure-devops')).toBeNull();
+    expect(baselineKeyOf(task, 'c1', null)).toBeNull();
+    expect(baselineKeyOf({ workItem: null }, 'c1', 'azure-devops')).toBeNull();
+  });
+});
+
 describe('time handlers', () => {
   it('time:focus passes the task on screen to the tracker', async () => {
     const { h, focused } = await setup([task({ id: 't1' })]);
@@ -126,7 +139,7 @@ describe('time handlers', () => {
     const t = task({ id: 't1' });
     const { h, time } = await setup([t]);
     await time.addActive('t1', [NOW - 600_000, NOW - 300_000]);
-    await time.addAgent('t1', 'copilot-cli', [NOW - 400_000, NOW - 100_000]);
+    await time.addAgent('t1', 'copilot-cli', [[NOW - 400_000, NOW - 100_000]]);
     const r = await h['time:task']('t1');
     expect(r.taskId).toBe('t1');
     expect(r.activeSeconds).toBe(300);
@@ -210,7 +223,7 @@ describe('time handlers', () => {
     const { h, time } = await setup([done, open, other, unlinked]);
     await time.addActive('done', [NOW - 3_600_000, NOW - 1_800_000]);
     await time.addActive('open', [NOW - 600_000, NOW]);
-    await time.addAgent('open', 'claude-code', [NOW - 120_000, NOW]);
+    await time.addAgent('open', 'claude-code', [[NOW - 120_000, NOW]]);
     await time.addActive('other', [NOW - 900_000, NOW]);
     await time.recordBaseline('c1:12', 4);
     const r = await h['time:sprint']('c1');
@@ -260,7 +273,7 @@ describe('time handlers', () => {
     const idle = task({ id: 'idle', createdAt: created });
     const { h, time } = await setup([a, b, idle]);
     await time.addActive('a', [day(12, 9), day(12, 11)]);
-    await time.addAgent('a', 'claude-code', [day(13, 9), day(13, 10)]);
+    await time.addAgent('a', 'claude-code', [[day(13, 9), day(13, 10)]]);
     await time.addActive('b', [day(13, 14), day(13, 14) + 1_800_000]);
     // Last week's time is left out.
     await time.addActive('idle', [day(9, 9), day(9, 12)]);

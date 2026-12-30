@@ -1,4 +1,5 @@
 import { OpensSchema } from './botRecord';
+import { oneLine } from './text';
 import { z } from 'zod';
 import { botAgentOf, isOpencodeBot } from './agentModel';
 import { dayLimit, type DayLimit } from './dayLimit';
@@ -617,7 +618,6 @@ export function checkBlocks(
 }
 
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
-const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 
 export function parseBotPage(id: string, markdown: string): BotPageRead {
   const bad: BotPageRead = { ok: false, id, reason: 'unreadable' };
@@ -843,7 +843,7 @@ export function botDoes(bot: Pick<BotPage, 'id' | 'kind' | 'job'>): string {
   );
   if (ready) return ready.does;
   const first = /^[\s\S]*?[.!?](?=\s|$)/.exec(bot.job.trim())?.[0] ?? bot.job;
-  const line = first.replace(/\s+/g, ' ').trim();
+  const line = oneLine(first);
   return line.length > 160 ? `${line.slice(0, 159)}…` : line;
 }
 

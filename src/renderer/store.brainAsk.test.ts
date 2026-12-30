@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AskOutcome, AskThread } from '../shared/brainAsk';
 import type { TaskView } from '../shared/types';
-import { askThreadsToSave, useStore } from './store';
+import { useStore } from './store';
+import { askThreadsToSave } from './store/askSlice';
 import { installFakeApi } from './test-helpers/fakeApi';
 
 const answer = (sessionId: string): AskOutcome => ({

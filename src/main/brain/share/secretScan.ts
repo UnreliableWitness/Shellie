@@ -27,13 +27,11 @@ const DIFF_ARGS = [
 export function treeSecretFiles(
   dir: string,
   commit: string,
-  opts: ScanOpts = {},
 ): Promise<string[]> {
   // git leaves binary files out.
   return diffStreamHits(dir, ['diff', ...DIFF_ARGS, EMPTY_TREE, commit, '--'], {
     match: hasSecret,
     all: true,
-    git: opts.git,
   });
 }
 

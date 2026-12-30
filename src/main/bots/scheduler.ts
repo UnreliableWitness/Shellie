@@ -1,4 +1,6 @@
 import type { Instead } from '../../shared/secondModel';
+import { errorMessage } from '../../shared/errors';
+import { dayStart } from '../../shared/time';
 import { usedOf, type DayLimit, type Used } from '../../shared/dayLimit';
 import { randomBytes } from 'node:crypto';
 import type { Build } from '../../shared/botBuild';
@@ -415,13 +417,6 @@ const isStartable = (b: BotPage): b is BotPage & { kind: StartableKind } =>
 
 type Queued = BotFound & { botId: string };
 
-/** Local midnight before `now`: a shadow bot's runs are counted per day as the person lives it. */
-const dayStart = (now: number): number => {
-  const d = new Date(now);
-  d.setHours(0, 0, 0, 0);
-  return d.getTime();
-};
-
 /**
  * What a bot in shadow already did on this computer: the targets it ran on (never run twice here, as no claim in
  * Azure DevOps keeps another run off them) and how many runs it had today. A run a limit stopped counts for its day,
@@ -437,7 +432,8 @@ export function shadowDone(
   const mine = store
     .runs(project)
     .filter((r) => r.shadow === true && r.botId === botId && !r.unread);
-  const from = dayStart(now);
+  // A day as the person lives it.
+  const from = dayStart(new Date(now)).getTime();
   return {
     targets: [...new Set(mine.filter(isPractised).map(jobKey))],
     today: mine.filter(
@@ -711,7 +707,6 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       const { hold, reason } = holdOfBot(project, b);
       return hold ? [{ id: b.id, hold, reason }] : [];
     });
-  const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
   const lastRunOf = (project: string) =>
     Math.max(
       lastRan.get(project) ?? 0,
@@ -1008,7 +1003,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         rests.set(wish.id, d.now() + LIMITED_REST_MS);
         waitsFor.set(
           wish.id,
-          `It is taken off once the tracker answers, because its question may be on the item: ${reason(e)}`,
+          `It is taken off once the tracker answers, because its question may be on the item: ${errorMessage(e)}`,
         );
         d.changed();
         return;
@@ -1044,7 +1039,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       try {
         if (await serveOne(project, wish, waits)) return true;
       } catch (e) {
-        waits(`It could not start yet: ${reason(e)}`);
+        waits(`It could not start yet: ${errorMessage(e)}`);
       }
     }
     return false;
@@ -1159,7 +1154,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         ...(practising ? { shadow: true } : { takeOver: true }),
       });
     } catch (e) {
-      result = { outcome: 'failed', reason: reason(e), runId: null };
+      result = { outcome: 'failed', reason: errorMessage(e), runId: null };
     } finally {
       current = null;
     }
@@ -1215,7 +1210,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       await d.settleStart?.({ project, place, wish });
     } catch (e) {
       rests.set(wish.id, d.now() + LIMITED_REST_MS);
-      waits(`Its question may be on the item already: ${reason(e)}`);
+      waits(`Its question may be on the item already: ${errorMessage(e)}`);
       return true;
     }
     if (d.store.run(project, runId)?.outcome !== 'posted') return false;
@@ -1394,7 +1389,10 @@ export function startBotScheduler(d: BotSchedulerDeps) {
             ),
           );
         } catch (e) {
-          lookNotes.set(bot.id, { kind: 'lookFailed', reason: reason(e) });
+          lookNotes.set(bot.id, {
+            kind: 'lookFailed',
+            reason: errorMessage(e),
+          });
           errors.push(e);
         }
       }
@@ -1514,7 +1512,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       result = {
         outcome: 'failed',
         kind: 'setup',
-        reason: reason(e),
+        reason: errorMessage(e),
         runId: null,
       };
     } finally {
@@ -1793,7 +1791,9 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       } catch (e) {
         // A look that threw (a run's error is the run's, above): counted like any setup failure, and the timer goes on.
         lookFailed.add(project);
-        await d.store.setupFailed(project, reason(e)).catch(() => undefined);
+        await d.store
+          .setupFailed(project, errorMessage(e))
+          .catch(() => undefined);
         setStatus(project, {
           wait: 'error',
           broken: statuses.get(project)?.broken ?? [],
@@ -1919,7 +1919,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
               bot,
               bots,
             })
-            .catch((e: unknown) => reason(e))) ?? null)
+            .catch((e: unknown) => errorMessage(e))) ?? null)
         : null;
     };
     return Promise.all(

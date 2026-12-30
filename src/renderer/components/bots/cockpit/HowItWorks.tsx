@@ -5,7 +5,12 @@ import {
   WRITE_MENU,
   type MenuWrite,
 } from '../../../../shared/botMenu';
-import { blocksOf, botModelLabel, type BotPage } from '../../../../shared/bots';
+import {
+  blocksOf,
+  botModelLabel,
+  type BotPage,
+  type FixedKind,
+} from '../../../../shared/bots';
 import type { BotCard, BotsView } from '../../../../shared/botView';
 import { andList } from '../../../../shared/text';
 import { useStore, type BotQuestion } from '../../../store';
@@ -18,6 +23,41 @@ import { TidyUp } from './TidyUp';
 
 type Step = { what: string; more: string };
 
+/** What the steps say of the bots Shellie brings, in place of the menu's words. */
+const OWN_STEPS: Record<
+  FixedKind,
+  { more?: string; writes: Step; reads?: string }
+> = {
+  triage: {
+    writes: {
+      what: 'One comment and three tags',
+      more: 'The tags say how big it is, how risky, and that it was read.',
+    },
+  },
+  keeper: {
+    more: 'Once on every work item closed after the bot was added, when it has a merged pull request or a real discussion.',
+    writes: {
+      what: 'One proposal or one question for the brain',
+      more: 'It waits for a person to answer. The brain changes only when someone accepts it.',
+    },
+  },
+  implementer: {
+    more: 'Once a bug, task or issue is triaged as size S or M, without a high risk, and nobody is working on it. And again when somebody replies to its questions.',
+    writes: {
+      what: 'Questions, tags and the change itself',
+      more: 'Up to five questions in one comment, when something is not clear. What is clear it builds in a task on this computer, and you open the pull request.',
+    },
+    reads:
+      'To check an item it cannot use the web or run commands. To build one it has a full terminal.',
+  },
+  auditor: {
+    writes: {
+      what: 'Findings, for one person',
+      more: 'They stay on this page, on the computer that runs it. The brain gets a page only when you say that a finding is fine and save that there.',
+    },
+  },
+};
+
 /** What the four steps say of a bot; the third, its agent, is not among them. */
 function stepsOf(
   bot: Pick<BotPage, 'kind' | 'blocks'>,
@@ -29,68 +69,30 @@ function stepsOf(
     return i === 0 ? name : inSentence(name);
   });
   const tags = `Its tags: ${b.tags.join(', ')}.`;
-  // What only the bots Shellie brought itself do is not on the menu.
-  const own: { more: string; writes: Step; reads?: string } | null =
-    bot.kind === 'triage'
-      ? {
-          more: START_MENU[b.starts].when,
-          writes: {
-            what: 'One comment and three tags',
-            more: 'The tags say how big it is, how risky, and that it was read.',
-          },
-        }
-      : bot.kind === 'keeper'
-        ? {
-            more: 'Once on every work item closed after the bot was added, when it has a merged pull request or a real discussion.',
-            writes: {
-              what: 'One proposal or one question for the brain',
-              more: 'It waits for a person to answer. The brain changes only when someone accepts it.',
-            },
-          }
-        : bot.kind === 'implementer'
-          ? {
-              more: 'Once a bug, task or issue is triaged as size S or M, without a high risk, and nobody is working on it. And again when somebody replies to its questions.',
-              writes: {
-                what: 'Questions, tags and the change itself',
-                more: 'Up to five questions in one comment, when something is not clear. What is clear it builds in a task on this computer, and you open the pull request.',
-              },
-              reads:
-                'To check an item it cannot use the web or run commands. To build one it has a full terminal.',
-            }
-          : bot.kind === 'auditor'
-            ? {
-                more: START_MENU[b.starts].when,
-                writes: {
-                  what: 'Findings, for one person',
-                  more: 'They stay on this page, on the computer that runs it. The brain gets a page only when you say that a finding is fine and save that there.',
-                },
-              }
-            : null;
-  const writes = b.writes as MenuWrite[];
-  const says = own ?? {
-    more: START_MENU[b.starts].when,
-    writes: {
-      what: andList(
-        writes.map((x, i) => {
-          const name = WRITE_MENU[x].name;
-          return i === 0 ? name : inSentence(name);
-        }),
-      ),
-      more: writes
-        .map((x) => (x === 'tags' ? tags : WRITE_MENU[x].what))
-        .join(' '),
-    },
+  const own = bot.kind === 'custom' ? null : OWN_STEPS[bot.kind];
+  const menu = b.writes as MenuWrite[];
+  const writes = own?.writes ?? {
+    what: andList(
+      menu.map((x, i) => {
+        const name = WRITE_MENU[x].name;
+        return i === 0 ? name : inSentence(name);
+      }),
+    ),
+    more: menu.map((x) => (x === 'tags' ? tags : WRITE_MENU[x].what)).join(' '),
   };
   return {
-    starts: { what: startsWhen(bot, w), more: inWords(says.more, w) },
+    starts: {
+      what: startsWhen(bot, w),
+      more: inWords(own?.more ?? START_MENU[b.starts].when, w),
+    },
     reads: {
       what: inWords(andList(names), w),
       more:
         own?.reads ?? 'Nothing else: it cannot use the web or run commands.',
     },
     writes: {
-      what: inWords(says.writes.what, w),
-      more: inWords(says.writes.more, w),
+      what: inWords(writes.what, w),
+      more: inWords(writes.more, w),
     },
   };
 }

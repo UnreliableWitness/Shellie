@@ -1,15 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { customTags } from '../../shared/botTags';
 import { startAdoServer, type AdoServer } from '../test-helpers/adoServer';
+import { AdoClient, BUILD_READ_DENIED, WRITE_DENIED } from './AdoClient';
 import {
-  AdoClient,
-  BUILD_READ_DENIED,
   buildBotLookWiql,
   buildKeeperLookWiql,
-  buildStaleKeeperClaimWiql,
   buildStaleClaimWiql,
-  WRITE_DENIED,
-} from './AdoClient';
+  buildStaleKeeperClaimWiql,
+} from '../trackers/azure/wiql';
 
 let server: AdoServer;
 let client: AdoClient;

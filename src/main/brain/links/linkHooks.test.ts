@@ -197,7 +197,6 @@ function setup(
     git,
     runner,
     now: () => NOW,
-    euros: () => 0.02,
     newId: () => 'pass1',
     batch,
     installId: async () => 'me',

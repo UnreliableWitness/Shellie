@@ -1,4 +1,5 @@
 import type { Looked } from './botLook';
+import { escapeRegExp } from './text';
 import { ASKED_KEPT, openAsked } from './botAsked';
 import type { DayLimit, Used as DayUse } from './dayLimit';
 import {
@@ -673,7 +674,7 @@ export function hiding(folders: Folder[]): (text: string) => string {
       at: new RegExp(
         `${f.path
           .split(/[\\/]+/)
-          .map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+          .map(escapeRegExp)
           .join('[\\\\/]+')}(?![\\w-])`,
         'gi',
       ),

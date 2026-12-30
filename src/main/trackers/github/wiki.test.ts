@@ -185,11 +185,10 @@ describe('githubWiki', () => {
       {
         path: '/Guides/Set up',
         gitItemPath: '/Guides/Set-up.markdown',
-        isParent: false,
       },
-      { path: '/Home', gitItemPath: '/Home.md', isParent: false },
-      { path: '/My Page', gitItemPath: '/My-Page.md', isParent: false },
-      { path: '/README', gitItemPath: '/README.md', isParent: false },
+      { path: '/Home', gitItemPath: '/Home.md' },
+      { path: '/My Page', gitItemPath: '/My-Page.md' },
+      { path: '/README', gitItemPath: '/README.md' },
     ]);
     const page = await wiki.wikiPage('web', 'web', '/My Page');
     expect(page).toEqual({

@@ -30,6 +30,7 @@ import { Pivots, RingGauge } from './ui';
 import { UsageLineage } from './UsageLineage';
 import { AGENT_IDS, agentCard } from '../../shared/agents';
 import { plural } from '../../shared/text';
+import { trackerName } from '../../shared/trackers';
 
 const DOT = String.fromCharCode(0xb7);
 const ARROW = String.fromCharCode(0x2192);
@@ -432,7 +433,7 @@ export function UsagePanel({
           <h3>Export</h3>
           <p className="muted small">
             Nothing about cost is written to{' '}
-            {provider === 'github' ? 'GitHub' : 'Azure DevOps'}. It stays in
+            {trackerName({ provider: provider ?? undefined })}. It stays in
             Shellie and goes to your company's cost server only when you connect
             one under AI and cost › Prices.
           </p>

@@ -9,47 +9,12 @@
 //   W4 whether a save carries a comment into the page's history
 //   P1 whether a status can be posted on a completed pull request, read back and taken away
 // Exits 0 only when W2 refused the older ETag, W3 had one winner in every round and P1 took the status.
-import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { connect, say } from './client.mjs';
 
-const [orgUrl, project, service] = process.argv.slice(2);
-if (!orgUrl || !project || !service) {
-  console.error(
-    'Usage: node tools/ado/wiki-facts-check.mjs <organizationUrl> <project> <keychain-service>',
-  );
-  process.exit(64);
-}
-const pat = execFileSync(
-  'security',
-  ['find-generic-password', '-a', 'shellie', '-s', service, '-w'],
-  { encoding: 'utf8' },
-).trim();
-const auth = `Basic ${Buffer.from(`:${pat}`).toString('base64')}`;
-const p = encodeURIComponent(project);
+const { call, p } = connect();
 const API = 'api-version=7.1';
 
-const call = async (path, init = {}) => {
-  const res = await fetch(`${orgUrl}${path}`, {
-    ...init,
-    headers: {
-      authorization: auth,
-      accept: 'application/json',
-      ...(init.body ? { 'content-type': 'application/json' } : {}),
-      ...init.headers,
-    },
-  });
-  let text = await res.text();
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  let body = null;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    body = text.slice(0, 300);
-  }
-  return { status: res.status, etag: res.headers.get('etag'), body };
-};
-const say = (k, v) =>
-  console.log(`${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`);
 let ok = true;
 
 const wikis = (await call(`/${p}/_apis/wiki/wikis?${API}`)).body.value ?? [];

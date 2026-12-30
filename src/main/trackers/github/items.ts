@@ -1,5 +1,6 @@
 import type { BotItem, ItemPullRequest } from '../../../shared/botTracker';
 import type { ItemDetails, ItemKey } from '../../../shared/tracker';
+import { sameName } from '../../../shared/text';
 import type { SprintItem, WorkItemSummary } from '../../../shared/types';
 import type { GithubBoard } from '../../../shared/types';
 import type { ItemsPart } from '../Tracker';
@@ -36,16 +37,13 @@ type RestIssue = {
   repository_url?: string;
 };
 
-const labelName = (l: { name?: string } | string): string =>
+export const labelName = (l: { name?: string } | string): string =>
   typeof l === 'string' ? l : (l.name ?? '');
 
 function typeOf(issueType: string | null, labels: string[]): string {
   if (issueType) return issueType;
   return labels.some((l) => l.toLowerCase() === 'bug') ? 'Bug' : 'Issue';
 }
-
-const same = (a: string, b: string): boolean =>
-  a.toLowerCase() === b.toLowerCase();
 
 /** An issue as Shellie lists work items: its number as the id, its repository as the place. */
 function summary(i: {
@@ -288,7 +286,7 @@ export function githubItems(
     const read = await reader.read();
     return (
       read.issues.find(
-        (i) => !i.closed && i.number === number && same(i.repo, repo),
+        (i) => !i.closed && i.number === number && sameName(i.repo, repo),
       )?.status ?? null
     );
   };
@@ -323,7 +321,7 @@ export function githubItems(
 
   const part: ItemsPart = {
     async list(place, ids) {
-      const repo = (await scope.repos()).find((r) => same(r, place));
+      const repo = (await scope.repos()).find((r) => sameName(r, place));
       if (!repo) return [];
       const found = await Promise.all(
         ids.map(async (id) => {
@@ -382,7 +380,9 @@ export function githubItems(
       }
       if (which === 'mine') {
         const login = await me();
-        found = found.filter((f) => f.assignees.some((a) => same(a, login)));
+        found = found.filter((f) =>
+          f.assignees.some((a) => sameName(a, login)),
+        );
       }
       let items = found.map((f) => f.item);
       const q = text.trim().toLowerCase();
@@ -406,7 +406,7 @@ export function githubItems(
             { login: owner },
           );
           for (const n of data?.organization?.issueTypes?.nodes ?? [])
-            if (!names.some((x) => same(x, n.name))) names.push(n.name);
+            if (!names.some((x) => sameName(x, n.name))) names.push(n.name);
         } catch (e) {
           // A token that may not read issue types is not an error.
           if (!(e instanceof TrackerError) || e.kind === 'unreachable') throw e;
@@ -498,12 +498,12 @@ export function githubItems(
 
     fields: async () => [],
     async create(_place, o) {
-      const repo = (await scope.repos()).find((r) => same(r, o.repo ?? ''));
+      const repo = (await scope.repos()).find((r) => sameName(r, o.repo ?? ''));
       if (!repo)
         throw new Error(`${o.repo} is not a repository of this project.`);
-      const type = same(o.type, 'Bug')
+      const type = sameName(o.type, 'Bug')
         ? { labels: ['bug'] }
-        : same(o.type, 'Issue')
+        : sameName(o.type, 'Issue')
           ? {}
           : { type: o.type };
       const { number: id } = await client.rest<{ number: number }>(
@@ -595,10 +595,10 @@ export function githubItems(
 
     async forBot(_place, id, repo) {
       if (repo === null) return null;
-      if (!(await scope.repos()).some((r) => same(r, repo))) return null;
+      if (!(await scope.repos()).some((r) => sameName(r, repo))) return null;
       const read = await readIssue(client, owner, repo, id);
       // Moved to another repository: not this item any more.
-      if (!read || !same(read.repo, repo)) return null;
+      if (!read || !sameName(read.repo, repo)) return null;
       return botItemOf(read.repo, read.issue);
     },
 
@@ -643,7 +643,7 @@ export function githubItems(
         // reads (its description would reach a brief, its code not).
         if (
           !p.repository ||
-          !same(p.repository.owner.login, owner) ||
+          !sameName(p.repository.owner.login, owner) ||
           !project.has(p.repository.name.toLowerCase())
         )
           continue;

@@ -156,7 +156,7 @@ describe('ReadingService', () => {
       marks: () => ({}),
     });
     expect((await service.list())[0].reads[0].work).toBeUndefined();
-    expect(await service.work(brain('b1'))).toEqual({});
+    expect((await service.forPhone(brain('b1'))).work).toEqual({});
   });
 
   it('still lists when the work cannot be had', async () => {
@@ -178,7 +178,7 @@ describe('ReadingService', () => {
       workItems: async () => [item()],
       marks: () => ({}),
     });
-    expect(await service.work(brain('b1'))).toEqual({
+    expect((await service.forPhone(brain('b1'))).work).toEqual({
       'reads/returns.md': [
         { id: 412, title: 'Return flow: refund before receipt' },
       ],

@@ -15,6 +15,7 @@ import {
   type PageCommands,
 } from '../../shared/repoConfig';
 import { samePath } from '../paths';
+import { targetBranch } from './azureRepos';
 import {
   loadShellieFile,
   shellieDefaults,
@@ -175,6 +176,18 @@ export async function configBaseOf(
     throw new PageSettingsUnread(c.fileError ?? '');
   return c.base;
 }
+
+/** The branch work of a repository goes into, as a task's pull request resolves it from its base; for bots and dreams. */
+export const targetOf =
+  (d: {
+    configBase: (repoPath: string) => Promise<string>;
+    git: { remotes: (cwd: string) => Promise<string[]> };
+  }) =>
+  async (repo: { path: string }): Promise<string> =>
+    targetBranch(
+      await d.configBase(repo.path),
+      await d.git.remotes(repo.path).catch(() => []),
+    );
 
 /**
  * Reads a repository's `copy:` list by its main folder. While its settings in the project cannot be read, the page's

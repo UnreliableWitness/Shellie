@@ -1,10 +1,5 @@
-/**
- * What the brain's Home shows about connecting pages to the parts (`PageLinksView`), and what a pass is about to cost
- * at Haiku's price.
- */
+/** What the brain's Home shows about connecting pages to the parts (`PageLinksView`). */
 import type { PageLinksFile, PageLinksView } from '../../../shared/pageLinks';
-import { priceRecord } from '../../ledger/price';
-import { priceBook } from '../../pricing/priceBook';
 import { pageTitle } from '../indexPage';
 import type { BrainJobRunner } from '../jobs';
 import { candidatesOf, linkOffer, readLinkPages } from './candidates';
@@ -15,32 +10,6 @@ import {
   runningHere,
 } from './passes';
 import { readPageLinks } from './record';
-
-/**
- * The model a link pass is priced at: Claude Code's `haiku`, the newest Haiku in Shellie's price table. The tokens are
- * nearly all input (the pages), so the estimate prices them all at the input price.
- */
-const LINK_PRICE_MODEL = 'claude-haiku-5-5';
-
-/** About how many euros `tokens` of input cost on Haiku, from Shellie's price table; null without a price. */
-export function haikuEuros(tokens: number): number | null {
-  return (
-    priceRecord(
-      priceBook.rates(),
-      LINK_PRICE_MODEL,
-      false,
-      {
-        inputTokens: tokens,
-        outputTokens: 0,
-        cacheReadTokens: 0,
-        cacheWrite5mTokens: 0,
-        cacheWrite1hTokens: 0,
-      },
-      // Each batch is far below a long-input tier: the price of one request, not of the whole pass in one.
-      0,
-    )?.costEur ?? null
-  );
-}
 
 /** The view's `last`: the latest pass that ended, with what it did. */
 function lastOf(f: PageLinksFile, running: boolean): PageLinksView['last'] {
@@ -75,7 +44,6 @@ function lastOf(f: PageLinksFile, running: boolean): PageLinksView['last'] {
 export async function linkView(
   d: {
     runner: Pick<BrainJobRunner, 'jobs'>;
-    euros: (tokens: number) => number | null;
     /** This computer's install id. */
     me: string;
     now: Date;
@@ -115,7 +83,6 @@ export async function linkView(
               candidates: candidatesOf(read, f),
             },
             f,
-            d.euros,
           ),
     running,
     runningElsewhere: elsewhere,

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { RepoSchema, type Repo, type Task } from '../../shared/types';
 import {
   configBaseOf,
+  targetOf,
   copyLists,
   PageSettingsUnread,
   loadEffectiveConfig,
@@ -371,4 +372,15 @@ describe('loadEffectiveConfig', () => {
       });
     });
   });
+});
+
+it('gives the branch behind a base on a remote, and the base itself when the remotes cannot be read', async () => {
+  const of = (remotes: () => Promise<string[]>) =>
+    targetOf({ configBase: async () => 'origin/dev', git: { remotes } })({
+      path: '/code',
+    });
+  expect(await of(async () => ['origin'])).toBe('dev');
+  expect(await of(() => Promise.reject(new Error('no git')))).toBe(
+    'origin/dev',
+  );
 });

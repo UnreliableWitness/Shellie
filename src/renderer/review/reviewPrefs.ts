@@ -1,4 +1,5 @@
-import { local } from '../localStorage';
+import { asRecord } from '../../shared/guards';
+import { readJson, writeStored } from '../localStorage';
 
 export type ReviewPrefs = {
   sideBySide: boolean;
@@ -15,41 +16,22 @@ const DEFAULT: ReviewPrefs = {
   fileView: 'tree',
 };
 
-export function readReviewPrefs(
-  storage: Storage | undefined = local(),
-): ReviewPrefs {
-  try {
-    const v = JSON.parse(
-      storage?.getItem(KEY) ?? 'null',
-    ) as Partial<ReviewPrefs> | null;
-    return {
-      sideBySide:
-        typeof v?.sideBySide === 'boolean' ? v.sideBySide : DEFAULT.sideBySide,
-      ignoreWhitespace:
-        typeof v?.ignoreWhitespace === 'boolean'
-          ? v.ignoreWhitespace
-          : DEFAULT.ignoreWhitespace,
-      hideUnchanged:
-        typeof v?.hideUnchanged === 'boolean'
-          ? v.hideUnchanged
-          : DEFAULT.hideUnchanged,
-      fileView:
-        v?.fileView === 'list' || v?.fileView === 'tree'
-          ? v.fileView
-          : DEFAULT.fileView,
-    };
-  } catch {
-    return { ...DEFAULT };
-  }
+export function readReviewPrefs(): ReviewPrefs {
+  const v = asRecord(readJson(KEY));
+  const flag = (k: 'sideBySide' | 'ignoreWhitespace' | 'hideUnchanged') => {
+    const kept = v?.[k];
+    return typeof kept === 'boolean' ? kept : DEFAULT[k];
+  };
+  return {
+    sideBySide: flag('sideBySide'),
+    ignoreWhitespace: flag('ignoreWhitespace'),
+    hideUnchanged: flag('hideUnchanged'),
+    fileView:
+      v?.fileView === 'list' || v?.fileView === 'tree'
+        ? v.fileView
+        : DEFAULT.fileView,
+  };
 }
 
-export function writeReviewPrefs(
-  p: ReviewPrefs,
-  storage: Storage | undefined = local(),
-): void {
-  try {
-    storage?.setItem(KEY, JSON.stringify(p));
-  } catch {
-    /* best effort */
-  }
-}
+export const writeReviewPrefs = (p: ReviewPrefs): void =>
+  writeStored(KEY, JSON.stringify(p));

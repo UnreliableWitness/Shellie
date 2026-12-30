@@ -9,52 +9,11 @@
 //   F5 how the last tag comes off: `add` with an empty value, or `replace`
 //   F6 whether `add` on the tags replaces them or only adds to them
 // Exits 0 only when F1 had exactly one winner.
-import { execFileSync } from 'node:child_process';
+import { connect } from './client.mjs';
 
-const [orgUrl, project, service] = process.argv.slice(2);
-if (!orgUrl || !project || !service) {
-  console.error(
-    'Usage: node tools/ado/bot-claim-check.mjs <organizationUrl> <project> <keychain-service>',
-  );
-  process.exit(64);
-}
-const pat = execFileSync(
-  'security',
-  ['find-generic-password', '-a', 'shellie', '-s', service, '-w'],
-  { encoding: 'utf8' },
-).trim();
-const auth = `Basic ${Buffer.from(`:${pat}`).toString('base64')}`;
-const p = encodeURIComponent(project);
+const { call, ok, p } = connect();
 const PATCH = 'application/json-patch+json';
 
-/** The status and parsed body of a call; never throws on an HTTP error. */
-const call = async (path, init = {}) => {
-  const res = await fetch(`${orgUrl}${path}`, {
-    ...init,
-    headers: {
-      authorization: auth,
-      accept: 'application/json',
-      ...init.headers,
-    },
-  });
-  let text = await res.text();
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  let body = null;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    body = { unreadable: text.slice(0, 200) };
-  }
-  return { status: res.status, body };
-};
-const ok = async (path, init) => {
-  const r = await call(path, init);
-  if (r.status >= 300)
-    throw new Error(
-      `${r.status} ${path.split('?')[0]}: ${JSON.stringify(r.body).slice(0, 300)}`,
-    );
-  return r.body;
-};
 const patch = (id, ops) =>
   call(`/_apis/wit/workitems/${id}?api-version=7.1`, {
     method: 'PATCH',

@@ -117,7 +117,6 @@ const extra = {
   dropped: false,
 } as unknown as TaskView['extraWorkspaces'][number];
 const config = {
-  worktreeRoot: '/src/webshop.worktrees',
   ...noOverrides,
   config: {
     base: 'main',
@@ -171,7 +170,6 @@ describe('TaskScreen', () => {
         branch: 'feature/48213-save-delivery-address',
         ahead: 2,
         behind: 0,
-        hasUpstream: true,
         files: [
           { status: 'M', path: 'a' },
           { status: 'M', path: 'b' },
@@ -234,7 +232,6 @@ describe('TaskScreen', () => {
         branch: 'x',
         ahead: 0,
         behind: 0,
-        hasUpstream: false,
         files: [],
       }),
       'terminals:open': () => ({
@@ -261,7 +258,6 @@ describe('TaskScreen', () => {
         branch: 'x',
         ahead: 0,
         behind: 0,
-        hasUpstream: false,
         files: [],
       }),
       'terminals:open': () => ({
@@ -403,7 +399,6 @@ describe('TaskScreen', () => {
         branch: 'x',
         ahead: 0,
         behind: 0,
-        hasUpstream: false,
         files: [],
       }),
       'tasks:openInEditor': () => undefined,
@@ -504,7 +499,6 @@ describe('TaskScreen', () => {
         branch: 'x',
         ahead: 0,
         behind: 0,
-        hasUpstream: false,
         files: [],
       }),
     });
@@ -551,7 +545,6 @@ describe('TaskScreen', () => {
         branch: 'x',
         ahead: 0,
         behind: 0,
-        hasUpstream: false,
         files: [],
       }),
       'usage:costs': () => ({ a: 23 }),
@@ -586,7 +579,6 @@ describe('TaskScreen', () => {
         branch: 'x',
         ahead: 0,
         behind: 0,
-        hasUpstream: false,
         files: [],
       }),
     });
@@ -644,7 +636,6 @@ function setup(
       branch: 'x',
       ahead: 0,
       behind: 0,
-      hasUpstream: false,
       files: [],
     }),
     ...handlers,
@@ -1796,7 +1787,6 @@ describe('TaskScreen workspaces', () => {
       branch: 'x',
       ahead: 0,
       behind: 0,
-      hasUpstream: false,
       files: [],
     }),
   };
@@ -1883,7 +1873,6 @@ describe('TaskScreen workspaces', () => {
         branch: 'x',
         ahead: workspaceId === 'w1' ? 3 : 0,
         behind: workspaceId === 'w1' ? 1 : 0,
-        hasUpstream: true,
         files: workspaceId === 'w1' ? [{ status: 'M', path: 'a' }] : [],
       }),
     });

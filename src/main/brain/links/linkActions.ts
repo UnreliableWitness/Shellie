@@ -47,7 +47,7 @@ import {
   runningHere,
 } from './passes';
 import { readPageLinks, writePageLinks } from './record';
-import { haikuEuros, linkView } from './linkView';
+import { linkView } from './linkView';
 
 type Git = Pick<GitClient, 'run'>;
 type Runner = Pick<BrainJobRunner, 'jobs' | 'enqueue' | 'stopJob'>;
@@ -67,8 +67,6 @@ export function createLinkActions(d: {
   git: Git;
   runner: Runner;
   now?: () => Date;
-  /** The euros of a pass's tokens (`haikuEuros`). */
-  euros?: (tokens: number) => number | null;
   /** A new pass's id; tests give a fixed one. */
   newId?: () => string;
   /** What one batch holds at most (`BATCH`); tests give a smaller one. */
@@ -77,7 +75,6 @@ export function createLinkActions(d: {
   installId: () => Promise<string>;
 }) {
   const now = d.now ?? (() => new Date());
-  const euros = d.euros ?? haikuEuros;
   const newId = d.newId ?? (() => randomUUID());
   const batch = d.batch ?? BATCH;
 
@@ -104,7 +101,7 @@ export function createLinkActions(d: {
       ready: boolean,
     ): Promise<PageLinksView> =>
       linkView(
-        { runner: d.runner, euros, me: await d.installId(), now: now(), ready },
+        { runner: d.runner, me: await d.installId(), now: now(), ready },
         brainId,
         dir,
       ),

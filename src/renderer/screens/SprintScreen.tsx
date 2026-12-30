@@ -22,6 +22,8 @@ import type {
   TaskView,
   WorkItemSummary,
 } from '../../shared/types';
+import { NoBoard } from '../components/NoBoard';
+import { onTracker } from '../../shared/trackers';
 import { api, tryInvoke } from '../api';
 import { ItemStart, useStartableBots } from '../components/bots/ItemBots';
 import type { StartableBot } from '../../shared/botStart';
@@ -335,7 +337,7 @@ function Row({
   const go = useStore((s) => s.go);
   const w = row.item;
   const label = `${w.type} ${w.id} ${w.title}`;
-  const site = github ? 'on GitHub' : 'in Azure DevOps';
+  const site = onTracker({ provider: github ? 'github' : undefined });
   const { starting, start } = useStartTask(repoId, w, chooseRepo);
   // The row opens the work item in Azure DevOps; the title is the same link for keyboard users.
   const openInAdo = () =>
@@ -662,7 +664,6 @@ const iterationOption = (i: SprintIteration) => {
 function SprintPage({ connection }: { connection: Connection }) {
   // A GitHub project whose board has no iteration field has no sprints: its open issues.
   const issues = !hasSprints(connection);
-  const go = useStore((s) => s.go);
   const setSprint = useStore((s) => s.setSprint);
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [busy, setBusy] = useState(false);
@@ -996,23 +997,10 @@ function SprintPage({ connection }: { connection: Connection }) {
         )}
         {load.status === 'ok' && issues && (
           <>
-            <p className="sprint-note muted">
-              This project has no board with an iteration field.{' '}
-              <button
-                type="button"
-                className="link"
-                onClick={() =>
-                  go({
-                    kind: 'settings',
-                    scope: 'project',
-                    connectionId: connection.id,
-                    section: 'project-conn-board',
-                  })
-                }
-              >
-                Pick a board
-              </button>
-            </p>
+            <NoBoard
+              connectionId={connection.id}
+              className="sprint-note muted"
+            />
             {rows.length === 0 ? (
               <div className="empty">No open issues.</div>
             ) : (

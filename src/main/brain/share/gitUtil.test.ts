@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitClient } from '../../services/GitClient';
 import { EMPTY_TREE } from '../../review/reviewGit';
 import {
+  commitIfStaged,
   mapReadCommits,
   SERVER,
   serverBase,
@@ -34,6 +35,23 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await fs.rm(dir, { recursive: true, force: true });
+});
+
+describe('commitIfStaged', () => {
+  it('commits the one file, and nothing when it is as committed', async () => {
+    await commit('a.json', '1');
+    await fs.writeFile(path.join(dir, 'a.json'), '2');
+    await fs.writeFile(path.join(dir, 'b.json'), '2');
+    await git.run(dir, ['add', '-A']);
+    await commitIfStaged(git, dir, 'a.json', 'changed');
+    await commitIfStaged(git, dir, 'a.json', 'again');
+    expect((await git.run(dir, ['log', '--format=%s'])).trim()).toBe(
+      'changed\na.json',
+    );
+    expect(
+      (await git.run(dir, ['diff', '--cached', '--name-only'])).trim(),
+    ).toBe('b.json');
+  });
 });
 
 describe('unsentCount', () => {

@@ -175,7 +175,6 @@ const fake = (over: FakeHandlers = {}) =>
   installFakeApi({
     'workItems:sprint': () => sprint,
     'repos:config': () => ({
-      worktreeRoot: '/w',
       ...noOverrides,
       config: {
         base: 'main',
@@ -482,7 +481,6 @@ describe('Sprint page', () => {
   it('Start creates the task with the first linked repo and its defaults, then opens setup', async () => {
     const { calls } = fake({
       'repos:config': () => ({
-        worktreeRoot: '/w',
         ...noOverrides,
         config: {
           base: 'main',
@@ -655,7 +653,6 @@ describe('Sprint page', () => {
   it('Start never picks a discovered repo', async () => {
     const { calls } = fake({
       'repos:config': () => ({
-        worktreeRoot: '/w',
         ...noOverrides,
         config: {
           base: 'main',

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { shortDate } from '../../../shared/time';
 import type { UsedUpBudget } from '../../../shared/unattended';
 import { api, tryInvoke } from '../../api';
 import { eur } from '../../format';
@@ -7,12 +8,7 @@ import { useStore } from '../../store';
 import { track } from '../../telemetry';
 import { Band } from '../home/Band';
 import { HelpTip } from '../ui/HelpTip';
-import {
-  forecastWords,
-  noLimitWords,
-  shortDay,
-  usedUpWords,
-} from './unattendedWords';
+import { forecastWords, noLimitWords, usedUpWords } from './unattendedWords';
 
 /** What Shellie spent and may still spend without a person asking, and what to do when a budget stopped it. */
 export function UnattendedBand() {
@@ -23,7 +19,7 @@ export function UnattendedBand() {
     <Band title="Unattended work">
       <p>
         <strong>{eur(v.spentEur)}</strong>{' '}
-        <span className="muted">since {shortDay(v.from)}</span>{' '}
+        <span className="muted">since {shortDate(v.from)}</span>{' '}
         <HelpTip label="What unattended work counts">
           <p>
             What bots, their builds, dreams and the brain&rsquo;s jobs cost on

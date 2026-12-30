@@ -2,28 +2,18 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { BrainActivityEntry } from '../../../../shared/brainShare';
 import { api } from '../../../api';
 import { useBrainChanged } from '../../../hooks/useBrains';
-import { local } from '../../../localStorage';
+import { readJson, writeStored } from '../../../localStorage';
 import { unseenFromColleagues, withSeen } from './history';
 
 const SEEN = (brainId: string) => `shellie.brain.seen.${brainId}`;
 
 function readSeen(brainId: string): Set<string> | null {
-  try {
-    const text = local()?.getItem(SEEN(brainId));
-    if (!text) return null;
-    const ids: unknown = JSON.parse(text);
-    return Array.isArray(ids) ? new Set(ids.map(String)) : null;
-  } catch {
-    return null;
-  }
+  const ids = readJson(SEEN(brainId));
+  return Array.isArray(ids) ? new Set(ids.map(String)) : null;
 }
 
 function writeSeen(brainId: string, ids: string[]) {
-  try {
-    local()?.setItem(SEEN(brainId), JSON.stringify(ids));
-  } catch {
-    // A convenience: without it colleagues' changes are announced again.
-  }
+  writeStored(SEEN(brainId), JSON.stringify(ids));
 }
 
 /**

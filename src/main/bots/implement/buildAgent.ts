@@ -35,8 +35,7 @@ import { claudeCli, NO_ACTIVE_TIME } from './claudeCli';
 import { opencodeCli } from './opencodeCli';
 import { REVIEW_MS, type AgentEnd } from './pipeline';
 
-export { pushNowhere, type BuildAgentCall } from './buildCli';
-export { BUILDER_DENY } from './claudeCli';
+export type { BuildAgentCall } from './buildCli';
 
 /**
  * The builder and the reviewer as they really run: an agent program without a screen, with the limits it is held to and

@@ -27,6 +27,7 @@ import type { GitClient } from '../services/GitClient';
 import { withBrainGit } from './gitMutex';
 import { splitFrontmatter, str } from './pages';
 import { absPath, JOB_OUTPUT } from './paths';
+import { statusPaths } from './share/gitUtil';
 import { isOwnProjectModuleText, PROJECT_MODULE_PATH } from './templates';
 
 type Git = Pick<GitClient, 'run'>;
@@ -89,7 +90,7 @@ async function changedUnder(
   dir: string,
   paths: string[],
 ): Promise<string[]> {
-  return (
+  return statusPaths(
     await git.run(dir, [
       '-c',
       'core.quotePath=false',
@@ -100,11 +101,8 @@ async function changedUnder(
       '--untracked-files=all',
       '--',
       ...paths,
-    ])
-  )
-    .split('\0')
-    .filter((e) => e.length > 3)
-    .map((e) => e.slice(3));
+    ]),
+  );
 }
 
 /**

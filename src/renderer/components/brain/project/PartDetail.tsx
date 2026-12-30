@@ -1,3 +1,4 @@
+import { capital } from '../../../../shared/text';
 import {
   Fragment,
   useId,
@@ -52,8 +53,6 @@ type FitItem = {
   after: string;
 };
 export type FitGroup = { title: string; items: FitItem[] };
-
-const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /**
  * How a part fits with the others, in groups and each sentence once: what it needs to work, what it looks things up

@@ -86,16 +86,12 @@ export function PageCard({
   );
 }
 
-/** The pages grouped by type, as cards (the front page) or as one line each (the task tab). */
+/** The pages grouped by type, one line each. */
 export function PageSections({
   rows,
-  compact,
-  newPaths,
   onOpen,
 }: {
   rows: BrainPageRow[];
-  compact?: boolean;
-  newPaths?: Set<string>;
   onOpen: (path: string) => void;
 }) {
   const types = (Object.keys(TYPE_LABELS) as BrainPageType[]).filter((t) =>
@@ -115,37 +111,24 @@ export function PageSections({
             <h3>
               {TYPE_LABELS[t]} <span className="muted">{of.length}</span>
             </h3>
-            {compact ? (
-              <ul className="list brain-page-lines">
-                {of.map((r) => (
-                  <li key={r.path}>
-                    <button
-                      type="button"
-                      className="brain-page-line"
-                      title={r.path}
-                      onClick={() => onOpen(r.path)}
-                    >
-                      <span className="brain-card-title">{r.title}</span>
-                      <span className="muted small brain-line-summary">
-                        {r.summary}
-                      </span>
-                      <PageTags row={r} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <div className="brain-card-grid">
-                {of.map((r) => (
-                  <PageCard
-                    key={r.path}
-                    row={r}
-                    isNew={newPaths?.has(r.path)}
-                    onOpen={onOpen}
-                  />
-                ))}
-              </div>
-            )}
+            <ul className="list brain-page-lines">
+              {of.map((r) => (
+                <li key={r.path}>
+                  <button
+                    type="button"
+                    className="brain-page-line"
+                    title={r.path}
+                    onClick={() => onOpen(r.path)}
+                  >
+                    <span className="brain-card-title">{r.title}</span>
+                    <span className="muted small brain-line-summary">
+                      {r.summary}
+                    </span>
+                    <PageTags row={r} />
+                  </button>
+                </li>
+              ))}
+            </ul>
           </section>
         );
       })}

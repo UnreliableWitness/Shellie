@@ -3,12 +3,11 @@
 // each filing at most a few issues that go through triage like any other. Run by .github/workflows/agents-nightly.yml;
 // `--dry-run [telemetry.json]` runs both passes locally and writes nothing.
 import { execFile as execFileCb } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadActivity, saveActivity } from './activityStore.mjs';
 import { runClaude } from './claude.mjs';
-import { parseConfig } from './config.mjs';
 import { createGitHub, readTokenFile } from './github.mjs';
 import { issuePass } from './issue-pass.mjs';
 import { missingLabels } from './labels.mjs';
@@ -19,6 +18,7 @@ import {
 } from './nightly-io.mjs';
 import { knownFor } from './sources.mjs';
 import { TRIAGE_ALLOWED_TOOLS } from './triage.mjs';
+import { REPOSITORY, loadConfig, summary } from './start.mjs';
 
 const execFile = promisify(execFileCb);
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -230,29 +230,18 @@ function readTelemetry(path) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const repo = process.env.GITHUB_REPOSITORY ?? 'UnreliableWitness/Shellie';
-  const config = parseConfig(
-    readFileSync(
-      new URL('../../.github/agents/config.yml', import.meta.url),
-      'utf8',
-    ),
-  );
+  const config = loadConfig();
   const dry = process.argv.indexOf('--dry-run');
   const { telemetry, note } = readTelemetry(
     dry !== -1 ? process.argv[dry + 1] : process.env.NIGHTLY_TELEMETRY_FILE,
   );
-  const out = process.env.GITHUB_STEP_SUMMARY;
-  const summary = (line) => {
-    console.log(line);
-    if (out) appendFileSync(out, `- ${line}\n`);
-  };
   const runAgent = {
     health: nightlyAgent(config, 'health'),
     simplify: nightlyAgent(config, 'simplify'),
   };
   if (dry !== -1) {
     // local check with your own gh login: the real agents, a fake activity store, nothing written to GitHub
-    const real = createGitHub(repo, undefined);
+    const real = createGitHub(REPOSITORY, undefined);
     const gh = {
       listIssuesByLabel: real.listIssuesByLabel,
       findIssueByLabel: async () => ({ number: 0, body: '' }),
@@ -285,7 +274,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     });
   } else {
     await runNightly({
-      gh: createGitHub(repo, readTokenFile(process.env.AGENTS_GH_TOKEN_FILE)),
+      gh: createGitHub(
+        REPOSITORY,
+        readTokenFile(process.env.AGENTS_GH_TOKEN_FILE),
+      ),
       runAgent,
       git: repoGit(),
       telemetry,

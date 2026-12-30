@@ -1,5 +1,5 @@
 import { useEffect, type ReactNode } from 'react';
-import { type AgentId, isAgentKind } from '../../../shared/agents';
+import { isAgentKind } from '../../../shared/agents';
 import {
   AGENTS_SECTION,
   isProblem,
@@ -270,15 +270,12 @@ export function SetupList({
   report,
   checking,
   onAgain,
-  agents,
   onSetUpEverything,
   onAgents,
 }: {
   report: SetupReport | null;
   checking: boolean;
   onAgain: () => void;
-  /** The agents an invite names, for Set up everything. */
-  agents?: AgentId[];
   /** Whether Set up everything shows: the page's own primary button steps back while it does. */
   onSetUpEverything?: (shown: boolean) => void;
   /** Opens the list of coding agents; absent: Settings'. */
@@ -289,7 +286,7 @@ export function SetupList({
   const agentChecks = report?.checks.filter((c) => isAgentKind(c.id)) ?? [];
   const others = report?.checks.filter((c) => !isAgentKind(c.id)) ?? [];
   const everything =
-    report !== null && hasEverything(everythingPlan(report, fix.fixes, agents));
+    report !== null && hasEverything(everythingPlan(report, fix.fixes));
   useEffect(() => {
     onSetUpEverything?.(everything);
   }, [everything, onSetUpEverything]);
@@ -312,7 +309,6 @@ export function SetupList({
           <SetupEverything
             report={report}
             fixes={fix.fixes}
-            agents={agents}
             disabled={fix.busy}
             onRun={fix.start}
           />

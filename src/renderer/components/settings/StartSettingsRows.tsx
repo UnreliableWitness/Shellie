@@ -1,4 +1,5 @@
 import { useEffect, useMemo } from 'react';
+import { AZURE_WORDS, GITHUB_WORDS } from '../../../shared/trackers';
 import type {
   Connection,
   StartSettings,
@@ -71,7 +72,7 @@ export function StartSettingsRows({
   const overridden = Object.keys(value.stateOverrides).length > 0;
   const canMove = !github || github.status;
   // A GitHub project says issue where Azure DevOps says work item.
-  const noun = github ? 'issue' : 'work item';
+  const noun = (github ? GITHUB_WORDS : AZURE_WORDS).item;
   const choosable = (category: string | null) =>
     github ? category !== 'done' : category === 'doing';
 

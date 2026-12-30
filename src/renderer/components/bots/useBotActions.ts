@@ -1,11 +1,13 @@
 import { useCallback, useState } from 'react';
+import { errorMessage } from '../../../shared/errors';
 import { api } from '../../api';
 import { useStore } from '../../store';
 import { newBrain } from '../../newBrain';
 import type { BotAction } from './botLine';
 
-const said = (e: unknown): string =>
-  (e instanceof Error ? e.message : String(e)).replace(
+/** A handler's error as its own words, without Electron's wrapper. */
+export const botError = (e: unknown): string =>
+  errorMessage(e).replace(
     /^Error invoking remote method '[^']+': (Error: )?/,
     '',
   );
@@ -27,7 +29,7 @@ export function useBotActions(project: string | null) {
         await fn();
         return true;
       } catch (e) {
-        setError(said(e));
+        setError(botError(e));
         return false;
       } finally {
         setBusy(false);
@@ -56,7 +58,6 @@ export function useBotActions(project: string | null) {
         case 'bots':
           return go({ kind: 'bots' });
         case 'change-limit':
-          return go({ kind: 'cost', tab: 'limits' });
         case 'open-cost':
           return go({ kind: 'cost', tab: 'limits' });
         case 'carry-on':
@@ -73,5 +74,3 @@ export function useBotActions(project: string | null) {
   );
   return { act, run, busy, error, setError };
 }
-
-export { said as botError };

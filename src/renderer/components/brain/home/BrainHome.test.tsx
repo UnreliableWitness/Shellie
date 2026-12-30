@@ -786,7 +786,7 @@ describe('BrainHome, connecting the pages to the parts', () => {
       {
         'brain:links:view': () => ({
           ...NO_LINKS,
-          offer: { pages: 5, repositories: 2, tokens: 9000, euros: null },
+          offer: { pages: 5, repositories: 2, tokens: 9000 },
         }),
       },
     );

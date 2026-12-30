@@ -165,7 +165,6 @@ describe('TasksBand', () => {
   it('Up next starts a task with the repo defaults', async () => {
     const { calls } = installFakeApi({
       'repos:config': () => ({
-        worktreeRoot: '/w',
         ...noOverrides,
         config: {
           base: 'main',
@@ -205,7 +204,6 @@ describe('TasksBand', () => {
   it('Up next starts with the agent chosen in its menu', async () => {
     const { calls } = installFakeApi({
       'repos:config': () => ({
-        worktreeRoot: '/w',
         ...noOverrides,
         config: {
           base: 'main',

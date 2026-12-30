@@ -6,9 +6,8 @@ import { BrainSchema, type Brain } from '../../../../shared/brain';
 import { errorMessage } from '../../../../shared/errors';
 import { removeTree } from '../../../fsRetry';
 import { isInside } from '../../../paths';
-import { JOIN_MESSAGE } from '../../brainCommits';
 import { withBrainGit } from '../../gitMutex';
-import { readShared, upsertMember } from '../files';
+import { readShared } from '../files';
 import {
   connectionNamed,
   haveBrain,
@@ -16,7 +15,7 @@ import {
   NoConnectionError,
   type JoinDeps,
 } from '../join';
-import { setCommitIdentity } from '../keeper';
+import { commitJoin } from '../keeper';
 import { codeOf, DAMAGED, plainError, requireGit } from './checks';
 import { joinFolder } from './exchange';
 import { installDirName, NewerFormatError } from './layout';
@@ -135,14 +134,7 @@ async function join(d: FolderJoinDeps, folder: string): Promise<Brain> {
         },
       });
       await withBrainGit(dir, async () => {
-        await setCommitIdentity(d.git, dir, installId, person);
-        await upsertMember(dir, {
-          installId,
-          name: person,
-          joinedAt: now.toISOString(),
-        });
-        await d.git.run(dir, ['add', '--', 'brain/members.json']);
-        await d.git.run(dir, ['commit', '-q', '-m', JOIN_MESSAGE]);
+        await commitJoin(d.git, dir, installId, person, now);
         if (haveBrain(d, connection.id, marker.project)) throw new Error(HAVE);
         // Recorded last, inside the git queue: the sync after it finds a shared brain.
         await d.brains.add(brain);

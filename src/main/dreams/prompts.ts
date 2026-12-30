@@ -1,13 +1,10 @@
 /**
- * The two prompts of a dream, Shellie's own text (spec section 4), versioned in code like the brain's skill templates.
- * Bump `DREAM_PROMPT_VERSION` when the wording changes in a way that matters.
+ * The two prompts of a dream, Shellie's own text (spec section 4).
  */
 
 import type { DreamMode } from './material';
 import { MAX_BRAIN_PROPOSALS, MAX_PROPOSALS } from './report';
 import { clip, oneLine } from '../../shared/text';
-
-export const DREAM_PROMPT_VERSION = 7;
 
 const REPORT_SHAPE = `{
   "proposals": [

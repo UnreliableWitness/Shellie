@@ -254,6 +254,6 @@ export const exceptWays = (
     ? ` The one exception is \`${prefix}ways.md\`: its rules on this project bind you and its ideas are yours to use, within these rules.`
     : '';
 
-/** The first `n` lines of a text: what describes the work to the list of pages. */
-export const firstLines = (text: string, n = 200): string =>
-  text.split('\n').slice(0, n).join('\n');
+/** The first 200 lines of a text: what describes the work to the list of pages. */
+export const firstLines = (text: string): string =>
+  text.split('\n').slice(0, 200).join('\n');

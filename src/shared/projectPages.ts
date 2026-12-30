@@ -16,6 +16,7 @@ import {
   REPOSITORY_TYPE,
   RELATIONS,
 } from './shelliePages';
+import { capital } from './text';
 
 /** A tool and the versions of it a repository needs: a declaration, never a command. */
 export type Need = { tool: string; range: string };
@@ -320,8 +321,6 @@ export const trackerSignIn = (t: ProjectFacts['tracker']): string =>
 
 /** A key as a person reads it; a key this module does not know, as written. */
 const wordsFor = (key: string): string => FIELD_WORDS[key] ?? key;
-
-const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** A path as a field name for code, list items counted from 1: `needs.2.range`. */
 const fieldOf = (path: readonly PropertyKey[]): string =>

@@ -8,60 +8,18 @@
 //   K4 whether WIQL can leave out an item by tag (as the keeper's three tags)
 //   K5 what a completed pull request answers (status, closedDate, the merge commits)
 //   K6 how a pull request shows on a work item (the relation), and the item ids a pull request gives
-import { execFileSync } from 'node:child_process';
+import { connect, say } from './client.mjs';
 
-const [orgUrl, project, service] = process.argv.slice(2);
-if (!orgUrl || !project || !service) {
-  console.error(
-    'Usage: node tools/ado/keeper-facts-check.mjs <organizationUrl> <project> <keychain-service>',
-  );
-  process.exit(64);
-}
-const pat = execFileSync(
-  'security',
-  ['find-generic-password', '-a', 'shellie', '-s', service, '-w'],
-  { encoding: 'utf8' },
-).trim();
-const auth = `Basic ${Buffer.from(`:${pat}`).toString('base64')}`;
-const p = encodeURIComponent(project);
+const { call, ok, p } = connect();
 const PATCH = 'application/json-patch+json';
 const V = 'api-version=7.1';
 
-const call = async (path, init = {}) => {
-  const res = await fetch(`${orgUrl}${path}`, {
-    ...init,
-    headers: {
-      authorization: auth,
-      accept: 'application/json',
-      ...init.headers,
-    },
-  });
-  let text = await res.text();
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  let body = null;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    body = { unreadable: text.slice(0, 200) };
-  }
-  return { status: res.status, body };
-};
-const ok = async (path, init) => {
-  const r = await call(path, init);
-  if (r.status >= 300)
-    throw new Error(
-      `${r.status} ${path.split('?')[0]}: ${JSON.stringify(r.body).slice(0, 300)}`,
-    );
-  return r.body;
-};
 const wiql = (query, extra = '') =>
   call(`/${p}/_apis/wit/wiql?${V}${extra}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ query }),
   });
-const say = (k, v) =>
-  console.log(`${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`);
 
 const TYPE = 'Issue';
 const states = await ok(`/${p}/_apis/wit/workitemtypes/${TYPE}/states?${V}`);

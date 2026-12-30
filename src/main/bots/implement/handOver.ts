@@ -1,4 +1,5 @@
 import { openAsked } from '../../../shared/botAsked';
+import { errorMessage } from '../../../shared/errors';
 import {
   holdsLane,
   isOpenBuild,
@@ -198,7 +199,7 @@ export async function handOver(
   try {
     kept = await builds.save(build);
   } catch (e) {
-    return { waits: e instanceof Error ? e.message : String(e) };
+    return { waits: errorMessage(e) };
   }
   if (!build.practising) {
     const token = markOf(build.runId);

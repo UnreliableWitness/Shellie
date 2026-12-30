@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  adjustPrompt,
-  checkPrompt,
-  DREAM_PROMPT_VERSION,
-  proposePrompt,
-} from './prompts';
+import { adjustPrompt, checkPrompt, proposePrompt } from './prompts';
 
 const o = {
   dataDir: '/data/dreams/d1',
@@ -28,9 +23,6 @@ describe('prompts', () => {
     propose: proposePrompt(o),
     check: checkPrompt(o),
   };
-  it('has a version', () => {
-    expect(DREAM_PROMPT_VERSION).toBe(7);
-  });
   it.each(Object.entries(texts))(
     '%s names data dir, folders and report',
     (_n, t) => {

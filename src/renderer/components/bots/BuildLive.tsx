@@ -8,7 +8,7 @@ import {
 import { dateTime } from '../../format';
 import { useStore } from '../../store';
 import { counted, lastOfAgent, quietWords, took, whole } from './liveWords';
-import { useNow } from './useBuild';
+import { useNow } from '../../hooks/useClock';
 
 /** A box that scrolls and stays at its end while the reader is there; one who scrolled up is left alone. */
 function useAtEnd<T extends HTMLElement>(

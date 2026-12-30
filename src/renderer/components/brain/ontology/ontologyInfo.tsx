@@ -1,3 +1,4 @@
+import { andList } from '../../../../shared/text';
 import type {
   OntologyKind,
   OntologyMap,
@@ -118,7 +119,7 @@ export function questionsProblem(text: string): string | null {
   const which =
     bad.length === 1
       ? `Line ${bad[0]} has`
-      : `Lines ${bad.slice(0, -1).join(', ')} and ${bad[bad.length - 1]} have`;
+      : `Lines ${andList(bad.map(String))} have`;
   return `${which} a backtick or @, which Shellie cannot pass on.`;
 }
 

@@ -18,7 +18,7 @@ import type { Repo, Task } from '../../shared/types';
 import { HOME_ID } from '../../shared/workspaces';
 import type { OpenCodeAsk } from '../budget/openCodeRemote';
 import type { TurnAt } from '../sessions/claudeTranscript';
-import { targetBranch } from '../services/azureRepos';
+import { targetOf } from '../services/effectiveConfig';
 import type { GitClient } from '../services/GitClient';
 import {
   claudeSessionTurns,
@@ -378,12 +378,7 @@ export async function startDreams(
       covered,
       keep,
     );
-  // The PR target, as a task's pull request resolves it from its base.
-  const baseBranch = async (repo: { path: string }) =>
-    targetBranch(
-      await d.configBase(repo.path),
-      await d.git.remotes(repo.path).catch(() => []),
-    );
+  const baseBranch = targetOf(d);
   const mergeOfTask = (repoId: string, t: TaskSessions) =>
     dreamMergeOf({ ...d, baseBranch }, repoId, t.taskId);
   const mayBe = (repoId: string, taskId: string) =>

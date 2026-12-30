@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import { errorMessage } from '../../../shared/errors';
 import { join } from 'node:path';
 import type { Instead } from '../../../shared/secondModel';
 import type { BotPage } from '../../../shared/bots';
@@ -236,7 +237,6 @@ export type BotPath<T, F extends Folder, M extends Made> = {
 };
 
 const iso = (ms: number) => new Date(ms).toISOString();
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** What helps a target that needs more than a day's limit, after the reason the run stopped. */
 export const TOO_BIG =
@@ -308,8 +308,12 @@ export function failure(
     wrote ||
     !(e instanceof ItemFailure || e instanceof BotCallFailed)
   )
-    return { outcome: 'failed', kind: 'setup', reason: setup ?? message(e) };
-  return { outcome: 'failed', kind: 'item', reason: message(e) };
+    return {
+      outcome: 'failed',
+      kind: 'setup',
+      reason: setup ?? errorMessage(e),
+    };
+  return { outcome: 'failed', kind: 'item', reason: errorMessage(e) };
 }
 
 export function newRun(
@@ -671,6 +675,6 @@ export async function postTried<T, F extends Folder, M extends Made>(
     return { ok: true };
   } catch (e) {
     await held.release(wrote);
-    return { ok: false, reason: message(e) };
+    return { ok: false, reason: errorMessage(e) };
   }
 }

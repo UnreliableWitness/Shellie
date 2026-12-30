@@ -168,20 +168,8 @@ export async function scanBranch(
   return perRepo.flat();
 }
 
-const realReaddir = async (dir: string): Promise<string[]> =>
-  (await fs.readdir(dir, { withFileTypes: true }))
-    .filter((e) => e.isDirectory())
-    .map((e) => e.name);
-
-const realIsRepo = (dir: string): Promise<boolean> =>
-  pathExists(path.join(dir, '.git'));
-
 /** Direct sibling folders of the given repos that contain `.git`, excluding the repos themselves and `*.worktrees` folders. */
-export async function siblingRepos(
-  repoPaths: string[],
-  readdir: (dir: string) => Promise<string[]> = realReaddir,
-  isRepo: (dir: string) => Promise<boolean> = realIsRepo,
-): Promise<string[]> {
+export async function siblingRepos(repoPaths: string[]): Promise<string[]> {
   const out: string[] = [];
   const parents = [
     ...new Set(repoPaths.map((r) => path.dirname(path.resolve(r)))),
@@ -189,7 +177,9 @@ export async function siblingRepos(
   for (const parent of parents) {
     let names: string[];
     try {
-      names = await readdir(parent);
+      names = (await fs.readdir(parent, { withFileTypes: true }))
+        .filter((e) => e.isDirectory())
+        .map((e) => e.name);
     } catch {
       continue;
     }
@@ -197,7 +187,9 @@ export async function siblingRepos(
       .filter((name) => !name.endsWith('.worktrees'))
       .map((name) => path.join(parent, name))
       .filter((dir) => !repoPaths.some((r) => samePath(r, dir)));
-    const repos = await Promise.all(dirs.map((dir) => isRepo(dir)));
+    const repos = await Promise.all(
+      dirs.map((dir) => pathExists(path.join(dir, '.git'))),
+    );
     dirs.forEach((dir, i) => {
       if (repos[i] && !out.some((o) => samePath(o, dir))) out.push(dir);
     });

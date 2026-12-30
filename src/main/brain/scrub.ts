@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathExists } from '../fsRetry';
-import { SCRUB_MESSAGE } from './brainCommits';
+import { OUTSIDE_EDIT_MESSAGE, SCRUB_MESSAGE } from './brainCommits';
 import type { GitClient } from '../services/GitClient';
 import { withBrainGit } from './gitMutex';
 import { absPath } from './paths';
@@ -14,8 +14,6 @@ export const SCRUB_MIN_LENGTH = 6;
  * brackets: git reads `[…]` in a pathspec as a glob.
  */
 export const REDACTED = 'REDACTED';
-/** The message of the commit that saves a person's edit before the scrub touches the file (Health keeps listing it). */
-export const OUTSIDE_EDIT_MESSAGE = 'Edited outside a capture';
 /** Text files of a brain; pictures and originals in binary formats are left alone. */
 const TEXT = new Set([
   '.md',

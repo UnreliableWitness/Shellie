@@ -247,7 +247,6 @@ const fake = (over: FakeHandlers = {}) =>
     'brain:counts': () => ({ pages: 7, sources: 0 }),
     'usage:costs': () => ({ t1: 1.5, t2: 0.25 }),
     'repos:config': () => ({
-      worktreeRoot: '/w',
       ...noOverrides,
       config: {
         base: 'main',

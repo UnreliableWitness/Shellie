@@ -1,7 +1,8 @@
 import { statSync } from 'node:fs';
 import path from 'node:path';
 
-const isFile = (p: string): boolean => {
+/** True when `p` is a regular file; a missing path or a folder is false. */
+export const isFile = (p: string): boolean => {
   try {
     return statSync(p).isFile();
   } catch {

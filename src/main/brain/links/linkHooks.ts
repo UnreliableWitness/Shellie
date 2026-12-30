@@ -19,6 +19,7 @@ import {
   opencodeConfigFiles,
   opencodeRulePatterns,
 } from '../ask';
+import { answerJobs } from '../answerJobs';
 import { withBrainGit } from '../gitMutex';
 import { pageTitle } from '../indexPage';
 import type { BrainJobRunner, JobPrompt, JobRights } from '../jobs';
@@ -27,9 +28,7 @@ import {
   commitPaths,
   putBytes,
   readOrNull,
-  restore,
   snapshot,
-  touchedPaths,
   type Snapshot,
 } from '../ontology/hooks';
 import { absPath } from '../paths';
@@ -165,10 +164,12 @@ export function createLinkHooks(d: {
 }) {
   const now = d.now ?? (() => new Date());
   const configs = d.opencodeConfigs ?? ((dir) => opencodeConfigFiles(dir));
-  const before = new Map<string, Before>();
-  const current = new Map<string, string>();
-  // job id -> what its batch kept, for telemetry when it ends.
-  const kept = new Map<string, TelemetryProps>();
+  const jobs = answerJobs<Before>({
+    git: d.git,
+    kind: 'link',
+    stash: STASH,
+    notPrepared: 'The batch was not prepared.',
+  });
   const changed = (brainId: string) => {
     try {
       d.changed?.(brainId);
@@ -177,16 +178,12 @@ export function createLinkHooks(d: {
     }
   };
 
-  /** Puts back what the run changed of what a job may write in the brain. True when it changed anything. */
-  const putBack = async (b: Before): Promise<boolean> => {
-    const touched = await touchedPaths(d.git, b.brain);
-    if (touched.paths.length)
-      await restore(d.git, b.brain, touched, new Set(), STASH);
-    return touched.paths.length > 0;
-  };
-
-  const keep = async (job: BrainJob, b: Before, message: string) => {
-    if (await putBack(b)) throw new Error(BRAIN_CHANGED);
+  const keep = async (
+    job: BrainJob,
+    b: Before,
+    message: string,
+  ): Promise<TelemetryProps> => {
+    if (await jobs.putBack(b)) throw new Error(BRAIN_CHANGED);
     // The whole answer is checked first: nothing of an answer that holds a secret is read further, kept or shown.
     const inAnswer = findSecrets(job.result ?? '')[0];
     if (inAnswer) throw new Error(secretSentence(inAnswer.kind));
@@ -216,14 +213,14 @@ export function createLinkHooks(d: {
     await commitPaths(d.git, dir, [...k.changed, PAGE_LINKS_FILE], message);
     // The answer may quote what the agent read: it is not kept beyond the checked record.
     job.result = `Connected ${k.linked} ${k.linked === 1 ? 'page' : 'pages'} to the parts.`;
-    kept.set(job.id, {
+    return {
       action: 'batch',
       pages: b.pages.size,
       linked: k.linked,
       unsure: k.unsure,
       other: k.other,
       dropped: answer.dropped,
-    });
+    };
   };
 
   /**
@@ -286,7 +283,7 @@ export function createLinkHooks(d: {
       // Every page of the batch is gone: nothing to ask, nothing runs.
       if (!pages.length)
         return { skip: 'None of this batch’s pages is in the brain any more.' };
-      before.set(job.id, {
+      jobs.set(job, {
         brain,
         pass: input.pass,
         pages: new Map(pages.map((p) => [p.page, p.body])),
@@ -299,7 +296,6 @@ export function createLinkHooks(d: {
           opencodePermission: linkOpencodePermission(own),
         },
       });
-      current.set(job.brainId, job.id);
       return `/link ${JSON.stringify({
         repositories: read.repositories,
         pages: pages.map((p) => ({
@@ -311,34 +307,16 @@ export function createLinkHooks(d: {
     },
 
     /** The rights of a prepared link job: no tools. Undefined for any other job. */
-    rights: (job: BrainJob): JobRights | undefined =>
-      job.kind === 'link' ? before.get(job.id)?.rights : undefined,
+    rights: jobs.rights,
 
     /** The link job's commit, with its checks; a throw fails the job (what the run changed was put back). */
-    commit: (job: BrainJob, message: string): Promise<void> => {
-      const b = before.get(job.id);
-      if (!b) return Promise.reject(new Error('The batch was not prepared.'));
-      return withBrainGit(b.brain.dir, async () => {
-        try {
-          await keep(job, b, message);
-        } catch (e) {
-          // A refused answer may quote what the agent read: it is not kept.
-          job.result = null;
-          throw e;
-        } finally {
-          before.delete(job.id);
-        }
-      }).then(() => changed(job.brainId));
-    },
+    commit: (job: BrainJob, message: string): Promise<void> =>
+      jobs
+        .commit(job, (b) => keep(job, b, message))
+        .then(() => changed(job.brainId)),
 
     /** Puts back what the brain's link run being executed changed (it was stopped or failed); nothing otherwise. */
-    discard: async (brainId: string): Promise<void> => {
-      const id = current.get(brainId);
-      const b = id ? before.get(id) : undefined;
-      if (!id || !b) return;
-      before.delete(id);
-      await withBrainGit(b.brain.dir, () => putBack(b));
-    },
+    discard: jobs.discard,
 
     /**
      * Forgets the job, and ends its pass when it stopped or failed; for a batch that was kept, what `brain.links` is
@@ -346,10 +324,7 @@ export function createLinkHooks(d: {
      */
     afterJob: (job: BrainJob): TelemetryProps | null => {
       if (job.kind !== 'link') return null;
-      before.delete(job.id);
-      if (current.get(job.brainId) === job.id) current.delete(job.brainId);
-      const props = kept.get(job.id) ?? null;
-      kept.delete(job.id);
+      const props = jobs.forget(job);
       // A kept batch ended its pass in its own commit when it was the last.
       if (!props) settle(job);
       return job.status === 'done' ? props : null;

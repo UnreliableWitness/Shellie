@@ -17,7 +17,8 @@ import {
 } from '../../../../shared/brain';
 import type { OneDriveState } from '../../../platform/Platform';
 import { GitClient } from '../../../services/GitClient';
-import { commitJobOutput, OUTSIDE_EDIT_MESSAGE } from '../../brainHandlers';
+import { commitJobOutput } from '../../jobOutput';
+import { OUTSIDE_EDIT_MESSAGE } from '../../brainCommits';
 import { BrainStore } from '../../BrainStore';
 import type { RunInput } from '../../runRecorder';
 import type { SyncRunner } from '../BrainSync';

@@ -24,7 +24,6 @@ export type DiffKey = 'j' | 'k' | 'n' | 'p' | 'c' | (typeof DIGITS)[number];
 export type DiffViewHandle = {
   goToChange(dir: 'next' | 'previous'): void;
   selection(): { side: ReviewSide; startLine: number; endLine: number } | null;
-  focus(): void;
 };
 type Props = {
   /** Unique per file (`<workspaceId>/<path>`); a new key is a new file, the same key keeps scroll and zones. */
@@ -201,7 +200,6 @@ export function DiffView(p: Props) {
             : s.endLineNumber;
         return { side: focused[0], startLine: s.startLineNumber, endLine: end };
       },
-      focus: () => d.getModifiedEditor().focus(),
     };
     setDiff(d);
     latest.current.onReady?.(handle);

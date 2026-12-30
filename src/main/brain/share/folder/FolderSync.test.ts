@@ -4,7 +4,7 @@ import path from 'node:path';
 import { GitClient, GitError } from '../../../services/GitClient';
 import { acquireLock, releaseLock } from '../../state';
 import { unsentSecretFile } from '../secretScan';
-import { LOOK_MS, WAIT_SAY_MS } from './FolderSync';
+import { LOOK_MS, WAIT_SAY_MS } from './waits';
 import { MARKER } from './layout';
 import { MarkerReads } from './markers';
 import { beginScrub } from './scrubMarker';

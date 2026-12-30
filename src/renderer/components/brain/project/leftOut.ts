@@ -1,6 +1,6 @@
 import type { ProjectViewRepository } from '../../../../shared/projectView';
 import { api } from '../../../api';
-import { local } from '../../../localStorage';
+import { readJson, writeStored } from '../../../localStorage';
 
 /**
  * The proposed repositories a person left out of the brain, per computer: by brain and the repository's identity, so
@@ -15,16 +15,10 @@ const known = new Map<string, Set<string>>();
 
 /** What the window kept before main did, or undefined when it kept nothing. */
 function keptHere(brainId: string): string[] | undefined {
-  try {
-    const raw = local()?.getItem(KEY(brainId));
-    if (raw == null) return undefined;
-    const ids: unknown = JSON.parse(raw);
-    return Array.isArray(ids)
-      ? ids.filter((x): x is string => typeof x === 'string')
-      : undefined;
-  } catch {
-    return undefined;
-  }
+  const ids = readJson(KEY(brainId));
+  return Array.isArray(ids)
+    ? ids.filter((x): x is string => typeof x === 'string')
+    : undefined;
 }
 
 /** The identities left out of this brain on this computer, as last read (empty before the first `loadLeftOut`). */
@@ -37,12 +31,7 @@ export async function loadLeftOut(brainId: string): Promise<Set<string>> {
   const before = keptHere(brainId);
   try {
     const ids = await api().invoke('brain:project:leftOut', brainId, before);
-    if (before !== undefined)
-      try {
-        local()?.removeItem(KEY(brainId));
-      } catch {
-        // Main has the list now; the old copy is only ignored.
-      }
+    if (before !== undefined) writeStored(KEY(brainId), null);
     known.set(brainId, new Set(ids));
   } catch {
     // A convenience: the repositories are proposed again for now.

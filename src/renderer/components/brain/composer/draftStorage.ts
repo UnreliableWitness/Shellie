@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { SourceTypeSchema, type SourceType } from '../../../../shared/brain';
-import { local } from '../../../localStorage';
+import { readJson, writeStored } from '../../../localStorage';
 
 /** An attachment a mail offers: `reason` greys it out (it cannot go in); `ticked` goes in with the mail. */
 export type DraftMailAttachment = {
@@ -52,6 +52,10 @@ export const EMPTY_DRAFT: ComposerDraft = {
   model: null,
 };
 
+/** Nothing worth keeping: no text, title, note or file (the model alone is not a draft). */
+export const draftIsEmpty = (d: ComposerDraft): boolean =>
+  !d.text.trim() && !d.title.trim() && !d.note.trim() && d.files.length === 0;
+
 export const DRAFT_KEY = (brainId: string) => `shellie.brain.draft.${brainId}`;
 
 const Stored = z.object({
@@ -90,14 +94,8 @@ const Stored = z.object({
 
 /** The draft kept in local storage for a reload or a crash; never the model (Capture with starts on the brain's). */
 export function restoreDraft(brainId: string): ComposerDraft {
-  try {
-    const raw = local()?.getItem(DRAFT_KEY(brainId));
-    if (!raw) return EMPTY_DRAFT;
-    const r = Stored.safeParse(JSON.parse(raw));
-    return r.success ? { ...r.data, model: null } : EMPTY_DRAFT;
-  } catch {
-    return EMPTY_DRAFT;
-  }
+  const r = Stored.safeParse(readJson(DRAFT_KEY(brainId)));
+  return r.success ? { ...r.data, model: null } : EMPTY_DRAFT;
 }
 
 const SAVE_MS = 300;
@@ -110,18 +108,11 @@ export function saveDraft(brainId: string, draft: ComposerDraft): void {
     brainId,
     setTimeout(() => {
       timers.delete(brainId);
-      try {
-        const { model: _m, ...kept } = draft;
-        const empty =
-          !kept.text.trim() &&
-          !kept.title.trim() &&
-          !kept.note.trim() &&
-          kept.files.length === 0;
-        if (empty) local()?.removeItem(DRAFT_KEY(brainId));
-        else local()?.setItem(DRAFT_KEY(brainId), JSON.stringify(kept));
-      } catch {
-        // The draft still lives in the store.
-      }
+      const { model: _m, ...kept } = draft;
+      writeStored(
+        DRAFT_KEY(brainId),
+        draftIsEmpty(draft) ? null : JSON.stringify(kept),
+      );
     }, SAVE_MS),
   );
 }

@@ -1,15 +1,12 @@
-import { type ReactNode, type Ref, useEffect, useState } from 'react';
+import type { ReactNode, Ref } from 'react';
 import type { AskProgress } from '../../../shared/askProgress';
+import { useNow } from '../../hooks/useClock';
 import { AskSteps } from './AskSteps';
 import { tookWords } from './askWords';
 
 /** The time since `startedAt`, counted while mounted. */
 function Elapsed({ startedAt }: { startedAt: number }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
+  const now = useNow(true, 1000);
   return <>{tookWords(Math.max(0, now - startedAt))}</>;
 }
 

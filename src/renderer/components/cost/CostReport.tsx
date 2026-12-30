@@ -12,7 +12,7 @@ import {
   type RunSeconds,
 } from '../../../shared/costReport';
 import { plural } from '../../../shared/text';
-import type { PeriodTime } from '../../../shared/time';
+import { dayStart, type PeriodTime, weekStart } from '../../../shared/time';
 import { api, tryInvoke } from '../../api';
 import { eur } from '../../format';
 import { useLiveQuery } from '../../hooks/useLiveQuery';
@@ -50,8 +50,6 @@ const LEVEL_NAME: Record<CostGroupBy, string> = {
   task: 'Task',
 };
 
-const startOfDay = (d: Date) =>
-  new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const monthName = (d: Date) => d.toLocaleDateString('en-GB', { month: 'long' });
 
 /** A period's start (inclusive) and end (exclusive), local time. */
@@ -61,14 +59,10 @@ function rangeOf(
   sprint: { start: string | null; end: string | null } | null,
   dates: { from: string; to: string },
 ): { from: Date; to: Date } | null {
-  const today = startOfDay(now);
   switch (p) {
     case 'week': {
-      const from = new Date(today);
-      from.setDate(from.getDate() - ((from.getDay() + 6) % 7));
-      const to = new Date(from);
-      to.setDate(to.getDate() + 7);
-      return { from, to };
+      const from = weekStart(now);
+      return { from, to: dayStart(from, 7) };
     }
     case 'month':
       return {

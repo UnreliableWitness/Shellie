@@ -453,6 +453,20 @@ describe('/v1/run', () => {
     );
   });
 
+  it.each([
+    ['/v1/run', 'application/json', 1024 * 1024 + 1],
+    ['/v1/use', 'application/x-www-form-urlencoded', 16 * 1024 + 1],
+  ])('refuses a body over the limit of %s', async (route, type, size) => {
+    const res = await fetch(`${base}${route}`, {
+      method: 'POST',
+      headers: { 'content-type': type, authorization: 'Bearer tok-a' },
+      body: 'x'.repeat(size),
+    });
+    expect(res.status).toBe(413);
+    expect(await res.text()).toBe('Too large\n');
+    expect(calls).toEqual([]);
+  });
+
   it('tells the run when the caller goes away', async () => {
     const ac = new AbortController();
     const res = fetch(`${base}/v1/run`, {

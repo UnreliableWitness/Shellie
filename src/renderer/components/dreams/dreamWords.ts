@@ -11,6 +11,7 @@ import {
 } from '../../../shared/dreams';
 import { botModelLabel } from '../../../shared/agentModel';
 import { taskSlug } from '../../../shared/naming';
+import { dayStart } from '../../../shared/time';
 import { hhmm, plural, shortDate } from '../../format';
 import { spacedNumber } from '../../../shared/text';
 
@@ -33,14 +34,13 @@ const MONTHS = [
 ];
 const DAY_MS = 86_400_000;
 
-const startOfDay = (d: Date): number =>
-  new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-
 /** The day in words: today, yesterday, a weekday within the last 6 days, else "12 Nov". */
 function dayWords(iso: string, now: number): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  const days = Math.round((startOfDay(new Date(now)) - startOfDay(d)) / DAY_MS);
+  const days = Math.round(
+    (dayStart(new Date(now)).getTime() - dayStart(d).getTime()) / DAY_MS,
+  );
   if (days === 0) return 'today';
   if (days === 1) return 'yesterday';
   if (days > 1 && days <= 6) return WEEKDAYS[d.getDay()];
@@ -55,8 +55,6 @@ export function whenWords(iso: string, now: number): string {
   if (Number.isNaN(d.getTime())) return iso;
   return `${day} ${hhmm(d)}`;
 }
-
-export { shortDate };
 
 export const minutesSince = (startedAt: number, now: number): number =>
   Math.max(0, Math.floor((now - startedAt) / 60_000));

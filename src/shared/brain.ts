@@ -398,15 +398,6 @@ export const SourceTypeSchema = z.enum([
 ]);
 export type SourceType = z.infer<typeof SourceTypeSchema>;
 
-/** The source types whose pages are documents someone agreed on: a contradiction with one is a conflict to settle, not a fix. */
-export const DOCUMENT_SOURCE_TYPES: ReadonlySet<SourceType> = new Set([
-  'sow',
-  'deck',
-  'doc',
-  'transcript',
-  'wiki-page',
-]);
-
 /**
  * A finding on a page: Shellie finds `broken-link`, `stale`, `uncaptured`, `frontmatter` and `picture` (on a source)
  * itself on every Health read; `/lint` writes `contradiction` and `scope-change` into state. `orphan` is a kind older lints wrote.
@@ -981,7 +972,6 @@ export type AdoWiki = {
 export type AdoWikiPage = {
   path: string;
   gitItemPath: string;
-  isParent: boolean;
 };
 
 export type AddSourceResult =

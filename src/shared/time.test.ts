@@ -8,6 +8,7 @@ import {
   mergeIntervals,
   parseDuration,
   periodsOf,
+  shortDate,
   totalMs,
   unionMs,
   workingMs,
@@ -21,6 +22,14 @@ const hours: WorkHours = {
   days: [1, 2, 3, 4, 5],
 };
 const H = 3600_000;
+
+describe('shortDate', () => {
+  it.each([
+    ['2026-11-14', '14 Nov'],
+    ['2026-11-20T03:12:00', '20 Nov'],
+    ['last week', 'last week'],
+  ])('%s is %s', (s, words) => expect(shortDate(s)).toBe(words));
+});
 
 describe('TimeBookingSchema', () => {
   it('reads a booking from before Codex, with no Codex time', () => {

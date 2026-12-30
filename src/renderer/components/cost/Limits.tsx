@@ -5,7 +5,7 @@ import { inUnit, type LimitRow } from '../../../shared/limitsView';
 import { api } from '../../api';
 import { eur } from '../../format';
 import { useLiveQuery } from '../../hooks/useLiveQuery';
-import { local } from '../../localStorage';
+import { readText, writeStored } from '../../localStorage';
 import { track } from '../../telemetry';
 import { botError } from '../bots/useBotActions';
 import { parseEuros, parseTokens } from '../dreams/folders';
@@ -17,13 +17,8 @@ import { amount, shareOf } from './limitWords';
 
 type Unit = DayLimit['kind'];
 const UNIT_KEY = 'shellie.limits.unit';
-const readUnit = (): Unit => {
-  try {
-    return local()?.getItem(UNIT_KEY) === 'tokens' ? 'tokens' : 'eur';
-  } catch {
-    return 'eur';
-  }
-};
+const readUnit = (): Unit =>
+  readText(UNIT_KEY) === 'tokens' ? 'tokens' : 'eur';
 
 const keyOf = (r: LimitRow): string => JSON.stringify(r.what);
 
@@ -299,11 +294,7 @@ export function Limits() {
   );
   const choose = (next: Unit) => {
     setUnit(next);
-    try {
-      local()?.setItem(UNIT_KEY, next);
-    } catch {
-      // A convenience: it is chosen again next time.
-    }
+    writeStored(UNIT_KEY, next);
   };
   if (!q.value)
     return q.error ? (

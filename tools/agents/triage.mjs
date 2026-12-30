@@ -1,6 +1,6 @@
 // The triage poller (spec 5.1): classifies every open issue, runs the triage agent on the oldest few,
 // and applies its answer. Run by .github/workflows/agents-triage.yml; `--dry-run <n>` runs one issue locally and writes nothing.
-import { appendFileSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { canRunAgent, recordPause, recordRun } from './activity.mjs';
 import {
@@ -11,7 +11,7 @@ import {
 } from './activityStore.mjs';
 import { classifyIssue, pickForTriage } from './classify.mjs';
 import { runClaude } from './claude.mjs';
-import { isTrusted, parseConfig, parseTrusted } from './config.mjs';
+import { isTrusted } from './config.mjs';
 import {
   createGitHub,
   readTokenFile,
@@ -28,6 +28,7 @@ import {
   planActions,
   validateTriage,
 } from './triage-io.mjs';
+import { REPOSITORY, loadConfig, loadTrusted, summary } from './start.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 /** Read-only. No `git grep`: its -O option starts a program; the Grep tool does the same job. */
@@ -46,8 +47,8 @@ const RETRY_MS = 60 * 60000;
 
 /**
  * @param {{ gh: ReturnType<typeof createGitHub>, runAgent: (prompt: string) => Promise<{ ok: boolean, output?: unknown,
- *   tokens: number, limited: boolean, error?: string }>, config: ReturnType<typeof parseConfig>,
- *   trusted: ReturnType<typeof parseTrusted>, mode: string, now: Date, summary: (line: string) => void,
+ *   tokens: number, limited: boolean, error?: string }>, config: ReturnType<typeof import('./config.mjs').parseConfig>,
+ *   trusted: ReturnType<typeof import('./config.mjs').parseTrusted>, mode: string, now: Date, summary: (line: string) => void,
  *   clock?: () => number, timeBudgetMs?: number }} o
  *   `timeBudgetMs`: no agent run starts after this much time, so the job's timeout never cuts a run off
  */
@@ -450,23 +451,12 @@ function triageAgent(config) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const repo = process.env.GITHUB_REPOSITORY ?? 'UnreliableWitness/Shellie';
-  const config = parseConfig(
-    readFileSync(
-      new URL('../../.github/agents/config.yml', import.meta.url),
-      'utf8',
-    ),
-  );
-  const trusted = parseTrusted(
-    readFileSync(
-      new URL('../../.github/agents/trusted.yml', import.meta.url),
-      'utf8',
-    ),
-  );
+  const config = loadConfig();
+  const trusted = loadTrusted();
   const dry = process.argv.indexOf('--dry-run');
   if (dry !== -1) {
     // local check: the real issue and agent, nothing written to GitHub
-    const gh = createGitHub(repo, undefined);
+    const gh = createGitHub(REPOSITORY, undefined);
     const n = Number(process.argv[dry + 1]);
     const issue = await gh.getIssue(n);
     const comments = await gh.listComments(n);
@@ -505,9 +495,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       );
     }
   } else {
-    const out = process.env.GITHUB_STEP_SUMMARY;
     const gh = createGitHub(
-      repo,
+      REPOSITORY,
       readTokenFile(process.env.AGENTS_GH_TOKEN_FILE),
     );
     await runTriage({
@@ -521,10 +510,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       trusted,
       mode: process.env.AGENTS_MODE ?? 'off',
       now: new Date(),
-      summary: (line) => {
-        console.log(line);
-        if (out) appendFileSync(out, `- ${line}\n`);
-      },
+      summary,
     });
     // the workflow starts the board sync and the implementer only when triage changed something they show or take
     setOutputs({

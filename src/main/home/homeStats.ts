@@ -17,9 +17,8 @@ import type { CostRecord } from '../../shared/ledger';
 import type { Connection, Repo, Task } from '../../shared/types';
 import { type UsageRecord, type UsageTool } from '../../shared/usage';
 import { taskConnectionId } from '../../shared/workspaces';
-import { itemKey } from '../../shared/itemKey';
 import type { TrackerProvider } from '../../shared/trackers';
-import { baselineKey } from '../time/timeHandlers';
+import { baselineKeyOf } from '../time/timeHandlers';
 import { repoNameOnGithub } from '../ledger/attribute';
 
 type UsageSource = HomeStatsInput['usage'];
@@ -276,15 +275,8 @@ export function homeStats(d: HomeStatsInput): HomeStats {
       (task.pullRequest ? 1 : 0) +
       task.extraWorkspaces.filter((w) => w.pullRequest).length;
     const provider = connectionId ? d.providerOf(connectionId) : null;
-    const hours =
-      connectionId && provider && task.workItem
-        ? d.time.baseline(
-            baselineKey(
-              connectionId,
-              itemKey(provider, task.workItem.project, task.workItem.id),
-            ),
-          )
-        : null;
+    const key = baselineKeyOf(task, connectionId, provider);
+    const hours = key === null ? null : d.time.baseline(key);
     if (task.time && hours !== null && hours > 0) {
       booked += task.time.bookedSeconds;
       estimated += hours * 3600;

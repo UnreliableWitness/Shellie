@@ -31,12 +31,13 @@ import {
   sourceGroup,
   unplaced as unplacedPages,
 } from './brainTree';
-import { local } from '../../localStorage';
+import { readText, writeStored } from '../../localStorage';
 import { unreadCount } from './longReads';
 import { useReadMarks } from './useReadMarks';
 import { RecentList, type BrainPages } from './BrainWiki';
 import { PageCard } from './PageCards';
 import type { ReadControls } from './ReadBar';
+import { titleOf } from './pageBody';
 import { recentEntries } from './recent';
 import { useTextSize } from './textSize';
 import { newPathsSince } from './newPaths';
@@ -46,12 +47,8 @@ const CONTINUE = (brainId: string) => `shellie.brain.continue.${brainId}`;
 
 /** The page last read in the brain (a convenience in localStorage), or null. */
 function readContinue(brainId: string): { path: string } | null {
-  try {
-    const path = local()?.getItem(CONTINUE(brainId));
-    return path ? { path } : null;
-  } catch {
-    return null;
-  }
+  const path = readText(CONTINUE(brainId));
+  return path ? { path } : null;
 }
 
 /** One line above a page that an open conflict involves: what it disagrees with, and Settle. */
@@ -78,7 +75,6 @@ function ConflictLine({
       ? claims.b.page
       : claims.a.page
     : null;
-  const title = (p: string) => rows.find((r) => r.path === p)?.title ?? p;
   return (
     <div
       className="brain-conflict-line small"
@@ -87,7 +83,7 @@ function ConflictLine({
     >
       <span className="grow">
         {other
-          ? `This page disagrees with ${title(other)}`
+          ? `This page disagrees with ${titleOf(rows, other)}`
           : `Lint found a conflict here: ${hit.detail}`}
       </span>
       <button
@@ -206,11 +202,7 @@ export function BrainRead({
   const onReading = useCallback(
     (path: string) => {
       setReading(path);
-      try {
-        local()?.setItem(CONTINUE(brainId), path);
-      } catch {
-        /* no storage: Continue reading is not offered */
-      }
+      writeStored(CONTINUE(brainId), path);
     },
     [brainId],
   );
@@ -251,7 +243,7 @@ export function BrainRead({
   const treeBook = book && {
     chapters: book.chapters,
     openChapter,
-    titleOf: (p: string) => rows.find((r) => r.path === p)?.title ?? p,
+    titleOf: (p: string) => titleOf(rows, p),
     onOpenChapter: (n: number) => {
       const first = book.chapters[n]?.pages[0];
       if (first) open(first);

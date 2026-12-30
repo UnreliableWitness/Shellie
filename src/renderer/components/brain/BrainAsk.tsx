@@ -7,7 +7,8 @@ import type {
 import { brainAskKey } from '../../../shared/askProgress';
 import { askOwner, type AskThread } from '../../../shared/brainAsk';
 import type { TerminalDef } from '../../../shared/types';
-import { askThreadsToSave, useStore } from '../../store';
+import { useStore } from '../../store';
+import { askThreadsToSave } from '../../store/askSlice';
 import { ASK_HINT, AskComposer, useAskFocus, useAskOnScreen } from '../ask';
 import { shortDate } from '../../format';
 import { trackBrain } from './brainActions';

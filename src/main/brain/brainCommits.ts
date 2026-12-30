@@ -18,6 +18,11 @@ export const MERGE_MESSAGE = 'Brain: merge from colleagues';
 export const REDONE_MESSAGE = 'Brain: redone after a clash';
 export const SHARED_FACTS_MESSAGE = 'Brain: shared facts';
 export const KEEPER_MESSAGE = 'Brain: keeper';
+/**
+ * Edits a person made outside a job, committed before a job or a scrub touches them. Not 'Brain:', so Health keeps
+ * listing them.
+ */
+export const OUTSIDE_EDIT_MESSAGE = 'Edited outside a capture';
 export const JOIN_MESSAGE = 'Brain: joined';
 export const SHARE_MESSAGE = 'Brain: shared';
 export const LEAVE_MESSAGE = 'Brain: left';
@@ -138,9 +143,9 @@ export const ONTOLOGY_ACCEPTED_MESSAGE = `${ONTOLOGY_PREFIX}accepted`;
 export const ONTOLOGY_DISMISSED_MESSAGE = `${ONTOLOGY_PREFIX}dismissed`;
 /** A person asked for another proposal: the waiting one is removed before the job runs. */
 export const ONTOLOGY_ASKED_AGAIN_MESSAGE = `${ONTOLOGY_PREFIX}asked again`;
-/** The latest accept and the back-fill after it put back (Take back). */
 /** A person's own change to the brain's module, saved on the Ontology tab. */
 export const ONTOLOGY_EDITED_MESSAGE = `${ONTOLOGY_PREFIX}edited`;
+/** The latest accept and the back-fill after it put back (Take back). */
 export const ONTOLOGY_TAKEN_BACK_MESSAGE = `${ONTOLOGY_PREFIX}taken back`;
 /** A `/ontology apply` job's commit, by how many pages it was given. */
 export const ontologyApplyMessage = (pages: number) =>
@@ -239,14 +244,14 @@ export function parseJobSubject(subject: string): JobRef | null {
   return null;
 }
 
+/** A tidy's pages put back as they were before it (Take back). */
+export const TIDY_TAKEN_BACK_MESSAGE = 'Brain: tidy taken back';
+
 /**
  * Shellie commits with no person's text in them (the index, a verified stamp, merges, the share files): a clash on
  * their page loses nothing. Any other commit that is not a job's counts as an outside edit, the fold
  * (SQUASH_MESSAGE) and SCRUB_MESSAGE included.
  */
-/** A tidy's pages put back as they were before it (Take back). */
-export const TIDY_TAKEN_BACK_MESSAGE = 'Brain: tidy taken back';
-
 const PERSON_FREE: ReadonlySet<string> = new Set([
   // Shellie's own restore, not a hand edit: a clash on sync makes no note source of it.
   TIDY_TAKEN_BACK_MESSAGE,

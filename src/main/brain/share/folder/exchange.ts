@@ -9,6 +9,7 @@ import { pathExists, removeTree } from '../../../fsRetry';
 import { GitError } from '../../../services/GitClient';
 import { withBrainGit } from '../../gitMutex';
 import { isBrainFolder } from '../../scaffold';
+import { errorMessage } from '../../../../shared/errors';
 import { headOf, lines, type GitRun } from '../gitUtil';
 import {
   check,
@@ -92,9 +93,6 @@ export const KEPT = 'refs/shellie/kept/';
 export const ASIDE = 'refs/shellie/aside/';
 /** Characters of paths per `status` call: well under Windows' 32k command line. */
 const STATUS_BATCH = 8000;
-
-const errorText = (e: unknown): string =>
-  e instanceof Error ? e.message : String(e);
 
 /**
  * The folder's marker must be there and name this brain's root; else throws, before anything is done. One the caller
@@ -344,7 +342,11 @@ async function putBack(moved: Aside): Promise<void> {
       else
         console.error('[brain] a file stays aside: its place is taken', m.to);
     } catch (e) {
-      console.error('[brain] a file could not be put back', m.to, errorText(e));
+      console.error(
+        '[brain] a file could not be put back',
+        m.to,
+        errorMessage(e),
+      );
       first ??= e;
     }
   }
@@ -461,7 +463,7 @@ async function move(
   } catch (e) {
     // git may have written part of the line before it failed: that goes, or the brain looks dirty for ever
     await undoHalfMove(b, from, line, seen.same).catch((r: unknown) =>
-      console.error('[brain] a half move could not be undone', errorText(r)),
+      console.error('[brain] a half move could not be undone', errorMessage(r)),
     );
     await putBack(aside).catch(() => undefined);
     // a file saved since the look above: refused for it, so it is the person's
@@ -663,8 +665,8 @@ async function syncOnce(b: FolderBrain, o: SyncOptions): Promise<Try> {
       if (count - record.filesAtLastWhole > WHOLE_EVERY)
         await writeWhole(b, line);
     } catch (e) {
-      console.error('[brain] folder starting point failed', errorText(e));
-      return { ...done, wholeError: errorText(e) };
+      console.error('[brain] folder starting point failed', errorMessage(e));
+      return { ...done, wholeError: errorMessage(e) };
     }
   }
   return done;
@@ -705,16 +707,9 @@ export function syncFolder(
 /**
  * Makes `b.folder` the brain's shared folder: the first change file, whole, then the marker naming HEAD (a root
  * commit) as the root. A folder without a marker is no brain folder, so one cut off half-way can be started again.
- * Refuses a folder that has a marker, even an unreadable one, before writing anything.
+ * Refuses a folder that has a marker, even an unreadable one, before writing anything. For a caller that is in the
+ * brain's git queue (a share, whose commit and start are one).
  */
-export function startFolder(
-  b: Omit<FolderBrain, 'root'>,
-  info: Omit<SharedFolderInfo, 'format' | 'root'>,
-): Promise<SharedFolderInfo> {
-  return withBrainGit(b.dir, () => startFolderHeld(b, info));
-}
-
-/** `startFolder` for a caller that is in the brain's git queue already (a share, whose commit and start are one). */
 export async function startFolderHeld(
   b: Omit<FolderBrain, 'root'>,
   info: Omit<SharedFolderInfo, 'format' | 'root'>,
@@ -758,7 +753,7 @@ export async function startFolderHeld(
     await writeMarker(b.folder, marker);
   } catch (e) {
     await configBack().catch((r: unknown) =>
-      console.error('[brain] git settings not put back', errorText(r)),
+      console.error('[brain] git settings not put back', errorMessage(r)),
     );
     await setHeads(old.heads);
     await writeRecord(b.git, b.dir, old.record);
@@ -936,7 +931,7 @@ export async function joinFolder(
   } catch (e) {
     // the first error says what went wrong; a cleanup that fails is only logged
     const cleanupFailed = (r: unknown) =>
-      console.error('[brain] folder join cleanup failed', errorText(r));
+      console.error('[brain] folder join cleanup failed', errorMessage(r));
     if (existed)
       for (const n of await fs.readdir(o.dir).catch(() => []))
         await removeTree(path.join(o.dir, n)).catch(cleanupFailed);

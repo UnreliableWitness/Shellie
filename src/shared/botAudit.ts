@@ -1,4 +1,5 @@
 import { clipWords, oneLine } from './text';
+import { dayStart } from './time';
 
 /**
  * The Security auditor's runs. A run's `itemId` is a key of its own, below zero: pull requests and builds take the
@@ -126,10 +127,8 @@ const AHEAD_MAX_MS = 24 * 3_600_000;
 const DAYS: Record<Every, number> = { day: 1, week: 7, month: 30 };
 
 /** Midnight of this computer that begins the day `days` after `ms`: a calendar day, not 24 hours. */
-const midnight = (ms: number, days = 0): number => {
-  const d = new Date(ms);
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days).getTime();
-};
+const midnight = (ms: number, days = 0): number =>
+  dayStart(new Date(ms), days).getTime();
 
 /** A plan nothing was looked at since: its first look need not wait. */
 export const isPlanNew = (a: Audit): boolean =>

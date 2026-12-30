@@ -29,13 +29,7 @@ export function githubUrl(url: string | null | undefined): string | null {
  * A message from main that may end in a page to open ("Authorise this token for acme: https://…"): the words,
  * then a github.com address as a link.
  */
-export function LinkedText({
-  text,
-  label = 'Open on GitHub',
-}: {
-  text: string;
-  label?: string;
-}) {
+export function LinkedText({ text }: { text: string }) {
   const url = githubUrl(/https:\/\/\S+/.exec(text)?.[0]);
   // Only a GitHub page becomes a link; any other address stays text.
   if (!url) return <>{text}</>;
@@ -44,7 +38,7 @@ export function LinkedText({
     <>
       {before ? `${before}. ` : ''}
       <a href={url} className="link" onClick={(e) => openLink(e, url)}>
-        {label} &#8599;
+        Open on GitHub &#8599;
       </a>
     </>
   );

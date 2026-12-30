@@ -1,29 +1,15 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { BrainBook, BrainPageRow } from '../../../shared/brain';
+import type { BrainBook } from '../../../shared/brain';
 import { installFakeApi } from '../../test-helpers/fakeApi';
 import { BrainFront } from './BrainFront';
+import { pageRow } from '../../test-helpers/brainFixture';
 
-const row = (over: Partial<BrainPageRow> & { path: string }): BrainPageRow => ({
-  title: over.path,
-  summary: '',
-  type: 'other',
-  lastUpdated: null,
-  confidence: null,
-  verified: null,
-  changedSinceVerified: false,
-  sources: [],
-  linkedFrom: [],
-  pictures: [],
-  repositories: [],
-  repository: null,
-  ...over,
-});
 const rows = [
-  row({ path: 'wiki/why.md', title: 'Why', summary: 'Why we exist.' }),
-  row({ path: 'wiki/goals.md', title: 'Goals' }),
-  row({ path: 'wiki/flow.md', title: 'Order flow' }),
+  pageRow({ path: 'wiki/why.md', title: 'Why', summary: 'Why we exist.' }),
+  pageRow({ path: 'wiki/goals.md', title: 'Goals' }),
+  pageRow({ path: 'wiki/flow.md', title: 'Order flow' }),
 ];
 const book: BrainBook = {
   chapters: [

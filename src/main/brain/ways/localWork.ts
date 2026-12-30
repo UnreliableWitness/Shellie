@@ -12,12 +12,12 @@ const isNumber: Check = (w) => /^\d{1,6}$/.test(w);
 /** Words between quotes: a message, a name, a pattern. Never an address. */
 const isText: Check = (w) =>
   /^[A-Za-z0-9_][A-Za-z0-9 _.,:/=-]*$/.test(w) && !w.includes('://');
+/** A place a way leaves open, as `{page}`: how a way names what differs from one piece of work to the next. */
+const isOpen: Check = (w) => /^\{[a-z][a-z0-9_-]{0,30}\}$/.test(w);
 /**
  * A path in the working folder, a branch, a name. Not one that leaves the folder, begins at a root or a drive, or has a
  * part that begins with a dot: git's own folder and files with secrets do.
  */
-/** A place a way leaves open, as `{page}`: how a way names what differs from one piece of work to the next. */
-const isOpen: Check = (w) => /^\{[a-z][a-z0-9_-]{0,30}\}$/.test(w);
 const isPlain: Check = (w) =>
   isOpen(w) ||
   (/^[A-Za-z0-9_][A-Za-z0-9_.@/:=,-]*$/.test(w) &&

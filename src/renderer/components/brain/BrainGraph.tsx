@@ -9,6 +9,7 @@ import {
   type GraphRow,
 } from './pageGraph';
 import { plural } from '../../../shared/text';
+import { reducedMotion } from '../../colorScheme';
 
 const HEIGHT = 300;
 /** Pages named without hovering: the most linked ones. */
@@ -273,11 +274,4 @@ export function BrainGraph({
 function easeOut(p: number) {
   const q = Math.min(1, Math.max(0, p));
   return 1 - (1 - q) ** 3;
-}
-
-function reducedMotion() {
-  return (
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  );
 }

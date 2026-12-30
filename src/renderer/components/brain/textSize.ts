@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { local } from '../../localStorage';
+import { readText, writeStored } from '../../localStorage';
 
 const KEY = 'shellie.brain.textSize';
 
@@ -13,12 +13,8 @@ export const TEXT_SIZES = [
 const NORMAL = 18;
 
 function stored(): number {
-  try {
-    const px = Number(local()?.getItem(KEY));
-    return TEXT_SIZES.some((s) => s.px === px) ? px : NORMAL;
-  } catch {
-    return NORMAL;
-  }
+  const px = Number(readText(KEY));
+  return TEXT_SIZES.some((s) => s.px === px) ? px : NORMAL;
 }
 
 /** The reader's text size, one for every brain on this computer. */
@@ -26,11 +22,7 @@ export function useTextSize(): [number, (px: number) => void] {
   const [size, setSize] = useState(stored);
   const choose = useCallback((px: number) => {
     setSize(px);
-    try {
-      local()?.setItem(KEY, String(px));
-    } catch {
-      /* no storage: not remembered */
-    }
+    writeStored(KEY, String(px));
   }, []);
   return [size, choose];
 }

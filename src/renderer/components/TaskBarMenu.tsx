@@ -1,9 +1,9 @@
 import { MoreHorizontal16Regular } from '@fluentui/react-icons';
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo } from 'react';
 import { focusCommand } from '../commands/global';
 import { useContributed } from '../commands/registry';
 import { shortcutLabel } from '../commands/shortcut';
-import { modKey, PopupMenu } from './ui';
+import { modKey, PopupMenu, usePopup } from './ui';
 
 /**
  * The task menu's sections, by command id: the views, the ways out to an editor, what changes the task's setup,
@@ -44,17 +44,15 @@ export function TaskBarMenu({
   /** Command ids that carry a "new" dot: a view with something unseen whose tab is closed. */
   dots: Record<string, boolean>;
 }) {
-  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
-  const [open, setOpen] = useState(false);
-  const close = useCallback(() => setOpen(false), []);
+  const { anchor, setAnchor, open, setOpen, close } = usePopup();
   useEffect(() => {
     if (!visible) setOpen(false);
-  }, [visible]);
+  }, [visible, setOpen]);
   // An item gives the focus back to the button before it runs, so what it opens can return it there.
   const done = useCallback(() => {
-    setOpen(false);
+    close();
     anchor?.focus();
-  }, [anchor]);
+  }, [anchor, close]);
   return (
     <>
       <button

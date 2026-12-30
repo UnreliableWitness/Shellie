@@ -11,6 +11,7 @@ import type { MarksPart } from '../Tracker';
 import { TrackerError } from '../TrackerError';
 import type { GitHubClient } from './GitHubClient';
 import {
+  labelName,
   labelTerm,
   readIssue,
   searchBotItems,
@@ -22,6 +23,7 @@ import {
   createTaggedRef,
   deleteRefAt,
   refsStartingWith,
+  repoPath,
   taggerOf,
 } from './refs';
 
@@ -35,9 +37,6 @@ const TAGGED_MAX = 100;
 const CLAIM_SETTLE_MS = 3000;
 /** Search pages the keeper reads in one look: GitHub allows 30 searches a minute, shared by every bot. */
 const KEEPER_PAGES = 3;
-
-const repoPath = (owner: string, repo: string) =>
-  `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
 
 /**
  * The marks part for GitHub. Item marks are labels named as the Azure DevOps tags; candidates and stale claims come
@@ -94,9 +93,7 @@ export function githubMarks(
         if (Date.parse(r.issue.updated_at ?? '') !== rev) return 'moved';
         return {
           repo: r.repo,
-          has: (r.issue.labels ?? []).map((l) =>
-            typeof l === 'string' ? l : (l.name ?? ''),
-          ),
+          has: (r.issue.labels ?? []).map(labelName),
         };
       };
       // A claim this write puts on: a mark in `tags` with its claim tag beside it, not on the issue yet.

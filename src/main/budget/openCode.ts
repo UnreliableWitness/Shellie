@@ -706,7 +706,22 @@ function textRows(
     .all(...params) as TextRow[];
 }
 
-/** Rows as turns per session: the agent's texts between tool calls read as one turn, and so do the parts of one typed message. */
+/** Adds a text: the agent's texts between tool calls read as one turn, and so do the parts of one typed message. */
+function addTurn(
+  turns: WorkTurn[],
+  who: TurnAt['who'],
+  text: string,
+  at: number,
+  sameMessage: boolean,
+): void {
+  const prev = turns.at(-1);
+  if (prev?.who === who && (who === 'Agent' || sameMessage)) {
+    prev.text = `${prev.text}\n${text}`;
+    prev.at = at;
+  } else turns.push({ who, text, at });
+}
+
+/** Rows as turns per session (see `addTurn`). */
 function textTurns(rows: TextRow[]): Map<string, TurnAt[]> {
   const bySession = new Map<string, TurnAt[]>();
   let lastMessage = '';
@@ -724,14 +739,7 @@ function textTurns(rows: TextRow[]): Map<string, TurnAt[]> {
     const who = role === 'user' ? 'Developer' : 'Agent';
     let turns = bySession.get(r.session_id);
     if (!turns) bySession.set(r.session_id, (turns = []));
-    const prev = turns.at(-1);
-    if (
-      prev?.who === who &&
-      (who === 'Agent' || lastMessage === r.message_id)
-    ) {
-      prev.text = `${prev.text}\n${text}`;
-      prev.at = r.created;
-    } else turns.push({ who, text, at: r.created });
+    addTurn(turns, who, text, r.created, lastMessage === r.message_id);
     lastMessage = r.message_id;
   }
   return bySession;
@@ -808,14 +816,7 @@ function workTurns(rows: WorkRow[]): Map<string, WorkTurn[]> {
     const text = part.text.trim();
     if (!text || (r.role !== 'user' && r.role !== 'assistant')) continue;
     const who = r.role === 'user' ? 'Developer' : 'Agent';
-    const prev = turns.at(-1);
-    if (
-      prev?.who === who &&
-      (who === 'Agent' || lastMessage === r.message_id)
-    ) {
-      prev.text = `${prev.text}\n${text}`;
-      prev.at = r.created;
-    } else turns.push({ who, text, at: r.created });
+    addTurn(turns, who, text, r.created, lastMessage === r.message_id);
     lastMessage = r.message_id;
   }
   return bySession;

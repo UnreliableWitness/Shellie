@@ -63,25 +63,18 @@ export type Line = {
 };
 
 /**
- * The one way to choose an agent and model, for a bot, this computer's default and a brain. Picking a model tests
- * it, and only one that answers is kept. The selects show what is saved, never what a test answered: a later
+ * The way to choose a bot's agent and model, and the default its bots follow. Picking a model tests it, and only one that answers is kept. The selects show what is saved, never what a test answered: a later
  * choice may have overtaken it.
  */
 export function ModelChoice({
-  label = 'Agent and model',
   saved,
-  at,
   follow,
-  none,
   status,
   onPick,
   onTest,
 }: {
-  label?: string;
   /** The choice of its own that is kept, agent and model in one string. */
   saved: string | null;
-  /** The agent shown while no model is kept; absent: the one found on this computer. */
-  at?: BotAgent;
   /** What it runs on without a choice of its own; absent when it must have one. */
   follow?: {
     label: string;
@@ -89,8 +82,6 @@ export function ModelChoice({
     /** Goes back to following it; resolves to why not, or null. */
     choose: () => Promise<string | null>;
   };
-  /** Said while no model is kept. */
-  none?: string;
   /** What there is to say of the model in use (`answered`: it was tested just now); null: tested and ready. */
   status?: (model: string, answered: boolean) => Line | null;
   /** Tests the model and keeps it when it answers; resolves to why not, or null. `own`: as its own choice, else as what it follows. */
@@ -125,7 +116,7 @@ export function ModelChoice({
       ? botAgentOf(settled)
       : follow
         ? DEFAULT
-        : (at ?? defaultBrainAgent(detected).agent));
+        : defaultBrainAgent(detected).agent);
   const ofAgent = (m: string | null) =>
     m !== null && botAgentOf(m) === agent ? m : null;
   // What "Test again" tests: the model that is shown, or the default a bot follows.
@@ -175,7 +166,7 @@ export function ModelChoice({
       return { tone: 'warn', text: 'OpenCode’s models could not be read' };
     if (agent !== DEFAULT && shown === null)
       return saved === null && !follow && looking === null
-        ? { tone: 'muted', text: none ?? 'No agent chosen yet' }
+        ? { tone: 'muted', text: 'No agent chosen yet' }
         : {
             tone: 'muted',
             text: 'Nothing changes until a model you pick here answers.',
@@ -201,7 +192,7 @@ export function ModelChoice({
   );
 
   return (
-    <div className="bot-agent" role="group" aria-label={label}>
+    <div className="bot-agent" role="group" aria-label="Agent and model">
       <div className="bot-agent-row">
         <div className="dream-field">
           <label htmlFor={`${id}-agent`} className="muted small">

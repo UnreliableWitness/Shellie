@@ -11,7 +11,8 @@ import {
 import { dreamAskKey, dreamThreadKey } from '../../../shared/askProgress';
 import { api } from '../../api';
 import { useBusyCall } from '../../hooks/useBusyCall';
-import { NO_ASK_DRAFT, useStore, type AskDraft } from '../../store';
+import { useStore } from '../../store';
+import { NO_ASK_DRAFT, type AskDraft } from '../../store/askSlice';
 import { MarkdownView } from '../docs/MarkdownView';
 import {
   ASK_HINT,
@@ -440,7 +441,7 @@ export function DreamAsk({
       <p
         role="status"
         aria-label="What the ask came to"
-        className="dream-ask-said"
+        className="visually-hidden"
       >
         {said}
       </p>

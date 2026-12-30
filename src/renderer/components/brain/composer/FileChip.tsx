@@ -1,7 +1,7 @@
 import { Dismiss16Regular } from '@fluentui/react-icons';
 import type { SourceType } from '../../../../shared/brain';
 import { SOURCE_TYPES } from '../useBrainDrop';
-import type { DraftFile } from './draft';
+import type { DraftFile } from './draftStorage';
 import { fileKind, type FileKind } from './text';
 
 const BADGE: Record<FileKind, string> = {

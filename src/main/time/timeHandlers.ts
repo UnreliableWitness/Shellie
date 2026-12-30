@@ -41,6 +41,19 @@ type TimeDeps = {
 export const baselineKey = (connectionId: string, key: string): string =>
   `${connectionId}:${key}`;
 
+/** The baseline key of the task's work item; null without a connection, its tracker or an item. */
+export const baselineKeyOf = (
+  task: Pick<Task, 'workItem'>,
+  connectionId: string | null,
+  provider: TrackerProvider | null,
+): string | null =>
+  connectionId && provider && task.workItem
+    ? baselineKey(
+        connectionId,
+        itemKey(provider, task.workItem.project, task.workItem.id),
+      )
+    : null;
+
 export function createTimeHandlers(d: TimeDeps): Pick<Handlers, TimeChannels> {
   const now = d.now ?? Date.now;
   const summarize = (task: Task) =>
@@ -57,15 +70,8 @@ export function createTimeHandlers(d: TimeDeps): Pick<Handlers, TimeChannels> {
       const task = d.task(taskId);
       const connectionId = d.connectionOf(task);
       const provider = connectionId ? d.providerOf(connectionId) : null;
-      const hours =
-        connectionId && provider && task.workItem
-          ? d.time.baseline(
-              baselineKey(
-                connectionId,
-                itemKey(provider, task.workItem.project, task.workItem.id),
-              ),
-            )
-          : null;
+      const key = baselineKeyOf(task, connectionId, provider);
+      const hours = key === null ? null : d.time.baseline(key);
       return {
         ...summarize(task),
         estimate: hours === null ? null : { hours, source: 'baseline' },

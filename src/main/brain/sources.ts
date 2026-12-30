@@ -464,7 +464,7 @@ export async function noteMailAttachments(
   mailPath: string,
   notes: MailAttachmentNote[],
   original: { buf: Buffer; ext: string },
-): Promise<{ originalKept: boolean }> {
+): Promise<void> {
   const keep = notes.every((n) => n.added);
   return withBrainGit(brainDir, async () => {
     const file = absPath(brainDir, mailPath);
@@ -513,7 +513,6 @@ export async function noteMailAttachments(
       await git.run(brainDir, ['reset', '-q', '--', ...rels]).catch(() => '');
       throw e;
     }
-    return { originalKept: keep };
   });
 }
 

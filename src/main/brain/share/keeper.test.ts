@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BrainSchema, type Brain, type BrainJob } from '../../../shared/brain';
 import { GitClient } from '../../services/GitClient';
 import { BrainStore } from '../BrainStore';
-import { commitJobOutput, OUTSIDE_EDIT_MESSAGE } from '../brainHandlers';
+import { commitJobOutput } from '../jobOutput';
 import { scaffoldBrain } from '../scaffold';
 import { startBrainScheduler } from '../scheduler';
 import { TEMPLATES_VERSION } from '../templates';
@@ -17,7 +17,11 @@ import {
   writeOrigin,
   writeShared,
 } from './files';
-import { KEEPER_MESSAGE, SHARED_FACTS_MESSAGE } from '../brainCommits';
+import {
+  KEEPER_MESSAGE,
+  SHARED_FACTS_MESSAGE,
+  OUTSIDE_EDIT_MESSAGE,
+} from '../brainCommits';
 import {
   handOver,
   isAutomatic,

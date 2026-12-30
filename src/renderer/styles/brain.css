@@ -1075,7 +1075,8 @@
   left: 0;
   right: auto;
 }
-.brain-qa-earlier-row {
+.brain-qa-earlier-row,
+.brain-ask-row {
   width: 100%;
   display: flex;
   align-items: baseline;
@@ -1090,7 +1091,8 @@
   text-align: left;
   overflow-wrap: anywhere;
 }
-.brain-qa-earlier-row:hover:not(:disabled) {
+.brain-qa-earlier-row:hover:not(:disabled),
+.brain-ask-row:hover:not(:disabled) {
   background: var(--bg-hover);
 }
 .brain-qa-earlier-row > .muted {
@@ -1873,26 +1875,8 @@ button.brain-front-chapter:hover {
   margin-top: auto;
   padding: 16px 8px 0;
 }
-.brain-ask-row {
-  width: 100%;
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 4px;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
 .brain-ask-row > :last-child {
   flex: none;
-}
-.brain-ask-row:hover:not(:disabled) {
-  background: var(--bg-hover);
 }
 .brain-ask-row[aria-current='true'] {
   background: var(--bg-selected);
@@ -4616,9 +4600,6 @@ button.brain-reads-row:hover {
   max-height: 180px;
   overflow-y: auto;
 }
-.brain-azure-wide {
-  grid-column: 1 / -1;
-}
 .brain-azure-last {
   display: flex;
   flex-direction: column;
@@ -5107,13 +5088,6 @@ button.brain-reads-row:hover {
 }
 .join-repo-elsewhere {
   color: var(--warn);
-}
-.join-repo-state {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
 }
 .join-picks {
   display: flex;

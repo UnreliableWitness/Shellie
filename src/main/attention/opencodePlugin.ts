@@ -430,8 +430,7 @@ export function opencodeConfigContent(
   } catch {
     return undefined;
   }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
-    return undefined;
+  if (!isRecord(parsed)) return undefined;
   const config = parsed as {
     plugin?: unknown;
     instructions?: unknown;

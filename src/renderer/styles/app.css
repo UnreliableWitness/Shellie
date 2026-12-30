@@ -961,7 +961,8 @@ fieldset.group legend {
   width: 100%;
   border-collapse: collapse;
 }
-.cost-table th {
+.cost-table th,
+.timesheet-table th {
   text-align: left;
   font-weight: 500;
   font-size: 11px;
@@ -1131,15 +1132,6 @@ fieldset.group legend {
 .timesheet-table {
   width: 100%;
   border-collapse: collapse;
-}
-.timesheet-table th {
-  font-weight: 500;
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--muted);
-  padding: 6px 8px;
-  text-align: left;
 }
 .timesheet-table td {
   padding: 8px;

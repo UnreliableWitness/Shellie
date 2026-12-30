@@ -1,4 +1,4 @@
-import { hhmm } from '../../format';
+import { hhmm, shortDate } from '../../format';
 
 /** What the person can do about a state; the screen that shows the line knows where each leads. */
 export type BotAction =
@@ -31,7 +31,7 @@ export function whenWords(iso: string, now: Date = new Date()): string {
   yesterday.setDate(now.getDate() - 1);
   if (day(d) === day(now)) return `today ${hhmm(d)}`;
   if (day(d) === day(yesterday)) return `yesterday ${hhmm(d)}`;
-  return `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${hhmm(d)}`;
+  return `${shortDate(d)}, ${hhmm(d)}`;
 }
 
 /** Words that start a sentence, further on in one. */

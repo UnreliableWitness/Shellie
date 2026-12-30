@@ -16,14 +16,18 @@ import {
   repoJoinLink,
 } from '../../../shared/brainShare';
 import { BrainStore } from '../BrainStore';
-import { commitJobOutput, OUTSIDE_EDIT_MESSAGE } from '../brainHandlers';
+import { commitJobOutput } from '../jobOutput';
 import { scaffoldBrain } from '../scaffold';
 import { readState, writeState } from '../state';
 import { BrainSync, PRE_SHARE_REF, type SyncRunner } from './BrainSync';
 import { readMembers, readOrigin, readShared, upsertMember } from './files';
 import { writeConfluenceFile } from './confluenceFile';
 import { createBrainGitAuth } from './repoSignIn';
-import { AZURE_MESSAGE, LEAVE_MESSAGE } from '../brainCommits';
+import {
+  AZURE_MESSAGE,
+  LEAVE_MESSAGE,
+  OUTSIDE_EDIT_MESSAGE,
+} from '../brainCommits';
 import {
   leaveBrain,
   pushPercent,

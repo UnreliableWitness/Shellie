@@ -8,7 +8,7 @@ import {
   git,
   makeRepo,
 } from '../../test-helpers/gitRepo';
-import { pushNowhere } from './buildAgent';
+import { pushNowhere } from './buildCli';
 
 afterEach(cleanupTempRepos);
 

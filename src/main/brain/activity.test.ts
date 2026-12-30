@@ -24,9 +24,9 @@ import {
   WAY_SET_MESSAGE,
   WAYS_LEARNED_MESSAGE,
   WAYS_USED_MESSAGE,
+  OUTSIDE_EDIT_MESSAGE,
 } from './brainCommits';
 import { scaffoldBrain } from './scaffold';
-import { OUTSIDE_EDIT_MESSAGE } from './scrub';
 
 // real git, many subprocesses per test: slow under load and on the Windows runner
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });

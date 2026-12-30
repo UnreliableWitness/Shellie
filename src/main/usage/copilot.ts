@@ -80,6 +80,7 @@ function lineSpans(line: string): Obj[] | null {
   return isObj(doc) ? spansOf(doc).filter(isObj) : [];
 }
 
+/** Time spans of agent work (`invoke_agent*`, `chat*`, `execute_tool*`); spans without a start and an end are skipped. */
 function intervalsOf(spans: Obj[]): Interval[] {
   const out: Interval[] = [];
   for (const span of spans) {
@@ -109,20 +110,7 @@ function eventsOf(
   return out;
 }
 
-/** Time spans of agent work (`invoke_agent*`, `chat*`, `execute_tool*`) in one exporter line; spans without a start and an end are skipped. */
-export function copilotAgentIntervals(line: string): Interval[] {
-  return intervalsOf(lineSpans(line) ?? []);
-}
-
-/** One line of the Copilot CLI file exporter. The task comes from the file name, not the line. */
-export function parseCopilotLine(
-  line: string,
-  taskId: string,
-): { events: UsageEvent[]; unreadable: number } {
-  return eventsOf(lineSpans(line), taskId);
-}
-
-/** `parseCopilotLine` and `copilotAgentIntervals` together, parsing the line once. */
+/** One line of the Copilot CLI file exporter: its usage and its time. The task comes from the file name, not the line. */
 export function readCopilotLine(
   line: string,
   taskId: string,

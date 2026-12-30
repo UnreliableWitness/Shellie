@@ -48,9 +48,9 @@ import {
   WAY_SET_MESSAGE,
   WAYS_LEARNED_MESSAGE,
   WAYS_USED_MESSAGE,
+  OUTSIDE_EDIT_MESSAGE,
 } from './brainCommits';
 import { logArgs, parseLog, type LoggedCommit } from './newCommits';
-import { OUTSIDE_EDIT_MESSAGE } from './scrub';
 
 /** Commits read for one list: most are housekeeping, so many more than the entries kept. */
 const READ = 600;

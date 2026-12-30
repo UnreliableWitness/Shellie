@@ -72,8 +72,7 @@ const PALE: Color = [0.74, 0.83, 0.92];
 const COLORS = { pale: PALE, blue: BLUE, red: RED, green: GREEN };
 const TEXT = '#f4f2ee';
 const QUIET = '#9aa3ad';
-const css = (c: Color, a = 1) =>
-  `rgba(${c.map((v) => Math.round(v * 255)).join()},${a})`;
+const css = (c: Color) => `rgba(${c.map((v) => Math.round(v * 255)).join()},1)`;
 
 /** Room for what comes and goes: the branches' files and a bot's pages. */
 const MOVING_SHEETS = 400;
@@ -147,7 +146,6 @@ const LOOKS: Record<
   routes: { y: 30, gone: 0.72, isTraffic: true },
 };
 
-/** From afar what runs floats above its code; from close by it comes down to where the way in begins. */
 /** Where the list of what stands out lies (`.live-finds`). */
 const BESIDE = 290;
 const LOW = 36;
@@ -156,6 +154,7 @@ const HIGH = 128;
 const GIT_FROM = 430;
 /** From here on they are asked for, so that they are there when somebody comes nearer. */
 const GIT_SOON = 620;
+/** From afar what runs floats above its code; from close by it comes down to where the way in begins. */
 const floatOf = (d: number) => smooth(430, 860, d);
 const CYAN: Color = [0.22, 0.62, 0.82];
 const HOT: Color = [0.55, 0.9, 1];

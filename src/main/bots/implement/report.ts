@@ -22,8 +22,10 @@ const QUESTIONS: Record<ClearReport['verdict'], number> = {
 const isVerdict = (v: unknown): v is ClearReport['verdict'] =>
   typeof v === 'string' && Object.hasOwn(QUESTIONS, v);
 
-const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
-const short = (v: unknown, max: number): string | null => {
+/** What is a list in a report; empty for anything else. */
+export const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+/** Text with something in it on one line, cut to `max`; else null. */
+export const short = (v: unknown, max: number): string | null => {
   const t = text(v);
   return t === null ? null : clip(oneLine(t), max);
 };

@@ -536,7 +536,6 @@ export type GitSummary = {
   branch: string;
   ahead: number;
   behind: number;
-  hasUpstream: boolean;
   files: GitFile[];
 };
 /** What Finish did with one workspace, kept so the page can show each row's state after a failure. */

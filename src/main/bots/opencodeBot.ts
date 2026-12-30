@@ -1,4 +1,5 @@
 import { BOT_JOB_TITLE } from '../../shared/bots';
+import { errorMessage } from '../../shared/errors';
 import { isOpencodeModel } from '../../shared/brain';
 import { DreamFailed, sessionOf } from '../dreams/dreamRun';
 import {
@@ -147,10 +148,7 @@ export async function botProcess(
       await settledWithin(running, RUN_GRACE_MS);
       throw new BotCallFailed('stopped');
     }
-    throw new BotCallFailed(
-      runReason(e, o.timeoutMs),
-      e instanceof Error ? e.message : String(e),
-    );
+    throw new BotCallFailed(runReason(e, o.timeoutMs), errorMessage(e));
   } finally {
     clearTimeout(quiet);
     o.signal.removeEventListener('abort', stop);

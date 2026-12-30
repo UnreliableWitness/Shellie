@@ -20,9 +20,9 @@ import {
 import { oneLine } from '../../shared/text';
 import { dayKey } from '../../shared/time';
 import { isFolderHome } from '../../shared/brainShare';
-import { commitJobOutput, OUTSIDE_EDIT_MESSAGE } from '../brain/brainHandlers';
+import { commitJobOutput } from '../brain/jobOutput';
 import type { BrainStore } from '../brain/BrainStore';
-import { DREAM_PREFIX } from '../brain/brainCommits';
+import { DREAM_PREFIX, OUTSIDE_EDIT_MESSAGE } from '../brain/brainCommits';
 import { raised, updateConflicts } from '../brain/conflicts';
 import { writeLogLine } from '../brain/context';
 import { withBrainGit } from '../brain/gitMutex';

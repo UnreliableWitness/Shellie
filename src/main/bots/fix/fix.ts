@@ -17,7 +17,7 @@ import type { BuildsPart, MarksPart } from '../../trackers/Tracker';
 import { PageSettingsUnread } from '../../services/effectiveConfig';
 import { TrackerTeamUnread } from '../../trackers/TrackerError';
 import { marksIn } from '../marks';
-import { FetchFailed, NOT_FETCHED } from '../pr/prepare';
+import { asFailure } from '../pr/prepare';
 import {
   ItemFailure,
   runBot,
@@ -347,9 +347,6 @@ function fixPath(
         });
         return { folder: { ...folder, repoPath, steps } };
       } catch (e) {
-        if (e instanceof FetchFailed) throw new SetupFailure(e.message);
-        if (e instanceof Error && e.message === NOT_FETCHED)
-          throw new ItemFailure(NOT_FETCHED);
         if (e instanceof Error && e.message === BRANCH_MOVED)
           return {
             made: {
@@ -357,7 +354,7 @@ function fixPath(
               notes: [],
             },
           };
-        throw e;
+        throw asFailure(e);
       }
     },
     prompt: (folder, b, job) =>

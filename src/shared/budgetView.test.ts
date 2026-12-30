@@ -55,7 +55,6 @@ describe('budgetView', () => {
       '2026-09-30': [row({ costEur: 999 })],
     });
     expect(v.spentEur).toBe(190);
-    expect(v.daysElapsed).toBe(19);
     expect(v.daysInMonth).toBe(31);
     expect(v.forecastEur).toBeCloseTo((190 / 19) * 31, 6);
     expect(v.status).toBe('onTrack');

@@ -2,13 +2,11 @@ import { budgetName } from '../cost/unattendedWords';
 import { shareOf, usedOfLimit } from '../cost/limitWords';
 import { itemName } from '../../../shared/botPr';
 import {
-  blocksOf,
   botDoes,
   botModelLabel,
   notHere,
   READY_BOTS,
   SHADOW_PER_DAY,
-  type BotPage,
 } from '../../../shared/bots';
 import {
   botState,
@@ -35,6 +33,7 @@ import {
   trackerWords,
   type TrackerWords,
 } from '../../../shared/trackers';
+import { andList, spacedNumber } from '../../../shared/text';
 import { whenWords, type BotLine } from './botLine';
 
 const item = itemName;
@@ -53,9 +52,6 @@ export function teamPauseLine(p: NonNullable<BotsView['teamPause']>): BotLine {
     action: { kind: 'resume-team', label: 'Resume for everyone' },
   };
 }
-/** "Anna's Shellie", or "A colleague's Shellie" when Azure DevOps does not say who. */
-export const shellieOf = (by: string | null): string =>
-  by ? `${by.split(' ')[0]}’s Shellie` : 'A colleague’s Shellie';
 /** Whose computer did something: one name for it on every bot screen. */
 export const computerOf = (by: string | null): string =>
   by ? `${by.split(' ')[0]}’s computer` : 'A colleague’s computer';
@@ -65,18 +61,24 @@ export const runsWhere = (card: BotCard): string =>
   card.runner ? `Runs on ${computerOf(card.runner.name)}.` : notHere({});
 
 const others = (v: BotsView) => v.runners.filter((r) => !r.me);
-const names = (list: string[]): string =>
-  list.length <= 1
-    ? (list[0] ?? '')
-    : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`;
 
 /** How a limit reads: "500 000 tokens". */
 export const limitWords = (l: BotsView['usage']['limit']): string =>
   l.kind === 'none'
     ? 'no limit'
     : l.kind === 'tokens'
-      ? `${l.perDay.toLocaleString('en-US').replaceAll(',', ' ')} tokens`
+      ? `${spacedNumber(l.perDay)} tokens`
       : `€ ${l.perDay.toFixed(2)}`;
+
+/** Said where a bot was, when it is not there any more. */
+export const goneWords = (
+  v: Pick<BotsView, 'brain' | 'brainOutdated'>,
+): string =>
+  v.brain
+    ? 'This bot is not in the project’s brain any more.'
+    : v.brainOutdated
+      ? 'The project’s brain needs a newer Shellie, so its bots cannot be shown here.'
+      : 'The project has no brain any more, so it has no bots.';
 
 export const hasAuditor = (v: BotsView): boolean =>
   v.bots.some((b) => b.bot.kind === 'auditor');
@@ -119,7 +121,7 @@ export function computerNearer(
 
 /** Today's use: "41 200 of 500 000 tokens · €0.15". Euros only when every model used has a price. */
 export const usageWords = (v: BotsView): string => {
-  const used = v.usage.tokens.toLocaleString('en-US').replaceAll(',', ' ');
+  const used = spacedNumber(v.usage.tokens);
   const tokens =
     v.usage.limit.kind === 'tokens'
       ? `${used} of ${limitWords(v.usage.limit)}`
@@ -146,7 +148,7 @@ const startAgain = (v: BotsView): BotCard[] =>
 
 /** The names of these bots, as a sentence has them: "Triage and Scope guard". */
 const botNames = (cards: BotCard[]): string =>
-  names(cards.map((b) => b.bot.name));
+  andList(cards.map((b) => b.bot.name));
 
 /**
  * What turning bots on here starts again: "Triage starts again too. Scope guard needs a working agent first." Null when
@@ -786,7 +788,7 @@ export function nowLine(
         text: 'Today’s limit is used on this computer.',
         sub:
           others(v).length > 0
-            ? `${names(others(v).map((r) => `${r.name.split(' ')[0]}’s`))} ${others(v).length === 1 ? 'computer carries' : 'computers carry'} on. Yours starts again at midnight.`
+            ? `${andList(others(v).map((r) => `${r.name.split(' ')[0]}’s`))} ${others(v).length === 1 ? 'computer carries' : 'computers carry'} on. Yours starts again at midnight.`
             : 'It starts again at midnight.',
         action: { kind: 'change-limit', label: 'Change the limit' },
       };
@@ -895,7 +897,7 @@ export function theTeam(v: BotsView): { text: string; sub: string } {
       text: 'No computer takes work',
       sub: 'nobody switched bots on yet',
     };
-  const who = names([
+  const who = andList([
     ...(v.runners.some((r) => r.me) ? ['you'] : []),
     ...others(v).map((r) => r.name.split(' ')[0]),
   ]);
@@ -903,18 +905,6 @@ export function theTeam(v: BotsView): { text: string; sub: string } {
     text: `${plural(n, 'computer')} ${n === 1 ? 'takes' : 'take'} work`,
     sub: who,
   };
-}
-
-/** The try's button, in what the bot starts on. */
-export function tryLabel(bot: Pick<BotPage, 'kind' | 'blocks'>): string {
-  const starts = blocksOf(bot).starts;
-  return starts === 'pull-request'
-    ? 'Try it on a pull request'
-    : starts === 'merged-pull-request'
-      ? 'Try it on a merged pull request'
-      : starts === 'failed-build'
-        ? 'Try it on a failed build'
-        : 'Try it on an item';
 }
 
 /** What a posted run of a bot made of blocks came to, in a few words. */

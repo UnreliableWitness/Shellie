@@ -11,17 +11,11 @@ export function requireWorktree<W extends Pick<WorkspaceView, 'worktreePath'>>(
   return ws;
 }
 
-/**
- * A task's workspace (its active home when `workspaceId` is undefined) whose worktree is on disk.
- * With `requireReady`, a task that is not ready throws first.
- */
+/** A task's workspace (its active home when `workspaceId` is undefined) whose worktree is on disk. */
 export function existingWorkspace(
   task: Task,
   workspaceId: string | undefined,
-  o: { requireReady?: boolean } = {},
 ): WorkspaceView {
-  if (o.requireReady && task.status !== 'ready')
-    throw new Error(`The task is not ready (${task.status})`);
   return requireWorktree(workspaceById(task, workspaceId));
 }
 

@@ -15,6 +15,7 @@ import { run as execRun, runHere } from './run';
 import { spawnDetached } from './spawnDetached';
 import { npmWay, scriptWay, wingetWay } from './setupWays';
 import type { SetupWay } from '../../shared/setup';
+import { escapeRegExp } from '../../shared/text';
 
 /** Makes a prompt safe to pass through a .cmd/.bat shim: no quotes or cmd.exe metacharacters. */
 export function shimSafePrompt(s: string): string {
@@ -165,7 +166,7 @@ const readsAs = (name: string): RegExp =>
   new RegExp(
     `^${name
       .split(/\ufffd+/)
-      .map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+      .map(escapeRegExp)
       .join('[\\u0080-\\uffff]+')}$`,
     'i',
   );

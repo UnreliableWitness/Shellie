@@ -16,6 +16,7 @@ import {
   type AskStep,
 } from '../../shared/askProgress';
 import { claudeEvent, opencodeStep, progressLog } from '../ask/steps';
+import { serial as makeSerial } from '../async';
 import { isOpencodeModel } from '../../shared/brain';
 import {
   canSwitchOn,
@@ -175,8 +176,8 @@ async function phrased<T>(message: string, fn: () => Promise<T>): Promise<T> {
 }
 
 /**
- * The dream calls answered here. `dream:pr` and `dream:prTarget` are answered beside the tasks' own push and pull
- * request code (`src/main/ipc/handlers.ts`), through `DreamApi.publish`.
+ * The dream calls answered here. `dream:pr` and `dream:prTarget` are answered in `sendDream.ts`, through
+ * `DreamApi.publish`.
  */
 type DreamChannel = Exclude<
   Extract<keyof Handlers, `dream:${string}`>,
@@ -374,12 +375,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
   const now = d.now ?? Date.now;
   const event: DreamEvent = (name, props) => sendSafely(d.event, name, props);
   // Drop, discard and open as task change the open result: one after another.
-  let chain: Promise<unknown> = Promise.resolve();
-  const serial = <T>(fn: () => Promise<T>): Promise<T> => {
-    const p = chain.then(fn);
-    chain = p.catch(() => undefined);
-    return p;
-  };
+  const serial = makeSerial();
 
   /** The scheduler, for a call that writes the dream store: it is loaded once the scheduler started. */
   const started = () => {
@@ -420,7 +416,6 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     return { before: seen.before ?? after, after };
   };
 
-  /** A narrowing that leaves no limit or no repo to dream about switches dreaming off with it. */
   /**
    * Each ticked brain marked as confirmed for the project's brain of now: called only where the owner confirmed what
    * the settings send (a save that widens nothing or was confirmed, and switching on).
@@ -437,6 +432,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     ),
   });
 
+  /** A narrowing that leaves no limit or no repo to dream about switches dreaming off with it. */
   const narrowed = (s: DreamingSettings): DreamingSettings => ({
     ...s,
     enabled: s.enabled && canSwitchOn(s) === null,

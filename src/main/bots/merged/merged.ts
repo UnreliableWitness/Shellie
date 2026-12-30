@@ -1,4 +1,5 @@
 import { blocksOf, type BotPage, type BotRead } from '../../../shared/bots';
+import { sameName } from '../../../shared/text';
 import { prKey, prOfKey } from '../../../shared/botPr';
 import {
   applyWikiChange,
@@ -11,9 +12,9 @@ import {
 } from '../../../shared/botWiki';
 import type { AdoWiki } from '../../../shared/brain';
 import type { ItemDetails } from '../../../shared/tracker';
+import { errorMessage } from '../../../shared/errors';
 import { findSecrets } from '../../secrets/findSecrets';
 import {
-  botItemKey,
   jobKey,
   withRepo,
   type BotFound,
@@ -28,7 +29,12 @@ import type {
   WikiPart,
 } from '../../trackers/Tracker';
 import { marksIn } from '../marks';
-import { FetchFailed, NOT_FETCHED, type PrFolder } from '../pr/prepare';
+import {
+  asFailure,
+  cloneOfPr,
+  linkedItems,
+  type PrFolder,
+} from '../pr/prepare';
 import {
   ItemFailure,
   postTried,
@@ -131,7 +137,7 @@ export async function wikiOf(
     const all = await part.wikis(place);
     wiki =
       repo !== null
-        ? all.find((w) => w.repositoryId.toLowerCase() === repo.toLowerCase())
+        ? all.find((w) => sameName(w.repositoryId, repo))
         : (all.find((w) => w.type === 'projectWiki') ?? all[0]);
   }
   return wiki
@@ -192,7 +198,7 @@ function repoWikis(
         (e instanceof TrackerError && e.kind === 'unauthorized')
       )
         throw e;
-      return e instanceof Error ? e.message : String(e);
+      return errorMessage(e);
     });
   };
   return async (repo) => {
@@ -351,22 +357,9 @@ function mergedPath(
     lock: mergedLock(d, bot.id),
     about: (f) => ({ title: f.pr.title, record: { wiki: resultOf(f, null) } }),
     async prepare(f, job) {
-      const blocks = blocksOf(job.bot);
-      const repoPath = await d.clone(f.pr.repo);
-      if (!repoPath)
-        throw new SetupFailure(
-          `This computer has no clone of ${f.pr.repo}, the pull request’s repository`,
-        );
-      const items: { id: number; details: ItemDetails }[] = [];
-      if (blocks.reads.includes('work-items'))
-        for (const { repo, id } of (
-          await d.tracker.pulls.workItems(job.place, f.pr.repoId, f.pr.id)
-        ).slice(0, 5)) {
-          const details = await d.tracker.items
-            .details(botItemKey(job.place, repo, id))
-            .catch(() => null);
-          if (details) items.push({ id, details });
-        }
+      const { reads } = blocksOf(job.bot);
+      const repoPath = await cloneOfPr(d.clone, f.pr);
+      const items = await linkedItems(d.tracker, job.place, f.pr, reads);
       let folder: PrFolder;
       try {
         folder = await d.prepare({
@@ -378,16 +371,13 @@ function mergedPath(
             base: f.pr.merged.onto,
           },
           repoPath,
-          reads: blocks.reads,
+          reads,
           items,
           landed: true,
           signal: job.signal,
         });
       } catch (e) {
-        if (e instanceof Error && e.message === NOT_FETCHED)
-          throw new ItemFailure(NOT_FETCHED);
-        if (e instanceof FetchFailed) throw new SetupFailure(e.message);
-        throw e;
+        throw asFailure(e);
       }
       const wiki = await placeWiki(
         {

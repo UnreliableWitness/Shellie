@@ -139,10 +139,10 @@ export type LocalItemTime = {
   baselineHours: number | null;
 };
 
-/** One task's realistic time in a week (Week page), Monday first. */
 /** A stretch of work on a task within one day: when it began (epoch ms) and the seconds worked in it. */
 export type WeekStretch = { start: number; seconds: number };
 
+/** One task's realistic time in a week (Week page), Monday first. */
 export type WeekRow = {
   taskId: string;
   title: string;

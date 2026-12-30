@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { type HomeConnection, stateCategory } from '../../../shared/home';
 import { projectTasks } from '../../../shared/projectRepos';
 import type { Connection } from '../../../shared/types';
+import { NoBoard } from '../../components/NoBoard';
 import { Band } from '../../components/home/Band';
 import { daysLeft } from '../../homeView';
 import { StateDot, WorkItemTypeIcon } from '../../components/ui';
@@ -72,23 +73,7 @@ export function IssuesBand({
       {chipState(home, connection) === 'error' && (
         <NotConnected connection={connection} home={home} />
       )}
-      <p className="muted">
-        This project has no board with an iteration field.{' '}
-        <button
-          type="button"
-          className="link"
-          onClick={() =>
-            go({
-              kind: 'settings',
-              scope: 'project',
-              connectionId: connection.id,
-              section: 'project-conn-board',
-            })
-          }
-        >
-          Pick a board
-        </button>
-      </p>
+      <NoBoard connectionId={connection.id} className="muted" />
     </Band>
   );
 }

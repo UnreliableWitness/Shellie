@@ -91,7 +91,6 @@ export const buildTaskHandlers = (
   of: BuildSample | (() => BuildView),
 ): FakeHandlers => ({
   'repos:config': () => ({
-    worktreeRoot: '/w',
     ...noOverrides,
     config: {
       base: 'main',
@@ -106,7 +105,6 @@ export const buildTaskHandlers = (
     branch: buildTask.branch,
     ahead: 0,
     behind: 0,
-    hasUpstream: false,
     files: [],
   }),
   'bot:get': () => {

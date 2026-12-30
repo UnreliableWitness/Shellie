@@ -15,7 +15,7 @@ import {
 import {
   fillAgain,
   joinFolder,
-  startFolder,
+  startFolderHeld,
   syncFolder,
   type SyncResult,
 } from './exchange';
@@ -1029,7 +1029,7 @@ describe('the folder', () => {
   });
 });
 
-describe('startFolder', () => {
+describe('startFolderHeld', () => {
   it('writes the whole first file, then the marker', async () => {
     const a = await starter();
     const marker = await readMarker(shared);
@@ -1044,7 +1044,7 @@ describe('startFolder', () => {
     const a = await starter();
     const second = path.join(tmp, 'second');
     await fs.mkdir(second);
-    await startFolder({ ...a, folder: second }, info);
+    await startFolderHeld({ ...a, folder: second }, info);
     const list = await listChangeFiles(second);
     expect(list.map((f) => f.seq)).toEqual([1]);
     const record = await readRecord(git, a.dir);
@@ -1065,7 +1065,9 @@ describe('startFolder', () => {
     // the install's own folder cannot be made: a file has its name
     await fs.mkdir(path.join(second, CHANGES_DIR), { recursive: true });
     await fs.writeFile(path.join(second, CHANGES_DIR, 'a'), 'in the way');
-    await expect(startFolder({ ...a, folder: second }, info)).rejects.toThrow();
+    await expect(
+      startFolderHeld({ ...a, folder: second }, info),
+    ).rejects.toThrow();
     expect(await readRecord(git, a.dir)).toEqual(record);
     expect(await headsOf(a)).toEqual(heads);
   });
@@ -1088,7 +1090,7 @@ describe('startFolder', () => {
         await fs.writeFile(path.join(second, CHANGES_DIR, MARKER), '{}');
     });
     await expect(
-      startFolder({ ...raced, folder: second }, info),
+      startFolderHeld({ ...raced, folder: second }, info),
     ).rejects.toThrow(/marker/);
     expect(await readRecord(git, a.dir)).toEqual(record);
     expect(await headsOf(a)).toEqual(heads);
@@ -1100,7 +1102,10 @@ describe('startFolder', () => {
     const fresh = path.join(tmp, 'fresh');
     await fs.mkdir(fresh);
     await expect(
-      startFolder({ ...a, folder: fresh, work: path.join(tmp, 'w2') }, info),
+      startFolderHeld(
+        { ...a, folder: fresh, work: path.join(tmp, 'w2') },
+        info,
+      ),
     ).rejects.toThrow();
     expect(await fs.readdir(fresh)).toEqual([]);
   });
@@ -1123,7 +1128,7 @@ describe('startFolder', () => {
       'z',
     ]);
     await expect(
-      startFolder(
+      startFolderHeld(
         {
           git,
           dir,

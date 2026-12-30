@@ -211,12 +211,6 @@ describe('BrainOntology', () => {
     );
   });
 
-  it('opens on the kind it is given', async () => {
-    setup(sample(), { kind: 'decision' });
-    expect(meaning()).toHaveTextContent('8 pages of this kind.');
-    await ownBox();
-  });
-
   it('checks a draft after a pause, shows its problems and keeps Save off', async () => {
     const { fake } = setup(
       sample(),

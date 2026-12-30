@@ -26,7 +26,7 @@ import { AzureDevOpsTracker } from '../../trackers/AzureDevOpsTracker';
 import { BotStore } from '../BotStore';
 import { botCall } from '../opencodeBot';
 import { prepareRun } from '../prepare';
-import { releaseOwnClaims } from '../triage';
+import { releaseOwnClaims } from '../run/itemLock';
 import {
   keeperItem,
   shadowKeeper,

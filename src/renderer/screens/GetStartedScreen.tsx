@@ -7,6 +7,7 @@ import {
 import { BRAIN_AGENT_LABELS, type BrainView } from '../../shared/brain';
 import { summarize, type SetupReport } from '../../shared/setup';
 import type { DefaultTerminals } from '../../shared/terminals';
+import { andList } from '../../shared/text';
 import { api, saveSettings, tryInvoke } from '../api';
 import { pretick } from '../agentsPretick';
 import { defaultBrainAgent } from '../brainAgent';
@@ -29,18 +30,13 @@ const ART = Object.values(
   }),
 )[0];
 
-const list = (items: string[]) =>
-  items.length <= 1
-    ? (items[0] ?? '')
-    : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
-
 /** The tabs a new task opens, in a sentence. */
 function tabsLine(tabs: DefaultTerminals): string {
   const open = [
     ...AGENT_PICK_ORDER.filter((id) => tabs[id]).map((id) => AGENT_LABELS[id]),
     ...(tabs.shell ? ['a shell'] : []),
   ];
-  return `New tasks open ${open.length ? list(open) : 'no tabs'}.`;
+  return `New tasks open ${open.length ? andList(open) : 'no tabs'}.`;
 }
 
 /** Card 1's line: what this computer is missing, or that all is here and which tabs a new task opens. */
@@ -72,7 +68,7 @@ function brainLine(
   detected: AgentsDetected | null,
 ): string {
   if (brains.length)
-    return `${list(brains.map((b) => `${b.name} on ${BRAIN_AGENT_LABELS[b.options.agent]}`))}.`;
+    return `${andList(brains.map((b) => `${b.name} on ${BRAIN_AGENT_LABELS[b.options.agent]}`))}.`;
   if (noTracker) return 'Needs a connected project.';
   const todo =
     'What your team knows about the project. Every task reads it, and every finished task adds to it.';
@@ -186,12 +182,12 @@ export function StepCards({ band }: { band?: boolean }) {
     ),
     connect:
       steps.connect === 'done' && connections.length
-        ? `Connected to ${list(connections.map((c) => `${c.name}/${c.project}`))}.`
+        ? `Connected to ${andList(connections.map((c) => `${c.name}/${c.project}`))}.`
         : steps.connect === 'done'
           ? 'No tracker: tasks start blank, on a branch.'
           : 'Shellie reads your sprint or board, moves the work item when a task starts and opens draft pull requests, on Azure DevOps or GitHub.',
     repository: repos.length ? (
-      `Added ${list(repos.map((r) => r.name))}.`
+      `Added ${andList(repos.map((r) => r.name))}.`
     ) : fetching ? (
       // Shellie fetches them as the project's brain says: nothing to propose, nothing written into them.
       'Shellie is fetching your project’s repositories into its own folder.'

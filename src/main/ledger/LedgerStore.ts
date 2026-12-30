@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { asRecord } from '../../shared/guards';
 import type { CostRecord } from '../../shared/ledger';
-import { tick } from '../async';
+import { serial, tick } from '../async';
 import { monthFiles, writeAtomic } from '../fsRetry';
 import { shareValues } from '../usage/shareValues';
 import { serverRecord } from './serverRecord';
@@ -54,7 +55,8 @@ export class LedgerStore {
    */
   private unsent: Set<string> | null = null;
   private view: Iterable<CostRecord> | null = null;
-  private queue: Promise<unknown> = Promise.resolve();
+  /** Runs its argument after every earlier write, whether or not those succeeded. */
+  private readonly serial = serial();
 
   constructor(readonly dir: string) {}
 
@@ -64,13 +66,6 @@ export class LedgerStore {
 
   private get sentFile(): string {
     return path.join(this.dir, 'sent.json');
-  }
-
-  /** Runs `fn` after every earlier write, whether or not those succeeded. */
-  private serial<T>(fn: () => Promise<T>): Promise<T> {
-    const result = this.queue.then(fn, fn);
-    this.queue = result.catch(() => undefined);
-    return result;
   }
 
   /** The hash of the stored version of `id`, worked out on first use. */
@@ -163,13 +158,8 @@ export class LedgerStore {
       }
     }
     try {
-      const raw = JSON.parse(
-        await fs.readFile(this.sentFile, 'utf8'),
-      ) as unknown;
-      this.sent =
-        raw && typeof raw === 'object' && !Array.isArray(raw)
-          ? (raw as never)
-          : {};
+      const raw: unknown = JSON.parse(await fs.readFile(this.sentFile, 'utf8'));
+      this.sent = (asRecord(raw) ?? {}) as Record<string, string>;
     } catch {
       this.sent = {};
     }

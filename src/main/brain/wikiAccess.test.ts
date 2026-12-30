@@ -32,7 +32,7 @@ describe('wikiPageUrl', () => {
 describe('rootGitItemPath', () => {
   it("is '' for the wiki root and the page's file otherwise", async () => {
     const pages = async () => [
-      { path: '/Customers', gitItemPath: '/Customers.md', isParent: true },
+      { path: '/Customers', gitItemPath: '/Customers.md' },
     ];
     expect(await rootGitItemPath({ ...wiki, rootPath: '/' }, pages)).toEqual({
       ok: true,

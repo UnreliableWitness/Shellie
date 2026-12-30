@@ -19,7 +19,8 @@ import { AzureDevOpsTracker } from '../../trackers/AzureDevOpsTracker';
 import { BotStore } from '../BotStore';
 import { botCall } from '../opencodeBot';
 import { prepareRun } from '../prepare';
-import { releaseOwnClaims, triageItem, type TriageDeps } from '../triage';
+import { releaseOwnClaims } from '../run/itemLock';
+import { triageItem, type TriageDeps } from '../triage';
 import {
   customItem,
   postCustomTry,

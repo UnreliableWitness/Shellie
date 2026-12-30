@@ -6,7 +6,8 @@ import { GitClient } from '../services/GitClient';
 import { brainHealth } from './health';
 import { brainReads, readRecord, stampReads } from './reads';
 import { scaffoldBrain } from './scaffold';
-import { OUTSIDE_EDIT_MESSAGE, scrubBrain, scrubVariants } from './scrub';
+import { scrubBrain, scrubVariants } from './scrub';
+import { OUTSIDE_EDIT_MESSAGE } from './brainCommits';
 import { readState, writeState } from './state';
 
 describe('scrubBrain', () => {

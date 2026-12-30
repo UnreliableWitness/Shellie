@@ -10,24 +10,10 @@ import type {
 import { installFakeApi, type FakeHandlers } from '../../test-helpers/fakeApi';
 import { BrainRead as BrainReadView } from './BrainRead';
 import { useBrainPages } from './BrainWiki';
+import { pageRow } from '../../test-helpers/brainFixture';
 
-const row = (over: Partial<BrainPageRow> & { path: string }): BrainPageRow => ({
-  title: over.path,
-  summary: '',
-  type: 'other',
-  lastUpdated: null,
-  confidence: null,
-  verified: null,
-  changedSinceVerified: false,
-  sources: [],
-  linkedFrom: [],
-  pictures: [],
-  repositories: [],
-  repository: null,
-  ...over,
-});
 const rows = [
-  row({
+  pageRow({
     path: 'wiki/account.md',
     title: 'Acme',
     summary: 'Who they are.',
@@ -36,7 +22,7 @@ const rows = [
     verified: '2026-11-03',
     lastUpdated: '2026-11-02',
   }),
-  row({
+  pageRow({
     path: 'wiki/scope-platform.md',
     title: 'Scope: platform',
     type: 'scope',
@@ -45,16 +31,16 @@ const rows = [
     lastUpdated: '2026-11-03',
     changedSinceVerified: true,
   }),
-  row({ path: 'wiki/digests/2026-w44.md', title: 'W44', type: 'digest' }),
-  row({ path: 'wiki/digests/2026-w45.md', title: 'W45', type: 'digest' }),
-  row({
+  pageRow({ path: 'wiki/digests/2026-w44.md', title: 'W44', type: 'digest' }),
+  pageRow({ path: 'wiki/digests/2026-w45.md', title: 'W45', type: 'digest' }),
+  pageRow({
     path: 'wiki/decision-2026-11-03-db.md',
     title: 'Database',
     type: 'decision',
     sources: ['sources/2026-11-01-kickoff.md'],
     linkedFrom: ['wiki/account.md'],
   }),
-  row({
+  pageRow({
     path: 'wiki/decision-2026-11-04-hosting.md',
     title: 'Hosting',
     type: 'decision',
@@ -564,7 +550,7 @@ describe('BrainRead', () => {
   });
 
   describe('with a book', () => {
-    const orphan = row({
+    const orphan = pageRow({
       path: 'wiki/orphan.md',
       title: 'Orphan',
       type: 'component',

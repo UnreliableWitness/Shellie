@@ -188,7 +188,6 @@ export async function testClaudeBot(
   d: Parameters<typeof claudeBotCall>[0],
   model: string,
   root: string,
-  timeoutMs = 120_000,
 ): Promise<{ message: string } | null> {
   const work = path.join(root, 'work');
   const out = path.join(root, 'out');
@@ -201,7 +200,7 @@ export async function testClaudeBot(
       work,
       out,
       prompt: 'Answer with the one word: ok',
-      timeoutMs,
+      timeoutMs: 120_000,
       signal: new AbortController().signal,
     });
     return r.others.length > 0

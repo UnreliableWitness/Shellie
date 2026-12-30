@@ -20,5 +20,10 @@ export function useColorScheme(): ColorScheme {
   return useSyncExternalStore(onColorSchemeChange, currentColorScheme);
 }
 
+/** Whether the person asked the system for less movement. */
+export const reducedMotion = (): boolean =>
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
 /** The Monaco theme for a scheme (defined in review/monacoSetup.ts). */
 export const monacoTheme = (s: ColorScheme) => `shellie-${s}`;

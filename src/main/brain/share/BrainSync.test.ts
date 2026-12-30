@@ -11,12 +11,12 @@ import {
 import type { RunInput } from '../runRecorder';
 import { GitAuthError, GitClient } from '../../services/GitClient';
 import { BrainStore } from '../BrainStore';
-import { commitJobOutput, OUTSIDE_EDIT_MESSAGE } from '../brainHandlers';
+import { commitJobOutput } from '../jobOutput';
 import { onBrainGitIdle, withBrainGit } from '../gitMutex';
 import { scaffoldBrain } from '../scaffold';
 import { scrubBrain } from '../scrub';
 import { acquireLock, readState, releaseLock, writeState } from '../state';
-import { SQUASH_MESSAGE } from '../brainCommits';
+import { SQUASH_MESSAGE, OUTSIDE_EDIT_MESSAGE } from '../brainCommits';
 import { copyTemplate } from '../../test-helpers/gitTemplate';
 import { BrainSync, RAN_AGAIN, type SyncRunner } from './BrainSync';
 import { writeOrigin } from './files';

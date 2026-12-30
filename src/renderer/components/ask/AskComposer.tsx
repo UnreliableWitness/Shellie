@@ -26,7 +26,6 @@ export function AskComposer({
   onUnqueue,
   maxLength,
   primary = false,
-  sendLabel = 'Ask',
   boxRef,
   boxProps,
 }: {
@@ -55,8 +54,6 @@ export function AskComposer({
   maxLength?: number;
   /** The button is the page's primary one. */
   primary?: boolean;
-  /** The send button's word, where "Ask" is not what it does. */
-  sendLabel?: string;
   boxRef?: Ref<HTMLTextAreaElement>;
   boxProps?: Pick<
     TextareaHTMLAttributes<HTMLTextAreaElement>,
@@ -144,7 +141,7 @@ export function AskComposer({
           disabled={queueing ? !canQueue : !canSend}
           onClick={queueing ? onQueue : onSend}
         >
-          {queueing ? 'Ask next' : sendLabel}
+          {queueing ? 'Ask next' : 'Ask'}
         </button>
       </div>
     </div>

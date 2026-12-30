@@ -12,6 +12,16 @@ const MARKER = /<!-- shellie-agent (\{[^\n]*\}) -->\s*$/;
 export const defang = (text) => String(text ?? '').replace(/<!--/g, '&lt;!--');
 
 /**
+ * Text from outside for in a prompt, with the prompt's own tag names defused, so it cannot close a data block.
+ * @param {RegExp} tags `<(\/?)(name|…)\b`, global
+ */
+export const dataWith = (tags) => (text) =>
+  String(text ?? '').replace(tags, '&lt;$1$2');
+
+/** @param {unknown} v a text that says something */
+export const str = (v) => typeof v === 'string' && v.trim().length > 0;
+
+/**
  * @param {string} body a comment or issue body
  * @returns {any | null} the parsed block, or null without a valid one
  */

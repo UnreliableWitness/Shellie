@@ -1,8 +1,6 @@
 import type { AzureEnvironment } from './brainAzure';
 import { lookKey } from './botLook';
 
-/** What runs in an environment, as Application Insights measured it, for the screens. */
-
 /**
  * Whether a person said yes to reading an environment's traffic. The yes is for that place: with another subscription
  * or resource groups it is none.

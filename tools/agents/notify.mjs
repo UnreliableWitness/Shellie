@@ -1,11 +1,10 @@
 // The notifier (spec 5.6), no LLM: tells the reporter which release has the fix, and the owner when a
 // merged fix never reached a release. Run by .github/workflows/agents-notify.yml.
-import { appendFileSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { parseConfig } from './config.mjs';
 import { createGitHub, readTokenFile, setOutputs } from './github.mjs';
 import { needsRelease } from '../release/needs-release.mjs';
 import { findStatusComment, parseStatus, renderStatus } from './state.mjs';
+import { REPOSITORY, loadConfig, summary } from './start.mjs';
 
 const LIVE_MODES = ['implement', 'full'];
 // releases are bundled at 12:00 and 17:00 Brussels: the longest wait (17:00 to 12:00) is 19 h, so 26 h means one was missed
@@ -101,25 +100,16 @@ export async function runNotify({ gh, config, mode, now, summary }) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const out = process.env.GITHUB_STEP_SUMMARY;
   const gh = createGitHub(
-    process.env.GITHUB_REPOSITORY ?? 'UnreliableWitness/Shellie',
+    REPOSITORY,
     readTokenFile(process.env.AGENTS_GH_TOKEN_FILE),
   );
   await runNotify({
     gh,
-    config: parseConfig(
-      readFileSync(
-        new URL('../../.github/agents/config.yml', import.meta.url),
-        'utf8',
-      ),
-    ),
+    config: loadConfig(),
     mode: process.env.AGENTS_MODE ?? 'off',
     now: new Date(),
-    summary: (line) => {
-      console.log(line);
-      if (out) appendFileSync(out, `- ${line}\n`);
-    },
+    summary,
   });
   setOutputs({ board: gh.changes().board });
 }
