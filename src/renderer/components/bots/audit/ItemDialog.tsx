@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   type Finding,
+  ITEM_FIELD_MAX,
   ITEM_TEXT_MAX,
   ITEM_TITLE_MAX,
+  type ItemField,
   itemDraft,
+  refusedFields,
 } from '../../../../shared/botAudit';
 import { startName } from '../../../../shared/botStart';
 import type { AuditItemForm } from '../../../../shared/botView';
@@ -16,7 +19,8 @@ import { startOnItem } from './FindingItem';
 
 /**
  * A finding as a work item: the person sees and can change all of it before it is made, and is told who can read it.
- * They can start the Implementer on it in the same press. A refusal leaves what they wrote.
+ * They can start the Implementer on it in the same press. A refusal leaves what they wrote. What the project asks for on
+ * a type is asked here too; one it only asks for in some cases shows once the tracker refuses because of it.
  */
 export function ItemDialog({
   project,
@@ -42,6 +46,10 @@ export function ItemDialog({
   const [type, setType] = useState('');
   const [repo, setRepo] = useState<string | null>(null);
   const [publicOk, setPublicOk] = useState(false);
+  /** What the project asks for, and of which type that is said; null while it is asked. */
+  const [asks, setAsks] = useState<ItemField[] | null>(null);
+  const [refused, setRefused] = useState<ReadonlySet<string>>(new Set());
+  const [filled, setFilled] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
@@ -65,6 +73,23 @@ export function ItemDialog({
     };
   }, [project, botId, findingId]);
 
+  useEffect(() => {
+    if (type === '') return;
+    let live = true;
+    setAsks(null);
+    void api()
+      .invoke('bot:auditItemFields', project, botId, findingId, type)
+      .then(
+        (f) => live && setAsks(f),
+        // The item can still be made: the tracker says what is missing.
+        () => live && setAsks([]),
+      );
+    return () => {
+      live = false;
+    };
+  }, [project, botId, findingId, type]);
+
+  const shown = (asks ?? []).filter((f) => f.required || refused.has(f.id));
   const inRepos = form?.places.some((p) => p.repo !== null) ?? false;
   const place = form?.places.find((p) => p.repo === repo);
   const isPublic = place?.isPublic === true;
@@ -72,6 +97,8 @@ export function ItemDialog({
     place !== undefined &&
     title.trim() !== '' &&
     text.trim() !== '' &&
+    asks !== null &&
+    shown.every((f) => (filled[f.id] ?? '').trim() !== '') &&
     (!isPublic || publicOk);
   const bot = form?.implementer ?? null;
 
@@ -86,10 +113,26 @@ export function ItemDialog({
         type,
         repo,
         publicOk,
+        ...(shown.length
+          ? {
+              fields: Object.fromEntries(
+                shown.map((f) => [f.id, filled[f.id]]),
+              ),
+            }
+          : {}),
         ...(finding.item ? { instead: finding.item.id } : {}),
       });
     } catch (e) {
-      setError(botError(e));
+      const why = botError(e);
+      const more = refusedFields(why, asks ?? []).filter(
+        (f) => !shown.includes(f),
+      );
+      setRefused(new Set([...refused, ...more.map((f) => f.id)]));
+      setError(
+        more.length
+          ? `The project also asks for ${more.map((f) => f.name).join(', ')}.`
+          : why,
+      );
       setBusy(false);
       return;
     }
@@ -180,6 +223,35 @@ export function ItemDialog({
                 </select>
               </label>
             )}
+            {shown.map((f) => {
+              const field = {
+                className: 'field',
+                value: filled[f.id] ?? '',
+                onChange: (e: { target: { value: string } }) => {
+                  const { value } = e.target;
+                  setFilled((was) => ({ ...was, [f.id]: value }));
+                },
+              };
+              return (
+                <label key={f.id} className="has-note">
+                  {f.name}
+                  {f.values.length ? (
+                    <select {...field} disabled={busy}>
+                      <option value="">Choose one</option>
+                      {f.values.map((v) => (
+                        <option key={v}>{v}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      {...field}
+                      maxLength={ITEM_FIELD_MAX}
+                      readOnly={busy}
+                    />
+                  )}
+                </label>
+              );
+            })}
           </div>
         ) : (
           error === null && (

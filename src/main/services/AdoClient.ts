@@ -1,4 +1,5 @@
 import type { AdoWiki, AdoWikiPage } from '../../shared/brain';
+import type { ItemField } from '../../shared/botAudit';
 import type {
   BotBuild,
   BotBuildStep,
@@ -397,6 +398,33 @@ type RawWorkItemType = {
   icon?: { url?: string };
   states?: RawState[];
 };
+
+/** A field of a work item type, with `$expand=all`. */
+type RawField = {
+  referenceName: string;
+  name?: string;
+  alwaysRequired?: boolean;
+  defaultValue?: unknown;
+  allowedValues?: unknown[];
+};
+/** Where the form of a type shows an item's text. */
+const textField = (fields: RawField[]): string =>
+  fields.some((f) => f.referenceName === REPRO_STEPS)
+    ? REPRO_STEPS
+    : 'System.Description';
+/** Azure DevOps' own fields a person can be asked for: it fills in the others itself (the state, the area). */
+const ASKED_SYSTEM = new Set([
+  'System.AssignedTo',
+  'System.Description',
+  'System.Tags',
+]);
+/** The fields a person can fill in beside the title and the text. */
+const askable = (fields: RawField[]): RawField[] =>
+  fields.filter(
+    ({ referenceName: id }) =>
+      id !== textField(fields) &&
+      (!id.startsWith('System.') || ASKED_SYSTEM.has(id)),
+  );
 
 /** The team-settings route prefix: the project, or the project and team when the view is a team's. */
 const teamScope = (project: string, team?: string): string =>
@@ -1341,25 +1369,52 @@ export class AdoClient {
     return data.value ?? [];
   }
 
+  private async rawFields(project: string, type: string): Promise<RawField[]> {
+    const { value } = await this.request<{ value?: RawField[] }>(
+      `/${encodeURIComponent(project)}/_apis/wit/workitemtypes/${encodeURIComponent(type)}/fields?$expand=all&${API}`,
+    );
+    return value ?? [];
+  }
+
+  /**
+   * What a new item of this type can be given beside its title and text. A field that is asked for only in some cases
+   * (a rule of the process) does not say so here: Azure DevOps names it when it refuses the item.
+   */
+  async itemFields(project: string, type: string): Promise<ItemField[]> {
+    return askable(await this.rawFields(project, type)).map((f) => ({
+      id: f.referenceName,
+      name: f.name ?? f.referenceName,
+      required: f.alwaysRequired === true && (f.defaultValue ?? '') === '',
+      values: (f.allowedValues ?? []).map(String),
+    }));
+  }
+
   /** Makes a work item; its text goes where the form of its type shows it, which for most bugs is Repro Steps. */
   async createWorkItem(
     project: string,
-    o: { title: string; text: string; type: string },
+    o: {
+      title: string;
+      text: string;
+      type: string;
+      fields?: Record<string, string>;
+    },
   ): Promise<{ id: number }> {
     const wit = `/${encodeURIComponent(project)}/_apis/wit`;
     const type = encodeURIComponent(o.type);
-    const { value } = await this.request<{
-      value?: { referenceName?: string }[];
-    }>(`${wit}/workitemtypes/${type}/fields?${API}`);
-    const field = value?.some((v) => v.referenceName === REPRO_STEPS)
-      ? REPRO_STEPS
-      : 'System.Description';
+    const raw = await this.rawFields(project, o.type);
+    const field = textField(raw);
+    const more = askable(raw).flatMap(({ referenceName: id }) =>
+      o.fields?.[id]
+        ? [{ op: 'add', path: `/fields/${id}`, value: o.fields[id] }]
+        : [],
+    );
     const { id } = await this.send<{ id: number }>(
       'POST',
       `${wit}/workitems/$${type}?${API}`,
       [
         { op: 'add', path: '/fields/System.Title', value: o.title },
         { op: 'add', path: `/fields/${field}`, value: asHtml(o.text) },
+        ...more,
       ],
       { write: true },
       'application/json-patch+json',

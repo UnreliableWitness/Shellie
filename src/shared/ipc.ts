@@ -80,7 +80,7 @@ import type {
   DreamWait,
 } from './dreams';
 import type { BotText } from './botAsk';
-import type { Every, Weight } from './botAudit';
+import type { Every, ItemField, Weight } from './botAudit';
 import type { BotsSettings } from './bots';
 import type { BuildLive, BuildLiveChange } from './buildLive';
 import type {
@@ -2082,6 +2082,16 @@ export type Channels = {
     args: [connectionId: string, botId: string, findingId: string];
     result: AuditItemForm;
   };
+  /** What the project asks of a new item of this type, beside its title and text. Asks the tracker. */
+  'bot:auditItemFields': {
+    args: [
+      connectionId: string,
+      botId: string,
+      findingId: string,
+      type: string,
+    ];
+    result: ItemField[];
+  };
   /**
    * Makes a work item of an open finding, with the text the person saw. `publicOk`: they know that everyone can read it;
    * `instead`: the item it has already, to make another one.
@@ -2098,6 +2108,8 @@ export type Channels = {
         repo: string | null;
         publicOk: boolean;
         instead?: number;
+        /** By `ItemField.id`. */
+        fields?: Record<string, string>;
       },
     ];
     result: BotTarget & { title: string };

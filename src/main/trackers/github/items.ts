@@ -496,6 +496,7 @@ export function githubItems(
       };
     },
 
+    fields: async () => [],
     async create(_place, o) {
       const repo = (await scope.repos()).find((r) => same(r, o.repo ?? ''));
       if (!repo)

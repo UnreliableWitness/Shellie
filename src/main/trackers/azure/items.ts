@@ -38,6 +38,7 @@ export function azureItems(
       id: (await client.createWorkItem(place, o)).id,
       place,
     }),
+    fields: (...a) => client.itemFields(...a),
     newIn: async () => null,
     update: (key, change) => client.updateWorkItem(key.id, change),
     estimate: (key) => client.workItemEstimate(key.id),

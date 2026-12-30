@@ -314,6 +314,19 @@ export const itemDraft = (f: Finding): { title: string; text: string } => ({
   text: `${findingBody(f)}\n\nFound by the Security auditor in Shellie.`,
 });
 
+/** A field of a new work item beside its title and text. `values`: what it can be, empty when anything can be typed. */
+export type ItemField = {
+  id: string;
+  name: string;
+  /** The project always asks for it and fills nothing in by itself. */
+  required: boolean;
+  values: string[];
+};
+export const ITEM_FIELD_MAX = 255;
+/** The fields a tracker's refusal is about: a project can ask for one only in some cases, which the field does not say. */
+export const refusedFields = (why: string, fields: ItemField[]): ItemField[] =>
+  fields.filter((f) => why.includes(`Rule Error for field ${f.name}.`));
+
 /** Types that hold other work or are no work on code. */
 const NO_FIX =
   /^(epic|feature|initiative|impediment|test |shared |code review|feedback )/i;

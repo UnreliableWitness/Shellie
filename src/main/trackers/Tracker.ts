@@ -1,4 +1,5 @@
 import type { AdoWiki, AdoWikiPage } from '../../shared/brain';
+import type { ItemField } from '../../shared/botAudit';
 import type {
   BotBuild,
   BotBuildStep,
@@ -61,8 +62,17 @@ export interface ItemsPart {
   /** Makes an item, on no sprint and given to nobody. `repo`: where a GitHub issue goes, one of `newIn`. */
   create(
     place: string,
-    o: { title: string; text: string; type: string; repo: string | null },
+    o: {
+      title: string;
+      text: string;
+      type: string;
+      repo: string | null;
+      /** What was filled in of `fields`, by its id. */
+      fields?: Record<string, string>;
+    },
   ): Promise<{ id: number; place: string }>;
+  /** The fields `create` can fill in for this type beside the title and the text; none on GitHub. */
+  fields(place: string, type: string): Promise<ItemField[]>;
   /** The project's repositories an item can be made in; null for a tracker whose items are in none. */
   newIn(): Promise<string[] | null>;
   update(

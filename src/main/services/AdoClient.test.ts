@@ -1258,6 +1258,61 @@ describe('work item state and pull request calls', () => {
       value: html,
     });
   });
+  it('says what a type asks for beside the title and the text, and sends what was filled in', async () => {
+    const at = '/unreliablewitness/My%20Shop/_apis/wit';
+    const REPRO = 'Microsoft.VSTS.TCM.ReproSteps';
+    const always = (referenceName: string, name: string, more = {}) => ({
+      referenceName,
+      name,
+      alwaysRequired: true,
+      allowedValues: [],
+      defaultValue: null,
+      ...more,
+    });
+    const value = [
+      always('System.Title', 'Title'),
+      always('System.AreaId', 'Area ID'),
+      always('System.State', 'State', { defaultValue: 'New' }),
+      always(REPRO, 'Repro Steps'),
+      always('System.Tags', 'Tags'),
+      always('Custom.Kind', 'Kind', { allowedValues: ['Code', 'Data'] }),
+      always('Custom.Rank', 'Rank', { allowedValues: [1, 2], defaultValue: 2 }),
+      { referenceName: 'Custom.Found-in', name: 'Found in' },
+    ];
+    server.route('GET', `${at}/workitemtypes/Bug/fields`, { body: { value } });
+    server.route('POST', `${at}/workitems/`, { body: { id: 41 } });
+    expect(await client.itemFields('My Shop', 'Bug')).toEqual([
+      { id: 'System.Tags', name: 'Tags', required: true, values: [] },
+      {
+        id: 'Custom.Kind',
+        name: 'Kind',
+        required: true,
+        values: ['Code', 'Data'],
+      },
+      {
+        id: 'Custom.Rank',
+        name: 'Rank',
+        required: false,
+        values: ['1', '2'],
+      },
+      { id: 'Custom.Found-in', name: 'Found in', required: false, values: [] },
+    ]);
+    expect(server.requests.at(-1)!.path).toBe(
+      `${at}/workitemtypes/Bug/fields?$expand=all&api-version=7.1`,
+    );
+    await client.createWorkItem('My Shop', {
+      title: 'T',
+      text: 'x',
+      type: 'Bug',
+      fields: { 'Custom.Kind': 'Data', 'System.State': 'Done', 'a/b': 'c' },
+    });
+    // Only what the form can ask: not the state, and no field the type does not have.
+    expect(JSON.parse(server.requests.at(-1)!.body)).toEqual([
+      { op: 'add', path: '/fields/System.Title', value: 'T' },
+      { op: 'add', path: `/fields/${REPRO}`, value: '<p>x</p>' },
+      { op: 'add', path: '/fields/Custom.Kind', value: 'Data' },
+    ]);
+  });
   it('takes the assignee off, only while the item is at a revision', async () => {
     server.route('PATCH', '/unreliablewitness/_apis/wit/workitems/7', {
       body: { id: 7 },
