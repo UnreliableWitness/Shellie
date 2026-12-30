@@ -188,6 +188,7 @@ export type BrainRunDeps = Pick<
   | 'run'
   | 'env'
   | 'usedToday'
+  | 'readUsed'
   | 'cap'
   | 'brainDir'
   | 'model'
@@ -254,12 +255,21 @@ export class BrainAsks {
         // Refused at the budget, the agent never started.
         agent: outcome !== 'waited',
       });
-    if (d.usedToday(brainId) >= d.cap(brainId)) {
+    // Taken before the first wait: a second question of the same asker is refused meanwhile.
+    const stop = new AbortController();
+    this.running.set(key, stop);
+    let full = true;
+    try {
+      await d.readUsed?.(brainId).catch(() => undefined);
+      full = d.usedToday(brainId) >= d.cap(brainId);
+    } finally {
+      // Over the limit, or the limit could not be read: nothing runs.
+      if (full) this.running.delete(key);
+    }
+    if (full) {
       logRun('waited', null);
       return { ok: false, refused: 'cap', message: ASK_CAP_MESSAGE };
     }
-    const stop = new AbortController();
-    this.running.set(key, stop);
     const agent = d.agent(brainId);
     const opencode = agent === 'opencode';
     // A session is the agent's own: after the brain changed agents the follow-up is a new conversation.

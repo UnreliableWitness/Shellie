@@ -520,7 +520,11 @@ export type BrainHandlerDeps = {
     Repo,
     'id' | 'connectionId' | 'name' | 'path' | 'baseBranch' | 'discovered'
   >[];
-  ledgerToday: (brainId: string) => { tokens: number; costEur: number };
+  ledgerToday: (
+    brainId: string,
+  ) =>
+    | { tokens: number; costEur: number }
+    | Promise<{ tokens: number; costEur: number }>;
   broadcast: <
     K extends 'brain:changed' | 'brain:shareProgress' | 'brain:joinProgress',
   >(
@@ -1437,7 +1441,7 @@ export function createBrainHandlers(
       ? await brainHealth(
           b.path,
           d.git,
-          d.ledgerToday(b.id),
+          await d.ledgerToday(b.id),
           paused,
           now(),
           inFlight,

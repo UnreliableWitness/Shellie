@@ -43,6 +43,8 @@ export function createReadsHooks(d: {
   runner: () => Pick<BrainJobRunner, 'enqueue' | 'jobs'>;
   git: Pick<GitClient, 'run'>;
   usedToday: (brainId: string) => number;
+  /** As in `BrainJobsDeps`: fetched first, so `usedToday` need not hold up the window. */
+  readUsed?: (brainId: string) => Promise<unknown>;
   now?: () => Date;
 }) {
   const now = d.now ?? (() => new Date());
@@ -94,6 +96,7 @@ export function createReadsHooks(d: {
       if (!b || b.archived || !b.options.writeLongReads || !writeReady(b))
         return;
       if (anyPending(d.runner(), id)) return;
+      await d.readUsed?.(id).catch(() => undefined);
       if (d.usedToday(id) >= brainLimitOf(b.options).perDay / 2) return;
       const day = dayKey(now());
       const started = b.readsPass?.day === day ? b.readsPass.started : 0;

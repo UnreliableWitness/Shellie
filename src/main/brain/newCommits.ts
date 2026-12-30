@@ -21,33 +21,55 @@ export type LoggedCommit = {
   files: { status: string; path: string }[];
 };
 
-const RECORD = '\x1e';
-const FIELD = '\x1f';
+/** What each commit is asked for, NUL between them: no message and no file name can hold one. */
+const FIELDS = [
+  '%m%H',
+  '%P',
+  '%aI',
+  '%at',
+  '%cI',
+  '%ct',
+  '%aN',
+  '%aE',
+  '%s',
+  '%b',
+];
 /** Past this many, reading the history anew is as good. */
 const MAX_NEW = 1000;
 
 /** The git arguments of a log `parseLog` reads; `range`: options and revisions. */
 export const logArgs = (range: string[]): string[] => [
-  '-c',
-  'core.quotepath=false',
   'log',
+  '-z',
   '--no-renames',
   '--name-status',
-  // The body ends in a FIELD too: it can span lines, and the --name-status lines follow it.
-  `--format=${RECORD}${['%m%H', '%P', '%aI', '%at', '%cI', '%ct', '%aN', '%aE', '%s', '%b'].join(FIELD)}${FIELD}`,
+  `--format=${FIELDS.map((f) => `%x00${f}`).join('')}%x00`,
   ...range,
   '--',
 ];
 
 type Parsed = LoggedCommit & { side: string; parents: number };
 
-const parse = (out: string): Parsed[] =>
-  out.split(RECORD).flatMap((record): Parsed[] => {
-    const [id, parents, at, atSecs, cAt, cSecs, who, email, subject, body, f] =
-      record.split(FIELD);
-    if (!id || f === undefined) return [];
-    return [
-      {
+const COMMIT = /^.[0-9a-f]{40,64}$/;
+const STATUS = /^\n?([A-Z])\d*$/;
+
+/** Throws on what it cannot read: a commit left out would go unnoticed in all that is kept. */
+const parse = (out: string): Parsed[] => {
+  const t = out.split('\0');
+  const commits: Parsed[] = [];
+  for (let i = 0; i < t.length;) {
+    const status = STATUS.exec(t[i]);
+    if (t[i] === '' || t[i] === '\n') i++;
+    else if (status && commits.length && t[i + 1]) {
+      commits[commits.length - 1].files.push({
+        status: status[1],
+        path: t[i + 1],
+      });
+      i += 2;
+    } else if (COMMIT.test(t[i]) && i + FIELDS.length <= t.length) {
+      const [id, parents, at, atSecs, cAt, cSecs, who, email, subject, body] =
+        t.slice(i, i + FIELDS.length);
+      commits.push({
         side: id[0],
         id: id.slice(1),
         parents: parents.split(' ').filter(Boolean).length,
@@ -59,13 +81,13 @@ const parse = (out: string): Parsed[] =>
         email,
         subject,
         body,
-        files: f.split('\n').flatMap((line) => {
-          const [status, path] = line.split('\t');
-          return path ? [{ status, path }] : [];
-        }),
-      },
-    ];
-  });
+        files: [],
+      });
+      i += FIELDS.length;
+    } else throw new Error('git log could not be read');
+  }
+  return commits;
+};
 
 /** The commits in the output of `git log` with `logArgs`, newest first. */
 export const parseLog = (out: string): LoggedCommit[] => parse(out);

@@ -303,6 +303,8 @@ export function createLive(d: LiveDeps) {
             t.missing,
             // The calendar is of the days here, and what is older than the first of the last days falls out.
             new Date(now * 1000).toDateString(),
+            // What changed lately glows less by the hour.
+            Math.floor(now / 3600),
             [
               ...own.repos.flatMap((r) => [...r.changes, ...r.tags]),
               ...t.failed,

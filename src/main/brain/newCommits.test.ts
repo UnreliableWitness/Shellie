@@ -6,7 +6,7 @@ import { RELATIONS_FILE } from '../../shared/projectRelations';
 import { GitClient } from '../services/GitClient';
 import { brainActivity } from './activity';
 import { outsideEdits } from './health';
-import { commitsSince } from './newCommits';
+import { commitsSince, parseLog } from './newCommits';
 import { pagesAddedSince } from './ontology/hooks';
 import { pagesChangedByJobs } from './ontology/pass';
 import { readSuggestions } from './project/suggestions';
@@ -84,6 +84,30 @@ describe('commitsSince', () => {
       ['one', '', [{ status: 'A', path: 'wiki/a.md' }]],
     ]);
     expect(a?.[0].id).toBe(now);
+  });
+
+  it('reads separators in a message, line breaks, no files and quoted names', async () => {
+    const was = await head();
+    await commit('one', 'wiki/a.md', 'a');
+    await g('commit', '-q', '--allow-empty', '-m', 'empty');
+    // Windows has no such name; there a plain one goes through the same.
+    const odd = process.platform === 'win32' ? 'wiki/é.md' : 'wiki/é"b\t.md';
+    await commit('odd \x1e and \x1f\n\nM\nbody \x1e\x1f line', odd, 'b');
+    const got = await commitsSince(git, dir, was, await head());
+    expect(got?.map((c) => [c.subject, c.body.trim(), c.files])).toEqual([
+      [
+        'odd \x1e and \x1f',
+        'M\nbody \x1e\x1f line',
+        [{ status: 'A', path: odd }],
+      ],
+      ['empty', '', []],
+      ['one', '', [{ status: 'A', path: 'wiki/a.md' }]],
+    ]);
+  });
+
+  it('refuses a log it cannot read rather than leave a commit out', () => {
+    expect(parseLog('')).toEqual([]);
+    expect(() => parseLog('\0>123\0')).toThrow('could not be read');
   });
 
   it('tells nothing after a rewrite or a merge, or when git fails, and asks again after a failure', async () => {

@@ -246,6 +246,8 @@ export type BrainJobDeps = {
   /** The full environment of the spawned process. */
   env: (brainId: string) => Record<string, string>;
   usedToday: (brainId: string) => number;
+  /** Fetches what `usedToday` needs without holding up the window; `usedToday` reads it itself when this failed. */
+  readUsed?: (brainId: string) => Promise<unknown>;
   cap: (brainId: string) => number;
   brainDir: (brainId: string) => string;
   /** The Claude Code model for a kind of work. */
@@ -773,7 +775,9 @@ export class BrainJobRunner {
     let dir: string;
     try {
       dir = d.brainDir(brainId);
-      if (d.usedToday(brainId) >= d.cap(brainId)) {
+      await d.readUsed?.(brainId).catch(() => undefined);
+      // Stopped while that was read: it ends stopped below, not paused.
+      if (!stop.signal.aborted && d.usedToday(brainId) >= d.cap(brainId)) {
         job.status = 'paused';
         l.pausedOn = dayKey(this.now());
         this.changed(brainId);

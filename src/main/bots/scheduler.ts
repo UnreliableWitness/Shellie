@@ -1444,6 +1444,11 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     const roomNow = await roomOf(project);
     const pausedNow = await teamPaused();
     const { bots: pagesNow } = await pages(project);
+    // Asleep or closing since: a stop finds no run to end yet, so none may start. The item keeps its place.
+    if (closed || asleep) {
+      queue.splice(at, 0, next);
+      return false;
+    }
     const bot = pagesNow.find((b) => b.id === looked.id);
     // Removed, let go live or put back to practising since: the next look finds what it is to do now.
     if (!bot || (bot.shadow === true) !== (looked.shadow === true)) {

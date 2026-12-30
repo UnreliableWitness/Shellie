@@ -9,7 +9,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import type { ChangedPath } from '../docs/DocsWatcher';
+import { DocsWatcher, type ChangedPath } from '../docs/DocsWatcher';
 import { GitClient } from '../services/GitClient';
 import {
   cleanupTempRepos,
@@ -143,6 +143,71 @@ describe('ChangeCounter', () => {
     expect((await t.count()).n).toBe(2);
     const head = git(t.repo, 'rev-parse', 'HEAD').trim();
     expect(await t.count(head)).toEqual({ n: 0, ran: BOTH });
+  });
+
+  it('lists a file again that was away while git listed', async () => {
+    const t = setup();
+    await t.count();
+    for (const back of [true, false]) {
+      // Made again at once, or only later.
+      t.write('new.ts');
+      const real = t.client.run.bind(t.client);
+      t.client.run = vi.fn(async (...a: Parameters<typeof real>) => {
+        if (!a[1].includes('ls-files')) return real(...a);
+        rmSync(t.at('new.ts'));
+        const out = await real(...a);
+        if (back) writeFileSync(t.at('new.ts'), 'again');
+        return out;
+      }) as typeof t.client.run;
+      await t.count();
+      t.client.run = real;
+      writeFileSync(t.at('new.ts'), 'again');
+      t.told('new.ts');
+      expect((await t.count()).n).toBe(1);
+      rmSync(t.at('new.ts'));
+      t.told('new.ts');
+      expect((await t.count()).n).toBe(0);
+    }
+  });
+
+  it('sees a file that takes the name of a folder, also of an ignored one', async () => {
+    const t = setup();
+    await t.count();
+    t.write('dist/one.js');
+    mkdirSync(t.at('foo'));
+    t.told('foo');
+    expect((await t.count()).n).toBe(0);
+    for (const p of ['dist', 'foo']) {
+      rmSync(t.at(p), { recursive: true });
+      writeFileSync(t.at(p), 'x');
+      t.told(p);
+    }
+    expect((await t.count()).n).toBe(2);
+  });
+
+  it('sees an edit of a tracked file in node_modules, with the real watcher', async () => {
+    const t = setup();
+    mkdirSync(t.at('fix/node_modules/p'), { recursive: true });
+    commitFile(t.repo, 'fix/node_modules/p/i.js', 'x\n');
+    const base = git(t.repo, 'rev-parse', 'HEAD').trim();
+    const watcher = new DocsWatcher(() => {});
+    watcher.start('t', t.repo);
+    try {
+      const counter = new ChangeCounter(t.client, watcher);
+      expect(await counter.count(t.repo, base)).toBe(0);
+      const was = watcher.seen(t.repo)!;
+      appendFileSync(t.at('fix/node_modules/p/i.js'), 'y\n');
+      await vi.waitFor(() =>
+        expect(
+          watcher
+            .changedSince(t.repo, was)
+            ?.some((c) => c.path.includes('node_modules')),
+        ).toBe(true),
+      );
+      expect(await counter.count(t.repo, base)).toBe(1);
+    } finally {
+      watcher.stopAll();
+    }
   });
 
   it('sees a folder that moves in or out in one event', async () => {

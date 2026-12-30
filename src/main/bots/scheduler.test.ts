@@ -1646,6 +1646,32 @@ describe('the bot scheduler', () => {
     },
   );
 
+  it.each(['suspend', 'quit'] as const)(
+    'starts nothing when %s comes while what was used is read, and keeps the item',
+    async (how) => {
+      candidates = [7];
+      let asked = 0;
+      let answer = () => {};
+      const s = start({
+        // The first is asked as the turn begins, the second right before the run.
+        hasRoom: () =>
+          ++asked !== 2 ||
+          new Promise<boolean>((r) => (answer = () => r(true))),
+      });
+      const turn = tick();
+      await vi.waitFor(() => expect(asked).toBe(2));
+      const over = how === 'quit' ? s.quit() : s.suspend();
+      answer();
+      await turn;
+      await over;
+      expect(jobs).toHaveLength(0);
+      if (how === 'quit') return;
+      now += 60_000;
+      await tick();
+      expect(jobs).toHaveLength(1);
+    },
+  );
+
   it('the limit reached during a run lets it finish and stops the next', async () => {
     candidates = [7, 8];
     results = [

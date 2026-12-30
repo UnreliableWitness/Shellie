@@ -19,17 +19,19 @@ type Kept = {
   /** `n`: the entries git listed, which is what the Changes page counts. */
   diff: { paths: ReadonlySet<string>; n: number; at: number };
   untracked: { paths: ReadonlySet<string>; at: number };
-  /** Paths looked at already that are no new files: tracked, or ignored. */
+  /** Files looked at already that are not new: tracked, or ignored. */
   settled: ReadonlySet<string>;
   /** Null until a changed file was found that git may ignore. */
   ignored: ReadonlySet<string> | null;
 };
 
-type Now = 'file' | 'folder' | 'gone';
+/** What is at a path; a file as which one it is, so one deleted and made again is another. */
+type Now = 'folder' | 'gone' | { file: string };
 
 const nowAt = async (file: string): Promise<Now> => {
   try {
-    return (await fs.lstat(file)).isDirectory() ? 'folder' : 'file';
+    const s = await fs.lstat(file, { bigint: true });
+    return s.isDirectory() ? 'folder' : { file: `${s.ino} ${s.birthtimeNs}` };
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === 'ENOENT' || code === 'ENOTDIR') return 'gone';
@@ -37,10 +39,10 @@ const nowAt = async (file: string): Promise<Now> => {
   }
 };
 
-/** Whether git ignores `p`: by itself, or for a folder above it. */
+/** Whether git ignores `p` whatever is there now: by itself, or for a folder above it. */
 function isIgnored(ignored: ReadonlySet<string> | null, p: string): boolean {
   if (!ignored?.size) return false;
-  if (ignored.has(p) || ignored.has(`${p}/`)) return true;
+  if (ignored.has(p)) return true;
   for (let i = p.indexOf('/'); i >= 0; i = p.indexOf('/', i + 1))
     if (ignored.has(p.slice(0, i + 1))) return true;
   return false;
@@ -103,13 +105,28 @@ export class ChangeCounter {
     let ignored = known?.ignored ?? null;
     if (changed) {
       for (const p of changed.gone) settled.delete(p);
-      const old = changed.there.filter((p) => !untracked.paths.has(p));
+      const old = [...changed.there.keys()].filter(
+        (p) => !untracked.paths.has(p) && !settled.has(p),
+      );
       // Neither new nor different: git may ignore it, and then more like it come (a build, a log).
-      if (old.some((p) => !settled.has(p) && !diff.paths.has(p)))
+      if (old.some((p) => !diff.paths.has(p)))
         ignored = await ignoredPaths(this.git, worktree)
           .then((p) => new Set(p))
           .catch(() => ignored);
-      for (const p of old) settled.add(p);
+      // Only a file that was there all the time git listed: one away for a moment is not known to be tracked or
+      // ignored. Never a folder: a file can take its name.
+      await Promise.all(
+        old.map(async (p) => {
+          const was = changed.there.get(p);
+          const is = await nowAt(path.join(worktree, p)).catch(() => null);
+          if (
+            typeof was === 'object' &&
+            typeof is === 'object' &&
+            was.file === is?.file
+          )
+            settled.add(p);
+        }),
+      );
     }
     if (!last && this.kept.size >= MAX_KEPT) this.kept.clear();
     this.kept.set(worktree, {
@@ -133,7 +150,7 @@ export class ChangeCounter {
       list: false,
       /** An ignore file changed: what git ignores is not known any more. */
       rules: false,
-      there: [] as string[],
+      there: new Map<string, Now>(),
       gone: [] as string[],
     };
     const isRules = (p: string) => path.posix.basename(p) === '.gitignore';
@@ -145,10 +162,12 @@ export class ChangeCounter {
     );
     open.forEach(({ path: p, moved }, i) => {
       if (isRules(p)) out.rules = out.list = true;
+      // The rule was for a folder of this name; a file that took its place is not ignored by it.
+      else if (typeof now[i] === 'string' && had.ignored?.has(`${p}/`)) return;
       if (now[i] === 'folder') {
         // Windows also reports a folder when something in it changed, and that has an event of its own.
         if (!moved) return;
-        out.there.push(p);
+        out.there.set(p, now[i]);
         out.diff = out.list = true;
         return;
       }
@@ -161,7 +180,7 @@ export class ChangeCounter {
           wasNew || [...had.untracked.paths].some((u) => u.startsWith(`${p}/`));
         return;
       }
-      out.there.push(p);
+      out.there.set(p, now[i]);
       if (wasNew) return;
       out.diff = true;
       out.list ||= !had.settled.has(p);

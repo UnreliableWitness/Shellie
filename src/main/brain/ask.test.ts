@@ -331,6 +331,47 @@ describe('BrainAsks', () => {
     expect(calls).toHaveLength(0);
   });
 
+  it('waits for what was used before it judges the cap', async () => {
+    let used = 0;
+    const out = await asks({
+      readUsed: async () => {
+        await Promise.resolve();
+        used = 100;
+      },
+      usedToday: () => used,
+    }).ask('t1', 'b1', 'Why?', null);
+    expect(out).toMatchObject({ refused: 'cap' });
+    expect(calls).toHaveLength(0);
+  });
+
+  it('refuses a second question while what was used is read, and frees the asker after a refusal', async () => {
+    let answer = () => {};
+    const a = asks({
+      readUsed: () => new Promise<void>((r) => (answer = r)),
+      usedToday: () => 100,
+    });
+    const first = a.ask('t1', 'b1', 'Why?', null);
+    await expect(a.ask('t1', 'b1', 'And?', null)).rejects.toThrow(
+      'already running',
+    );
+    answer();
+    expect(await first).toMatchObject({ refused: 'cap' });
+    const next = a.ask('t1', 'b1', 'Again?', null);
+    answer();
+    expect(await next).toMatchObject({ refused: 'cap' });
+  });
+
+  it('still holds the cap when what was used could not be fetched', async () => {
+    const out = await asks({
+      readUsed: async () => {
+        throw new Error('no worker');
+      },
+      usedToday: () => 100,
+    }).ask('t1', 'b1', 'Why?', null);
+    expect(out).toMatchObject({ refused: 'cap' });
+    expect(calls).toHaveLength(0);
+  });
+
   it('is refused while the brain is held, with the reason', async () => {
     const out = await asks({ ready: () => false }).ask(
       't1',

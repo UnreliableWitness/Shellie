@@ -106,7 +106,8 @@ export class DocsWatcher {
         const had = entry.paths.get(under)?.movedAt ?? 0;
         entry.paths.set(under, {
           at: entry.seen,
-          movedAt: ev === 'rename' ? entry.seen : had,
+          // For the folder that stands for them it is not known what happened in it.
+          movedAt: ev === 'rename' || under !== rel ? entry.seen : had,
         });
       }
       if (IGNORED.test(rel)) return;

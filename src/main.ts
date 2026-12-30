@@ -1805,6 +1805,7 @@ async function boot(): Promise<void> {
       runner: () => brainRunner,
       git,
       usedToday: brainUsedToday,
+      readUsed: dreamLimit.dreamsTodayLater,
     });
     // The brain's run log, in Shellie's data folder (never the brain's, so it makes no commit).
     const runLog = new RunLog({ dir: path.join(userData, 'brain-runs') });
@@ -2099,6 +2100,7 @@ async function boot(): Promise<void> {
       run: agents.run,
       env: (id) => brainJobEnv(id, brainEnv(id)),
       usedToday: brainUsedToday,
+      readUsed: dreamLimit.dreamsTodayLater,
       cap: (id) => brainLimitOf(brainOf(id).options).perDay,
       brainDir: (id) => brainOf(id).path,
       model: (id, work) => {
@@ -3081,7 +3083,12 @@ async function boot(): Promise<void> {
         ontology: ontologyPass,
         ways: waysTraining,
         lessons: lessonStore,
-        ledgerToday: (id) => brainToday(id),
+        // Left out when the worker could not answer: it is read here then.
+        ledgerToday: async (id) =>
+          brainToday(
+            id,
+            await dreamLimit.dreamsTodayLater(id).catch(() => undefined),
+          ),
         userData,
         installId: installIdHere,
         sync: brainSyncing.sync,

@@ -482,7 +482,11 @@ export type Services = {
     signIn?: RepoSignInDeps;
     github?: BrainHandlerDeps['github'];
     runner: BrainRunner;
-    ledgerToday: (brainId: string) => { tokens: number; costEur: number };
+    ledgerToday: (
+      brainId: string,
+    ) =>
+      | { tokens: number; costEur: number }
+      | Promise<{ tokens: number; costEur: number }>;
     userData: string;
     installId?: string;
     sync?: BrainHandlerDeps['sync'];
