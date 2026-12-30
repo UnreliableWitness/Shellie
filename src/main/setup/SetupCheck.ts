@@ -12,8 +12,10 @@ import {
   type SetupState,
 } from '../../shared/setup';
 import type { TrackerProvider } from '../../shared/trackers';
+import { limiter, withTimeout } from '../async';
 import { TrackerError } from '../trackers/TrackerError';
 import { TokenUnavailableError } from '../services/ConnectionStore';
+import type { ProbeRunner } from '../services/agentDetector';
 import {
   probeAgentSignIn,
   probeAz,
@@ -42,9 +44,11 @@ export type SetupCheckDeps = ProbeDeps & {
   azure?: () => Promise<boolean>;
   now: () => number;
   onChanged: (r: SetupReport) => void;
+  /** `setup.checked` once per run; `setup.probe.timing` per probe that ran a program, with only its check id (#744). */
   event: (
-    name: 'setup.checked',
-    props: Record<string, boolean | number>,
+    name: 'setup.checked' | 'setup.probe.timing',
+    props: Record<string, boolean | number | string>,
+    measurements?: Record<string, number>,
   ) => void;
 };
 
@@ -54,6 +58,8 @@ const AGENTS = AGENT_PICK_ORDER;
 /** The detail of an installed agent whose version and sign-in are both unknown. */
 const INSTALLED_UNKNOWN = 'installed';
 const FIXED: SetupCheckId[] = ['git', 'git-identity', ...AGENTS, 'node'];
+/** At most this many probe programs at once: on Windows a launch that started them all together stalled main for about 5 s (#744). */
+const PROBE_LIMIT = 2;
 
 export function createSetupCheck(d: SetupCheckDeps) {
   let cached: SetupReport | null = null;
@@ -73,12 +79,65 @@ export function createSetupCheck(d: SetupCheckDeps) {
     }
   };
 
-  const agentLine = async (id: AgentId, a: AgentsDetected | null) => {
+  const places = limiter(PROBE_LIMIT);
+  /**
+   * `d.run` in one of the probe places. The place is free again once the program ends or its time is up, so one that
+   * keeps its output open after the kill does not hold it; its caller still waits for it, as before.
+   */
+  const placedRun =
+    (onStart: () => void): ProbeRunner =>
+    (cmd, timeoutMs, opts) => {
+      let result!: ReturnType<ProbeRunner>;
+      const ran = places(async () => {
+        onStart();
+        result = d.run(cmd, timeoutMs, opts);
+        await withTimeout(
+          result.then(
+            () => undefined,
+            () => undefined,
+          ),
+          timeoutMs,
+          () => undefined,
+        );
+      });
+      return ran.then(() => result);
+    };
+  /**
+   * `safe` for a probe that runs programs: they run in the probe places, and `setup.probe.timing` says how long it
+   * took from its first program's start to its result.
+   */
+  const probe = async (
+    id: SetupCheckId,
+    f: (p: ProbeDeps) => Promise<Line>,
+  ): Promise<Line> => {
+    let start: number | null = null;
+    const run = placedRun(() => {
+      start ??= performance.now();
+    });
+    try {
+      return await f({ ...d, run });
+    } catch {
+      return unknown(id);
+    } finally {
+      if (start !== null)
+        d.event(
+          'setup.probe.timing',
+          { probe: id },
+          { ms: Math.round(performance.now() - start) },
+        );
+    }
+  };
+
+  const agentLine = async (
+    id: AgentId,
+    a: AgentsDetected | null,
+    p: ProbeDeps,
+  ) => {
     const found = a?.agents[id];
     // Detection failed or timed out: unknown with no detail ("Could not check").
     if (!found || found.timedOut) return unknown(id);
     if (!found.found) return { id, state: 'missing', detail: null } as Line;
-    const s = await probeAgentSignIn(d, id);
+    const s = await probeAgentSignIn(p, id);
     // An installed agent's unknown line always has a detail, so the words can tell it from a failed detection.
     const detail =
       s.detail ??
@@ -123,7 +182,7 @@ export function createSetupCheck(d: SetupCheckDeps) {
   const gitIdentityLine = (git: Line): Promise<Line | null> => {
     const path = git.state === 'ok' ? d.findGit() : null;
     if (!path) return Promise.resolve(null);
-    return safe('git-identity', () => probeGitIdentity(d, path));
+    return probe('git-identity', (p) => probeGitIdentity(p, path));
   };
 
   /** The Azure CLI's line, or null for someone with no brain that reads Azure (it is never a problem for them). */
@@ -131,7 +190,7 @@ export function createSetupCheck(d: SetupCheckDeps) {
     const wanted = await (d.azure?.() ?? Promise.resolve(false)).catch(
       () => false,
     );
-    return wanted ? safe('az', () => probeAz(d)) : null;
+    return wanted ? probe('az', probeAz) : null;
   };
 
   const finish = (lines: Line[]): SetupReport => ({
@@ -141,12 +200,12 @@ export function createSetupCheck(d: SetupCheckDeps) {
 
   async function run(force: boolean): Promise<SetupReport> {
     const detected = d.detect(force).catch(() => null);
-    const git = safe('git', () => probeGit(d));
+    const git = probe('git', probeGit);
     const identity = git.then(gitIdentityLine);
     const agents = AGENTS.map((id) =>
-      safe(id, async () => agentLine(id, await detected)),
+      probe(id, async (p) => agentLine(id, await detected, p)),
     );
-    const node = safe('node', () => probeNode(d));
+    const node = probe('node', probeNode);
     const connections = (() => {
       try {
         return d.connections();
@@ -218,13 +277,13 @@ export function createSetupCheck(d: SetupCheckDeps) {
     // recheck that finished meanwhile is kept.
     const changes: [SetupCheckId, Line | null][] = [];
     if (id === 'git') {
-      const git = await safe('git', () => probeGit(d));
+      const git = await probe('git', probeGit);
       changes.push(['git', git], ['git-identity', await gitIdentityLine(git)]);
     } else if (id === 'git-identity') {
       const git = start.checks.find((l) => l.id === 'git');
       changes.push([id, git ? await gitIdentityLine(git) : null]);
     } else if (id === 'node') {
-      changes.push([id, await safe(id, () => probeNode(d))]);
+      changes.push([id, await probe(id, probeNode)]);
     } else if (id === 'az') {
       changes.push([id, await azLine()]);
     } else if (id.startsWith('ado:')) {
@@ -239,7 +298,10 @@ export function createSetupCheck(d: SetupCheckDeps) {
     } else {
       // Always detected again, so an agent a setup fix just installed is seen by every reader of the detection.
       const a = await d.detect(true).catch(() => null);
-      changes.push([id, await safe(id, () => agentLine(id as AgentId, a))]);
+      changes.push([
+        id,
+        await probe(id, (p) => agentLine(id as AgentId, a, p)),
+      ]);
     }
     const current = cached ?? start;
     const lines: Line[] = current.checks.map(({ needed: _n, ...l }) => l);

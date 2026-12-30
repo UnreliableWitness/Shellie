@@ -1165,7 +1165,7 @@ export function createHandlers(s: Services): Handlers {
       s.broadcast('setup:changed', r);
       void sayNewAgents(r);
     },
-    event: (name, props) => tel.event(name, props),
+    event: (name, props, measurements) => tel.event(name, props, measurements),
   });
   s.setupReady?.({
     cached: () => setupCheck.cached(),
