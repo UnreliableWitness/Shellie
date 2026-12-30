@@ -42,10 +42,10 @@ export function connect(more = '') {
     }
     return { status: res.status, etag: res.headers.get('etag'), body };
   };
-  /** The parsed body of a call; throws on an HTTP error. */
+  /** The parsed body of a call; throws on an HTTP error, and on the sign-in page a token that ended gets with a 203. */
   const ok = async (path, init) => {
     const r = await call(path, init);
-    if (r.status >= 300)
+    if (r.status >= 300 || r.body?.unreadable !== undefined)
       throw new Error(
         `${r.status} ${path.split('?')[0]}: ${JSON.stringify(r.body).slice(0, 300)}`,
       );

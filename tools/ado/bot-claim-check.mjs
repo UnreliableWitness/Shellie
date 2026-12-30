@@ -43,7 +43,7 @@ const wiql = async (query, precise = false) => {
   );
   return r.status === 200
     ? (r.body.workItems ?? []).map((w) => w.id)
-    : `refused: ${r.status} ${String(r.body.message ?? '').slice(0, 200)}`;
+    : `refused: ${r.status} ${String(r.body?.message ?? '').slice(0, 200)}`;
 };
 const tagsOps = (rev, tags) => [
   { op: 'test', path: '/rev', value: rev },
@@ -63,12 +63,12 @@ const winners = race.filter((r) => r.status === 200).length;
 console.log(`F1 statuses: ${race.map((r) => r.status).join(', ')}`);
 for (const r of race.filter((x) => x.status !== 200))
   console.log(
-    `F1 loser: ${JSON.stringify({ message: r.body.message, typeKey: r.body.typeKey, typeName: r.body.typeName })}`,
+    `F1 loser: ${JSON.stringify({ message: r.body?.message, typeKey: r.body?.typeKey, typeName: r.body?.typeName })}`,
   );
 // A late patch against the old revision, with nothing racing.
 const late = await patch(a.id, tagsOps(a.rev, 'triaging'));
 console.log(
-  `F1 late patch on an old rev: ${late.status} ${JSON.stringify({ message: late.body.message, typeKey: late.body.typeKey })}`,
+  `F1 late patch on an old rev: ${late.status} ${JSON.stringify({ message: late.body?.message, typeKey: late.body?.typeKey })}`,
 );
 
 // F2
