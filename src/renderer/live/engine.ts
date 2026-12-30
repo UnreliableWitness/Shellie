@@ -1892,17 +1892,17 @@ export class LiveEngine {
     for (const f of scene.health(pulse)?.findings ?? []) {
       const call = f.tag && this.calls.find((x) => x.key === f.key);
       if (!call) continue;
-      const [x, z] = along(call.way, call.way.length * 0.55);
+      const [x, z] = along(call.way, call.way.length * 0.8);
       const top = (key: string) =>
         this.lids.find((l) => l.pane.key === key)?.y ?? LOW;
       const q = c.project(
         x,
-        mix(CALL_HEIGHT, (top(call.from) + top(call.to)) / 2, floatOf(c.d)),
+        mix(CALL_HEIGHT, mix(top(call.from), top(call.to), 0.8), floatOf(c.d)),
         z,
       );
       if (q)
         this.put(g, f.tag!, q[0], q[1] - 13, 15, {
-          color: css(f.tone === 'bad' ? RED : f.tone === 'wait' ? AMBER : HOT),
+          color: css(f.tone === 'bad' ? RED : AMBER),
           weight: 600,
         });
     }

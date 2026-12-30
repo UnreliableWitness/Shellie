@@ -385,7 +385,7 @@ function LiveProject({ id, name }: { id: string; name: string }) {
           </>
         )}
       </header>
-      {isShown && health && isAtNow && !asksWork && (
+      {isShown && health && isAtNow && told?.seesTraffic && !asksWork && (
         <aside className="live-finds" aria-label="What stands out">
           <h2>
             What stands out
