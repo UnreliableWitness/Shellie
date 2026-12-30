@@ -1,4 +1,5 @@
 import type { Rect } from './layout';
+import type { SystemKind } from '../../shared/running';
 import type { Lid, Pane, Tone } from './scene';
 
 /** The routes are read from closest by, so they are drawn largest. */
@@ -18,6 +19,8 @@ const TONES: Record<Tone, string> = {
   bad: '#ff8d95',
 };
 const NAME = '#f4f2ee';
+/** The side of a service: how it goes, seen from afar. */
+const STRIPES: Record<Tone, string> = { ...TONES, plain: '#4fb3d9' };
 
 type Context = CanvasRenderingContext2D;
 
@@ -45,6 +48,41 @@ function twoLines(g: Context, name: string, most: number): string[] {
     : [fit(g, name, most)];
 }
 
+/** What kind of system it is, in lines. */
+function drawIcon(
+  g: Context,
+  kind: SystemKind,
+  x: number,
+  y: number,
+  size: number,
+): void {
+  const path = new Path2D(ICONS[kind]);
+  g.save();
+  g.translate(x, y);
+  g.scale(size / 24, size / 24);
+  g.lineWidth = 1.5;
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  g.strokeStyle = '#a99cf0';
+  g.stroke(path);
+  g.restore();
+}
+/** On a square of 24. */
+const ICONS: Record<SystemKind, string> = {
+  database:
+    'M4 6c0-4 16-4 16 0s-16 4-16 0v12c0 4 16 4 16 0V6M4 12c0 4 16 4 16 0',
+  cache: 'M13 2 5 14h6l-1 8 9-13h-7z',
+  queue: 'M3 7h4v10H3zM10 7h4v10h-4zM17 7h4v10h-4z',
+  storage: 'M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10',
+  'key vault': 'M12 9a4 4 0 1 1-8 0 4 4 0 0 1 8 0M11 12l9 9M16 17l3-3',
+  search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0M15 15l6 6',
+  'AI model': 'M12 2l2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z',
+  'app without a log': 'M4 4h16v16H4zM4 9h16',
+  'Azure resource': 'M12 2l9 5v10l-9 5-9-5V7z',
+  'outside system':
+    'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18',
+};
+
 /** The words of a sheet over a service, a system, a block, or beside the blocks. */
 export function drawLid(
   canvas: HTMLCanvasElement,
@@ -56,48 +94,58 @@ export function drawLid(
   const w = canvas.width;
   const h = canvas.height;
   g.textAlign = 'left';
-  g.fillStyle = lid.isBad ? '#3a171b' : '#17191c';
+  g.fillStyle = lid.isBad ? '#34131a' : '#0f161c';
   g.fillRect(0, 0, w, h);
   if (o.look === 'routes') return drawRoutes(g, lid, o, w, h);
   if (o.look === 'small') {
-    g.font = `500 84px ${o.font}`;
+    if (lid.icon) drawIcon(g, lid.icon, w - 150, h - 146, 104);
+    g.font = `500 88px ${o.font}`;
     g.fillStyle = NAME;
     const name = twoLines(g, o.name ?? '', w - 72);
     name.forEach((line, i) => g.fillText(line, 36, 118 + i * 96));
     g.font = `400 66px ${o.font}`;
     lid.rows.forEach((r, i) => {
       g.fillStyle = TONES[r.tone];
-      g.fillText(fit(g, r.text, w - 72), 36, 118 + name.length * 96 + i * 78);
+      g.fillText(fit(g, r.text, w - 210), 36, 118 + name.length * 96 + i * 78);
     });
     return;
   }
   const hasName = o.name !== null;
   const isService = o.look === 'service';
+  if (isService) {
+    g.fillStyle = STRIPES[lid.isBad ? 'bad' : (lid.stripe ?? 'plain')];
+    g.fillRect(0, 0, 14, h);
+  }
   let y = 176;
   if (o.name !== null) {
-    g.font = `500 ${isService ? 60 : 56}px ${o.font}`;
+    g.font = `500 ${isService ? 74 : 56}px ${o.font}`;
     g.fillStyle = NAME;
-    g.fillText(fit(g, o.name, w - 72), 36, 80);
-    y = isService ? 240 : 200;
+    g.fillText(fit(g, o.name, w - 72), 36, isService ? 92 : 80);
+    y = isService ? 238 : 200;
   }
   if (lid.big === '' && lid.unit) {
     g.font = `400 48px ${o.font}`;
     g.fillStyle = '#b9c0c8';
-    y = 160;
+    y = 176;
     g.fillText(lid.unit, 36, y, w - 72);
   } else {
     g.fillStyle = 'white';
-    g.font = `300 ${hasName ? 120 : 150}px ${o.font}`;
+    g.font = `300 ${isService ? 156 : hasName ? 120 : 150}px ${o.font}`;
     g.fillText(lid.big, 36, y);
     const wide = g.measureText(lid.big).width;
     g.font = `400 46px ${o.font}`;
     g.fillStyle = '#b9c0c8';
     g.fillText(lid.unit, 54 + wide, y, w - wide - 80);
   }
-  g.font = `400 42px ${o.font}`;
+  g.font = `400 ${isService ? 48 : 42}px ${o.font}`;
   lid.rows.forEach((r, i) => {
     g.fillStyle = TONES[r.tone];
-    g.fillText(r.text, 36, (hasName ? y + 66 : y + 76) + i * 60, w - 60);
+    g.fillText(
+      r.text,
+      36,
+      y + (isService ? 68 : hasName ? 66 : 76) + i * 60,
+      w - 60,
+    );
   });
 }
 

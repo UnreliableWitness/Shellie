@@ -6,7 +6,13 @@ import {
   type RunningService,
 } from '../../shared/liveRunning';
 import type { LiveBranch, LiveFacts, LiveRepo } from '../../shared/liveView';
-import { sceneOf, splitRepo, type Moment, type Stream } from './scene';
+import {
+  sceneOf,
+  splitRepo,
+  type Moment,
+  type Scene,
+  type Stream,
+} from './scene';
 
 const NOW = Math.round(new Date(2026, 11, 29, 15).getTime() / 1000);
 const HOUR = 3600;
@@ -242,6 +248,32 @@ describe('what runs', () => {
     expect(s.place).toBe('prod');
   });
 
+  it('has what people and bots did on it only when that is asked for', () => {
+    const change = {
+      id: 'c1',
+      at: NOW - HOUR,
+      who: 'you' as const,
+      title: 'New',
+      pull: null,
+      files: [0],
+    };
+    const of = (hasWork: boolean) =>
+      sceneOf(
+        facts({ repos: [repo({ changes: [change] })] }),
+        running,
+        hasWork,
+      );
+    const tiles = (s: Scene) => s.sheets.filter((x) => x.kind === 'tile');
+    expect(tiles(of(false))).toEqual([]);
+    expect(of(false).cards).toEqual([]);
+    expect(of(false).way('r1:0', 'below', null)).toBeNull();
+    expect(tiles(of(true)).length).toBeGreaterThan(0);
+    expect(of(true).cards.length).toBeGreaterThan(0);
+    expect(of(true).place).not.toBe(of(false).place);
+    // Without anything that runs there is nothing else to show.
+    expect(sceneOf(facts()).cards.length).toBeGreaterThan(0);
+  });
+
   it('says why there is no code under a service, and why code is on its own', () => {
     const of = (code: RunningService['code']) => {
       const s = sceneOf(
@@ -297,7 +329,7 @@ describe('what runs', () => {
       s.lid({ key: 'service web', look: 'service' }, at(pulse(40))).isBad,
     ).toBe(true);
     expect(s.status(at(pulse(40)))).toEqual({
-      text: 'web fails more than usual: 20% of its requests, usually 1%.',
+      text: 'Of 3 services 1 fails more than usual.',
       tone: 'bad',
     });
     expect(

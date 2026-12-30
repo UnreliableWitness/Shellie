@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   RUNNING,
   type LivePulse,
@@ -11,6 +11,7 @@ import { plural } from '../../shared/text';
 import { api } from '../api';
 import { HelpTip } from '../components/ui';
 import type { LiveEngine, LiveTold } from '../live/engine';
+import { healthOf } from '../live/health';
 import { hhmm } from '../format';
 import { activeConnection, useStore } from '../store';
 import { readLiveEnvironment, writeLiveEnvironment } from '../uiPrefs';
@@ -86,6 +87,9 @@ function LiveProject({ id, name }: { id: string; name: string }) {
   const [missing, setMissing] = useState<string[]>([]);
   const [running, setRunning] = useState<LiveRunning | null>(null);
   const [pulse, setPulse] = useState<LivePulse | null>(null);
+  /** What people and bots did, instead of how it runs. */
+  const [asksWork, setAsksWork] = useState(false);
+  const showWork = useRef<(on: boolean) => void>(() => undefined);
   /** Another environment: what is asked and shown is of that one at once. */
   const choose = useRef<(slug: string) => void>(() => undefined);
 
@@ -153,10 +157,11 @@ function LiveProject({ id, name }: { id: string; name: string }) {
       let runs: LiveRunning | null = null;
       let drawn = '';
       let slug = readLiveEnvironment(id);
+      let hasWork = false;
       const draw = () => {
-        const stamp = facts && JSON.stringify([facts.stamp, runs]);
+        const stamp = facts && JSON.stringify([facts.stamp, runs, hasWork]);
         if (!facts || !stamp || stamp === drawn) return;
-        made.setScene(sceneOf(facts, runs));
+        made.setScene(sceneOf(facts, runs, hasWork));
         drawn = stamp;
         setState('shown');
       };
@@ -184,6 +189,13 @@ function LiveProject({ id, name }: { id: string; name: string }) {
       pulseNow = () => {
         stopPulse?.();
         stopPulse = every(FACTS_MS, askPulse);
+      };
+      showWork.current = (on) => {
+        hasWork = on;
+        setAsksWork(on);
+        // Playing is of the work: what went on in what runs is not kept.
+        made.seek(1);
+        draw();
       };
       choose.current = (to) => {
         slug = to;
@@ -244,6 +256,11 @@ function LiveProject({ id, name }: { id: string; name: string }) {
         : pulse
           ? `Figures of ${hhmm(pulse.from * 1000)} to ${hhmm(pulse.to * 1000)}.`
           : 'Asking what goes on now…';
+  const isAtNow = told?.at === null;
+  const health = useMemo(
+    () => running && healthOf(running, pulse?.problem === null ? pulse : null),
+    [running, pulse],
+  );
   const unsaid =
     running?.services.filter((s) => s.code.is === 'unknown').length ?? 0;
   const toAzure = () => {
@@ -368,9 +385,47 @@ function LiveProject({ id, name }: { id: string; name: string }) {
           </>
         )}
       </header>
+      {isShown && health && isAtNow && told?.seesTraffic && !asksWork && (
+        <aside className="live-finds" aria-label="What stands out">
+          <h2>
+            What stands out
+            <HelpTip label="What stands out">
+              <p>
+                What fails or is slow now, what is silent, and where most of the
+                traffic goes. Press one to go there.
+              </p>
+              <p>
+                The higher a service floats, the more it is asked; the thicker a
+                line, the more calls. A call that takes longer goes slower along
+                it. Amber is slow: half a second or more, or twice what is
+                usual. The busiest path starts at the service that is asked most
+                and follows, each time, the call made most.
+              </p>
+            </HelpTip>
+          </h2>
+          {health.findings.length === 0 ? (
+            <p>Nothing does.</p>
+          ) : (
+            <ul>
+              {health.findings.map((f) => (
+                <li key={`${f.title} ${f.key}`}>
+                  <button
+                    type="button"
+                    className={`is-${f.tone}`}
+                    onClick={act((e) => e.goTo(f.ends))}
+                  >
+                    <strong>{f.title}</strong>
+                    <span>{f.text}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </aside>
+      )}
       {isShown && told && (
         <footer className="live-foot">
-          {told.canFollow && (
+          {told.canFollow && (!running || asksWork) && (
             <button
               type="button"
               className="btn btn-primary"
@@ -386,34 +441,47 @@ function LiveProject({ id, name }: { id: string; name: string }) {
           >
             Show all
           </button>
-          <button
-            type="button"
-            className="btn"
-            onClick={act((e) => e.play(!told.playing))}
-          >
-            {told.playing ? 'Pause' : `Play ${LIVE.days} days`}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            disabled={told.at === null}
-            onClick={act((e) => e.seek(1))}
-          >
-            Now
-          </button>
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.0005}
-            value={told.part}
-            aria-label="Moment"
-            aria-valuetext={told.at === null ? 'Now' : momentOf(told.at)}
-            onChange={(e) => engine.current?.seek(Number(e.target.value))}
-          />
-          <span className="live-moment">
-            {told.at === null ? 'Now' : momentOf(told.at)}
-          </span>
+          {running && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => showWork.current(!asksWork)}
+            >
+              {asksWork ? 'Show what runs' : 'Show the work'}
+            </button>
+          )}
+          {(!running || asksWork) && (
+            <>
+              <button
+                type="button"
+                className="btn"
+                onClick={act((e) => e.play(!told.playing))}
+              >
+                {told.playing ? 'Pause' : `Play ${LIVE.days} days`}
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={told.at === null}
+                onClick={act((e) => e.seek(1))}
+              >
+                Now
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.0005}
+                value={told.part}
+                aria-label="Moment"
+                aria-valuetext={told.at === null ? 'Now' : momentOf(told.at)}
+                onChange={(e) => engine.current?.seek(Number(e.target.value))}
+              />
+              <span className="live-moment">
+                {told.at === null ? 'Now' : momentOf(told.at)}
+              </span>
+            </>
+          )}
         </footer>
       )}
       {!isShown && (
