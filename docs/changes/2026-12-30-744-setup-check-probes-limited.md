@@ -7,7 +7,7 @@ Issue #744, branch `agent/issues/744-main-stalls-5-s-in-first-minute-inside-s`. 
 - The setup check's probes run at most two programs at once (`PROBE_LIMIT` in `src/main/setup/SetupCheck.ts`, with `limiter` from `src/main/async.ts`); the others wait in order. The report is the same; only the start times change. A program that outlives its time limit (one that keeps its output open after the kill) gives up its place when the limit is up, so it cannot hold up the rest; its probe still waits for it as before.
 - Rechecks of one line go through the same places.
 - Each probe that ran a program is timed: `setup.probe.timing` with `probe` (the check id only) and measurement `ms`, from its first program's start to its result. Copilot's sign-in (a file) and the connections (a web call) run no program and send none.
-- Agent detection (`d.detect`) is shared with `agents:detect` and runs through its own runner, so it is not limited here. `SETUP_CHECK_DELAY_MS` and the cached report are unchanged.
+- Agent detection (`d.detect`) is shared with `agents:detect` and spawns through the same `runProbe`, so the check hands it its probe places as a runner (`detect(force, run)`): a detection the check starts runs its four programs in the same two places. A detection that another screen started, or joins, is not limited. `SETUP_CHECK_DELAY_MS` and the cached report are unchanged.
 
 ## Known gaps
 

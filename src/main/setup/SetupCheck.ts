@@ -26,8 +26,11 @@ import {
 } from './probes';
 
 export type SetupCheckDeps = ProbeDeps & {
-  /** Agent detection, shared with `agents:detect`: `force` detects again instead of reusing the last result. */
-  detect: (force: boolean) => Promise<AgentsDetected>;
+  /**
+   * Agent detection, shared with `agents:detect`: `force` detects again instead of reusing the last result. A detection
+   * that starts runs its programs through `run` (the check's probe places, #744).
+   */
+  detect: (force: boolean, run?: ProbeRunner) => Promise<AgentsDetected>;
   connections: () => {
     id: string;
     name: string;
@@ -199,7 +202,12 @@ export function createSetupCheck(d: SetupCheckDeps) {
   });
 
   async function run(force: boolean): Promise<SetupReport> {
-    const detected = d.detect(force).catch(() => null);
+    const detected = d
+      .detect(
+        force,
+        placedRun(() => undefined),
+      )
+      .catch(() => null);
     const git = probe('git', probeGit);
     const identity = git.then(gitIdentityLine);
     const agents = AGENTS.map((id) =>
@@ -297,7 +305,12 @@ export function createSetupCheck(d: SetupCheckDeps) {
       changes.push([id, c ? await safe(id, () => adoLine(c)) : null]);
     } else {
       // Always detected again, so an agent a setup fix just installed is seen by every reader of the detection.
-      const a = await d.detect(true).catch(() => null);
+      const a = await d
+        .detect(
+          true,
+          placedRun(() => undefined),
+        )
+        .catch(() => null);
       changes.push([
         id,
         await probe(id, (p) => agentLine(id as AgentId, a, p)),

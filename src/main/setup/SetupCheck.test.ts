@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { AgentsDetected } from '../../shared/agents';
+import { AGENT_PICK_ORDER, type AgentsDetected } from '../../shared/agents';
 import type { SetupReport } from '../../shared/setup';
 import type { Platform } from '../platform/Platform';
 import { AdoError } from '../services/AdoClient';
@@ -526,6 +526,36 @@ describe('createSetupCheck', () => {
     const r = await svc.check();
     expect(peak).toBe(2);
     expect(r).toEqual(all);
+  });
+
+  it('runs the detection programs in the same probe places', async () => {
+    let running = 0;
+    let peak = 0;
+    const { d } = setup({ detect: async () => everyAgent() });
+    const svc = createSetupCheck({
+      ...d,
+      run: async (cmd, timeoutMs) => {
+        running++;
+        peak = Math.max(peak, running);
+        await new Promise((r) => setImmediate(r));
+        try {
+          return await d.run(cmd, timeoutMs);
+        } finally {
+          running--;
+        }
+      },
+      // Like the real detection: one program per agent, all started together, through the runner it is given.
+      detect: async (_force, run) => {
+        await Promise.all(
+          AGENT_PICK_ORDER.map((id) =>
+            run?.({ command: 'tool', args: ['detect', id] }, 5000),
+          ),
+        );
+        return everyAgent();
+      },
+    });
+    await svc.check();
+    expect(peak).toBe(2);
   });
 
   it('frees a probe place once its process outlives its time limit', async () => {
