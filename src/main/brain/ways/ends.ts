@@ -50,6 +50,7 @@ import { withBrainGit } from '../gitMutex';
 import { shellieOutdated } from '../share/keeper';
 import type { HowMerged } from './figures';
 import {
+  cleanCosts,
   endUse,
   findUse,
   keepUse,
@@ -679,6 +680,13 @@ export function createUseEnds(d: {
     isSignals: (brainId: string): boolean => {
       const b = d.brain(brainId);
       return !!b && signalsReady(b);
+    },
+    /** Takes what work cost out of the brain's records, where it is still told (`cleanCosts`); as `canEnd`, when it can be written. */
+    cleanCosts: async (brainId: string): Promise<void> => {
+      const b = d.brain(brainId);
+      if (!b || b.archived || shellieOutdated(b) || !usesReady(b)) return;
+      if (await withBrainGit(b.path, () => cleanCosts(d.git, b.path)))
+        d.changed(brainId);
     },
     /** Only a brain that is here: there is no other to teach. */
     canReview: (brainId: string): boolean => {

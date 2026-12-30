@@ -47,6 +47,7 @@ import {
   type WayWords,
   type WorkFigures,
 } from '../../../shared/ways';
+import { errorMessage } from '../../../shared/errors';
 import type { GitClient } from '../../services/GitClient';
 import {
   WAY_ADDED_MESSAGE,
@@ -59,6 +60,7 @@ import { fileCache, mapAtOnce } from '../fileCache';
 import { commitPaths, putBytes, readOrNull } from '../ontology/hooks';
 import { splitFrontmatter, str } from '../pages';
 import { absPath, relUnder } from '../paths';
+import { keepCosts, readCosts, type WorkCost } from './costs';
 
 export { wayEditOf } from '../projectGuard';
 
@@ -148,18 +150,35 @@ export const readSightings = async (dir: string): Promise<Sighting[]> =>
     ([, s]) => s,
   );
 
+/** The use with what the work cost, when this computer knows; else as its file says, from before that was kept apart. */
+const withCost = (use: WayUse, cost: WorkCost | undefined): WayUse =>
+  cost ? { ...use, cost } : use;
+
+/** The uses as each computer kept them, with their files, and with what this computer knows of their cost. */
+async function readUseFiles(
+  dir: string,
+): Promise<[file: string, use: WayUse][]> {
+  const [uses, costs] = await Promise.all([
+    readRecords(dir, WAY_USES_DIR, keptUses, useOf),
+    readCosts(dir),
+  ]);
+  return uses.map(([file, u]) => [file, withCost(u, costs.get(file))]);
+}
+
 /** The work ways were followed in, each piece once (`onePerWork`); a file that cannot be read is skipped. */
 export const readUses = async (dir: string): Promise<readonly WayUse[]> =>
-  onePerWork(
-    (await readRecords(dir, WAY_USES_DIR, keptUses, useOf)).map(([, u]) => u),
-  );
+  onePerWork((await readUseFiles(dir)).map(([, u]) => u));
 
 /** The use one computer kept of a piece of work; null when there is none, or none this Shellie can read. */
 export const readUse = async (
   dir: string,
   work: string,
   install: string,
-): Promise<WayUse | null> => useOf(await readText(dir, useFile(work, install)));
+): Promise<WayUse | null> => {
+  const file = useFile(work, install);
+  const use = useOf(await readText(dir, file));
+  return use && withCost(use, (await readCosts(dir)).get(file));
+};
 
 /** As `readUse`, but tells a use that is not there from one that cannot be read now, as when the brain's folder is away. */
 export async function findUse(
@@ -312,7 +331,7 @@ export async function readWayFiles(
   const [pages, sightings, uses] = await Promise.all([
     readPages(dir),
     seen ? readSightings(dir) : [],
-    readRecords(dir, WAY_USES_DIR, keptUses, useOf),
+    readUseFiles(dir),
   ]);
   return { pages, sightings, uses };
 }
@@ -599,14 +618,56 @@ export async function keepLearned(
   return kept.ways;
 }
 
-/** Writes a use in a commit of its own; false when its file says the same. */
-async function putUse(git: Git, dir: string, use: WayUse): Promise<boolean> {
+/**
+ * Writes a use in a commit of its own; false when its file says the same. What the work cost is no part of that: it is
+ * kept on this computer (`costs.ts`), and the use does not wait for it.
+ */
+async function putUse(
+  git: Git,
+  dir: string,
+  { cost, ...use }: WayUse,
+): Promise<boolean> {
   const file = useFile(use.work, use.install);
+  if (cost)
+    await keepCosts(dir, new Map([[file, cost]])).catch((e: unknown) =>
+      console.error('[brain] what work cost was not kept', errorMessage(e)),
+    );
   const text = (u: WayUse) => `${JSON.stringify(u, null, 2)}\n`;
   const next = text({ ...use, install: installPart(use.install) });
   const now = useOf(await readText(dir, file));
   if (now && text(now) === next) return false;
   await writeAndCommit(git, dir, new Map([[file, next]]), WAYS_USED_MESSAGE);
+  return true;
+}
+
+/**
+ * Takes what work cost out of the records that say it, of every computer: a Shellie from before 2026-12-30 wrote it
+ * there. It is kept on this computer first; when that fails this throws and the records stay as they are. The brain's
+ * history still has it. False when no record says it. Run with the brain's git held.
+ */
+export async function cleanCosts(git: Git, dir: string): Promise<boolean> {
+  const told = (await readRecords(dir, WAY_USES_DIR, keptUses, useOf)).filter(
+    ([, u]) => u.cost !== undefined,
+  );
+  if (!told.length) return false;
+  const next = new Map<string, string>();
+  for (const [file] of told) {
+    const text = await readText(dir, file);
+    if (text === null) continue;
+    // As it stands and not as this Shellie knows it: a newer one may have written more.
+    const { cost: _, ...rest } = JSON.parse(text) as Record<string, unknown>;
+    next.set(file, `${JSON.stringify(rest, null, 2)}\n`);
+  }
+  const known = await readCosts(dir);
+  await keepCosts(
+    dir,
+    new Map(
+      told.flatMap(([file, { cost }]) =>
+        cost && !known.has(file) ? [[file, cost] as const] : [],
+      ),
+    ),
+  );
+  await writeAndCommit(git, dir, next, WAYS_USED_MESSAGE);
   return true;
 }
 
@@ -642,7 +703,7 @@ export async function keepUse(
 }
 
 /**
- * Writes how the work ended, and what it cost, into the use this computer kept of it. An end is final: false when it has
+ * Writes how the work ended into the use this computer kept of it, and keeps what it cost here. An end is final: false when it has
  * one, or when there is no use. Run with the brain's git held.
  */
 export async function endUse(

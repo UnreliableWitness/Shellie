@@ -301,7 +301,7 @@ describe('BrainWays: the ways', () => {
       expect(one.getByText(line)).toBeInTheDocument();
       await userEvent.click(one.getByRole('button', { name: `Help: ${line}` }));
       expect(screen.getByRole('tooltip').textContent).toBe(
-        'Compared with tasks of the same size that were looked back at, done by a person or by a bot as this one was, that ended in the last 180 days. Cost is the AI cost of the task until it ended; time is the days from its first session to the merge. Counted from 5 tasks on. A way counts as costly only when at least three quarters of its tasks cost or took more than similar work.',
+        'Compared with tasks of the same size that were looked back at, done by a person or by a bot as this one was, that ended in the last 180 days. Cost is the AI cost of the task until it ended, for tasks done on this computer: it is not shared with the brain; time is the days from its first session to the merge. Counted from 5 tasks on. A way counts as costly only when at least three quarters of its tasks cost or took more than similar work.',
       );
     },
   );

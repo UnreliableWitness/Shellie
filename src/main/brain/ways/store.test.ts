@@ -22,6 +22,7 @@ import { splitFrontmatter } from '../pages';
 import { waysFor } from './offer';
 import { reflectPrompt } from './reflect';
 import {
+  cleanCosts,
   endUse,
   keepLearned,
   keepUse,
@@ -644,6 +645,108 @@ describe('how ways were used', () => {
     expect(await end({ ...figures, rounds: 4 })).toBe(false);
     expect(await head()).toBe(after);
     expect(await readUses(dir)).toEqual([ended]);
+  });
+
+  describe('what the work cost', () => {
+    const COST = { tokens: 900, eur: 0.31 };
+    const FILE = useFile('item-1', LAPTOP);
+    const history = () => git.run(dir, ['log', '-p', '--all', '--', FILE]);
+    /** As a Shellie from before 2026-12-30 wrote it. */
+    const writeOld = async (over: Partial<WayUse> = {}, more: object = {}) => {
+      const old = use({
+        install: 'aaaaaaaa',
+        end: 'good',
+        endAt: END_AT,
+        days: 2,
+        cost: COST,
+        ...over,
+      });
+      await write(
+        useFile(old.work, old.install),
+        `${JSON.stringify({ ...old, ...more }, null, 2)}\n`,
+      );
+      await commitAll('Brain: ways used');
+      return old;
+    };
+
+    it('stays on this computer: no file and no commit of the brain has it', async () => {
+      await keepUse(git, dir, use());
+      await endUse(git, dir, 'item-1', LAPTOP, 'good', END_AT, {
+        size: 's',
+        cost: COST,
+        days: 2.5,
+        rounds: 1,
+      });
+      expect((await readUses(dir))[0].cost).toEqual(COST);
+      expect(await history()).not.toMatch(/cost|tokens|eur/);
+      expect(await status()).toEqual([]);
+      const copy = path.join(dir, '..', `${path.basename(dir)}-copy`);
+      try {
+        await git.run(dir, ['clone', '-q', dir, copy]);
+        const [theirs] = await readUses(copy);
+        expect(theirs).toMatchObject({ work: 'item-1', days: 2.5 });
+        expect(theirs.cost).toBeUndefined();
+      } finally {
+        await fs.rm(copy, { recursive: true, force: true });
+      }
+    });
+
+    it('is taken out of the records that have it, in one commit, and still counts here', async () => {
+      await writeOld({}, { later: 'a field of a newer Shellie' });
+      await writeOld({ work: 'item-2', install: 'bbbbbbbb', cost: null });
+      const before = await readUses(dir);
+      expect(await cleanCosts(git, dir)).toBe(true);
+      expect(await subject()).toBe(WAYS_USED_MESSAGE);
+      expect(await filesOfHead()).toEqual([
+        FILE,
+        useFile('item-2', 'bbbbbbbb'),
+      ]);
+      expect(await read(FILE)).not.toMatch(/cost|tokens|eur/);
+      expect(JSON.parse(await read(FILE))).toMatchObject({
+        days: 2,
+        later: 'a field of a newer Shellie',
+      });
+      const after = await readUses(dir);
+      expect(after[0]).toEqual(before[0]);
+      expect(after[1].cost ?? null).toBeNull();
+      const at = await head();
+      expect(await cleanCosts(git, dir)).toBe(false);
+      expect(await head()).toBe(at);
+    });
+
+    it('is left in the records when it cannot be kept here', async () => {
+      await writeOld();
+      // A folder where the file goes: it cannot be written.
+      await fs.mkdir(path.join(dir, '.git', 'shellie-way-costs.json', 'x'), {
+        recursive: true,
+      });
+      await expect(cleanCosts(git, dir)).rejects.toThrow();
+      expect(await read(FILE)).toMatch('"eur": 0.31');
+      expect((await readUses(dir))[0].cost).toEqual(COST);
+      // How work ended does not wait for it.
+      await keepUse(git, dir, use({ work: 'item-3' }));
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      expect(
+        await endUse(git, dir, 'item-3', LAPTOP, 'good', END_AT, {
+          size: null,
+          cost: COST,
+          days: 1,
+          rounds: 0,
+        }),
+      ).toBe(true);
+      expect(log).toHaveBeenCalled();
+      log.mockRestore();
+    });
+
+    it('starts again when the file here is damaged', async () => {
+      await fs.writeFile(
+        path.join(dir, '.git', 'shellie-way-costs.json'),
+        '{"form',
+      );
+      await writeOld();
+      expect(await cleanCosts(git, dir)).toBe(true);
+      expect((await readUses(dir))[0].cost).toEqual(COST);
+    });
   });
 
   it('writes how the work ended once', async () => {

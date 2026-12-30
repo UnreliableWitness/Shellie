@@ -34,7 +34,7 @@ import { WAY_LIMITS, WAY_USES_DIR, WAYS_DIR } from '../../shared/ways';
  * that week in the digest.
  * v26: what ways cost: the weekly look of `/ways` sees figures of each way (`figures`: cost and time beside like work, in
  * words, and how often it was given and followed) and the state `costly`. From this version on work that was given ways
- * always leaves a file in `sources/way-uses/`, with what it cost. `/ways` is also told, of a session and of a review,
+ * always leaves a file in `sources/way-uses/` (since 2026-12-30 without what it cost). `/ways` is also told, of a session and of a review,
  * which ways a person did not want (`notWanted`).
  * v27: ways are ideas: with `"own":true` in its argument `/ways` also gives a route the agent took unasked, above all one
  * it took instead of a way it was given, also of a bot's session; the weekly look sees how work went that was given a way

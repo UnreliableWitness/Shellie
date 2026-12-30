@@ -1,7 +1,7 @@
 /**
  * What a piece of work cost and how long it took, written into its use with its end (`ends.ts`). Everything is of the
  * work, never of a person: days are calendar days, tokens and euros the AI's. What cannot be known is null, never zero:
- * tokens without a price have null euros beside them.
+ * tokens without a price have null euros beside them. What it cost stays on this computer (`costs.ts`).
  */
 import { tokensOf } from '../../../shared/budget';
 import { sizeOf } from '../../../shared/botTags';
