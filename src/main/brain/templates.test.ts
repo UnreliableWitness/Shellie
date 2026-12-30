@@ -4,6 +4,8 @@ import { ratioWords, type WayRow, type WayStep } from '../../shared/ways';
 import { reflectAnswer } from './ways/reflect';
 import { noneDropped, reviewAnswer, waysAnswer } from './ways/waysAnswer';
 import { describe, expect, it } from 'vitest';
+import { brainAgentPrompt } from '../../shared/brainAgent';
+import { BRAIN_SOURCES, SOURCES_RULE } from '../../shared/brainSources';
 import { parse } from 'yaml';
 import { ModuleSchema, SHELLIE_MODULES } from '../../shared/brainOntology';
 import { buildOntology, typeOfPage } from './ontology/modules';
@@ -60,7 +62,7 @@ const KINDS = [
 
 describe('templates v8', () => {
   it('is the version the book needs, and has what OpenCode needs', () => {
-    expect(TEMPLATES_VERSION).toBe(33);
+    expect(TEMPLATES_VERSION).toBe(34);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(PROJECT_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(ONTOLOGY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(TIDY_TEMPLATES);
@@ -309,12 +311,13 @@ describe('templates v10: long reads', () => {
 });
 
 describe('templates v17: Azure facts', () => {
-  const AZURE =
-    "For how something is deployed or configured (sign-in, ingress, identities, settings, networking), read `sources/azure/` first: start at the environment's `overview.md`, then the resource's file. These files are read from Azure by Shellie. They outrank any page in `wiki/` or `sources/wiki/` on configuration; when a page disagrees with them, say so in the answer. Cite the resource file and the read date from its environment's `overview.md`. Never edit them, and `/sync` and `/capture` skip `sources/azure/`.";
-  it('the shared rules and the ask skill send agents to the Azure files first', () => {
+  it('the shared rules and the ask skill send agents to the list of sources, and name none of it', () => {
     const rules = content('SCHEMA.md').split('## Rules')[1].split('\n## ')[0];
-    expect(rules).toContain(AZURE);
-    expect(content('.claude/skills/ask/SKILL.md')).toContain(AZURE);
+    const ask = content('.claude/skills/ask/SKILL.md');
+    expect(rules).toContain(SOURCES_RULE);
+    expect(ask).toContain(SOURCES_RULE);
+    for (const text of [ask, brainAgentPrompt('/b')])
+      expect(text).not.toMatch(/azure|application insights|shellie-service/i);
   });
   it('OpenCode gets the same text: its ask command loads the ask skill', () => {
     expect(content('.opencode/command/ask.md')).toContain(
@@ -763,7 +766,7 @@ describe('templates v20: the repositories’ relations', () => {
       'Read only: never write, edit or run anything.',
     );
     // In the same version as the rest of the project in the brain.
-    expect(TEMPLATES_VERSION).toBe(33);
+    expect(TEMPLATES_VERSION).toBe(34);
   });
   it('denies the file to every agent', () => {
     const deny = (
@@ -1307,11 +1310,10 @@ describe('templates v33: what runs', () => {
     });
   });
 
-  it('tells agents where to read what runs, and keeps it out of a sync', () => {
-    for (const p of ['SCHEMA.md', '.claude/skills/ask/SKILL.md']) {
-      expect(content(p)).toContain('wiki/shellie-service-*.md');
-      expect(content(p)).toContain('they never prove that something is unused');
-    }
+  it('keeps what runs out of a sync; the list of sources says where to read it', () => {
+    expect(BRAIN_SOURCES.traffic.says).toContain(
+      'never prove that something is unused',
+    );
     const sync = content('.claude/skills/sync/SKILL.md');
     expect(sync).toContain("':(exclude)wiki/shellie-service-*'");
     expect(sync).toContain("':(exclude)wiki/shellie-system-*'");

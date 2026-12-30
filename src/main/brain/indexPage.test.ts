@@ -2,9 +2,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { SOURCES_RULE } from '../../shared/brainSources';
 import { writeAzureConfig } from './azure/config';
 import {
   indexIntro,
+  indexWithSources,
   linkPath,
   pageSummary,
   pageSummaryOrEmpty,
@@ -241,6 +243,53 @@ describe('rebuildIndex', () => {
       '# Acme brain\n\nIntro.\n\n(no pages yet)\n\n## Azure (read from Azure, not written by anyone)\n\n- [Dev](sources/azure/dev/overview.md): 0 resources, not refreshed\n- [Prod](sources/azure/prod/overview.md): 2 resources\n',
     );
     expect(await rebuildIndex(dir, 'Acme')).toBe(false);
+  });
+
+  it('lists each source once its skills send agents there, an unknown folder too, and never Shellie’s own records', async () => {
+    const put = async (rel: string, text = 'x\n') => {
+      await fs.mkdir(path.dirname(path.join(dir, rel)), { recursive: true });
+      await fs.writeFile(path.join(dir, rel), text);
+    };
+    await put('wiki/a.md', '---\ntitle: A\nsummary: A page.\n---\n');
+    await put('sources/wiki/Home.md');
+    await put('sources/tickets/one.md');
+    await put('sources/way-uses/u.md');
+    await put('index.md', '# Acme brain\n\nIntro.\n');
+    await rebuildIndex(dir, 'Acme');
+    const before = await read();
+    expect(before).not.toContain('## Sources');
+    // What an agent gets has the list already.
+    const given = await indexWithSources(dir, before);
+    expect(given.match(/^- \*\*.*?\*\*/gm)).toEqual([
+      '- **The team’s wiki**',
+      '- **tickets**',
+    ]);
+
+    await put('SCHEMA.md', `- ${SOURCES_RULE}.\n`);
+    // Only looking at the brain writes no list of its own: colleagues would all commit it.
+    expect(await rebuildIndex(dir, 'Acme', { forPages: true })).toBe(false);
+    expect(await rebuildIndex(dir, 'Acme')).toBe(true);
+    const after = await read();
+    expect(after).toBe(given);
+    expect(await indexWithSources(dir, after)).toBe(after);
+    expect(await rebuildIndex(dir, 'Acme')).toBe(false);
+  });
+
+  it('gives an index with the old Azure list the list of sources in its place', async () => {
+    await fs.mkdir(path.join(dir, 'sources/azure/dev'), { recursive: true });
+    await fs.writeFile(
+      path.join(dir, 'sources/azure/dev/overview.md'),
+      '# Azure: Dev\n\nRead on 2026-12-12 09:05 UTC\n\n## Resources\n\n### t\n\n- [a](a.md)\n',
+    );
+    const given = await indexWithSources(
+      dir,
+      '# Acme brain\n\n- [A](wiki/a.md): A\n\n## Azure (read from Azure, not written by anyone)\n\n- [Dev](x): old\n',
+    );
+    expect(given).not.toContain('not written by anyone');
+    expect(given).toContain('- [A](wiki/a.md): A\n\n## Sources\n');
+    expect(given).toMatch(
+      /- \*\*Azure\*\*.*\n {2}- \[Dev\]\(sources\/azure\/dev\/overview\.md\)/,
+    );
   });
 
   it('lists an environment no longer in brain/azure.json as no longer read', async () => {

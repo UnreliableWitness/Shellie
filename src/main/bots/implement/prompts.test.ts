@@ -29,14 +29,16 @@ describe('what the Implementer is told for its check', () => {
   it('says what of the brain is there', () => {
     expect(prompt()).not.toContain('related.md');
     expect(
-      prompt({ brain: { ontology: true, related: true, ways: false } }),
+      prompt({
+        brain: { sources: false, ontology: true, related: true, ways: false },
+      }),
     ).toContain('Start at `brain/related.md`');
   });
 
   it('asks which ways it follows only when there are any', () => {
     expect(prompt()).not.toMatch(/ways\.md|"ways"/);
     const p = prompt({
-      brain: { ontology: false, related: false, ways: true },
+      brain: { sources: false, ontology: false, related: false, ways: true },
     });
     expect(p).toContain('Read `brain/ways.md` first');
     expect(p).toContain('"ways": ["wiki/way-<file>.md"]');

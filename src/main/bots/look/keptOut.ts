@@ -23,30 +23,32 @@ const wordsOf = (text: string) =>
     to: m.index + m[0].length,
   }));
 
-/** A text that leaves this computer, without the parts that were copied out of what was seen in the log. */
-export function withoutCopied(
-  text: string,
-  seen: string | null | undefined,
-): string {
-  if (!seen) return text;
-  const key = (ws: { word: string }[], i: number) =>
-    ws
-      .slice(i, i + COPIED)
-      .map((w) => w.word)
-      .join(' ');
-  const theirs = wordsOf(seen);
-  const runs = new Set<string>();
-  for (let i = 0; i + COPIED <= theirs.length; i++) runs.add(key(theirs, i));
+const runAt = (ws: { word: string }[], i: number) =>
+  ws
+    .slice(i, i + COPIED)
+    .map((w) => w.word)
+    .join(' ');
+
+/** Every run of `COPIED` words of a text: what `cutOut` finds copied parts by. */
+export function runsOf(text: string): string[] {
+  const words = wordsOf(text);
+  const out: string[] = [];
+  for (let i = 0; i + COPIED <= words.length; i++) out.push(runAt(words, i));
+  return out;
+}
+
+/** The text without the parts whose words are among `runs`. */
+export function cutOut(text: string, runs: ReadonlySet<string>): string {
   const mine = wordsOf(text);
   let out = '';
   let at = 0;
   for (let i = 0; i + COPIED <= mine.length;) {
-    if (!runs.has(key(mine, i))) {
+    if (!runs.has(runAt(mine, i))) {
       i++;
       continue;
     }
     let last = i + COPIED - 1;
-    while (last + 1 < mine.length && runs.has(key(mine, last + 2 - COPIED)))
+    while (last + 1 < mine.length && runs.has(runAt(mine, last + 2 - COPIED)))
       last++;
     out += `${text.slice(at, mine[i].from)}…`;
     at = mine[last].to;
@@ -54,3 +56,9 @@ export function withoutCopied(
   }
   return out + text.slice(at);
 }
+
+/** A text that leaves this computer, without the parts that were copied out of what was seen in the log. */
+export const withoutCopied = (
+  text: string,
+  seen: string | null | undefined,
+): string => (seen ? cutOut(text, new Set(runsOf(seen))) : text);

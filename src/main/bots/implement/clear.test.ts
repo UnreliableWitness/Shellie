@@ -108,7 +108,7 @@ const deps = (over: Partial<ImplementDeps> = {}): ImplementDeps => ({
       out,
       repos: ['web'],
       notes: [],
-      brain: { ontology: false, related: false, ways: false },
+      brain: { sources: false, ontology: false, related: false, ways: false },
       ways: [],
       hasPage: () => false,
       pageText: () => null,

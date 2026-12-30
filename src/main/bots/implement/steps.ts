@@ -329,14 +329,14 @@ export function createSteps(d: StepsDeps): PipelineSteps {
     const brain = d.brainOf(b.project);
     if (!brain) return null;
     const prefix = `${dest}${path.sep}`;
-    const { ontology, related } = await placeBrain({
+    const { sources, ontology, related } = await placeBrain({
       brainDir: brain.dir,
       dest,
       texts: [b.item.title, ...details.texts.map((t) => t.text)],
       prefix,
     });
     // The builder's task.md has the ways already, and the reviewer judges the result only.
-    return { prefix, files: { ontology, related, ways: false } };
+    return { prefix, files: { sources, ontology, related, ways: false } };
   };
 
   /** Keeps a session on the task before its process is there: what it uses is the task's from the first request. */
