@@ -13,6 +13,25 @@ import {
 } from '../pricing/requests';
 import { dreamTitlePrefix } from './opencodeDream';
 
+/** How long after launch the OpenCode database is left alone: reading it can hold the main process for seconds (#758). */
+export const STARTUP_SETTLE_MS = 60_000;
+
+/**
+ * The reader as it answers while startup settles: before `settled` nothing is read from the database and the answer is
+ * "nothing used yet"; after it, the reader's own. Callers stay sync.
+ */
+export function deferUntilSettled(
+  reader: Pick<OpenCodeReader, 'dreamTokens'>,
+  settled: () => boolean,
+): Pick<OpenCodeReader, 'dreamTokens'> {
+  return {
+    dreamTokens: (since, until, prefix) =>
+      settled()
+        ? reader.dreamTokens(since, until, prefix)
+        : { tokens: 0, requests: [] },
+  };
+}
+
 /** The local calendar day of `now`: its key and [since, until) in epoch ms. */
 export function dayWindow(now: number): {
   day: string;

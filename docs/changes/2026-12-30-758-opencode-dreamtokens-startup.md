@@ -30,5 +30,6 @@ tells whether moving these reads off the main thread is worth it.
 
 ## Known gaps
 
+- Deferral: the limit checks of dreams and bots read OpenCode through `deferUntilSettled` (`src/main/dreams/limit.ts`). In the first 60 s after launch (`STARTUP_SETTLE_MS`) they do not touch the database and count nothing used from it; after that they read as before. The usage shown in that minute can be low.
 - The reads are still synchronous on the main process; a slow one still freezes the window.
 - Not verified on Windows, where antivirus scanning of the database is the likely slow part.
