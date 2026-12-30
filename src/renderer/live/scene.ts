@@ -42,9 +42,9 @@ import { routes, type Way } from './ways';
 
 const DAY = 86_400;
 export type Tone = 'plain' | 'dim' | 'good' | 'wait' | 'bad';
-export type Pale = 'pale' | 'green' | 'blue' | 'red';
+type Pale = 'pale' | 'green' | 'blue' | 'red';
 
-export type Block = {
+type Block = {
   key: string;
   name: string;
   repoId: string;
@@ -53,7 +53,7 @@ export type Block = {
   lines: number;
   folders: FolderBox[];
 };
-export type Card = {
+type Card = {
   key: 'you' | 'colleagues' | 'bots' | 'failed' | 'releases';
   name: string;
   side: 'left' | 'right';
@@ -126,7 +126,7 @@ export type SceneCall = {
   usual: Usual;
 };
 /** What goes on along such a line. */
-export type Traffic = {
+type Traffic = {
   isBad: boolean;
   /** Nothing goes there. */
   isStill: boolean;

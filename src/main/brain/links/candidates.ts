@@ -26,14 +26,14 @@ export const MAX_PAGE_CHARS = 6000;
 export const BATCH = { maxChars: 24_000, maxPages: 12 } as const;
 
 /** A repository page as the agent is given it. */
-export type LinkRepository = {
+type LinkRepository = {
   page: string;
   name: string;
   line: string;
   role: string | null;
 };
 /** A page a pass would ask about: its path, title and how many characters of it the agent reads. */
-export type LinkCandidate = { page: string; title: string; chars: number };
+type LinkCandidate = { page: string; title: string; chars: number };
 /** A wiki page as the pass reads it. */
 type LinkPageText = {
   parsed: WikiPage;

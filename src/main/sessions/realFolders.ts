@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import nodePath from 'node:path';
 
 /** A folder's real path and whether it is there; `unknown`: it cannot be looked at (its drive, its permissions). */
-export type RealFolder = {
+type RealFolder = {
   real: string;
   state: 'exists' | 'gone' | 'unknown';
   /** The real path of what is left of it: itself, else the nearest parent that is there; null when none is known. */

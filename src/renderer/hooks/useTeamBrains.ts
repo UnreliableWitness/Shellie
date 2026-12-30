@@ -5,7 +5,7 @@ import { useStore, type Screen } from '../store';
 import { useBrains } from './useBrains';
 
 /** A shared brain of a project's team that this person has not joined: in a git repo, or in a Teams folder. */
-export type TeamBrain = {
+type TeamBrain = {
   connectionId: string;
   brain:
     | { way: 'git'; name: string; joinLink: string }

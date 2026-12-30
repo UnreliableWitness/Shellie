@@ -148,7 +148,7 @@ export const PATHS = {
   oven: 'wiki/oven-schedule.md',
 } as const;
 
-export const PLAN_TEXT = `# The baking plan
+const PLAN_TEXT = `# The baking plan
 
 Every evening the bakery turns the day's orders into one plan for the night. The plan starts from the
 [order sheet](../wiki/order-sheet.md#cut-off-time), not from the till.
@@ -174,7 +174,7 @@ Bread first, then rolls, then pastry.
 - Nobody said who may change the plan after midnight.
 `;
 
-export const LETTER_TEXT = `# The rounds leave earlier
+const LETTER_TEXT = `# The rounds leave earlier
 
 The second round moved, and with it the last moment for a late order.
 
@@ -195,7 +195,7 @@ The school canteen opens earlier since November.
 A late order has to be packed by six.
 `;
 
-export const SHEET_TEXT = `# Order sheet
+const SHEET_TEXT = `# Order sheet
 
 One sheet per day, kept at the counter.
 

@@ -82,7 +82,7 @@ const MATTERS =
  * until that one resets. Codex can go
  * on with credits then. Null when it says nothing, as with an API key, or speaks of a limit of its own for one model.
  */
-export function planSaid(line: string): PlanSaid | null {
+function planSaid(line: string): PlanSaid | null {
   if (!line.includes('"rate_limits"')) return null;
   type Window = { used_percent?: unknown; resets_at?: unknown } | null;
   let d: {

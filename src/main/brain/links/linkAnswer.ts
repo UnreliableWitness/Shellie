@@ -15,7 +15,7 @@ type KeptLink = {
   quote: string;
 };
 type KeptUnsure = { page: string; repository: string; reason: string };
-export type LinkAnswer = {
+type LinkAnswer = {
   links: KeptLink[];
   unsure: KeptUnsure[];
   /** Entries left out: counted for telemetry, never named. */

@@ -2,7 +2,7 @@
  * What a line of a bot run's output says the agent is doing, for the person who watches: plain words, and the brain
  * page or file it opened. The run's folder holds `item.md`, `items.md`, `brain/` and `repos/` (see `prepareRun`).
  */
-export type BotStep = { step: string; read: string | null };
+type BotStep = { step: string; read: string | null };
 
 /** The path inside the run's folder; null for anything outside it. */
 function inWork(p: unknown): string | null {

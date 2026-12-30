@@ -14,7 +14,7 @@ import { runsCode, systemKind, type KnownResource } from './resources';
 import { cleanRoute, foldRoutes, ID, isOneCase } from './routes';
 
 /** How often, and on how many days, before something is named that could be one person's or a scanner's. */
-export const NAMED = { times: 20, days: 3 };
+const NAMED = { times: 20, days: 3 };
 
 const often = (c: Pick<Counted, 'times' | 'days'>) =>
   c.times >= NAMED.times && c.days.size >= NAMED.days;

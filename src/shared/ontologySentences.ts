@@ -269,7 +269,7 @@ function standaloneSentences(r: OntologyRelation, m: OntologyModule): string[] {
     );
 }
 
-export function questionSentence(q: {
+function questionSentence(q: {
   text: string;
   rule: { type: string; missing: string } | { type: string; incoming: string };
 }): string {

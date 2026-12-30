@@ -30,7 +30,7 @@ import { openPulls, type OpenedPulls } from './openPulls';
 import { countUsed } from './used';
 
 /** How a person's action ended, with the reason in plain words when it did not go. */
-export type Acted = { ok: true } | { ok: false; reason: string };
+type Acted = { ok: true } | { ok: false; reason: string };
 
 const no = (reason: string) => ({ ok: false as const, reason });
 const GONE = 'This build is no longer there.';
@@ -54,7 +54,7 @@ const lastSession = (b: Build): string | null =>
   b.rounds.findLast((r) => r.session)?.session ?? null;
 
 /** What a person does with a build as they give it back. */
-export type HandBack = {
+type HandBack = {
   /** What they wrote for the bot. */
   note: string | null;
   /** Looks whether somebody wrote in the bot's conversation since the take over; null when that cannot be told. */

@@ -269,7 +269,7 @@ export type BotHandlerDeps = BuildHandlerNeeds & {
   now: () => number;
 };
 
-export type BotApi = {
+type BotApi = {
   handlers: BotHandlers;
   /** A line of the running run's output (the engine's `onLine`). */
   line: (project: string, runId: string, line: string) => void;

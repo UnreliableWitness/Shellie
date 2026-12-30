@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-export type ItemEntry = { rev: number; size: number; at: string };
+type ItemEntry = { rev: number; size: number; at: string };
 
 /** `reader.json`: all the server knows about an account. */
 export type Account = {

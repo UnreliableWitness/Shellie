@@ -64,7 +64,7 @@ export type PreparedTab = {
   secretsUnread?: true;
 };
 
-export type LaunchOptions = {
+type LaunchOptions = {
   /** Claude Code goes on with the definition's session instead of starting it. */
   resume?: boolean;
   /** Set last, over everything Shellie sets. */

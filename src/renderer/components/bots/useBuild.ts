@@ -64,7 +64,7 @@ export function useTaskBuild(
 /** Where a button stands: a refusal is said there. */
 export type ActPlace = 'top' | 'card' | 'bar';
 /** What the page asks about first. Keep the task, while the bot still makes it, is done at once. */
-export type BuildQuestion = 'letGo' | 'handBack' | 'keep';
+type BuildQuestion = 'letGo' | 'handBack' | 'keep';
 
 export type BuildActs = {
   busy: BuildAct | null;

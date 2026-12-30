@@ -234,7 +234,7 @@ function withBrain(
  * A task-folder task's folders: those its agents may read, those they may not edit, and those they may not read
  * (Shellie's local files, wherever an allowed folder holds them).
  */
-export type OpencodeFolders = {
+type OpencodeFolders = {
   read: string[];
   denyEdit: string[];
   denyRead?: string[];

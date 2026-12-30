@@ -42,7 +42,7 @@ import { checkAnswers, servicesView, writeRunningPages } from './traffic/disk';
 import { recordRun, type RunRecorder } from '../runRecorder';
 
 /** Who started a read, for telemetry. */
-export type AzureReadBy = 'button' | 'scheduler';
+type AzureReadBy = 'button' | 'scheduler';
 
 /** `az account show` is asked at most once in this long per app run (the Azure section opens often). */
 const ACCOUNT_TTL_MS = 60_000;

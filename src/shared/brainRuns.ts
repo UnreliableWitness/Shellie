@@ -3,7 +3,7 @@ import type { BrainJobKind } from './brain';
 import { dayStart } from './time';
 
 /** Where a run came from, as the person sees it in the brain's run log. */
-export const BRAIN_RUN_CHANNELS = [
+const BRAIN_RUN_CHANNELS = [
   'wiki',
   'files',
   'dreams',
@@ -22,7 +22,7 @@ export const BRAIN_RUN_CHANNELS = [
 export type BrainRunChannel = (typeof BRAIN_RUN_CHANNELS)[number];
 
 /** How a run ended: `waited` stopped at the daily limit, `stopped` by the person. */
-export const BRAIN_RUN_OUTCOMES = [
+const BRAIN_RUN_OUTCOMES = [
   'changed',
   'nothing',
   'failed',

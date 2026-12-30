@@ -68,7 +68,7 @@ export const DreamRepoSchema = z.object({
    */
   brainId: z.string().nullable().optional(),
 });
-export type DreamRepo = z.infer<typeof DreamRepoSchema>;
+type DreamRepo = z.infer<typeof DreamRepoSchema>;
 
 /** Whether the repo's brain tick holds for the project's brain of now (`brainId`; null when it has none). */
 export function brainTicked(
@@ -252,7 +252,7 @@ export function widens(
 }
 
 /** "Claude Code with Sonnet", "OpenCode with zai/glm-5". */
-export const agentAndModel = (model: string | null): string =>
+const agentAndModel = (model: string | null): string =>
   model === null
     ? BOT_AGENT_LABELS.opencode
     : `${BOT_AGENT_LABELS[botAgentOf(model)]} with ${botModelName(model)}`;
@@ -291,7 +291,7 @@ export const DREAM_PROPOSAL_KINDS = [
 export type DreamProposalKind = (typeof DREAM_PROPOSAL_KINDS)[number];
 
 /** The kinds that propose a change to the brain rather than to the repo. */
-export const BRAIN_PROPOSAL_KINDS = [
+const BRAIN_PROPOSAL_KINDS = [
   'new-page',
   'changed-page',
   'fix-page',
@@ -447,7 +447,7 @@ export const askEndedBadly = (a: DreamAdjustment): boolean =>
   a.outcome === 'stopped' || a.outcome === 'failed';
 
 /** A conflict a dream found between two claims in the brain: the owner settles it, no page is written. */
-export const DreamConflictSchema = z.object({
+const DreamConflictSchema = z.object({
   page: z.string(),
   question: z.string(),
   claims: z.object({ a: ConflictClaimSchema, b: ConflictClaimSchema }),

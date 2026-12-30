@@ -219,7 +219,7 @@ export type BotRunDetail = BotRunRow & {
   posted: boolean;
 };
 
-export type BotRunning = {
+type BotRunning = {
   runId: string | null;
   botId: string | null;
   itemId: number;

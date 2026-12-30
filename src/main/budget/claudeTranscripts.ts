@@ -66,7 +66,7 @@ export function parseTranscriptLine(line: string): BudgetRecord | null {
 }
 
 /** The limit of the person's plan in a line where Claude Code says that a request was refused for it; else null. */
-export function parseLimitLine(line: string): PlanSaid | null {
+function parseLimitLine(line: string): PlanSaid | null {
   if (!line.includes('"quotaLimits"') || !line.includes('"rate_limit"'))
     return null;
   let d: {

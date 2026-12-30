@@ -32,7 +32,7 @@ const HOST_FIELDS: ReadonlySet<string> = new Set([
   'endpoint',
 ]);
 
-export const hostOf = (v: string): string | null => {
+const hostOf = (v: string): string | null => {
   const host = v
     .trim()
     .toLowerCase()

@@ -16,7 +16,7 @@ import { obj, text } from '../report';
 import { list, short } from './report';
 
 /** Why a report was not taken, in plain words. */
-export type Unread = { failed: string };
+type Unread = { failed: string };
 
 const shorts = (v: unknown, max: number, most: number): string[] =>
   list(v)

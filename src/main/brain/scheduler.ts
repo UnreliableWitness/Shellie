@@ -22,7 +22,7 @@ const isWeekDue = (last: string | null, at: Date): boolean =>
   !last || Date.parse(last) < weekStart(at).getTime();
 
 /** One automatic pass of a brain, asked from the second check on for live brains this machine runs. */
-export type BrainPass = {
+type BrainPass = {
   /** For the log: `[brain] <name> pass failed`. */
   name: string;
   /** Whether the brain is due for the pass; absent: every brain. */

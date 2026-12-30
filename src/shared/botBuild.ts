@@ -12,7 +12,7 @@ import { plural } from './text';
 import { PullRequestRefSchema } from './types';
 
 /** Rounds of building in one go, whatever caused them; after the last the build is stuck. */
-export const MAX_BUILD_ROUNDS = 3;
+const MAX_BUILD_ROUNDS = 3;
 
 /** How much of what an agent or a command says is kept: the number of parts, and the characters of each text. */
 export const BUILD_LIMITS = {

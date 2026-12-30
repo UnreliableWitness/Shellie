@@ -305,7 +305,7 @@ export const TIDY_TEMPLATES = 11;
 /** Whether the brain's skills can tidy (templates v11 or later). */
 export const tidyReady = from(TIDY_TEMPLATES);
 /** The skills version that knows `sources/azure/`: older skills fold the Azure files into wiki pages on `/sync`. */
-export const AZURE_TEMPLATES = 17;
+const AZURE_TEMPLATES = 17;
 /** Whether the brain may read Azure (templates v17 or later). */
 export const azureReady = from(AZURE_TEMPLATES);
 /** The skills version that follows `ontology/*.yaml`: older skills write pages without knowing the modules. */
@@ -317,11 +317,11 @@ export const PROJECT_TEMPLATES = 20;
 /** Whether the brain has Shellie's project module (templates v20 or later): the project and its repositories need it. */
 export const projectReady = from(PROJECT_TEMPLATES);
 /** The skills version that has `/link`: connecting pages to the parts (their repository pages) needs it. */
-export const LINK_TEMPLATES = 21;
+const LINK_TEMPLATES = 21;
 /** Whether the brain's skills can connect pages to the parts (templates v21 or later). */
 export const linkReady = from(LINK_TEMPLATES);
 /** The skills version that knows mails: only the newest message is said by its sender (v22). */
-export const MAIL_TEMPLATES = 22;
+const MAIL_TEMPLATES = 22;
 /** Whether the brain's skills capture mails as they should (templates v22 or later). */
 export const mailReady = from(MAIL_TEMPLATES);
 /** The skills version that knows ways of working: `ontology/shellie-ways.yaml` and `/ways` (v23). */
@@ -341,7 +341,7 @@ export const RUNNING_TEMPLATES = 33;
 /** Whether the brain has pages for what runs (templates v33 or later): reading an environment's traffic needs it. */
 export const runningReady = from(RUNNING_TEMPLATES);
 /** The skills version from which every app, database and the like that Azure lists has a page, seen in a log or not (v35). */
-export const RESOURCE_PAGE_TEMPLATES = 35;
+const RESOURCE_PAGE_TEMPLATES = 35;
 /** Whether those pages are written: a colleague's older Shellie would take them out again. */
 export const resourcePagesReady = from(RESOURCE_PAGE_TEMPLATES);
 /** The skills version from which work that was given ways always leaves a use, with what it cost (v26). */
@@ -357,14 +357,14 @@ export const LESSONS_TEMPLATES = 28;
 /** Whether one look at a session gives lessons too (templates v28 or later). */
 export const lessonsReady = from(LESSONS_TEMPLATES);
 /** The skills version whose `/ways` also says at which moment of the work a way helps (v29). */
-export const MOMENTS_TEMPLATES = 29;
+const MOMENTS_TEMPLATES = 29;
 /** Whether the brain's skills know the moments of the work (templates v29 or later). */
 export const momentsReady = from(MOMENTS_TEMPLATES);
 /** From this version on the weekly look also reads what Shellie's own reviewer sent back. */
-export const FINDINGS_TEMPLATES = 30;
+const FINDINGS_TEMPLATES = 30;
 export const findingsReady = from(FINDINGS_TEMPLATES);
 /** From this version on a look back is shown the rules of the repositories, and says which way one says already. */
-export const RULES_TEMPLATES = 32;
+const RULES_TEMPLATES = 32;
 export const rulesReady = from(RULES_TEMPLATES);
 /** The job that makes a brain's first book: a sync in the background lane, run with the `book` argument. */
 export const isBookJob = (j: Pick<BrainJob, 'kind' | 'background'>) =>
@@ -943,7 +943,7 @@ export type BrainPageRow = {
 };
 
 /** The key of one relation between repository pages. */
-export type RepositoryRelation = (typeof RELATIONS)[number];
+type RepositoryRelation = (typeof RELATIONS)[number];
 
 /** One line of a page or source matching a search. */
 export type BrainSearchHit = {

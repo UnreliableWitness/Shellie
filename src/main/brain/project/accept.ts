@@ -111,7 +111,7 @@ const SaveSchema = z.object({
 });
 
 /** What a save did, for its caller: the pages it changed, which of them are new, and the roles saved. */
-export type SaveResult = {
+type SaveResult = {
   saved: string[];
   /** One sentence for the person when the save left something undone (the index not brought up to date); else null. */
   note: string | null;

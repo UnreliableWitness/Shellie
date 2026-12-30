@@ -26,7 +26,7 @@ import { inSentence, whenWords, type BotLine } from './botLine';
 /** A button of a build: something done with it, or a place it opens. */
 export type BuildButton = BuildAct | 'task' | 'changes';
 
-export type BuildHead = {
+type BuildHead = {
   tone: BotLine['tone'];
   head: string;
   /** A sentence each. */
@@ -816,7 +816,7 @@ export const ideaWords = (idea: BuildIdea | null): string =>
         .join(' · ')
     : 'Its own way';
 
-export type CriterionRow = {
+type CriterionRow = {
   tone: BotLine['tone'];
   /** The state for who does not see its dot. */
   said: string;

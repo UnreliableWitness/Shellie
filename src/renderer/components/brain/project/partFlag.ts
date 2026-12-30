@@ -1,4 +1,4 @@
-export type Flag =
+type Flag =
   | 'broken'
   | 'unsaved'
   | 'downloading'

@@ -31,7 +31,7 @@ const GROUP = /^[-\w.()]{1,90}$/;
 export const isResourceGroup = (v: string): boolean =>
   GROUP.test(v) && !v.endsWith('.') && !v.startsWith('-');
 
-export const AzureEnvironmentSchema = z.object({
+const AzureEnvironmentSchema = z.object({
   /** 'dev', 'QA', 'production', free text. */
   name: z.string().min(1),
   subscriptionId: z.string().refine(isSubscriptionId),
@@ -92,7 +92,7 @@ export function problemWords(problem: AzureProblem): string {
   }
 }
 
-export const AzureEnvironmentResultSchema = z.object({
+const AzureEnvironmentResultSchema = z.object({
   name: z.string(),
   resources: z.number(),
   changed: z.number(),

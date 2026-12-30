@@ -224,7 +224,7 @@ export async function snapshot(
  * What the run changed: the paths in scope it wrote, deleted or created and the module files that are the run's
  * (sorted); `dirtyNow` holds those of them that differ from HEAD now.
  */
-export type Touched = {
+type Touched = {
   paths: string[];
   dirtyNow: ReadonlySet<string>;
 };

@@ -4,7 +4,7 @@
  */
 
 /** A piece of a long read's essay: prose, or the one question that interrupts it. */
-export type ReadPart =
+type ReadPart =
   | { kind: 'prose'; text: string }
   | { kind: 'question'; question: string; answer: string };
 
@@ -114,8 +114,8 @@ export function splitRead(body: string): {
   return { parts, missing };
 }
 
-export type LetterKind = 'read' | 'now' | 'why' | 'follows';
-export type LetterChange = {
+type LetterKind = 'read' | 'now' | 'why' | 'follows';
+type LetterChange = {
   /** The change in a few words, when the letter tells several. */
   title: string | null;
   intro: string;

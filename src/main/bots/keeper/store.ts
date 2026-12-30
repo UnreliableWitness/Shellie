@@ -152,7 +152,7 @@ export function answerQuestion(
   });
 }
 
-export type AnswerResult =
+type AnswerResult =
   | 'ok'
   /** Someone answered it first, or it is not there. */
   | 'answered'

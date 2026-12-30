@@ -37,7 +37,7 @@ const RunnersSchema = z.object({
   ),
 });
 /** The computers whose owners let them take bot work for the project. A courtesy list, not a lock. */
-export type BotRunners = z.infer<typeof RunnersSchema>;
+type BotRunners = z.infer<typeof RunnersSchema>;
 const noRunners = (): BotRunners => ({ format: 1, runners: [] });
 
 export type BrainWriter = Writer;

@@ -104,7 +104,7 @@ const HeldSchema = z.object({
 });
 type Held = z.infer<typeof HeldSchema>;
 /** The agent's own routes that a look back found, to be held until the work ended good. */
-export type ToHold = Pick<Held, 'title' | 'from' | 'ways'>;
+type ToHold = Pick<Held, 'title' | 'from' | 'ways'>;
 
 /** The newest merge that said what became of own routes held for a work: no later route is shown for it. */
 const UsedMergeSchema = z.object({

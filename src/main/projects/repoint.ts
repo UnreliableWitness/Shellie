@@ -28,7 +28,7 @@ export type RepointDeps = {
 };
 
 /** `fork`: the folder's identity, when it looks like a fork of the repository (the person may use it anyway). */
-export type RepointResult =
+type RepointResult =
   | { ok: true }
   | { ok: false; reason: string; fork?: string };
 

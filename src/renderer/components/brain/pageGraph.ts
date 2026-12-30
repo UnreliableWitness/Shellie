@@ -10,7 +10,7 @@ export type GraphRow = Pick<
 >;
 
 /** One page as a dot, with where it is and where it is heading. */
-export type GraphNode = {
+type GraphNode = {
   path: string;
   title: string;
   type: BrainPageType;

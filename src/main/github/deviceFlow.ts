@@ -17,7 +17,7 @@ const APP_ERRORS = new Set([
   'incorrect_device_code',
 ]);
 
-export type FlowDeps = {
+type FlowDeps = {
   clientId: string;
   fetch: typeof fetch;
   now: () => number;

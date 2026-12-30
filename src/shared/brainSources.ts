@@ -5,7 +5,7 @@
  */
 import type { SourceType } from './brain';
 
-export type BrainSource = {
+type BrainSource = {
   name: string;
   /** Where its files are, as an agent is told. */
   at: string;

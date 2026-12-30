@@ -42,7 +42,7 @@ export type FixFolder = {
 
 type Git = Pick<GitClient, 'run' | 'fetch'>;
 /** What the commit helpers of dreams ask of git. */
-export type FixGit = Pick<
+type FixGit = Pick<
   GitClient,
   'run' | 'branchExists' | 'worktreeRemove' | 'worktreePrune'
 >;

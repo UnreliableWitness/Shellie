@@ -27,7 +27,7 @@ export type GatedConfig = {
   defaults?: Commands;
 };
 
-export type CommandsForDeps = {
+type CommandsForDeps = {
   loadConfig: (
     repoPath: string,
     opts?: { lenient?: boolean },

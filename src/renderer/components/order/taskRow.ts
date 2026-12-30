@@ -23,14 +23,14 @@ import { eur } from '../../format';
 /** What a card says of itself, under its bar. */
 export type CardState = { text: string; tone: 'now' | 'warn' | 'muted' };
 
-export type TaskCard = {
+type TaskCard = {
   step: TaskStep;
   vendor: Vendor | null;
   budget: BudgetToday | null;
   state: CardState;
 };
 
-export type TaskRow = {
+type TaskRow = {
   cards: TaskCard[];
   /** The card a new task starts on; -1 when it opens no agent. */
   active: number;

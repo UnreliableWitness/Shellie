@@ -9,7 +9,7 @@ import { sameName } from '../../../shared/text';
 import { organizationOf } from '../../services/azureRepos';
 
 /** `maybe`: the same GitHub owner, and a side without a board number. */
-export type Match = 'same' | 'maybe' | 'no';
+type Match = 'same' | 'maybe' | 'no';
 
 /** The owner of a GitHub project's address, `https://github.com/<owner>`, in lower case; null for any other. */
 export const githubOwner = (url: string): string | null =>

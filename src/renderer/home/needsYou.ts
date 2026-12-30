@@ -540,7 +540,7 @@ export function needsYou(i: NeedsInput): NeedRow[] {
 }
 
 /** From this many rows on, Home folds the projects that are not in front. */
-export const FOLD_FROM = 9;
+const FOLD_FROM = 9;
 
 /**
  * How Home lays the list out (owner, 2026-12-25: "fold"). Up to eight rows: all of them. With more: what holds work

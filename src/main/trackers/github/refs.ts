@@ -11,7 +11,7 @@ import type { GitHubClient } from './GitHubClient';
 export const BOT_TAGGER_EMAIL = 'bot@shellie.invalid';
 
 /** A ref and the object it points at: `type` is `tag` for a tag object, `commit` for a commit. */
-export type GitRef = { ref: string; sha: string; type: string };
+type GitRef = { ref: string; sha: string; type: string };
 
 /** Where GitHub's API keeps a repository. */
 export const repoPath = (owner: string, repo: string) =>

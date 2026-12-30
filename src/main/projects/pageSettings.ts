@@ -116,7 +116,7 @@ function pagesByIdentity(pages: ShelliePages): Map<string, RepositoryPage> {
 }
 
 /** The settings may be on a page Shellie could not read: a plain sentence that names the repository and says why. */
-export type PageUnread = { unreadable: string };
+type PageUnread = { unreadable: string };
 
 /** What the project says of a repository's settings: the settings, none (null), or that they could not be read. */
 export type PageSettingsRead = PageSettings | null | PageUnread;

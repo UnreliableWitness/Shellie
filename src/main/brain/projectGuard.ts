@@ -72,7 +72,7 @@ const diskText = (dir: string, p: string): Promise<string | null> =>
   });
 
 /** A path's text in the last commit; null when the commit does not have it (or there is no commit). */
-export async function headText(
+async function headText(
   git: Git,
   dir: string,
   p: string,

@@ -4,7 +4,7 @@ import { isSecretValue } from '../clean';
 /** What stands in a route in the place of a number, an id, a mail address or a long code. */
 export const ID = ':id';
 /** What stands in a route in a place that takes many different values. */
-export const VALUE = ':value';
+const VALUE = ':value';
 
 /** A place of a route with more different values than this is looked at as values. */
 const MANY = 20;

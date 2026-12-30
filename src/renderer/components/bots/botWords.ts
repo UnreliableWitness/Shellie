@@ -441,7 +441,7 @@ const needsAgentLines = (v: BotsView): BotLine[] =>
   );
 
 /** Of a used-up budget, wherever it is told. Not "what you start": the Security auditor waits for a person too. */
-export const TASKS_RUN = 'Tasks you start yourself still run.';
+const TASKS_RUN = 'Tasks you start yourself still run.';
 
 /** Every bot that may run here is held: said of the one there is, else of all; null when none is held any more. */
 function allHeldLine(v: BotsView, besideWaiting: boolean): BotLine | null {

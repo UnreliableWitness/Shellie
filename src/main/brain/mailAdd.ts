@@ -30,7 +30,7 @@ const LEFT_OUT_REASON: Record<
   error: 'Shellie could not read this file',
 };
 
-export type MailAdded = {
+type MailAdded = {
   /** What the person reads: the mail's result first, then each ticked attachment's. */
   results: AddSourceResult[];
   /** The mail's source, when it went in; its attachments in `queued`, in order, to capture after it. */

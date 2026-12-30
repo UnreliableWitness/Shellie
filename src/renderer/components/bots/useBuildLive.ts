@@ -67,7 +67,7 @@ export function useBuildLive(
   return { live, error };
 }
 
-export type ChangedSoFar = { files: number; added: number; removed: number };
+type ChangedSoFar = { files: number; added: number; removed: number };
 
 /**
  * The files and lines the task changed in each worktree that could be counted; null until that is known. Counted

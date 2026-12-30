@@ -60,7 +60,7 @@ export function sheetFor(
 }
 
 /** Fills a box with one rectangle per weight, as square as it can. The order of `items` breaks ties, so it is stable. */
-export function squarify<T extends { weight: number }>(
+function squarify<T extends { weight: number }>(
   items: readonly T[],
   [x, z, w, h]: Rect,
   put: (item: T, rect: Rect) => void,
@@ -194,7 +194,7 @@ export const TOP = -330;
 const GAP = 115;
 const CARD: [number, number] = [160, 92];
 
-export type Places = {
+type Places = {
   blocks: Rect[];
   left: Rect[];
   right: Rect[];

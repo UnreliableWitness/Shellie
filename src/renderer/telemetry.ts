@@ -95,7 +95,7 @@ export class LongTasks {
 const RENDERER_STALL_MS = 1000;
 
 /** The parts of a `long-animation-frame` entry used here (Chromium only, not in TypeScript's DOM types). */
-export type LongFrame = {
+type LongFrame = {
   startTime: number;
   duration: number;
   blockingDuration: number;

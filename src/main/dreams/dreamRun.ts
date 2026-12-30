@@ -82,7 +82,7 @@ export type DreamCallDeps = {
   claudeBase?: string;
 };
 
-export type DreamCall = {
+type DreamCall = {
   /** `claude-code:<model>`, or OpenCode's `provider/model`. */
   model: string;
   what: 'propose' | 'check' | 'adjust';

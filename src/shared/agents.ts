@@ -183,7 +183,7 @@ export const AGENT_LABELS = perAgent((a) => a.label);
 export const INSTALL_COMMANDS = perAgent((a) => a.npm);
 
 /** The first OpenCode that keeps to Shellie's limits when nobody watches it (tried on 1.17.20 to 1.19.6). */
-export const OPENCODE_BUILDS_FROM = '1.17.20';
+const OPENCODE_BUILDS_FROM = '1.17.20';
 
 const isBefore = (version: string, first: string): boolean => {
   const [a, b] = [version, first].map((v) =>

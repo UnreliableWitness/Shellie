@@ -104,7 +104,7 @@ export function shownFindings(
   };
 }
 
-export type AskedWay = {
+type AskedWay = {
   way: LearnedWay;
   /** The work items whose review asked for it, each once. */
   works: { work: string; title: string }[];

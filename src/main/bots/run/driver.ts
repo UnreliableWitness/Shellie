@@ -109,7 +109,7 @@ export type BotJob = {
   follows?: string;
 };
 
-export type FailureKind = 'item' | 'setup' | 'agent' | 'limit' | 'repository';
+type FailureKind = 'item' | 'setup' | 'agent' | 'limit' | 'repository';
 
 export type BotResult = {
   outcome: BotRun['outcome'];

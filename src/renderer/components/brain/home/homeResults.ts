@@ -6,7 +6,7 @@ import { skyMatches, type Sky } from '../sky/skyLayout';
 /** The most pages and sources under the box. */
 const MAX_RESULTS = 5;
 
-export type HomeResult = {
+type HomeResult = {
   path: string;
   title: string;
   /** What it is about, or the text that was found. */

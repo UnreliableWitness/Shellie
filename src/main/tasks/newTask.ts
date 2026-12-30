@@ -50,7 +50,7 @@ const creating = new Set<string>();
 /** The `creating` mark of a task folder being made. */
 const TASK_FOLDER_KEY = 'task-folder:';
 
-export type CreateOptions = {
+type CreateOptions = {
   /** `after`: the setup leaves the work item alone, and `startItem` starts it. A person's task starts it `during`. */
   startItem?: 'during' | 'after';
   /** Markdown for the section "What was agreed" of `task.md`. */

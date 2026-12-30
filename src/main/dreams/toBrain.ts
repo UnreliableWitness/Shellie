@@ -69,7 +69,7 @@ const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const SHELLIE_FILES = ['index.md', 'log.md', 'brain/state.json'];
 const CONFLICTS_FILE = 'brain/conflicts.json';
 
-export type ToBrainDeps = {
+type ToBrainDeps = {
   git: Pick<GitClient, 'run'>;
   brains: Pick<BrainStore, 'get'>;
   now: () => number;

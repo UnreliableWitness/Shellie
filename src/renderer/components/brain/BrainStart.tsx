@@ -20,7 +20,7 @@ const TITLE = 'What every agent should know';
  * The runs of the agent that adding so many texts and documents to a new brain takes: each is written up and the brain
  * is checked after it, then its first pages are put in order once.
  */
-export const runsFor = (sources: number): number => sources * 2 + 1;
+const runsFor = (sources: number): number => sources * 2 + 1;
 
 /** What pays for a run, in the person's words. */
 const ACCOUNT: Record<BrainAgent, string> = {

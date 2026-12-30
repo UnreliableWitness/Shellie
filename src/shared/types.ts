@@ -705,7 +705,7 @@ const ConnectionStatusSchema = z.enum([
 export type ConnectionStatus = z.infer<typeof ConnectionStatusSchema>;
 
 /** The GitHub Projects v2 board a connection is bound to. */
-export const GithubBoardSchema = z.object({
+const GithubBoardSchema = z.object({
   number: z.number().int(),
   id: z.string(),
   title: z.string(),
@@ -714,7 +714,7 @@ export const GithubBoardSchema = z.object({
 });
 export type GithubBoard = z.infer<typeof GithubBoardSchema>;
 /** What a GitHub connection adds: the owner (organization or user) and, optionally, a board. */
-export const GithubConnectionSchema = z.object({
+const GithubConnectionSchema = z.object({
   owner: z.string().min(1),
   ownerKind: z.enum(['organization', 'user']),
   board: GithubBoardSchema.nullable(),

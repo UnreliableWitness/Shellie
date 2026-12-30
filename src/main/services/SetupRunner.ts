@@ -100,7 +100,7 @@ export type ExtraRestore = {
   commands: string[];
 };
 
-export type ExtraNew = {
+type ExtraNew = {
   workspaceId: string;
   /** Whose stored secret names are stripped from copied env files. */
   repoId?: string;

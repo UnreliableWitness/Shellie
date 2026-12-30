@@ -275,7 +275,7 @@ type AdoStateMeta = {
   category: string | null;
 };
 /** A work item type as Azure DevOps words it. */
-export type AdoTypeMeta = Omit<WorkItemTypeMeta, 'icon' | 'states'> & {
+type AdoTypeMeta = Omit<WorkItemTypeMeta, 'icon' | 'states'> & {
   iconUrl: string | null;
   states: AdoStateMeta[];
 };

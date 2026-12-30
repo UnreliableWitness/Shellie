@@ -136,7 +136,7 @@ export async function writeRecord(
 }
 
 /** The names every other module of the brain defines (core included): a module of this brain never defines them again. */
-export type KnownNames = {
+type KnownNames = {
   types: ReadonlySet<string>;
   relations: ReadonlySet<string>;
 };

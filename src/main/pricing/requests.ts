@@ -20,7 +20,7 @@ export const sizeOf = (t: BudgetTokens): number =>
   t.cacheWrite5mTokens +
   t.cacheWrite1hTokens;
 
-export const noTokens = (): BudgetTokens => ({
+const noTokens = (): BudgetTokens => ({
   inputTokens: 0,
   outputTokens: 0,
   cacheReadTokens: 0,

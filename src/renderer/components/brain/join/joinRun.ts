@@ -21,7 +21,7 @@ type Way = JoinPlace['way'];
  * and a guide that opens shows it. One that failed is kept until a guide showed why. Memory only; a typed token is
  * never in it.
  */
-export type JoinRun = {
+type JoinRun = {
   place: JoinPlace;
   /** The brain's name, for a guide that opens before it looked. */
   name: string;

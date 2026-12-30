@@ -52,7 +52,7 @@ type FitItem = {
   before: string;
   after: string;
 };
-export type FitGroup = { title: string; items: FitItem[] };
+type FitGroup = { title: string; items: FitItem[] };
 
 /**
  * How a part fits with the others, in groups and each sentence once: what it needs to work, what it looks things up

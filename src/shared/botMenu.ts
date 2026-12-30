@@ -13,7 +13,7 @@ import {
 } from './bots';
 
 /** A part a bot of one start always has, may have, or cannot have. */
-export type MenuFit = 'always' | 'may' | 'no';
+type MenuFit = 'always' | 'may' | 'no';
 /** What a custom bot may write: the menu's own (`proposal` and `question` are the Brain keeper's). */
 export type MenuWrite = (typeof BOT_WRITES)[number];
 

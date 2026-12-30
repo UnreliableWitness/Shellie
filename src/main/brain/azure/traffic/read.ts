@@ -20,7 +20,7 @@ import { resourcesOf } from './resources';
 import { settle } from './settle';
 
 /** What one read of an environment's traffic came to. */
-export type TrafficRead = {
+type TrafficRead = {
   /** How many logs it has; none: nothing was asked. */
   logs: number;
   /** Why nothing was read, and nothing changed; null when it was. */
@@ -53,7 +53,7 @@ const lastReadDay = async (folder: string): Promise<string | null> => {
 const MAX_LINES = 6;
 
 /** What changed in words, for History. The first read says only how many there are. */
-export function trafficChanges(
+function trafficChanges(
   environment: string,
   before: readonly ServiceTraffic[],
   after: readonly ServiceTraffic[],

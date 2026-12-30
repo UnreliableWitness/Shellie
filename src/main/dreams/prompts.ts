@@ -50,7 +50,7 @@ ${
 - Never run git or any shell command. Change nothing else.`;
 
 /** The brain a dream may also change: its worktree, the dream note pages cite, and its name. */
-export interface DreamBrainPrompt {
+interface DreamBrainPrompt {
   dir: string;
   /** `sources/<date>-dream-<repo>-<id>.md` */
   note: string;

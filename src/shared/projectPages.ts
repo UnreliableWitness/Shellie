@@ -85,7 +85,7 @@ export type PageRead<F> =
   | { ok: true; facts: F; body: string }
   | { ok: false; problems: FormProblem[] };
 
-export type WriteOptions = {
+type WriteOptions = {
   summary: string;
   /** The text below the front matter (a page read gives it back as `body`). */
   body: string;

@@ -48,7 +48,7 @@ export type LiveTold = {
   /** The service in the middle of which nobody said where its code is. */
   codeOf: string | null;
 };
-export type LiveHandlers = {
+type LiveHandlers = {
   told: (t: LiveTold) => void;
   /** `branch`: the file as it is there (`LiveBranch.key`), not on the default branch. */
   text: (

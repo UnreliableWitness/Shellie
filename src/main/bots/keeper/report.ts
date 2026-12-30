@@ -13,7 +13,7 @@ export const KEEPER_LIMITS = {
 } as const;
 
 /** What a keeper run found, after every line of it was checked against what the run could really read. */
-export type CheckedKeeperReport =
+type CheckedKeeperReport =
   | { result: 'nothing' }
   | {
       result: 'proposal';

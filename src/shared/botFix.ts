@@ -50,7 +50,7 @@ export function buildOfFixBranch(branch: string): number | null {
   return m ? Number(m[1]) : null;
 }
 
-export type FixState =
+type FixState =
   /** It waits for the colleague whose computer made it. */
   | 'waiting'
   | 'pushed'

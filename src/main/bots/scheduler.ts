@@ -232,7 +232,7 @@ export type BuildBlock = {
   stops: boolean;
 };
 
-export type BotStatus = {
+type BotStatus = {
   wait: BotWait;
   /** Bot pages that cannot be run, and why. */
   broken: { id: string; reason: 'unreadable' | 'newer-shellie' }[];

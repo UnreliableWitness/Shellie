@@ -13,7 +13,7 @@ import {
 /** Its name for the agents: Claude Code calls the tool `mcp__shellie__read_log`, OpenCode `shellie_read_log`. */
 export const LOOK_SERVER = 'shellie';
 export const LOOK_TOOL = 'read_log';
-export const LOOKS_MAX = 10;
+const LOOKS_MAX = 10;
 const BODY_MAX = 64 * 1024;
 
 export type LookServer = {

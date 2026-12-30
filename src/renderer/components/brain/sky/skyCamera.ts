@@ -9,7 +9,7 @@ const NAME_ROOM = 26;
 const SIDE_ROOM = 8;
 
 /** The cards as one block around the middle, in px: half its width, and how far it goes up and down. */
-export type PartsBlock = { x: number; above: number; below: number };
+type PartsBlock = { x: number; above: number; below: number };
 
 /** Where the card that counts the rest stands: under the cards that are above it, below the middle. */
 export function moreAt(parts: SkyPart[]): number {
@@ -42,7 +42,7 @@ export type RingInput = {
 };
 
 /** How the camera sees the whole ring: from how far, how steeply down (radians), and its angle of view in degrees. */
-export type RingFit = { dist: number; tilt: number; fov: number };
+type RingFit = { dist: number; tilt: number; fov: number };
 
 const TILTS = [0.5, 0.6, 0.7, 0.8, 0.9, 1];
 /** The first is the sky's own; a narrower one has a flatter ring, which passes a wide block of cards. */

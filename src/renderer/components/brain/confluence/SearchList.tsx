@@ -3,7 +3,7 @@ import { useId, useState } from 'react';
 /** What is drawn at once: a space can hold thousands of pages. */
 const SHOWN = 50;
 
-export type SearchItem = {
+type SearchItem = {
   id: string;
   label: string;
   /** Said after the label, and searched too. */

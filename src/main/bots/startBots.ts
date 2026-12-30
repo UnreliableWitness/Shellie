@@ -190,7 +190,7 @@ export function botRunsFor(store: BotStore, userData: string): BotRuns {
   };
 }
 
-export type StartBotsDeps = {
+type StartBotsDeps = {
   userData: string;
   /** This computer, as its commits in a brain name it. */
   installId: string;

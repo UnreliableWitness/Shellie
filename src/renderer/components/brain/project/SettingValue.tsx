@@ -97,7 +97,7 @@ export function SettingsList({ settings }: { settings: PageSettings }) {
   );
 }
 
-export type Side = {
+type Side = {
   title: string;
   settings: Partial<PageSettings>;
   /** What to say for a field this side has nothing about; without it, that the default stands. */

@@ -12,7 +12,7 @@ import { isInside, worktreeRoot } from '../paths';
 import type { GitClient } from '../services/GitClient';
 
 /** What `workAtRisk` reads with. */
-export type WorkDeps = {
+type WorkDeps = {
   git: Pick<GitClient, 'run'>;
   /** The `copy:` sources of a folder's effective settings. */
   copySources: (folder: string) => Promise<string[]>;

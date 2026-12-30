@@ -16,7 +16,7 @@ import {
 export type RuleFile = { file: string; text: string };
 
 /** What is read of one repository at most. */
-export const RULE_LIMITS = { files: 200, bytes: 64 * 1024 } as const;
+const RULE_LIMITS = { files: 200, bytes: 64 * 1024 } as const;
 
 /** The files below a folder of a checkout. A link is not followed, and counts as none. */
 async function filesBelow(dir: string, folder: string): Promise<string[]> {

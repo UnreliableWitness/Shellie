@@ -36,7 +36,7 @@ export type SystemKind = (typeof SYSTEM_KINDS)[number];
 export const NOT_OURS = 'not-ours';
 
 /** A service, and which repository its code comes from. */
-export type ServiceAsk = {
+type ServiceAsk = {
   /** Its page in the brain. */
   page: string;
   name: string;

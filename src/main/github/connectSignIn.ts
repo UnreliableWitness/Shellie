@@ -23,7 +23,7 @@ type StartedFlow = {
   finished: Promise<FlowEnd>;
 };
 
-export type ConnectSignInDeps = {
+type ConnectSignInDeps = {
   flow: { start(scope: string): Promise<StartedFlow>; cancel(): void };
   /** The account a token belongs to; null when GitHub does not say. */
   login: (token: string) => Promise<string | null>;

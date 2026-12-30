@@ -309,7 +309,7 @@ type NotDone = OmitBrain<Exclude<Taught, { state: 'done' }>>;
 type OmitBrain<T> = T extends unknown ? Omit<T, 'brainId'> : never;
 
 /** What a read needs to ask for lessons, and to keep them. */
-export type LessonsOf = {
+type LessonsOf = {
   store: Pick<LessonStore, 'load' | 'leftOut' | 'waiting' | 'add'>;
   ask: (w: WorkToLearn) => Promise<{
     known: string[];

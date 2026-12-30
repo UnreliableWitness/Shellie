@@ -71,7 +71,7 @@ export function refuseSecret(text: string): void {
 }
 
 /** A lesson's page. */
-export function lessonPageText(
+function lessonPageText(
   w: LessonWords,
   o: { today: string; repository: string | null; from: string },
 ): string {

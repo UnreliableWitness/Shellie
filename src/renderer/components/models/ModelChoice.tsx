@@ -55,7 +55,7 @@ export function failure(model: string, reason: string): string {
     : `${name} failed the test (${why}).`;
 }
 
-export type Line = {
+type Line = {
   tone: 'muted' | 'green' | 'warn';
   text: string;
   /** The limit in euros is in the way: the line offers to change it. */

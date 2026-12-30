@@ -19,7 +19,7 @@ export type BrainJobReason = (typeof BRAIN_JOB_REASONS)[number];
 /** What a reason's fix does: open the This computer page (the agent's line there), or the brain's models. */
 export type JobReasonFix = 'sign-in' | 'install' | 'models';
 
-export type JobReasonWords = {
+type JobReasonWords = {
   text: string;
   /** The fixes, first the main one; none when nothing here can help. */
   fixes: JobReasonFix[];
@@ -40,7 +40,7 @@ const MODEL_NAME: Record<string, string> = {
 };
 
 /** What the words need to know of the job beside its reason. */
-export type ReasonContext = {
+type ReasonContext = {
   failedIn?: BrainJob['failedIn'];
   kind?: BrainJob['kind'];
   model?: string | null;

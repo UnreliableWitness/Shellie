@@ -16,7 +16,7 @@ import { inSentence, type BotLine } from './botLine';
 export const pageName = (page: string) => page.replace(/^wiki\//, '');
 
 /** One thing of the bots that waits for the person, in words and data; the Bots page adds the cards. */
-export type BotNeed = {
+type BotNeed = {
   key: string;
   creature: BotCreature | null;
   /** The bot's name. */
