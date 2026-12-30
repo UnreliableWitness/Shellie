@@ -47,10 +47,13 @@ The change badge could stay wrong in four rare cases (a new file away for a mome
 
 Figures: old and new ledger code gave the same records, unsent records and sent marks over 4,000 random steps; kept and fresh brain history were the same over random commits, merges, rebases and resets.
 
+## Seen in the real app (macOS)
+
+The production bundles on a scratch data folder, with a clone of this repository and the Azure DevOps test project: every page, a terminal, the badge against plain git in six situations, the badge waiting while the window was minimized and right when it was back, the live view after its drawing surfaces were freed, zoomed in and resized, quitting (131 ms) and a terminal still there after a restart. No error in the page. The packaged app's smoke check passes, with a program started by the helper.
+
 ## Not verified
 
 - Nothing was measured on Windows. After the release compare `main.stall` in the first minute (a `program.slowStart` without a `main.stall` is the fix at work), `ipc.ms` for `brain:get`, `brain:activity`, `brain:ontology:status`, `project:commands` and `bot:get`, and `git.ms` counts for `diff`, `ls-files`, `log` and `worktree list`.
-@@APP@@
 
 ## Known gaps
 
