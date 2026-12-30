@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { CODE_TOTAL_MAX, type TaskCode, type TaskMerge } from './taskCode';
-import { sessionDigest } from '../brain/sessionDigest';
+import { sessionDigest } from '../sessions/sessionDigest';
 import type { TurnAt } from '../sessions/claudeTranscript';
 import {
   MAX_DREAM_TASKS,

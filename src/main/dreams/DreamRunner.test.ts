@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { scaffoldBrain } from '../brain/scaffold';
 import { PageSettingsUnread } from '../services/effectiveConfig';
 import { GitClient } from '../services/GitClient';
-import { runWithInput } from '../services/prSummary';
+import { runWithInput } from '../agents/run';
 import { fakeOpencode, type FakeRun } from '../test-helpers/fakeOpencode';
 import {
   addOrigin,

@@ -12,6 +12,7 @@ import {
   unionMs,
   workingMs,
   type WorkHours,
+  weekStart,
 } from './time';
 
 const hours: WorkHours = {
@@ -205,5 +206,14 @@ describe('TimeBookingSchema', () => {
     expect(b).not.toHaveProperty('writtenHours');
     expect(b).not.toHaveProperty('syncError');
     expect(b.bookedSeconds).toBe(3600);
+  });
+});
+
+describe('weekStart', () => {
+  it('is the start of the Monday, on a Monday and a Sunday too', () => {
+    const monday = new Date(2026, 10, 16);
+    expect(weekStart(new Date(2026, 10, 16, 0, 0))).toEqual(monday);
+    expect(weekStart(new Date(2026, 10, 19, 12))).toEqual(monday);
+    expect(weekStart(new Date(2026, 10, 22, 23, 59))).toEqual(monday);
   });
 });

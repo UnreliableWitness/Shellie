@@ -7,12 +7,8 @@ import { api } from '../api';
 import { BotAvatar } from '../components/bots/BotAvatar';
 import { BotStateLine, Refused } from '../components/bots/BotBits';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
-import {
-  doesWords,
-  pauseLines,
-  runsHere,
-  trackerWords,
-} from '../components/bots/botWords';
+import { doesWords, pauseLines, runsHere } from '../components/bots/botWords';
+import { trackerWords } from '../../shared/trackers';
 import { asksToBuild } from '../components/bots/buildHere';
 import { AllowCard } from '../components/bots/cockpit/AllowCard';
 import { AnswersComments } from '../components/bots/cockpit/AnswersComments';

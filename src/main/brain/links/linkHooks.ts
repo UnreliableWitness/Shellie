@@ -34,7 +34,7 @@ import {
 } from '../ontology/hooks';
 import { absPath } from '../paths';
 import { answerJson } from '../project/relate';
-import { findSecrets } from '../secrets';
+import { findSecrets } from '../../secrets/findSecrets';
 import { MAX_PAGE_CHARS, readLinkPages } from './candidates';
 import { addRepositories } from './frontMatter';
 import { linkAnswer } from './linkAnswer';

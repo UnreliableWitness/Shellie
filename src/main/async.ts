@@ -75,6 +75,24 @@ export function serial(): <T>(f: () => Promise<T>) => Promise<T> {
   };
 }
 
+/** The same, a lock per key: calls with the same key wait for each other. A key is forgotten once nothing waits on it. */
+export function serialByKey(): <T>(
+  key: string,
+  f: () => Promise<T>,
+) => Promise<T> {
+  const tails = new Map<string, Promise<unknown>>();
+  return <T>(key: string, f: () => Promise<T>): Promise<T> => {
+    const run = (tails.get(key) ?? Promise.resolve()).then(f, f);
+    const tail = run
+      .catch(() => undefined)
+      .then(() => {
+        if (tails.get(key) === tail) tails.delete(key);
+      });
+    tails.set(key, tail);
+    return run;
+  };
+}
+
 /** Runs what it is given at most `limit` at a time, in the order asked: for calls that arrive one by one. */
 export function limiter(
   limit: number,

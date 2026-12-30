@@ -5,7 +5,7 @@
  */
 import type { BrainJobReason } from '../../shared/brainJobReason';
 import { errorMessage } from '../../shared/errors';
-import { programMissing, timedOut } from '../services/prSummary';
+import { programMissing, timedOut } from '../agents/run';
 
 /**
  * Claude Code not signed in: "Not logged in · Please run /login" (2.1.352, 2026-12-21, with an empty config folder),

@@ -40,7 +40,7 @@ import type { Platform } from '../platform/Platform';
 import { gitRemoteUrl, type RemoteReader } from '../projects/remotes';
 import { parseAzureReposRemote, targetBranch } from '../services/azureRepos';
 import type { GitClient } from '../services/GitClient';
-import type { runWithInput } from '../services/prSummary';
+import type { runWithInput } from '../agents/run';
 import { parseGithubRemote } from '../trackers/github/remote';
 import type { Tracker } from '../trackers/Tracker';
 import { createOutbound, guarded } from './outbound';

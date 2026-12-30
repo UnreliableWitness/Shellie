@@ -27,7 +27,7 @@ import { MAIL_ATTACHMENTS_MESSAGE } from './brainCommits';
 import { withBrainGit } from './gitMutex';
 import { absPath, relUnder } from './paths';
 import { DROPPED_FILE, readDropped, writeDropped } from './pictures';
-import { findSecrets, secretMessage } from './secrets';
+import { findSecrets, secretMessage } from '../secrets/findSecrets';
 import { tracked } from './scrub';
 import { readSourceHead } from './sourceList';
 import { readState, writeState } from './state';

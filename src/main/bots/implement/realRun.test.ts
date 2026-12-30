@@ -16,7 +16,7 @@ import type { Repo } from '../../../shared/types';
 import { OpenCodeReader, openCodeDbPath } from '../../budget/openCode';
 import { createPlatform } from '../../platform';
 import { GitClient } from '../../services/GitClient';
-import { runWithInput } from '../../services/prSummary';
+import { runWithInput } from '../../agents/run';
 import {
   addOrigin,
   cleanupTempRepos,

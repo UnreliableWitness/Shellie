@@ -9,7 +9,7 @@ import { botState, stateWords } from '../../../shared/botState';
 import type { BotCard, BotsView } from '../../../shared/botView';
 import type { BuildView } from '../../../shared/buildView';
 import { hhmm } from '../../format';
-import type { BotLine } from './botWords';
+import type { BotLine } from './botLine';
 import { holdsRepositoryWords, youHave } from './buildWords';
 
 /**

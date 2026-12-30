@@ -30,42 +30,14 @@ import type {
 import type { KeeperReply } from '../../../shared/botKeeper';
 import { eur, hhmm, plural, shortDate } from '../../format';
 import { asksToBuild, buildsForYou } from './buildHere';
-
-/** What the person can do about a state; the screen that shows the line knows where each leads. */
-export type BotAction =
-  | 'new-brain'
-  | 'add'
-  | 'turn-on'
-  | 'bots'
-  | 'open-bot'
-  | 'change-limit'
-  | 'open-cost'
-  | 'carry-on'
-  | 'share-brain'
-  | 'resume-team'
-  | 'stop';
-
-/** `work`: this computer is working. `on`: bots are on here. `calm`: nothing to do. `warn`: it waits for the person. `bad`: it stopped. */
-export type BotLine = {
-  tone: 'work' | 'on' | 'calm' | 'warn' | 'bad';
-  text: string;
-  sub?: string;
-  action?: { kind: BotAction; label: string; botId?: string };
-};
+import {
+  AZURE_WORDS,
+  trackerWords,
+  type TrackerWords,
+} from '../../../shared/trackers';
+import { whenWords, type BotLine } from './botLine';
 
 const item = itemName;
-
-/** When something happened, as a person says it: "today 14:02", "yesterday 9:10", "4 Dec, 14:02". */
-export function whenWords(iso: string, now: Date = new Date()): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const day = (x: Date) => x.toDateString();
-  const yesterday = new Date(now);
-  yesterday.setDate(now.getDate() - 1);
-  if (day(d) === day(now)) return `today ${hhmm(d)}`;
-  if (day(d) === day(yesterday)) return `yesterday ${hhmm(d)}`;
-  return `${d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}, ${hhmm(d)}`;
-}
 
 /**
  * The team's pause, as the strip says it: "Paused for the whole team by Anna, today 14:02." and the reason after
@@ -154,30 +126,6 @@ export const usageWords = (v: BotsView): string => {
       : `${used} tokens`;
   return v.usage.eur === null ? tokens : `${tokens} · ${eur(v.usage.eur)}`;
 };
-
-/** What the bot screens call a project's tracker and its items. */
-export type TrackerWords = {
-  tracker: string;
-  item: string;
-  items: string;
-  /** "Work item", "Issue": the item as a label starts it. */
-  Item: string;
-};
-export const AZURE_WORDS: TrackerWords = {
-  tracker: 'Azure DevOps',
-  item: 'work item',
-  items: 'work items',
-  Item: 'Work item',
-};
-export const GITHUB_WORDS: TrackerWords = {
-  tracker: 'GitHub',
-  item: 'issue',
-  items: 'issues',
-  Item: 'Issue',
-};
-/** The words for a project: GitHub's for a GitHub project, Azure DevOps' otherwise. */
-export const trackerWords = (o: { provider?: string } | null | undefined) =>
-  o?.provider === 'github' ? GITHUB_WORDS : AZURE_WORDS;
 
 /** Whether the bot is left on where Shellie switched the others off: the Security auditor. */
 const goesOn = (v: BotsView, card: BotCard): boolean =>
@@ -974,10 +922,6 @@ export function customSaid(c: CustomResult): string {
   if (c.nothing) return 'Nothing to say';
   return c.tags.length > 0 ? `Tagged ${c.tags.join(', ')}` : 'Commented';
 }
-
-/** Words that start a sentence, further on in one. */
-export const inSentence = (says: string): string =>
-  says.charAt(0).toLowerCase() + says.slice(1);
 
 /** What a check of the Implementer came to, in a few words. Too big or too risky is asked about, like the unclear. */
 export function implementSaid(

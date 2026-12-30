@@ -16,7 +16,7 @@ import type { BuildIdea } from '../../../shared/botBuild';
 import { NUMBERS } from '../../../shared/botImplement';
 import { eur, hhmm, plural } from '../../format';
 import { clip } from '../../../shared/text';
-import { inSentence, whenWords, type BotLine } from './botWords';
+import { inSentence, whenWords, type BotLine } from './botLine';
 
 /**
  * What the pages say of a build of the Implementer, and which buttons they give: one place for the run's page and the

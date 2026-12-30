@@ -19,6 +19,13 @@ export const lines = (text: string): string[] =>
     .map((l) => l.trim())
     .filter(Boolean);
 
+/** The paths of `git status --porcelain -z --no-renames`: with renames, one is two records and this reads them wrong. */
+export const statusPaths = (text: string): string[] =>
+  text
+    .split('\0')
+    .filter((e) => e.length > 3)
+    .map((e) => e.slice(3));
+
 /** For reading the history the same way everywhere: no replaced objects, no signature lines, UTF-8 out. */
 export const READ_FLAGS = [
   '--no-replace-objects',

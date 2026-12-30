@@ -5,7 +5,7 @@
  */
 import { EMPTY_TREE } from '../../review/reviewGit';
 import { diffStreamHits } from '../../secrets/leakScan';
-import { findSecrets } from '../secrets';
+import { findSecrets } from '../../secrets/findSecrets';
 
 /** The git binary to run (tests pass one that fails). */
 type ScanOpts = { git?: string };

@@ -263,17 +263,21 @@ export const BrainSchema = z.object({
 });
 export type Brain = z.infer<typeof BrainSchema>;
 
+/** Whether a brain's skills are at least of version `v`. */
+const from =
+  (v: number) =>
+  (brain: Pick<Brain, 'templatesVersion'>): boolean =>
+    brain.templatesVersion >= v;
+
 /** The skills version that cites and marks pictures: pictures jobs, Re-evaluate and the one-time pass need it. */
 const PICTURES_TEMPLATES = 6;
 /** Whether the brain's skills can re-evaluate pictures (templates v6 or later). */
-export const picturesReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= PICTURES_TEMPLATES;
+export const picturesReady = from(PICTURES_TEMPLATES);
 
 /** The skills version that has the OpenCode commands: a brain on OpenCode needs it. */
 export const OPENCODE_TEMPLATES = 7;
 /** Whether the brain's skills include the OpenCode commands (templates v7 or later). */
-export const opencodeReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= OPENCODE_TEMPLATES;
+export const opencodeReady = from(OPENCODE_TEMPLATES);
 /** Whether the brain's skills can run its jobs on its agent: Claude Code always, OpenCode from templates v7. */
 export const agentReady = (
   brain: Pick<Brain, 'options' | 'templatesVersion'>,
@@ -287,101 +291,81 @@ export const brainModel = (brain: Pick<Brain, 'options'>): string | null =>
 /** The skills version that has the book skill: the book needs it. */
 export const BOOK_TEMPLATES = 8;
 /** Whether the brain's skills can write the book (templates v8 or later). */
-export const bookReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= BOOK_TEMPLATES;
+export const bookReady = from(BOOK_TEMPLATES);
 /** The skills version that writes whole conflicts and has `/settle`: the Settle view's actions need it. */
 export const SETTLE_TEMPLATES = 9;
 /** Whether the brain's skills can settle conflicts (templates v9 or later). */
-export const settleReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= SETTLE_TEMPLATES;
+export const settleReady = from(SETTLE_TEMPLATES);
 /** The skills version that has `/write`: long reads and letters need it. */
 export const WRITE_TEMPLATES = 10;
 /** Whether the brain's skills can write long reads (templates v10 or later). */
-export const writeReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= WRITE_TEMPLATES;
+export const writeReady = from(WRITE_TEMPLATES);
 /** The skills version that has `/tidy`: Shellie fixing a brain's small problems by itself needs it. */
 export const TIDY_TEMPLATES = 11;
 /** Whether the brain's skills can tidy (templates v11 or later). */
-export const tidyReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= TIDY_TEMPLATES;
+export const tidyReady = from(TIDY_TEMPLATES);
 /** The skills version that knows `sources/azure/`: older skills fold the Azure files into wiki pages on `/sync`. */
 export const AZURE_TEMPLATES = 17;
 /** Whether the brain may read Azure (templates v17 or later). */
-export const azureReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= AZURE_TEMPLATES;
+export const azureReady = from(AZURE_TEMPLATES);
 /** The skills version that follows `ontology/*.yaml`: older skills write pages without knowing the modules. */
 export const ONTOLOGY_TEMPLATES = 18;
 /** Whether the brain's skills follow the ontology (templates v18 or later). */
-export const ontologyReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= ONTOLOGY_TEMPLATES;
+export const ontologyReady = from(ONTOLOGY_TEMPLATES);
 /** The skills version that ships `ontology/shellie-project.yaml`: older brains have no project or repository kinds. */
 export const PROJECT_TEMPLATES = 20;
 /** Whether the brain has Shellie's project module (templates v20 or later): the project and its repositories need it. */
-export const projectReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= PROJECT_TEMPLATES;
+export const projectReady = from(PROJECT_TEMPLATES);
 /** The skills version that has `/link`: connecting pages to the parts (their repository pages) needs it. */
 export const LINK_TEMPLATES = 21;
 /** Whether the brain's skills can connect pages to the parts (templates v21 or later). */
-export const linkReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= LINK_TEMPLATES;
+export const linkReady = from(LINK_TEMPLATES);
 /** The skills version that knows mails: only the newest message is said by its sender (v22). */
 export const MAIL_TEMPLATES = 22;
 /** Whether the brain's skills capture mails as they should (templates v22 or later). */
-export const mailReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= MAIL_TEMPLATES;
+export const mailReady = from(MAIL_TEMPLATES);
 /** The skills version that knows ways of working: `ontology/shellie-ways.yaml` and `/ways` (v23). */
 export const WAYS_TEMPLATES = 23;
 /** Whether the brain's skills know ways of working (templates v23 or later). */
-export const waysReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= WAYS_TEMPLATES;
+export const waysReady = from(WAYS_TEMPLATES);
 /** The skills version whose `/ways` also says which steps of the given ways were followed (v24). */
 export const USES_TEMPLATES = 24;
 /** Whether the brain's skills say how the given ways were used (templates v24 or later). */
-export const usesReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= USES_TEMPLATES;
+export const usesReady = from(USES_TEMPLATES);
 /** The skills version whose `/ways` also learns from what reviewers asked on a pull request, and looks at all ways (v25). */
 export const REVIEW_TEMPLATES = 25;
 /** Whether the brain's skills learn ways from a review and look at all ways once a week (templates v25 or later). */
-export const reviewReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= REVIEW_TEMPLATES;
+export const reviewReady = from(REVIEW_TEMPLATES);
 /** The skills version that ships `ontology/shellie-running.yaml` and says how to read what runs (v33). */
 export const RUNNING_TEMPLATES = 33;
 /** Whether the brain has pages for what runs (templates v33 or later): reading an environment's traffic needs it. */
-export const runningReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= RUNNING_TEMPLATES;
+export const runningReady = from(RUNNING_TEMPLATES);
 /** The skills version from which every app, database and the like that Azure lists has a page, seen in a log or not (v35). */
 export const RESOURCE_PAGE_TEMPLATES = 35;
 /** Whether those pages are written: a colleague's older Shellie would take them out again. */
-export const resourcePagesReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= RESOURCE_PAGE_TEMPLATES;
+export const resourcePagesReady = from(RESOURCE_PAGE_TEMPLATES);
 /** The skills version from which work that was given ways always leaves a use, with what it cost (v26). */
 export const SIGNALS_TEMPLATES = 26;
 /** Whether the brain keeps what was given and what the work cost (templates v26 or later). */
-export const signalsReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= SIGNALS_TEMPLATES;
+export const signalsReady = from(SIGNALS_TEMPLATES);
 /** The skills version whose `/ways` also gives a route the agent took unasked, a bot's too (v27). */
 export const OWN_TEMPLATES = 27;
 /** Whether the brain's skills learn from an agent's own route (templates v27 or later). */
-export const ownReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= OWN_TEMPLATES;
+export const ownReady = from(OWN_TEMPLATES);
 /** The skills version whose `/ways` also says what a session taught, for a person's yes (v28). */
 export const LESSONS_TEMPLATES = 28;
 /** Whether one look at a session gives lessons too (templates v28 or later). */
-export const lessonsReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= LESSONS_TEMPLATES;
+export const lessonsReady = from(LESSONS_TEMPLATES);
 /** The skills version whose `/ways` also says at which moment of the work a way helps (v29). */
 export const MOMENTS_TEMPLATES = 29;
 /** Whether the brain's skills know the moments of the work (templates v29 or later). */
-export const momentsReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= MOMENTS_TEMPLATES;
+export const momentsReady = from(MOMENTS_TEMPLATES);
 /** From this version on the weekly look also reads what Shellie's own reviewer sent back. */
 export const FINDINGS_TEMPLATES = 30;
-export const findingsReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= FINDINGS_TEMPLATES;
+export const findingsReady = from(FINDINGS_TEMPLATES);
 /** From this version on a look back is shown the rules of the repositories, and says which way one says already. */
 export const RULES_TEMPLATES = 32;
-export const rulesReady = (brain: Pick<Brain, 'templatesVersion'>) =>
-  brain.templatesVersion >= RULES_TEMPLATES;
+export const rulesReady = from(RULES_TEMPLATES);
 /** The job that makes a brain's first book: a sync in the background lane, run with the `book` argument. */
 export const isBookJob = (j: Pick<BrainJob, 'kind' | 'background'>) =>
   j.kind === 'sync' && j.background;

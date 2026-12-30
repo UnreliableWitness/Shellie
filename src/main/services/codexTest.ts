@@ -5,7 +5,7 @@ import {
   programMissing,
   type runWithInput,
   timedOut,
-} from './prSummary';
+} from '../agents/run';
 
 export const CODEX_TEST_PROMPT = 'Reply with the single word: ok';
 const TIMEOUT_MS = 2 * 60_000;

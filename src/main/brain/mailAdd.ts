@@ -12,7 +12,7 @@ import {
   namedAttachments,
   safeFileName,
 } from './mailAttachments';
-import { findSecrets, secretMessage } from './secrets';
+import { findSecrets, secretMessage } from '../secrets/findSecrets';
 import { guessSourceType, type MailAttachmentNote } from './sourceFile';
 import { addSource, noteMailAttachments, type AddFileInput } from './sources';
 

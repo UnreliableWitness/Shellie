@@ -4,7 +4,7 @@ import { isPrKey, prOfKey, type PrFinding } from '../../../shared/botPr';
 import type { BotRisk, BotSize } from '../../../shared/botTags';
 import { wikiSaid, type WikiChange } from '../../../shared/botWiki';
 import { wordDiff } from './wordDiff';
-import type { BotAction, BotLine } from './botWords';
+import type { BotAction, BotLine } from './botLine';
 
 /** The size and risk tags as the board shows them; a high risk is the only one in red. */
 export function RiskTags({

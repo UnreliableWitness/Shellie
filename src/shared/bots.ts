@@ -322,6 +322,12 @@ export const runsOn = (
   b: Pick<BotPage, 'kind' | 'runner'>,
   installId: string,
 ): boolean => b.kind !== 'auditor' || b.runner?.installId === installId;
+/**
+ * Whether the bot goes off with the others when Shellie switches a project's bots off here. Not the Security auditor:
+ * what the others fail on, as a refused token, it does without.
+ */
+export const goesOffWithOthers = (b: Pick<BotPage, 'kind'>): boolean =>
+  b.kind !== 'auditor';
 /** Why a person can do nothing with it here, of a bot this computer does not run (`runsOn`). */
 export const notHere = (b: Pick<BotPage, 'runner'>): string =>
   b.runner

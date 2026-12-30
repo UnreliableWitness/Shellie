@@ -36,6 +36,7 @@ import {
   pruneDreaming,
   type DreamingAll,
   dreamBriefing,
+  isTaken,
   askEndedBadly,
   redoAt,
   undoAt,
@@ -47,16 +48,12 @@ import type { BrainStore } from '../brain/BrainStore';
 import type { Handlers } from '../../shared/ipc';
 import type { AppSettings } from '../../shared/usage';
 import { recordRun, type RunRecorder } from '../brain/runRecorder';
-import { findSecrets } from '../brain/secrets';
+import { findSecrets } from '../secrets/findSecrets';
 import { pathExists, removeTree } from '../fsRetry';
 import type { Platform } from '../platform/Platform';
 import { samePath } from '../paths';
 import { configFlags, type GitClient } from '../services/GitClient';
-import {
-  programMissing,
-  timedOut,
-  type runWithInput,
-} from '../services/prSummary';
+import { programMissing, timedOut, type runWithInput } from '../agents/run';
 import type { DreamStore } from './DreamStore';
 import { DREAM_READ_TIMEOUT_MS, proposalDiff, proposalFile } from './dreamDiff';
 import {
@@ -79,10 +76,9 @@ import {
   type DreamCallDeps,
   DreamFailed,
   DreamStopped,
-  RUN_GRACE_MS,
   sessionOf,
-  settledWithin,
 } from './dreamRun';
+import { RUN_GRACE_MS, settledWithin } from '../agents/endRun';
 import {
   enabledProps,
   resultProps,
@@ -1391,12 +1387,6 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     }
   };
 
-  /** Sent, opened as a task, added to the brain, or its side closed: done with it. */
-  const done = (r: DreamResult, p: DreamProposal) =>
-    p.target === 'brain'
-      ? p.skipped === false || Boolean(r.brain?.done)
-      : r.repoDone !== null;
-
   /**
    * Undo puts a proposal back to its newest kept adjustment's `before` and marks that row undone (Redo can put
    * the change back); redo puts the newest undone row's `after` back and refuses a dropped proposal.
@@ -1415,7 +1405,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
         const p = r.proposals.find((x) => x.id === proposalId);
         if (!p) throw refuse('This dream has no such proposal');
         if (!undo && p.dropped) throw refuse(ASK.dropped);
-        if (done(r, p)) throw refuse(NOT_CHANGEABLE);
+        if (isTaken(r, p)) throw refuse(NOT_CHANGEABLE);
         if (asks.has(repoId)) throw refuse(ASK.busy);
         const list = p.adjustments ?? [];
         const at = undo ? undoAt(list) : redoAt(list);
@@ -1614,7 +1604,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           const r = openResult(repoId);
           const p = r.proposals.find((x) => x.id === proposalId);
           if (!p) throw refuse('This dream has no such proposal');
-          if (done(r, p)) throw refuse(NOT_CHANGEABLE);
+          if (isTaken(r, p)) throw refuse(NOT_CHANGEABLE);
           await d.store.setDropped(repoId, proposalId, dropped === true);
           d.broadcast();
         }),
@@ -1639,7 +1629,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           // A conflict has no page to change: the owner settles it in the brain.
           if (brain && p.kind === 'conflict') throw refuse(ASK.conflict);
           if (p.dropped) throw refuse(ASK.dropped);
-          if (done(r, p)) throw refuse(NOT_CHANGEABLE);
+          if (isTaken(r, p)) throw refuse(NOT_CHANGEABLE);
           if (asks.has(repoId)) throw refuse(ASK.running);
           const repo = repoOf(repoId);
           if (!repo) throw refuse(ASK.start);

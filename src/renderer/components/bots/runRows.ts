@@ -19,10 +19,10 @@ import {
   computerOf,
   customSaid,
   implementSaid,
-  inSentence,
   keeperAnswerWords,
   outcomeWords,
 } from './botWords';
+import { inSentence } from './botLine';
 import { KEEPER_SAID } from './KeeperCards';
 
 /** One run of a bot in a list: this computer's own, or what the tracker shows of a colleague's. */

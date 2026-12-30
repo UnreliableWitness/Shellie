@@ -43,6 +43,7 @@ import {
   AUDIT_LIMIT_DEFAULT,
   auditLimitOf,
   runsOn,
+  goesOffWithOthers,
 } from './bots';
 import { AppSettingsSchema } from './usage';
 
@@ -1075,5 +1076,12 @@ describe('the Security auditor', () => {
     expect(
       auditLimitOf({ ...defaultBots(), limits: { [page.id]: 500 } }, page.id),
     ).toEqual({ kind: 'tokens', perDay: 500 });
+  });
+});
+
+describe('goesOffWithOthers', () => {
+  it('every bot but the Security auditor', () => {
+    expect(goesOffWithOthers({ kind: 'triage' })).toBe(true);
+    expect(goesOffWithOthers({ kind: 'auditor' })).toBe(false);
   });
 });

@@ -1,16 +1,15 @@
 import { BOT_JOB_TITLE } from '../../shared/bots';
 import { isOpencodeModel } from '../../shared/brain';
+import { DreamFailed, sessionOf } from '../dreams/dreamRun';
 import {
   abortable,
-  DreamFailed,
   RUN_GRACE_MS,
   runReason,
-  sessionOf,
   settledWithin,
-} from '../dreams/dreamRun';
+} from '../agents/endRun';
 import { dreamEnv, otherModels } from '../dreams/opencodeDream';
 import type { Platform } from '../platform/Platform';
-import type { runWithInput } from '../services/prSummary';
+import type { runWithInput } from '../agents/run';
 
 /**
  * One OpenCode run of a bot. It borrows the locked-down setup dreams run in (`dreamEnv` with a read-only worktree):

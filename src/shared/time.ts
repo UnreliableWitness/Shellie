@@ -27,6 +27,10 @@ export function dayKey(d: Date): string {
 export const dayStart = (d: Date, shift = 0): Date =>
   new Date(d.getFullYear(), d.getMonth(), d.getDate() + shift);
 
+/** The start of the Monday of `d`'s week, local. */
+export const weekStart = (d: Date): Date =>
+  dayStart(d, -((d.getDay() + 6) % 7));
+
 /** A local date as "4 Nov": a `YYYY-MM-DD` day (local), an ISO moment, epoch ms or a Date; a string that is no date as it is. */
 export const shortDate = (when: string | number | Date): string => {
   const day =

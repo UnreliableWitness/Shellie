@@ -24,7 +24,7 @@ import { configFlags, type GitClient } from '../services/GitClient';
 import type { DreamRunner } from './DreamRunner';
 import type { DreamStore } from './DreamStore';
 import { DREAM_TEST_PREFIX, removeDream, unattendedConfig } from './dreamGit';
-import { settledWithin } from './dreamRun';
+import { settledWithin } from '../agents/endRun';
 import type { OpencodeModelList } from './models';
 import {
   runProps,

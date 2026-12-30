@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BOT_KINDS, type BotPage } from '../../shared/bots';
 import { AdoClient } from '../services/AdoClient';
 import { GitClient } from '../services/GitClient';
-import { runWithInput } from '../services/prSummary';
+import { runWithInput } from '../agents/run';
 import { adoItems, type AdoItems } from '../test-helpers/adoItems';
 import { startAdoServer, type AdoServer } from '../test-helpers/adoServer';
 import { fakeOpencode, type FakeRun } from '../test-helpers/fakeOpencode';

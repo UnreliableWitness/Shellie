@@ -10,15 +10,8 @@ import type { BotCard, BotsView } from '../../../shared/botView';
 import { eur, plural } from '../../format';
 import { HelpTip } from '../ui';
 import { BotAvatar } from './BotAvatar';
-import {
-  chipOf,
-  doesWords,
-  runsHere,
-  runsWhere,
-  trackerWords,
-  whyIdle,
-  type TrackerWords,
-} from './botWords';
+import { chipOf, doesWords, runsHere, runsWhere, whyIdle } from './botWords';
+import { trackerWords, type TrackerWords } from '../../../shared/trackers';
 
 /** What starts the bot, as the table's "Starts when" goes on. */
 export function startsWhen(

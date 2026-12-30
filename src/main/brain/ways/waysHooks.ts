@@ -64,7 +64,7 @@ import { withBrainGit } from '../gitMutex';
 import type { BrainJobRunner, JobPrompt, JobRights } from '../jobs';
 import { linkOpencodePermission } from '../links/linkHooks';
 import { answerJson } from '../project/relate';
-import { findSecrets } from '../secrets';
+import { findSecrets } from '../../secrets/findSecrets';
 import { TEXT_MAX } from '../../trackers/changeAsked';
 import type { WorkComments } from './ends';
 import { knownWays, type KnownWay } from './knownWays';

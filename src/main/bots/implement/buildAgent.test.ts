@@ -9,7 +9,7 @@ import { shimSafePrompt } from '../../platform/windows';
 import type { Repo } from '../../../shared/types';
 import { endMarked } from '../../platform';
 import { claudeSettingsFile } from '../../services/claudeTheme';
-import { runWithInput } from '../../services/prSummary';
+import { runWithInput } from '../../agents/run';
 import { createAgentLaunch } from '../../tasks/agentLaunch';
 import { isWindows, testPlatform } from '../../test-helpers/shell';
 import { testTask } from '../../test-helpers/task';

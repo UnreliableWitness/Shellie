@@ -10,12 +10,8 @@ import { kindName } from '../../../shared/botRecord';
 import { recordWords } from './cockpit/OpensItself';
 import { buildsForYou, buildWaitsWords } from './buildHere';
 import { holdsRepositoryWords, youHave } from './buildWords';
-import {
-  implementSaid,
-  inSentence,
-  waitingForYou,
-  type BotLine,
-} from './botWords';
+import { implementSaid, waitingForYou } from './botWords';
+import { inSentence, type BotLine } from './botLine';
 
 export const pageName = (page: string) => page.replace(/^wiki\//, '');
 

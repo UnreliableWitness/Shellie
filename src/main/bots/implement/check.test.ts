@@ -19,7 +19,7 @@ import {
 import type { Repo, Task } from '../../../shared/types';
 import { GitClient } from '../../services/GitClient';
 import type { GatedConfig } from '../../services/commandsFor';
-import { runWithInput } from '../../services/prSummary';
+import { runWithInput } from '../../agents/run';
 import { aDone, aRound, aTest } from '../../test-helpers/build';
 import {
   cleanupTempRepos,

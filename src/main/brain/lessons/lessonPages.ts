@@ -9,7 +9,7 @@ import { writeLogLine } from '../context';
 import { readPages } from '../pages';
 import { absPath } from '../paths';
 import { pageIdentities, pagesOf, readShelliePages } from '../project/pages';
-import { findSecrets } from '../secrets';
+import { findSecrets } from '../../secrets/findSecrets';
 import { withBrainLock } from '../state';
 
 export const LESSON_BUSY =

@@ -19,7 +19,7 @@ import {
   type Unwatched,
 } from '../../tasks/agentLaunch';
 import { processAlive } from '../../terminalHost/pidFile';
-import { usedOf } from '../claudeBot';
+import { usedOf } from '../../agents/claudeOutput';
 import { obj } from '../report';
 import {
   lastReport,

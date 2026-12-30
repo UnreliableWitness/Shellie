@@ -12,7 +12,7 @@ import { checkAddress, remoteParts } from '../../shared/remoteIdentity';
 import { errorMessage } from '../../shared/errors';
 import { NO_PROMPT } from '../brain/share/repoSignIn';
 import { redact } from '../brain/scrub';
-import { secretValues } from '../brain/secrets';
+import { secretValues } from '../secrets/findSecrets';
 import { pathExists, removeTree, renameWithRetry } from '../fsRetry';
 import {
   GitAbortedError,

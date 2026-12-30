@@ -1,17 +1,18 @@
 import { budgetName } from '../cost/unattendedWords';
 import { shareOf, usedOfLimit } from '../cost/limitWords';
-import type {
-  DreamJournalEntry,
-  DreamProposal,
-  DreamProposalKind,
-  DreamResult,
-  DreamView,
-  DreamWait,
+import {
+  isTaken,
+  type DreamJournalEntry,
+  type DreamProposal,
+  type DreamProposalKind,
+  type DreamResult,
+  type DreamView,
+  type DreamWait,
 } from '../../../shared/dreams';
 import { botModelLabel } from '../../../shared/agentModel';
 import { taskSlug } from '../../../shared/naming';
 import { hhmm, plural, shortDate } from '../../format';
-import { spacedNumber } from './folders';
+import { spacedNumber } from '../../../shared/text';
 
 type ViewRepo = DreamView['repos'][number];
 
@@ -309,18 +310,9 @@ export function proposalLine(
   ].join(' · ');
 }
 
-/** Whether a proposal was taken already: its repo side was sent, or it was added to the brain. Main's `done`. */
-export const taken = (
-  r: Pick<DreamResult, 'repoDone' | 'brain'>,
-  p: Pick<DreamProposal, 'target' | 'skipped'>,
-): boolean =>
-  p.target === 'brain'
-    ? p.skipped === false || Boolean(r.brain?.done)
-    : r.repoDone !== null;
-
 /** The proposals of a result that still wait for the owner, in its order (dropped ones too). */
 export const untaken = (r: DreamResult): DreamProposal[] =>
-  r.proposals.filter((p) => !taken(r, p));
+  r.proposals.filter((p) => !isTaken(r, p));
 
 /** The line under the proposals when the dream's own check removed ideas; null when it removed none. */
 export function checkLine(removedByCheck: number): string | null {

@@ -27,7 +27,7 @@ import {
   claudeResultWithSession,
   ExitError,
   type runWithInput,
-} from '../services/prSummary';
+} from '../agents/run';
 import type { AskProgress } from '../../shared/askProgress';
 import {
   claudeEvent,

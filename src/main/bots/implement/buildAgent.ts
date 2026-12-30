@@ -8,7 +8,7 @@ import { clip, oneLine } from '../../../shared/text';
 import { activeWorkspaces } from '../../../shared/workspaces';
 import { OUT_OF_USAGE } from '../../brain/jobReason';
 import { isOpencodeModel } from '../../../shared/brain';
-import { abortable, RUN_GRACE_MS, settledWithin } from '../../dreams/dreamRun';
+import { abortable, RUN_GRACE_MS, settledWithin } from '../../agents/endRun';
 import { isInside } from '../../paths';
 import type { Platform } from '../../platform/Platform';
 import type { endMarked } from '../../platform';
@@ -18,7 +18,7 @@ import {
   programMissing,
   timedOut,
   type runWithInput,
-} from '../../services/prSummary';
+} from '../../agents/run';
 import type { AgentLaunch } from '../../tasks/agentLaunch';
 import { maskLine } from '../maskLine';
 import { BotCallFailed, BotLimitReached } from '../opencodeBot';

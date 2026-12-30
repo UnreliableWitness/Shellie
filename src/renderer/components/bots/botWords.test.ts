@@ -29,14 +29,13 @@ import {
   usageWords,
   waitingForYou,
   weekOf,
-  AZURE_WORDS,
-  GITHUB_WORDS,
   chipOf,
   holdWords,
   inWords,
   nowOf,
   pauseLines,
 } from './botWords';
+import { AZURE_WORDS, GITHUB_WORDS } from '../../../shared/trackers';
 import {
   botGrant,
   GRANT_BEFORE_BUILDS,

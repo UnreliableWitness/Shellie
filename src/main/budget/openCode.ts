@@ -11,7 +11,7 @@ import {
 import { BOT_JOB_TITLE } from '../../shared/bots';
 import { DREAM_JOB_TITLE } from '../../shared/dreams';
 import { PR_JOB_TITLE, PR_REQUEST_PREFIX } from '../../shared/prDraft';
-import type { Turn } from '../brain/sessionDigest';
+import type { Turn } from '../sessions/sessionDigest';
 import { byTier, type Sized } from '../pricing/requests';
 import type { FoundSession } from '../sessions/allSessions';
 import type { TurnAt } from '../sessions/claudeTranscript';

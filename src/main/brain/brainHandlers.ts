@@ -256,7 +256,7 @@ import {
 } from './share/folder/scrubMarker';
 import { OWN_FOLDER, plainError } from './share/folder/checks';
 import { unsentOf, type FolderBrain } from './share/folder/changeFiles';
-import { secretValues } from './secrets';
+import { secretValues } from '../secrets/findSecrets';
 import { addSource, countSources, listSources, removeSource } from './sources';
 import { attachmentChoices } from './mailAttachments';
 import { addMail } from './mailAdd';

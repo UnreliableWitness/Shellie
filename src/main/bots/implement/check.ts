@@ -31,7 +31,7 @@ import {
   programMissing,
   timedOut,
   type runWithInput,
-} from '../../services/prSummary';
+} from '../../agents/run';
 import { PACKAGE_FOLDERS } from '../../tasks/ignoredWork';
 import { plainLine, testReader } from './testOutput';
 

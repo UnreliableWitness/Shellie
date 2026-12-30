@@ -34,7 +34,7 @@ import {
   runsOn,
 } from '../../shared/bots';
 import type { BudgetStop } from '../../shared/unattended';
-import { SHADOW_PER_DAY } from '../../shared/bots';
+import { goesOffWithOthers, SHADOW_PER_DAY } from '../../shared/bots';
 import { kindTags } from '../../shared/botTags';
 import {
   jobKey,
@@ -935,7 +935,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     if (waitingForTick(s, [bot]).length > 0)
       return ends('It needs your OK first. Give it on the bot’s page.');
     const off = d.store.setup(project).off;
-    if (off !== null && bot.kind !== 'auditor')
+    if (off !== null && goesOffWithOthers(bot))
       return waits(`Bots switched themselves off here: ${off}`);
     if (teamPaused)
       return waits('A colleague paused the bots for the whole team.');

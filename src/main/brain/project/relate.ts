@@ -44,7 +44,7 @@ import {
   type Snapshot,
 } from '../ontology/hooks';
 import { absPath, JOB_OUTPUT } from '../paths';
-import { findSecrets } from '../secrets';
+import { findSecrets } from '../../secrets/findSecrets';
 import {
   RELATE_TOOLS,
   relateClaudeFlags,

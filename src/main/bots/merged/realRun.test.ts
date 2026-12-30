@@ -11,7 +11,7 @@ import { OpenCodeReader, openCodeDbPath } from '../../budget/openCode';
 import { createPlatform } from '../../platform';
 import { AdoClient } from '../../services/AdoClient';
 import { GitClient } from '../../services/GitClient';
-import { runWithInput } from '../../services/prSummary';
+import { runWithInput } from '../../agents/run';
 import { AzureDevOpsTracker } from '../../trackers/AzureDevOpsTracker';
 import { agentCall } from '../agentCall';
 import { BotStore } from '../BotStore';

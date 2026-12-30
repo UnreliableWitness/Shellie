@@ -2,7 +2,7 @@ import { useCallback, useState } from 'react';
 import { api } from '../../api';
 import { useStore } from '../../store';
 import { newBrain } from '../../newBrain';
-import type { BotAction } from './botWords';
+import type { BotAction } from './botLine';
 
 const said = (e: unknown): string =>
   (e instanceof Error ? e.message : String(e)).replace(

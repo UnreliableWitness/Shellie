@@ -294,8 +294,6 @@ import { NoopTelemetry, type Telemetry } from '../telemetry/AppInsightsClient';
 import { changedKeys } from '../telemetry/helpers';
 import { telemetryEnv } from '../usage/telemetryEnv';
 import {
-  claudeResult,
-  programMissing,
   prOpencodeArgs,
   prOpencodeEnv,
   PR_STYLE_FILE,
@@ -303,9 +301,9 @@ import {
   PR_SUMMARY_TIMEOUT_MS,
   prSummaryFlags,
   prSummaryPrompt,
-  runWithInput,
   tidySummary,
 } from '../services/prSummary';
+import { claudeResult, programMissing, runWithInput } from '../agents/run';
 import type { UsageReceiver } from '../usage/UsageReceiver';
 import type { UsageStore } from '../usage/UsageStore';
 import type { ColorScheme, ThemeChoice } from '../../shared/theme';
@@ -338,7 +336,7 @@ import {
   withoutContext,
   closeLine,
 } from '../brain/context';
-import type { Turn } from '../brain/sessionDigest';
+import type { Turn } from '../sessions/sessionDigest';
 import {
   lastAgentTurnAt as lastClaudeTurnAt,
   readClaudeTurns,

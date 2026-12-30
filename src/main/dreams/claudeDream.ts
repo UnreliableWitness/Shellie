@@ -15,7 +15,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { BrainModel } from '../../shared/brain';
 import { DREAM_PROTECTED, isProtectedPath } from '../../shared/dreams';
-import { rulePaths } from '../bots/claudeBot';
+import { rulePaths } from '../agents/claudeOutput';
 import { isInside } from '../paths';
 
 /**

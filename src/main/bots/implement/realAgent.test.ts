@@ -21,7 +21,7 @@ import {
   realNumbers,
   telemetryReceiver,
 } from '../../test-helpers/realBot';
-import { claudeLineOf } from '../claudeBot';
+import { claudeLineOf } from '../../agents/claudeOutput';
 import { buildLogId, type BuildAgentCall } from './buildAgent';
 import { agentSaid } from './buildProgress';
 import {

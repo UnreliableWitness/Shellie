@@ -11,12 +11,9 @@ import { andList } from '../../../../shared/text';
 import { useStore, type BotQuestion } from '../../../store';
 import { AgentPicker } from '../AgentPicker';
 import { startsWhen } from '../BotTable';
-import {
-  inSentence,
-  inWords,
-  trackerWords,
-  type TrackerWords,
-} from '../botWords';
+import { inWords } from '../botWords';
+import { trackerWords, type TrackerWords } from '../../../../shared/trackers';
+import { inSentence } from '../botLine';
 import { TidyUp } from './TidyUp';
 
 type Step = { what: string; more: string };

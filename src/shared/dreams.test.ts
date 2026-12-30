@@ -21,6 +21,7 @@ import {
   widenings,
   type DreamingSettings,
   type DreamsWith,
+  isTaken,
 } from './dreams';
 import { AppSettingsSchema } from './usage';
 
@@ -613,5 +614,28 @@ describe('undoAt and redoAt', () => {
     expect(
       redoAt([change({ undone: true, spent: true }), change({ undone: true })]),
     ).toBe(1);
+  });
+});
+
+describe('isTaken', () => {
+  type R = Parameters<typeof isTaken>[0];
+  const at = '2026-12-01T10:00:00.000Z';
+  const open: R = { repoDone: null, brain: null };
+  const repo = { target: 'repo' } as Parameters<typeof isTaken>[1];
+  const brain = { target: 'brain' } as Parameters<typeof isTaken>[1];
+
+  it('goes by the side the proposal is for', () => {
+    const sent = { ...open, repoDone: { at } } as unknown as R;
+    expect(isTaken(open, repo)).toBe(false);
+    expect(isTaken(sent, repo)).toBe(true);
+    expect(isTaken(sent, brain)).toBe(false);
+  });
+
+  it('a brain proposal is when it was added, or its side is done', () => {
+    const done = { ...open, brain: { done: { at } } } as unknown as R;
+    expect(isTaken(open, brain)).toBe(false);
+    expect(isTaken(open, { ...brain, skipped: true })).toBe(false);
+    expect(isTaken(open, { ...brain, skipped: false })).toBe(true);
+    expect(isTaken(done, brain)).toBe(true);
   });
 });

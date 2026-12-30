@@ -3,6 +3,7 @@ import type { DayLimit } from './dayLimit';
 import { BOT_AGENT_LABELS, botAgentOf, botModelName } from './agentModel';
 import { ConflictClaimSchema } from './brain';
 import { oneLine, plural } from './text';
+import { spacedNumber } from './text';
 
 /** The title every dream session carries, so the job and its sessions can be told apart from normal work. */
 export const DREAM_JOB_TITLE = 'Shellie dream';
@@ -197,10 +198,6 @@ export function canSwitchOn(d: DreamingSettings): null | 'repos' {
     return 'repos';
   return null;
 }
-
-/** 5000000 as "5 000 000". */
-export const spacedNumber = (n: number): string =>
-  String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 
 /**
  * What `next` adds to `prev`, one line each: a repo switched on, a folder a dream may now also change, a brain it may
@@ -567,6 +564,15 @@ const DreamResultSchema = z.object({
     .optional(),
 });
 export type DreamResult = z.infer<typeof DreamResultSchema>;
+
+/** Whether a proposal was taken already: its repo side was sent, opened as a task or closed, or the brain has it. */
+export const isTaken = (
+  r: Pick<DreamResult, 'repoDone' | 'brain'>,
+  p: Pick<DreamProposal, 'target' | 'skipped'>,
+): boolean =>
+  p.target === 'brain'
+    ? p.skipped === false || Boolean(r.brain?.done)
+    : r.repoDone !== null;
 
 /** The proposals of one side of a result that were not dropped. */
 export const keptOn = (

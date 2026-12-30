@@ -1,12 +1,13 @@
 import {
   botModelOf,
   botsOf,
+  goesOffWithOthers,
   type BotPage,
   type BotsAll,
 } from '../../shared/bots';
 import { needsPerson } from '../../shared/botState';
 import type { BotCard } from '../../shared/botView';
-import { stateOf } from '../bots/botHandlers';
+import { stateOf } from '../bots/botSettings';
 import { botHere, type BotHere } from './projectReport';
 
 /**
@@ -33,7 +34,7 @@ export async function botsHere(
     bots.map((b) => {
       const here = botHere(
         stateOf(s, b, now.installId),
-        (now.off !== null && b.kind !== 'auditor') ||
+        (now.off !== null && goesOffWithOthers(b)) ||
           botModelOf(s, b.id) === null ||
           needsPerson(now.holdOf(b)),
       );

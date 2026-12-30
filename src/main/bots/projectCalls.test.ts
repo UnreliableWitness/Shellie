@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultBots, type BotPage, type BotsAll } from '../../shared/bots';
 import { fakeOpencode } from '../test-helpers/fakeOpencode';
 import { testPlatform } from '../test-helpers/shell';
-import { runWithInput } from '../services/prSummary';
+import { runWithInput } from '../agents/run';
 import { BotStore, type BotRun } from './BotStore';
 import { BOT_USED_UP } from './ceiling';
 import { botLimit } from './limit';

@@ -10,6 +10,7 @@ import {
   serverBase,
   unsentCount,
   withPrivateIndex,
+  statusPaths,
 } from './gitUtil';
 
 // real git, many subprocesses per test: slow under load and on the Windows runner
@@ -94,5 +95,15 @@ describe('mapReadCommits', () => {
     expect(mapReadCommits(v, (c) => c)).toBe(false);
     expect(mapReadCommits({ other: 1 }, () => null)).toBeNull();
     expect(mapReadCommits(null, () => null)).toBeNull();
+  });
+});
+
+describe('statusPaths', () => {
+  it('gives the paths, with spaces and other letters as they are', () => {
+    expect(statusPaths(' M wiki/a b.md\0?? wiki/é.md\0')).toEqual([
+      'wiki/a b.md',
+      'wiki/é.md',
+    ]);
+    expect(statusPaths('')).toEqual([]);
   });
 });

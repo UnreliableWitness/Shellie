@@ -11,8 +11,8 @@ import { createInterface } from 'node:readline';
 import { clip, oneLine, plural } from '../../shared/text';
 import { tick } from '../async';
 import { REDACTED, redact } from '../brain/scrub';
-import { secretValues } from '../brain/secrets';
-import { lineTurn } from '../brain/sessionDigest';
+import { secretValues } from '../secrets/findSecrets';
+import { lineTurn } from './sessionDigest';
 import type { LeakMatcher } from '../secrets/LeakMatcher';
 import { LINE_MAX } from './claudeTranscript';
 

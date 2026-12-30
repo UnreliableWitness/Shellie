@@ -1,4 +1,4 @@
-import { findSecrets } from '../secrets';
+import { findSecrets } from '../../secrets/findSecrets';
 
 /**
  * Cleaning what was read from Azure before it is written into the brain, a git folder shared with colleagues:

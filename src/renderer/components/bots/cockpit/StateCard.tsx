@@ -11,13 +11,8 @@ import { plural } from '../../../format';
 import { useStore } from '../../../store';
 import { ConfirmBar, HelpTip } from '../../ui';
 import { Refused } from '../BotBits';
-import {
-  forTheTeam,
-  nowOf,
-  runsWhere,
-  switchedOnTop,
-  type BotLine,
-} from '../botWords';
+import { forTheTeam, nowOf, runsWhere, switchedOnTop } from '../botWords';
+import type { BotLine } from '../botLine';
 import { buildLines, stateSays } from '../buildHere';
 import { useBotActions } from '../useBotActions';
 import { useFocusBack } from '../useFocusBack';

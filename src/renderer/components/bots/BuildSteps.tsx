@@ -9,7 +9,7 @@ import type {
 import { plural } from '../../format';
 import { HelpTip } from '../ui';
 import { EvidenceList, IdeaOf } from './BuildRoute';
-import { inSentence } from './botWords';
+import { inSentence } from './botLine';
 import {
   buildStepRows,
   isGoing,

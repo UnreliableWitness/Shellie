@@ -11,7 +11,7 @@ import {
 } from '../../../shared/botWiki';
 import type { AdoWiki } from '../../../shared/brain';
 import type { ItemDetails } from '../../../shared/tracker';
-import { findSecrets } from '../../brain/secrets';
+import { findSecrets } from '../../secrets/findSecrets';
 import {
   botItemKey,
   jobKey,

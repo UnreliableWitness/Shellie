@@ -12,7 +12,7 @@ import {
 } from '../../../shared/bots';
 import { OpenCodeReader, openCodeDbPath } from '../../budget/openCode';
 import { createPlatform } from '../../platform';
-import { runWithInput } from '../../services/prSummary';
+import { runWithInput } from '../../agents/run';
 import { agentCall } from '../agentCall';
 import { askBot } from './askBot';
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DreamLimit } from '../../../shared/dreams';
-import { parseEuros, parseTokens, spacedNumber } from './folders';
+import { parseEuros, parseTokens } from './folders';
+import { spacedNumber } from '../../../shared/text';
 
 type Kind = 'tokens' | 'eur';
 

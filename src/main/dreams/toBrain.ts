@@ -30,7 +30,7 @@ import { rebuildIndex } from '../brain/indexPage';
 import { parsePage } from '../brain/pages';
 import { absPath, relUnder } from '../brain/paths';
 import { isShellieTarget, isWayTarget } from '../brain/projectGuard';
-import { findSecrets } from '../brain/secrets';
+import { findSecrets } from '../secrets/findSecrets';
 import {
   parseSourceFrontmatter,
   renderSource,
