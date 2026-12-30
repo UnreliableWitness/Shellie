@@ -129,7 +129,13 @@ function dbBytes(file: string): number {
 }
 
 /** One `dreamTokens` read that opened the database: how long it held the caller, the files' bytes and the rows read. */
-export type DreamRead = { ms: number; bytes: number; rows: number };
+export type DreamRead = {
+  ms: number;
+  bytes: number;
+  rows: number;
+  /** The read threw (a locked database after its wait, a broken file); `rows` is 0. */
+  failed?: boolean;
+};
 
 /** A read this long is reported: as long as one `main.stall` reports. */
 const SLOW_DREAM_READ_MS = 1000;
@@ -159,13 +165,14 @@ export function dreamReadReporter(
   let sent = 0;
   return (read) => {
     if (sent >= DREAM_READS_MAX) return;
-    if (sent > 0 && read.ms < SLOW_DREAM_READ_MS) return;
+    if (sent > 0 && !read.failed && read.ms < SLOW_DREAM_READ_MS) return;
     sent++;
     send(
       {
         size: dbSizeBucket(read.bytes),
         rows: read.rows,
         firstMinute: uptimeMs() < 60_000,
+        failed: read.failed === true,
       },
       { durationMs: Math.round(read.ms) },
     );
@@ -648,8 +655,10 @@ export class OpenCodeReader {
     });
     if (kept?.fingerprint === fp) return copy(kept.value);
     const began = performance.now();
-    const db = new DatabaseSync(this.file, { readOnly: true, timeout: 2000 });
+    let reported = false;
+    let db: DatabaseSync | undefined;
     try {
+      db = new DatabaseSync(this.file, { readOnly: true, timeout: 2000 });
       const rows = db
         .prepare(
           `${withChildren(db, 'SELECT id FROM session WHERE substr(title, 1, ?) = ?')} SELECT message.id AS id, message.session_id AS session_id, message.data AS data FROM message JOIN tree ON tree.id = message.session_id WHERE message.time_created >= ? AND message.time_created < ?`,
@@ -659,6 +668,7 @@ export class OpenCodeReader {
         session_id: string;
         data: string;
       }[];
+      reported = true;
       this.opts.onDreamRead?.({
         ms: performance.now() - began,
         bytes: dbBytes(this.file),
@@ -677,8 +687,18 @@ export class OpenCodeReader {
         value: copy({ tokens, requests }),
       });
       return { tokens, requests };
+    } catch (e) {
+      // A locked database waits out its timeout and throws: that stall is the one worth telling apart.
+      if (!reported)
+        this.opts.onDreamRead?.({
+          ms: performance.now() - began,
+          bytes: dbBytes(this.file),
+          rows: 0,
+          failed: true,
+        });
+      throw e;
     } finally {
-      db.close();
+      db?.close();
     }
   }
 

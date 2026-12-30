@@ -15,7 +15,11 @@ or large database, or one OpenCode was writing. Which of these it was could not 
 - The app sends these as `opencode.dreamTokens` (`docs/telemetry.md`): the launch's first read and each read of 1 s or
   more, at most 20 per launch, with the size in a bucket and whether the app had run less than a minute.
 
+- A read that throws (a locked database after its 2 s wait, a broken file) is reported too, always, with `failed: true`.
+
 ## Not done, and why
+
+This change only measures; it does not close #758.
 
 The spec also asked to hold back the first read until startup has settled while keeping every caller's result the same.
 Both cannot hold at once: the reads in the first minute come from the bots and dreams pages (`bot:get`, `dream:get`), the

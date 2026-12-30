@@ -994,6 +994,23 @@ describe('OpenCodeReader dream reads', () => {
     expect(none).toEqual([]);
   });
 
+  it('dreamTokens says so when the read throws, as a locked database does after its wait', () => {
+    const { file, close } = makeDb();
+    close();
+    // Not a database: the query throws, as a lock does after the timeout.
+    writeFileSync(file, 'x'.repeat(4096));
+    const reads: { failed?: boolean; rows: number }[] = [];
+    const r = new OpenCodeReader(file, { onDreamRead: (m) => reads.push(m) });
+    expect(() => r.dreamTokens(1000, 2000)).toThrow();
+    expect(reads).toEqual([
+      expect.objectContaining({
+        failed: true,
+        rows: 0,
+        ms: expect.any(Number),
+      }),
+    ]);
+  });
+
   it('dreamReadReporter sends the launch\u2019s first read and the slow ones, in buckets, and stops after twenty', () => {
     const sent: unknown[][] = [];
     let uptime = 5_000;
@@ -1005,9 +1022,20 @@ describe('OpenCodeReader dream reads', () => {
     uptime = 120_000;
     report({ ms: 40, bytes: 1024, rows: 1 });
     report({ ms: 1200, bytes: 5 * 1024 * 1024, rows: 2 });
+    report({ ms: 2000, bytes: 0, rows: 0, failed: true });
     expect(sent).toEqual([
-      [{ size: '100-1000', rows: 41, firstMinute: true }, { durationMs: 6160 }],
-      [{ size: '<10', rows: 2, firstMinute: false }, { durationMs: 1200 }],
+      [
+        { size: '100-1000', rows: 41, firstMinute: true, failed: false },
+        { durationMs: 6160 },
+      ],
+      [
+        { size: '<10', rows: 2, firstMinute: false, failed: false },
+        { durationMs: 1200 },
+      ],
+      [
+        { size: '<10', rows: 0, firstMinute: false, failed: true },
+        { durationMs: 2000 },
+      ],
     ]);
     for (let i = 0; i < 30; i++) report({ ms: 2000, bytes: 0, rows: 0 });
     expect(sent).toHaveLength(20);
