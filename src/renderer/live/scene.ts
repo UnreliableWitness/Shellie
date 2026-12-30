@@ -288,6 +288,20 @@ const percent = (n: number) =>
 const perMinute = (n: Now, p: LivePulse) =>
   n.times / Math.max(1, (p.to - p.from) / 60);
 
+/** Why there is no code under a service; nothing when there is. */
+function noCode({ code }: RunningService): Lid['rows'] {
+  switch (code.is) {
+    case 'unknown':
+      return [{ text: 'Its code: nobody said yet', tone: 'wait' }];
+    case 'not-ours':
+      return [{ text: 'Not our code', tone: 'dim' }];
+    case 'repository':
+      return code.repoId === null
+        ? [{ text: 'Its code is not on this computer', tone: 'dim' }]
+        : [];
+  }
+}
+
 /** The figures of a service: now when they are known, beside what is usual. */
 function serviceLid(
   s: RunningService,
@@ -311,6 +325,7 @@ function serviceLid(
               },
             ]
           : []),
+        ...noCode(s),
       ],
     };
   const u = s.usual;
@@ -331,6 +346,7 @@ function serviceLid(
             .join(', '),
           tone: 'dim',
         },
+        ...noCode(s),
       ],
     };
   const isBad = isWorse(n, u);
@@ -357,6 +373,7 @@ function serviceLid(
           ]
         : []),
       { text: `Usually ${usual}`, tone: 'dim' },
+      ...noCode(s),
     ],
   };
 }
@@ -540,7 +557,9 @@ function runningStage(
         ? []
         : [
             {
-              text: 'Code that runs nowhere we know of',
+              text: running.services.some((s) => s.code.is === 'unknown')
+                ? 'Code: nobody said yet in which service it runs'
+                : 'Code that runs nowhere we know of',
               x: g.runs[0] + CELL.w * 0.6,
               z: g.othersTop - 40,
             },
@@ -588,15 +607,6 @@ function runningStage(
         name: s.name,
         stays: true,
       })),
-      ...cuts
-        .filter((c) => !houses.has(c.key))
-        .map((c) => ({
-          key: c.key,
-          look: 'block' as const,
-          rect: at(c.key),
-          name: null,
-          stays: false,
-        })),
     ],
   };
 }

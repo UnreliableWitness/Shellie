@@ -1,7 +1,11 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { LivePulse, LiveRunning } from '../../shared/liveRunning';
+import type {
+  LivePulse,
+  LiveRunning,
+  RunningService,
+} from '../../shared/liveRunning';
 import type { LiveBranch, LiveFacts } from '../../shared/liveView';
 import type { LiveTold } from '../live/engine';
 import type { Connection } from '../../shared/types';
@@ -323,15 +327,50 @@ describe('LiveScreen', () => {
       expect(drawn.pulses.at(-1)).toBeNull();
     });
 
-    it('offers to say whose code a service is, from close by', async () => {
+    it('says of how many services nobody said whose code it is, and offers to', async () => {
+      const service = (
+        name: string,
+        code: RunningService['code'],
+      ): RunningService => ({
+        key: `service ${name}`,
+        name,
+        usual: null,
+        logs: true,
+        routes: [],
+        otherRoutes: 0,
+        calls: [],
+        code,
+      });
+      open({
+        'live:running': async () =>
+          runs({
+            services: [
+              service('orders', { is: 'unknown' }),
+              service('mailer', { is: 'not-ours' }),
+            ],
+          }),
+        'live:pulse': async () => pulse(),
+      });
+      await shown();
+      expect(
+        screen.getByText('Nobody said yet which code runs in 1 service.'),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole('button', { name: 'Say which code runs where' }),
+      ).toBeInTheDocument();
+      act(() => drawn.on!.told({ ...told, codeOf: 'orders' }));
+      expect(
+        screen.getByRole('button', { name: 'Say where the code of orders is' }),
+      ).toBeInTheDocument();
+    });
+
+    it('asks for no code when it is known of every service', async () => {
       open({
         'live:running': async () => runs(),
         'live:pulse': async () => pulse(),
       });
-      await shown({ codeOf: 'orders' });
-      expect(
-        screen.getByRole('button', { name: 'Say where the code of orders is' }),
-      ).toBeInTheDocument();
+      await shown();
+      expect(screen.queryByText(/Nobody said yet/)).toBeNull();
     });
 
     it('shows the code when what runs cannot be read', async () => {

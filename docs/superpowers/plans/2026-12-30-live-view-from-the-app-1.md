@@ -30,9 +30,9 @@ systems and code on one grid; the engine that is there draws it.
 
 ## Tasks
 
-- [ ] 1. `src/shared/liveRunning.ts`, `traffic/disk.ts` (`runningIn`), `traffic/ask.ts` (`askNow`), `src/main/live/running.ts`,
+- [x] 1. `src/shared/liveRunning.ts`, `traffic/disk.ts` (`runningIn`), `traffic/ask.ts` (`askNow`), `src/main/live/running.ts`,
       `src/main/live/pulse.ts`, IPC `live:running` and `live:pulse`; tests on a brain in a folder with a made-up log
-- [ ] 2. `src/renderer/live/grid.ts` (places and ways), `scene.ts`; tests: nothing overlaps, every call has a way
-- [ ] 3. `engine.ts`, `lids.ts`: sheets over services, calls, fading; `LiveScreen.tsx`: environment, figures' time, whose code
-- [ ] 4. Seen in a browser on a made-up shop; the frame time beside that of today's view
-- [ ] 5. Change note, `docs/words.md` and `docs/telemetry.md` when they need it, all checks, pull request
+- [x] 2. `src/renderer/live/grid.ts` (places and ways), `scene.ts`; tests: nothing overlaps, every call has a way
+- [x] 3. `engine.ts`, `lids.ts`: sheets over services, calls, fading; `LiveScreen.tsx`: environment, figures' time, whose code
+- [x] 4. Seen in a browser on a made-up shop; the frame time beside that of today's view
+- [x] 5. Change note, `docs/words.md` and `docs/telemetry.md` when they need it, all checks, pull request
