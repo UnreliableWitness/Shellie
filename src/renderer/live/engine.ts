@@ -139,6 +139,11 @@ const LOOKS: Record<
   routes: { y: 30, gone: 0.72, isTraffic: true },
 };
 
+/** From afar what runs floats above its code; from close by it comes down to where the way in begins. */
+const FLOAT = 76;
+const floatOf = (d: number) => smooth(430, 860, d);
+const CYAN: Color = [0.22, 0.62, 0.82];
+
 const PAGE_LIFT = 44;
 /** Calls run over the code; what goes on with the code itself runs under them, on the ground. */
 const CALL_HEIGHT = 14;
@@ -859,7 +864,10 @@ export class LiveEngine {
     if (!s) return;
     const was = this.all.d;
     // The heading has a line more over what runs.
-    this.all = c.toSee(s.home, s.services.length > 0 ? 150 : undefined);
+    this.all =
+      s.services.length > 0
+        ? c.toSee(s.home, 150, (d) => FLOAT * floatOf(d))
+        : c.toSee(s.home);
     c.whole = c.toSee([...s.home, ...s.cards.map((k) => k.rect), s.below]).d;
     if (c.d === was) Object.assign(c, this.home());
   }
@@ -1340,6 +1348,8 @@ export class LiveEngine {
       cap?: number;
       color: Color;
       a: number;
+      /** Soft light on what is there, no paint over it. */
+      glows?: boolean;
     },
   ): void {
     if (this.stripCount >= STRIPS) return;
@@ -1355,7 +1365,7 @@ export class LiveEngine {
         r * o.a,
         g * o.a,
         bl * o.a,
-        o.a,
+        o.glows ? -1 : o.a,
       ],
       this.stripCount++ * 12,
     );
@@ -1389,6 +1399,14 @@ export class LiveEngine {
         ...o,
         a: o.a * (1 - q / o.pieces) ** 1.5,
       });
+      this.strip([b[0] + ox, b[1] + oz], [a[0] + ox, a[1] + oz], {
+        ...o,
+        wide: o.wide * 5,
+        px: o.px * 4,
+        cap: 26,
+        a: o.a * 0.4 * (1 - q / o.pieces),
+        glows: true,
+      });
     }
   }
 
@@ -1413,6 +1431,7 @@ export class LiveEngine {
           a: 0.6,
         });
       }
+    this.layBeams(scene, moment);
     this.layCalls(scene, now, moment);
     const pieces = this.camera.d < 500 ? 14 : 7;
     for (const [k, p] of this.pulses.entries()) {
@@ -1455,17 +1474,63 @@ export class LiveEngine {
     }
   }
 
+  /** Light from a service down to its code. Where nobody said whose code it is, it ends in the air. */
+  private layBeams(scene: Scene, moment: Moment): void {
+    const float = floatOf(this.camera.d);
+    if (float <= 0.02) return;
+    for (const s of scene.services) {
+      const lid = this.lids.find(
+        (l) => l.pane.look === 'service' && l.pane.rect === s.rect,
+      );
+      if (!lid) continue;
+      const [x, z, w, h] = s.rect;
+      const top = lid.y;
+      const isUnsaid = s.code.is === 'unknown';
+      if (!s.hasCode && !isUnsaid) continue;
+      const color = lid.lid?.isBad ? RED : isUnsaid ? AMBER : CYAN;
+      const foot = s.hasCode ? 4 : top - 30;
+      const ends = [
+        [x, z],
+        [x + w, z],
+        [x + w, z + h],
+        [x, z + h],
+      ] as const;
+      ends.forEach((from, k) =>
+        this.curtain(from, ends[(k + 1) % 4]!, {
+          top,
+          foot,
+          color,
+          a: float * (isUnsaid ? 0.09 : 0.15),
+        }),
+      );
+    }
+  }
+
+  /** A wall of light between two points; `foot` is above 0. */
+  private curtain(
+    a: readonly [number, number],
+    b: readonly [number, number],
+    o: { top: number; foot: number; color: Color; a: number },
+  ): void {
+    if (this.stripCount >= STRIPS) return;
+    this.strips.set(
+      [...a, ...b, o.top, 0, 0, -o.foot, ...o.color, o.a],
+      this.stripCount++ * 12,
+    );
+  }
+
   /** Who calls whom: a line each, thicker the more it is used, and at Now a pulse for each call there was. */
   private layCalls(scene: Scene, now: number, moment: Moment): void {
     this.isBusy = false;
     // Close to the code they would lie across it.
     const near = smooth(150, 260, this.camera.d);
     if (near <= 0.01) return;
+    const height = mix(CALL_HEIGHT, FLOAT - 3, floatOf(this.camera.d));
     for (const c of this.calls) {
       // A long line comes much nearer at one end than its middle is.
-      if (this.isOff(c.bounds, CALL_HEIGHT, 3)) continue;
+      if (this.isOff(c.bounds, height, 3)) continue;
       const { isBad, isStill, every: often, fails } = scene.traffic(c, moment);
-      const color: Color = isBad ? RED : [0.4, 0.5, 0.6];
+      const color: Color = isBad ? RED : [0.26, 0.55, 0.7];
       const a = near * (isStill ? 0.28 : 0.72);
       const wide = 1 + Math.log10(1 + c.usual.perDay) * 0.55;
       const { points } = c.way;
@@ -1476,7 +1541,7 @@ export class LiveEngine {
         strong: number,
       ) =>
         this.strip(p, q, {
-          y: CALL_HEIGHT,
+          y: height,
           wide: wide * more,
           px: 1.1 * more,
           cap: 7,
@@ -1503,7 +1568,7 @@ export class LiveEngine {
           long: TAIL * 0.7,
           pieces: 5,
           off: 0,
-          y: CALL_HEIGHT + 0.4,
+          y: height + 0.4,
           wide: isRed ? 5 : 3.4,
           px: isRed ? 3.6 : 2.6,
           cap: 7,
@@ -1543,6 +1608,7 @@ export class LiveEngine {
     const isLidTime = now - this.lidAt > 200;
     if (isLidTime) this.lidAt = now;
     let seesTraffic = false;
+    const float = scene.services.length > 0 ? floatOf(c.d) : 0;
     for (const l of this.lids) {
       const { look, rect, name, stays } = l.pane;
       const { y, gone: goneAt, isTraffic } = LOOKS[look];
@@ -1557,7 +1623,7 @@ export class LiveEngine {
           : stays
             ? 1
             : 1 - gone;
-      l.y = y ?? mix(13, 24, 1 - l.alpha);
+      l.y = y === null ? mix(13, 24, 1 - l.alpha) : mix(y, FLOAT, float);
       const isSeen =
         q === null ||
         (q[0] > -wide &&
@@ -1587,9 +1653,9 @@ export class LiveEngine {
           w,
           h,
           l.y,
-          l.alpha * 0.94,
+          l.alpha * 0.92,
           l.lid.isBad ? 1 : 0,
-          0,
+          look === 'small' ? 1 : 0,
         ]),
       );
     }

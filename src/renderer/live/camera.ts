@@ -36,7 +36,7 @@ export class Camera {
 
   private view() {
     const pitch = mix(1.5533, 0.74, smooth(60, 900, this.d));
-    const turn = mix(0, 0.5, smooth(90, 1000, this.d));
+    const turn = mix(0, 0.36, smooth(90, 1000, this.d));
     const c = Math.cos(pitch);
     const dir: V3 = [Math.sin(turn) * c, Math.sin(pitch), Math.cos(turn) * c];
     const right: V3 = [Math.cos(turn), 0, -Math.sin(turn)];
@@ -130,6 +130,8 @@ export class Camera {
   toSee(
     rects: readonly (readonly [number, number, number, number])[],
     top = 104,
+    /** How high something stands on them, from that far. */
+    high_: (d: number) => number = () => 0,
   ): Spot {
     const try_ = new Camera();
     try_.w = this.w;
@@ -149,8 +151,10 @@ export class Camera {
     // It turns as it comes nearer, so it goes there in steps.
     for (let i = 0; i < 24; i++) {
       try_.update();
-      const seen = corners.flatMap(([x, z]) => try_.project(x, 0, z) ?? []);
-      if (seen.length < corners.length * 3) {
+      const seen = corners.flatMap(([x, z]) =>
+        [0, high_(try_.d)].flatMap((y) => try_.project(x, y, z) ?? []),
+      );
+      if (seen.length < corners.length * 6) {
         try_.d *= 1.5;
         continue;
       }

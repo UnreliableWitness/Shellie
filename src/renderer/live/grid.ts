@@ -7,7 +7,9 @@ import { wayOf, type Point, type Way } from './ways';
  * from it. Between the rows and columns there is room for the calls. Pure, as `layout.ts`.
  */
 
-export const CELL = { w: 235, h: 190, gapX: 64, gapZ: 64 };
+export const CELL = { w: 235, h: 190, gapX: 64, gapZ: 96 };
+/** Above the systems: the name of the code under the last services is read between them. */
+const SYSTEMS_GAP = 156;
 const SMALL = { w: 108, h: 70, gapZ: 44 };
 const CARD: [w: number, h: number] = [160, 92];
 /** Above the work: its name, and the ways to it. */
@@ -168,8 +170,8 @@ export function gridOf(o: GridIn): Grid {
   o.systems.forEach((key, i) => {
     const across = columns * 2;
     if (i % across === 0) {
-      z += i === 0 ? CELL.gapZ : SMALL.gapZ;
-      row(SMALL.h, i === 0 ? CELL.gapZ : SMALL.gapZ);
+      z += i === 0 ? SYSTEMS_GAP : SMALL.gapZ;
+      row(SMALL.h, i === 0 ? SYSTEMS_GAP : SMALL.gapZ);
     }
     const at = i % across;
     const r = rows.length - 1;

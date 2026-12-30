@@ -61,7 +61,7 @@ fn box(v:u32,a:vec4f,y0:f32,y1:f32)->array<vec3f,2>{let f=v/6u;let q=Q[v%6u];var
  let r=box(v,a,s.d.y,s.c.x);o.w=r[0];o.n=r[1];o.p=u.vp*vec4f(r[0],1.);o.uv=Q[v%6u];
  o.k=vec4f(s.c.y,s.d.w,s.d.z,s.c.w);return o;}
 @fragment fn boxF(o:B)->@location(0)vec4f{
- let sun=normalize(vec3f(-.55,.7,.45));var c=vec3f(.072,.073,.077);
+ let g=o.w.xz/40.;let gw=fwidth(g);let sun=normalize(vec3f(-.55,.7,.45));var c=vec3f(.072,.073,.077);
  if(o.k.y>.5){c=vec3f(.030,.031,.033)+vec3f(.005)*o.k.z;}
  let e=min(o.uv,1.-o.uv)/max(fwidth(o.uv),vec2f(1e-6));let line=1.-smoothstep(.4,1.5,min(e.x,e.y));
  let dif=max(dot(o.n,sun),0.);c*=.35+1.05*dif;
@@ -69,6 +69,8 @@ fn box(v:u32,a:vec4f,y0:f32,y1:f32)->array<vec3f,2>{let f=v/6u;let q=Q[v%6u];var
  else{c*=.35+.75*o.uv.y*o.uv.y;}
  let l=1.-smoothstep(.2,1.5,distance(o.w.xz,vec2f(-250.,-120.))/950.);c*=.65+.6*l;
  if(o.k.w>=30.){c=mix(c,vec3f(.16,.50,.20),(o.k.w-30.)*select(.35,1.,o.n.y>.5));}else if(o.k.w>=20.){c=mix(c,vec3f(.85,.16,.2),(o.k.w-20.)*select(.35,1.,o.n.y>.5));}else if(o.k.w>=10.){c=mix(c,vec3f(.10,.36,.62),(o.k.w-10.)*select(.35,1.,o.n.y>.5)*mix(.3,1.,smoothstep(8.,90.,u.dist)));}
+ if(o.k.y>.5&&o.k.z<.5&&o.n.y>.5){let gd=abs(fract(g-.5)-.5)/max(gw,vec2f(1e-6));
+  let gl=1.-smoothstep(.2,1.2,min(gd.x,gd.y));let far=1.-smoothstep(.1,.45,max(gw.x,gw.y));c+=vec3f(.018,.042,.058)*gl*far;}
  if(o.k.x>.5){c*=.62;}
  return vec4f(c,1.);}
 struct T{@builtin(position)p:vec4f,@location(0)uv:vec2f}
@@ -77,9 +79,18 @@ struct P{r:vec4f,k:vec4f}
 @group(1)@binding(1) var shot:texture_2d<f32>;
 @vertex fn panV(@builtin(vertex_index)v:u32)->T{let q=Q[v];var o:T;o.uv=q;o.p=u.vp*vec4f(pan.r.x+q.x*pan.r.z,pan.k.x,pan.r.y+q.y*pan.r.w,1.);return o;}
 @fragment fn panF(o:T)->@location(0)vec4f{let c=textureSample(shot,samp,o.uv).rgb;let e=min(o.uv,1.-o.uv)/fwidth(o.uv);let l=1.-smoothstep(.5,1.6,min(e.x,e.y));
- return vec4f(mix(c,select(vec3f(.42,.50,.58),vec3f(.95,.35,.4),pan.k.z>.5),l*.85)*pan.k.y,pan.k.y);}
-struct Z{@builtin(position)p:vec4f,@location(0)c:vec4f}
-@vertex fn stripV(@builtin(vertex_index)v:u32,@location(0)a:vec4f,@location(1)b:vec4f,@location(2)c:vec4f)->Z{let q=Q[v];var o:Z;let d=normalize(a.zw-a.xy+vec2f(1e-6));let m=mix(a.xy,a.zw,q.x);
- let px=u.px*distance(vec3f(m.x,b.x,m.y),u.cam);var wd=max(b.y,b.z*px);if(b.w>0.){wd=min(wd,b.w*px);}let s=m+vec2f(-d.y,d.x)*(q.y-.5)*wd+d*(q.x-.5)*min(wd,.4)*0.;o.p=u.vp*vec4f(s.x,b.x,s.y,1.);o.c=c;return o;}
-@fragment fn stripF(o:Z)->@location(0)vec4f{return o.c;}
+ let q=min(o.uv,1.-o.uv)*pan.r.zw/min(pan.r.z,pan.r.w);let corner=1.-smoothstep(.16,.2,max(q.x,q.y));
+ let rim=select(select(vec3f(.34,.62,.78),vec3f(.58,.52,.86),pan.k.w>.5),vec3f(1.,.36,.42),pan.k.z>.5);
+ let thick=(1.-smoothstep(1.8,3.2,min(e.x,e.y)))*corner;
+ return vec4f(mix(c,rim,max(l*.6,thick))*pan.k.y,pan.k.y);}
+struct Z{@builtin(position)p:vec4f,@location(0)c:vec4f,@location(1)uv:vec2f,@location(2)@interpolate(flat)k:u32}
+@vertex fn stripV(@builtin(vertex_index)v:u32,@location(0)a:vec4f,@location(1)b:vec4f,@location(2)c:vec4f)->Z{let q=Q[v];var o:Z;o.uv=q;o.c=c;o.k=select(0u,1u,c.a<0.);
+ if(b.w<0.){let g=mix(a.xy,a.zw,q.x);o.k=2u;o.p=u.vp*vec4f(g.x,mix(-b.w,b.x,q.y),g.y,1.);return o;}
+ let d=normalize(a.zw-a.xy+vec2f(1e-6));let m=mix(a.xy,a.zw,q.x);
+ let px=u.px*distance(vec3f(m.x,b.x,m.y),u.cam);var wd=max(b.y,b.z*px);if(b.w>0.){wd=min(wd,b.w*px);}let s=m+vec2f(-d.y,d.x)*(q.y-.5)*wd+d*(q.x-.5)*min(wd,.4)*0.;o.p=u.vp*vec4f(s.x,b.x,s.y,1.);return o;}
+@fragment fn stripF(o:Z)->@location(0)vec4f{
+ let e=min(o.uv.x,1.-o.uv.x)/max(fwidth(o.uv.x),1e-6);
+ if(o.k==1u){let y=(o.uv.y-.5)*2.;let f=exp(-y*y*5.);return vec4f(o.c.rgb*f,0.);}
+ if(o.k==2u){let rim=1.-smoothstep(.4,1.6,e);let up=o.uv.y;return vec4f(o.c.rgb*(o.c.a*(.25+.75*up*up)+rim*(.35+.65*up)*min(1.,o.c.a*5.)),0.);}
+ return o.c;}
 `;

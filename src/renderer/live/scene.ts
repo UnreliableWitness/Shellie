@@ -16,6 +16,7 @@ import {
   type RunningService,
   type Usual,
 } from '../../shared/liveRunning';
+import type { SystemKind } from '../../shared/running';
 import { plural } from '../../shared/text';
 import { callOrder, CELL, gridOf } from './grid';
 import {
@@ -94,6 +95,10 @@ export type Lid = {
   rows: { text: string; tone: Tone }[];
   /** Something is wrong with it: it is drawn red. */
   isBad?: boolean;
+  /** How a service goes, when it is not bad: at its side, to be seen from afar. */
+  stripe?: Tone;
+  /** What kind of system it is. */
+  icon?: SystemKind;
   /** Instead of the figure: the routes of a service, `share` of the one that is asked most. */
   routes?: { name: string; text: string; share: number; tone: Tone }[];
 };
@@ -153,7 +158,13 @@ export type Scene = {
   plates: { rect: Rect; deep: boolean }[];
   calls: SceneCall[];
   /** The services by their place, each with whose code it is. */
-  services: { rect: Rect; name: string; code: RunningService['code'] }[];
+  services: {
+    rect: Rect;
+    name: string;
+    code: RunningService['code'];
+    /** It stands on its code. */
+    hasCode: boolean;
+  }[];
   notes: { text: string; x: number; z: number }[];
   /** What is seen when it opens, and after "Show all". */
   home: Rect[];
@@ -314,6 +325,7 @@ function serviceLid(
   if (!s.usual)
     return {
       big: '',
+      stripe: 'dim',
       unit: s.logs ? 'No requests seen' : 'It has no log',
       rows: [
         ...bot,
@@ -334,6 +346,7 @@ function serviceLid(
   if (!p || !n)
     return {
       big: about(u.perDay),
+      stripe: u.quiet ? 'dim' : 'plain',
       unit: 'requests a day',
       rows: [
         ...bot,
@@ -352,6 +365,7 @@ function serviceLid(
   const isBad = isWorse(n, u);
   return {
     isBad,
+    stripe: n.times > 0 ? 'good' : 'dim',
     big: about(perMinute(n, p)),
     unit: 'requests a minute',
     rows: [
@@ -572,6 +586,7 @@ function runningStage(
       rect: at(s.key),
       name: s.name,
       code: s.code,
+      hasCode: homeOf(s) !== null,
     })),
     panes: [
       ...running.services.flatMap((s): Pane[] => {
@@ -858,7 +873,12 @@ export function sceneOf(
     }
     const system = running?.systems.find((s) => s.key === key);
     if (system)
-      return { big: '', unit: '', rows: [{ text: system.kind, tone: 'dim' }] };
+      return {
+        big: '',
+        unit: '',
+        icon: system.kind,
+        rows: [{ text: system.kind, tone: 'dim' }],
+      };
     const block = blocks.find((b) => b.key === key);
     if (block) {
       const n = m.count((s) => s.from === key && s.to === 'below');
