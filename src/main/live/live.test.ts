@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BotPr } from '../../shared/botTracker';
@@ -264,6 +265,30 @@ describe('live branches', () => {
     const all = await createLive(deps).branches('c1');
     expect(all).toHaveLength(1);
     expect(all[0]).toMatchObject({ who: 'you', pages: [] });
+  });
+
+  it('reads each file of a branch once per look', async () => {
+    const t = task();
+    fs.writeFileSync(path.join(t.worktreePath!, 'other.ts'), 'o1\n');
+    deps.tasks = () => [t];
+    deps.builds = async () => [aBuild({ taskId: t.id, state: 'running' })];
+    const read = vi.spyOn(fsp, 'readFile');
+    const [b] = await createLive(deps).branches('c1');
+    const files = read.mock.calls
+      .map((c) => String(c[0]))
+      .filter((f) => f.startsWith(t.worktreePath!));
+    read.mockRestore();
+    expect(b!.pages.map((p) => p.path)).toEqual([
+      'a.ts',
+      'new file.ts',
+      'other.ts',
+    ]);
+    expect(b!.files.every((f) => f.changed.length === 0 || f.marks)).toBe(true);
+    expect(files.toSorted()).toEqual(
+      ['a.ts', 'new file.ts', 'other.ts'].map((f) =>
+        path.join(t.worktreePath!, f),
+      ),
+    );
   });
 });
 
