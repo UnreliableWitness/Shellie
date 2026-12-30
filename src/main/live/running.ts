@@ -239,7 +239,12 @@ export function createRunning(d: RunningDeps) {
         openLog(d, env.subscriptionId, l.id),
       ),
     );
-    logs.set(key, { until: d.now() + PASS_MS, readers });
+    const opened = { until: d.now() + PASS_MS, readers };
+    logs.set(key, opened);
+    // Also when nobody asks any more: a pass is not kept longer than it is used.
+    setTimeout(() => {
+      if (logs.get(key) === opened) logs.delete(key);
+    }, PASS_MS).unref();
     return readers;
   };
 
