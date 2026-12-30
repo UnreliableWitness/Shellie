@@ -7,6 +7,7 @@ import {
 import type { LiveFacts } from '../../shared/liveView';
 import { errorMessage } from '../../shared/errors';
 import { LIVE } from '../../shared/liveView';
+import { plural } from '../../shared/text';
 import { api } from '../api';
 import { HelpTip } from '../components/ui';
 import type { LiveEngine, LiveTold } from '../live/engine';
@@ -243,6 +244,8 @@ function LiveProject({ id, name }: { id: string; name: string }) {
         : pulse
           ? `Figures of ${hhmm(pulse.from * 1000)} to ${hhmm(pulse.to * 1000)}.`
           : 'Asking what goes on now…';
+  const unsaid =
+    running?.services.filter((s) => s.code.is === 'unknown').length ?? 0;
   const toAzure = () => {
     if (running)
       useStore.getState().go({
@@ -272,6 +275,11 @@ function LiveProject({ id, name }: { id: string; name: string }) {
                   Above is what runs in {running.name}: each service with its
                   requests, and the systems it uses. Come nearer to a service
                   for its routes, and nearer still for its code.
+                </p>
+                <p>
+                  The lines of text under a service are the repository it is
+                  made from. A repository beside them runs in no service that
+                  the brain knows of, or nobody said so yet.
                 </p>
                 <p>
                   A line is a service that calls another, or uses a system. A
@@ -342,10 +350,18 @@ function LiveProject({ id, name }: { id: string; name: string }) {
                     Read its traffic
                   </button>
                 )}
-                {told.codeOf && (
-                  <button type="button" className="btn" onClick={toAzure}>
-                    Say where the code of {told.codeOf} is
-                  </button>
+                {unsaid > 0 && (
+                  <>
+                    <span>
+                      Nobody said yet which code runs in{' '}
+                      {plural(unsaid, 'service')}.
+                    </span>
+                    <button type="button" className="btn" onClick={toAzure}>
+                      {told.codeOf
+                        ? `Say where the code of ${told.codeOf} is`
+                        : 'Say which code runs where'}
+                    </button>
+                  </>
                 )}
               </p>
             )}

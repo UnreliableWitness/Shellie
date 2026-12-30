@@ -1812,7 +1812,7 @@ export class LiveEngine {
     for (const b of scene.blocks) {
       const lid = this.lids.find((l) => l.pane.key === b.key);
       const [x, z, w, h] = b.rect;
-      // Under services it is named at its foot: above stand they.
+      // Beside what runs it has no figures over it, and is named at its foot: it is code, and no service.
       const q = lid
         ? c.project(x + w / 2, lid.y, z)
         : c.project(x + w / 2, 1, z + h);
@@ -1824,11 +1824,7 @@ export class LiveEngine {
           a,
         });
       else if (wide > 90)
-        this.put(g, `Code of ${b.name}`, q[0], q[1] + 12, 13, {
-          a,
-          color: QUIET,
-          weight: 400,
-        });
+        this.put(g, `Code of ${b.name}`, q[0], q[1] + 13, 15, { a });
     }
     for (const n of scene.notes) {
       const q = c.project(n.x, 1, n.z);

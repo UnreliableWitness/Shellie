@@ -235,12 +235,36 @@ describe('what runs', () => {
     ]);
     // Nothing lies under it: its figures stay.
     expect(looks('service mail')).toEqual([['service', true]]);
-    // Of the code no service comes from, the figures are of the code.
+    // Code has no figures over it, on its own neither: it would look like a service.
     expect(looks('r1:0')).toEqual([]);
-    expect(looks('r2:0')).toEqual([['block', false]]);
-    expect(s.notes).toHaveLength(1);
+    expect(looks('r2:0')).toEqual([]);
     expect(s.calls).toHaveLength(2);
     expect(s.place).toBe('prod');
+  });
+
+  it('says why there is no code under a service, and why code is on its own', () => {
+    const of = (code: RunningService['code']) => {
+      const s = sceneOf(
+        facts({ repos: [repo(), repo({ id: 'r2', name: 'tools' })] }),
+        { ...running, services: [service('web', { code })] },
+      );
+      const { rows } = s.lid(
+        { key: 'service web', look: 'service' },
+        { ...end(s.streams), pulse: pulse(2) },
+      );
+      return [rows.slice(3).map((r) => r.text), s.notes.map((n) => n.text)];
+    };
+    const nowhere = ['Code that runs nowhere we know of'];
+    expect(of({ is: 'unknown' })).toEqual([
+      ['Its code: nobody said yet'],
+      ['Code: nobody said yet in which service it runs'],
+    ]);
+    expect(of({ is: 'not-ours' })).toEqual([['Not our code'], nowhere]);
+    expect(of({ is: 'repository', repoId: null })).toEqual([
+      ['Its code is not on this computer'],
+      nowhere,
+    ]);
+    expect(of(inShop.code)).toEqual([[], nowhere]);
   });
 
   it('says what goes on beside what is usual, and only at Now', () => {
