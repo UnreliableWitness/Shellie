@@ -820,7 +820,8 @@ export class LiveEngine {
     const s = this.scene;
     if (!s) return;
     const was = this.all.d;
-    this.all = c.toSee(s.home);
+    // The heading has a line more over what runs.
+    this.all = c.toSee(s.home, s.services.length > 0 ? 150 : undefined);
     c.whole = c.toSee([...s.home, ...s.cards.map((k) => k.rect), s.below]).d;
     if (c.d === was) Object.assign(c, this.home());
   }
@@ -1735,6 +1736,9 @@ export class LiveEngine {
             q[1] - 10,
             13,
             {
+              a:
+                1 -
+                this.veil(m.rect[0] + m.rect[2] / 2, m.rect[1] + m.rect[3] / 2),
               color: css(
                 m.branch.waiting
                   ? AMBER

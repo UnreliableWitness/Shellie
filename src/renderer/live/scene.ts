@@ -17,7 +17,7 @@ import {
   type Usual,
 } from '../../shared/liveRunning';
 import { plural } from '../../shared/text';
-import { callOrder, gridOf } from './grid';
+import { callOrder, CELL, gridOf } from './grid';
 import {
   calendarSize,
   calendarTiles,
@@ -331,7 +331,7 @@ function serviceLid(
       ...(n.times > 0
         ? [
             {
-              text: `${percent(failsOf(n))} fail, usually ${percent(u.fails)}`,
+              text: `${percent(failsOf(n))} fail${isBad ? `, usually ${percent(u.fails)}` : ''}`,
               tone: isBad ? ('bad' as const) : ('plain' as const),
             },
           ]
@@ -530,7 +530,7 @@ function runningStage(
         : [
             {
               text: 'Code that runs nowhere we know of',
-              x: g.runs[0] + g.runs[2] / 2,
+              x: g.runs[0] + CELL.w * 0.6,
               z: g.othersTop - 40,
             },
           ],

@@ -65,7 +65,6 @@ export function callOrder(
     .map(([k]) => k);
 }
 
-const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 /** From -0.5 to 0.5, the same for the same text: two ways beside each other do not lie on each other. */
 const spread = (text: string, turn: number): number => {
   let n = turn;
@@ -76,22 +75,56 @@ const spread = (text: string, turn: number): number => {
 
 type Spot = { rect: Rect; top: number; bottom: number };
 
-export function gridOf(o: GridIn): Grid {
-  const shapes = o.houses.map((h) => {
-    const n = Math.max(1, h.services.length);
-    const w = Math.min(MOST_COLUMNS, Math.ceil(Math.sqrt(n * 1.4)));
-    return { ...h, w, h: Math.ceil(n / w) };
+/** How many services beside each other and how many under each other: few empty places, and wider than high. */
+function shapeOf(n: number): { w: number; h: number } {
+  const all = Array.from({ length: Math.min(n, MOST_COLUMNS) }, (_, i) => ({
+    w: i + 1,
+    h: Math.ceil(n / (i + 1)),
+  }));
+  const cost = (s: { w: number; h: number }) =>
+    (s.w * s.h - n) * 0.6 + Math.abs(s.w / s.h - 1.4);
+  return all.toSorted((a, b) => cost(a) - cost(b))[0]!;
+}
+
+/** Each block of services at the first place where it fits, in as many columns as make the whole fit a screen best. */
+function pack<T extends { w: number; h: number }>(
+  shapes: readonly T[],
+  systems: number,
+  others: number,
+): { columns: number; placed: (T & { r: number; c: number })[] } {
+  const least = Math.max(1, ...shapes.map((s) => s.w));
+  const tries = Array.from({ length: MOST_COLUMNS - least + 1 }, (_, i) => {
+    const columns = least + i;
+    const taken = new Set<string>();
+    const placed = shapes.map((s) => {
+      for (let r = 0; ; r++)
+        for (let c = 0; c + s.w <= columns; c++) {
+          const own = Array.from(
+            { length: s.w * s.h },
+            (_v, k) => `${r + Math.floor(k / s.w)} ${c + (k % s.w)}`,
+          );
+          if (own.some((k) => taken.has(k))) continue;
+          for (const k of own) taken.add(k);
+          return { ...s, r, c };
+        }
+    });
+    const high =
+      Math.max(0, ...placed.map((p) => p.r + p.h)) * (CELL.h + CELL.gapZ) +
+      Math.ceil(systems / (columns * 2)) * (SMALL.h + SMALL.gapZ) +
+      Math.ceil(others / columns) * (CELL.h + CELL.gapZ);
+    const wide = columns * (CELL.w + CELL.gapX);
+    return { columns, placed, size: Math.max(wide / 1.7, high) + wide / 4 };
   });
-  const cells = shapes.reduce((n, s) => n + s.w * s.h, 0);
-  const columns = clamp(
-    Math.max(
-      Math.ceil(Math.sqrt(cells * 1.9)),
-      Math.ceil(Math.sqrt(o.systems.length)),
-      ...shapes.map((s) => s.w),
-    ),
-    1,
-    MOST_COLUMNS,
-  );
+  return tries.toSorted((a, b) => a.size - b.size)[0]!;
+}
+
+export function gridOf(o: GridIn): Grid {
+  const shapes = o.houses.map((h) => ({
+    ...h,
+    ...shapeOf(Math.max(1, h.services.length)),
+  }));
+  const packed = pack(shapes, o.systems.length, o.others.length);
+  const { columns, placed } = packed;
   const stepX = CELL.w + CELL.gapX;
   const spots = new Map<string, Spot>();
   /** The rows from top to bottom: where each begins, and the middle of the room above it. */
@@ -103,19 +136,6 @@ export function gridOf(o: GridIn): Grid {
     return rows.length - 1;
   };
 
-  // The services: each block of them at the first place where it fits.
-  const taken = new Set<string>();
-  const placed = shapes.map((s) => {
-    for (let r = 0; ; r++)
-      for (let c = 0; c + s.w <= columns; c++) {
-        const own: string[] = [];
-        for (let i = 0; i < s.w * s.h; i++)
-          own.push(`${r + Math.floor(i / s.w)} ${c + (i % s.w)}`);
-        if (own.some((k) => taken.has(k))) continue;
-        for (const k of own) taken.add(k);
-        return { ...s, r, c };
-      }
-  });
   const serviceRows = Math.max(0, ...placed.map((p) => p.r + p.h));
   for (let r = 0; r < serviceRows; r++) {
     if (r > 0) z += CELL.gapZ;

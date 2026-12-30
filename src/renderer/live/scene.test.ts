@@ -258,7 +258,7 @@ describe('what runs', () => {
       big: '20',
       unit: 'requests a minute',
       rows: [
-        { text: '1% fail, usually 1%', tone: 'plain' },
+        { text: '1% fail', tone: 'plain' },
         { text: '90 ms, usually 100 ms' },
         { text: 'Usually 1,440 a day' },
       ],

@@ -127,7 +127,10 @@ export class Camera {
   }
 
   /** From where all these rectangles are on the canvas, between its heading and its controls. The camera itself stays. */
-  toSee(rects: readonly (readonly [number, number, number, number])[]): Spot {
+  toSee(
+    rects: readonly (readonly [number, number, number, number])[],
+    top = 104,
+  ): Spot {
     const try_ = new Camera();
     try_.w = this.w;
     try_.h = this.h;
@@ -140,7 +143,7 @@ export class Camera {
     try_.x = (left + right) / 2;
     try_.z = (far + near) / 2;
     try_.d = Math.max(right - left, near - far, 1) * 2;
-    const [side, top, foot] = [36, 104, 88];
+    const [side, foot] = [36, 88];
     const wide = Math.max(this.w - 2 * side, this.w * 0.5);
     const high = Math.max(this.h - top - foot, this.h * 0.5);
     // It turns as it comes nearer, so it goes there in steps.

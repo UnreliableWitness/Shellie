@@ -343,7 +343,9 @@ function LiveProject({ id, name }: { id: string; name: string }) {
                   <span>{running.name}</span>
                 )}
                 <span>
-                  {told.at === null ? figures : 'Figures are of now only.'}
+                  {told.at === null
+                    ? figures
+                    : 'What is usual. What went on then is not kept.'}
                 </span>
                 {!running.asks && (
                   <button type="button" className="btn" onClick={toAzure}>
