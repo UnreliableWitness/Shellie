@@ -227,7 +227,14 @@ export type BotHandlerDeps = BuildHandlerNeeds & {
   tracker: (connectionId: string) => {
     items: Pick<
       ItemsPart,
-      'recent' | 'forBot' | 'comments' | 'link' | 'types' | 'newIn' | 'create'
+      | 'recent'
+      | 'forBot'
+      | 'comments'
+      | 'link'
+      | 'types'
+      | 'newIn'
+      | 'create'
+      | 'fields'
     >;
     marks: Pick<
       MarksPart,

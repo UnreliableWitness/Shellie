@@ -37,6 +37,7 @@ export const TRACKER_PARTS: Record<string, string[]> = {
     'details',
     'create',
     'newIn',
+    'fields',
     'update',
     'estimate',
     'comments',

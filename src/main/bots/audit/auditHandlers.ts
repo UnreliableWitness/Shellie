@@ -7,6 +7,7 @@ import {
   FINE_REASON_MAX,
   fixTypes,
   isUndecided,
+  ITEM_FIELD_MAX,
   ITEM_TEXT_MAX,
   ITEM_TITLE_MAX,
   lookedAt,
@@ -40,6 +41,7 @@ type Channel =
   | 'bot:auditNow'
   | 'bot:auditFine'
   | 'bot:auditItemForm'
+  | 'bot:auditItemFields'
   | 'bot:auditItem'
   | 'bot:auditReopen'
   | 'bot:takeOver';
@@ -50,6 +52,7 @@ export const AUDIT_CHANNELS = [
   'bot:auditNow',
   'bot:auditFine',
   'bot:auditItemForm',
+  'bot:auditItemFields',
   'bot:auditItem',
   'bot:auditReopen',
   'bot:takeOver',
@@ -71,7 +74,7 @@ type Deps = {
   /** The project's tracker with the place its items are in; throws when it has none. */
   tracker: (project: string) => {
     place: string;
-    items: Pick<ItemsPart, 'types' | 'newIn' | 'create' | 'link'>;
+    items: Pick<ItemsPart, 'types' | 'newIn' | 'create' | 'link' | 'fields'>;
     repos: Pick<ReposPart, 'isPublic'>;
   };
   /** What the tracker calls a repository that findings know by its name here. */
@@ -195,10 +198,16 @@ function checkItem(o: Partial<Record<keyof ItemAsked, unknown>>): ItemAsked {
     throw new Error(
       `The text is too long: ${ITEM_TEXT_MAX} characters at most.`,
     );
-  refuseSecret(`${title}\n${text}`);
+  const fields = Object.entries(o.fields ?? {})
+    .map(([id, v]) => [id, words(v)] as const)
+    .filter(([, v]) => v !== '');
+  if (fields.some(([, v]) => v.length > ITEM_FIELD_MAX))
+    throw new Error(`A field can hold ${ITEM_FIELD_MAX} characters at most.`);
+  refuseSecret([title, text, ...fields.map(([, v]) => v)].join('\n'));
   return {
     title,
     text,
+    ...(fields.length ? { fields: Object.fromEntries(fields) } : {}),
     type: words(o.type),
     repo: words(o.repo) || null,
     publicOk: o.publicOk === true,
@@ -454,6 +463,12 @@ export function createAuditHandlers(d: Deps): AuditHandlers {
           ? { botId: bot.botId, name: bot.name, practising: bot.practising }
           : null,
       };
+    },
+
+    'bot:auditItemFields': async (project, botId, _findingId, type) => {
+      await auditsHere(project, botId);
+      const t = d.tracker(project);
+      return t.items.fields(t.place, type);
     },
 
     'bot:auditItem': async (project, botId, findingId, o) => {

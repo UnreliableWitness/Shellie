@@ -1113,6 +1113,7 @@ describe('Make work item', () => {
     show(audit, {
       extra: {
         'bot:auditItemForm': () => FORM,
+        'bot:auditItemFields': () => [],
         'bot:auditItem': () => made,
         'bot:start': () => ({ ok: true }),
         'bot:startable': () => [BOT],
@@ -1191,6 +1192,83 @@ describe('Make work item', () => {
     expect(
       d.getByRole<HTMLInputElement>('textbox', { name: 'Title' }).value,
     ).toMatch(/!$/);
+  });
+
+  const KIND = {
+    id: 'Custom.Kind',
+    name: 'Bug Classification',
+    required: true,
+    values: ['Code', 'Data'],
+  };
+  const RANK = { id: 'Custom.Rank', name: 'Rank', required: false, values: [] };
+
+  it('asks for what the project needs on this type, and waits for it', async () => {
+    const { sent } = start({
+      'bot:auditItemFields': (...a: unknown[]) =>
+        a[3] === 'Bug' ? [KIND, RANK] : [],
+    });
+    const d = await open();
+    const kind = await d.findByRole('combobox', { name: 'Bug Classification' });
+    const press = d.getByRole('button', { name: 'Make work item' });
+    expect(press).toBeDisabled();
+    expect(d.queryByRole('textbox', { name: 'Rank' })).toBeNull();
+    await userEvent.selectOptions(kind, 'Data');
+    // Another type does not ask it, and what was chosen is still there on the way back.
+    const type = d.getByRole('combobox', { name: 'Type' });
+    await userEvent.selectOptions(type, 'Task');
+    await waitFor(() => expect(press).toBeEnabled());
+    expect(
+      d.queryByRole('combobox', { name: 'Bug Classification' }),
+    ).toBeNull();
+    await userEvent.selectOptions(type, 'Bug');
+    expect(
+      await d.findByRole('combobox', { name: 'Bug Classification' }),
+    ).toHaveValue('Data');
+    await userEvent.click(press);
+    await waitFor(() =>
+      expect(sent('bot:auditItem')[0]?.[3]).toMatchObject({
+        type: 'Bug',
+        fields: { 'Custom.Kind': 'Data' },
+      }),
+    );
+  });
+
+  it('asks for a field too when the tracker refuses because of it', async () => {
+    let refused = false;
+    const { sent } = start({
+      'bot:auditItemFields': () => [RANK],
+      'bot:auditItem': () => {
+        if (refused) return made;
+        refused = true;
+        throw new Error(
+          'Azure DevOps returned 400: TF401320: Rule Error for field Rank. Error code: Required, InvalidEmpty.',
+        );
+      },
+    });
+    const d = await open();
+    const press = d.getByRole('button', { name: 'Make work item' });
+    await waitFor(() => expect(press).toBeEnabled());
+    await userEvent.click(press);
+    const rank = await d.findByRole('textbox', { name: 'Rank' });
+    expect(d.getByText('The project also asks for Rank.')).toBeVisible();
+    expect(d.queryByText(/TF401320/)).toBeNull();
+    expect(press).toBeDisabled();
+    await userEvent.type(rank, '3');
+    await userEvent.click(press);
+    await waitFor(() =>
+      expect(sent('bot:auditItem')[1]?.[3]).toMatchObject({
+        fields: { 'Custom.Rank': '3' },
+      }),
+    );
+  });
+
+  it('can still make it when the project does not say what it asks for', async () => {
+    const { sent } = start({ 'bot:auditItemFields': refuse('No answer.') });
+    const d = await open();
+    const press = d.getByRole('button', { name: 'Make work item' });
+    await waitFor(() => expect(press).toBeEnabled());
+    await userEvent.click(press);
+    await waitFor(() => expect(sent('bot:auditItem')).toHaveLength(1));
   });
 
   it('on GitHub asks for the repository, and once more where everyone can read it', async () => {

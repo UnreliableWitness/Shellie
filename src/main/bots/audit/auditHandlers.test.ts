@@ -122,6 +122,9 @@ function computer(installId: string, user: string) {
           types: async () =>
             ['Epic', 'Issue', 'Task', 'Test Case'].map((name) => ({ name })),
           newIn: async () => tracker.repos,
+          fields: async (place: string, type: string) => [
+            { id: 'Custom.Kind', name: `${place} ${type}`, required: true },
+          ],
           create: async (place: string, o: Record<string, unknown>) => {
             await tracker.onCreate();
             tracker.made.push([place, o]);
@@ -914,6 +917,23 @@ describe('Make work item', () => {
     expect(robin.tracker.made).toHaveLength(1);
   });
 
+  it('asks what the type needs more, and sends what was filled in', async () => {
+    expect(
+      await robin.h['bot:auditItemFields'](P, ID, 'f1', 'Issue'),
+    ).toMatchObject([{ id: 'Custom.Kind', name: 'Shellie Issue' }]);
+    await make({
+      fields: { 'Custom.Kind': ' Code ', 'Custom.Rank': ' ', x: 3 },
+    });
+    expect(robin.tracker.made[0][1].fields).toEqual({ 'Custom.Kind': 'Code' });
+    const key = `ghp_${'a1B2c3D4e5F6'.repeat(3)}`;
+    await expect(make({ fields: { 'Custom.Kind': key } })).rejects.toThrow(
+      'secret',
+    );
+    await expect(
+      make({ fields: { 'Custom.Kind': 'x'.repeat(256) } }),
+    ).rejects.toThrow('255');
+  });
+
   it('on GitHub is in the finding’s repository, or the one chosen', async () => {
     robin.tracker.repos = ['api', 'Web'];
     expect(await robin.h['bot:auditItemForm'](P, ID, 'f1')).toMatchObject({
@@ -963,6 +983,9 @@ describe('Make work item', () => {
     await expect(kim.h['bot:auditItemForm'](P, ID, 'f1')).rejects.toThrow(
       'Robin',
     );
+    await expect(
+      kim.h['bot:auditItemFields'](P, ID, 'f1', 'Bug'),
+    ).rejects.toThrow('Robin');
     await expect(
       kim.h['bot:auditItem'](P, ID, 'f1', {
         ...said,
