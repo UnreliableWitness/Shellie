@@ -28,6 +28,8 @@ import {
   isRunningPage,
   namesOnPages,
   runningPages,
+  sourcesOf,
+  targetIn,
   type CodeAnswer,
   type RunningEnvironment,
   type System,
@@ -140,13 +142,7 @@ function withResources(
         {
           ...s,
           file: s.file ?? homes.get(file) ?? null,
-          calls: s.calls.map((c) => {
-            const app =
-              c.to.is === 'system' && c.to.file ? apps.get(c.to.file) : null;
-            return app
-              ? { ...c, to: { is: 'service' as const, name: app.name } }
-              : c;
-          }),
+          calls: s.calls.map((c) => ({ ...c, to: targetIn(apps, c.to) })),
         },
       ]),
     ),
@@ -220,27 +216,28 @@ async function load(
 ): Promise<OnDisk> {
   const existing = new Map<string, string>();
   const foreign: string[] = [];
-  for (const name of await names(absPath(brainDir, 'wiki'))) {
-    const p = `wiki/${name}`;
-    const text = isRunningPagePath(p)
-      ? await textOf(absPath(brainDir, p))
-      : null;
+  const paths = (await names(absPath(brainDir, 'wiki')))
+    .map((name) => `wiki/${name}`)
+    .filter(isRunningPagePath);
+  const texts = await mapAtOnce(paths, (p) => textOf(absPath(brainDir, p)));
+  for (const [i, p] of paths.entries()) {
+    const text = texts[i]!;
     if (text === null) continue;
     if (isRunningPage(text)) existing.set(p, text);
     else foreign.push(p);
   }
-  const repositories = (await readPages(brainDir))
-    .filter((p) => REPOSITORY_PAGE_PATH.test(p.path))
-    .map((p) => {
-      const address = p.data?.address;
-      const title = p.title ?? p.path.slice('wiki/shellie-repo-'.length, -3);
-      return {
-        page: p.path,
-        title,
-        name:
-          (typeof address === 'string' ? addressName(address) : null) ?? title,
-      };
-    });
+  const repositories = (
+    await readPages(brainDir, (p) => REPOSITORY_PAGE_PATH.test(p))
+  ).map((p) => {
+    const address = p.data?.address;
+    const title = p.title ?? p.path.slice('wiki/shellie-repo-'.length, -3);
+    return {
+      page: p.path,
+      title,
+      name:
+        (typeof address === 'string' ? addressName(address) : null) ?? title,
+    };
+  });
   const broken: string[] = [];
   return {
     environments: await environmentsOf(brainDir, config, broken, existing, o),
@@ -310,6 +307,7 @@ export async function servicesView(
   const services = [...existing]
     .filter(([p]) => p.startsWith(SERVICE_PAGE_PREFIX))
     .flatMap(([page, text]) => {
+      const its = sourcesOf(text);
       // The page's own words for its sources say which figures are its.
       const here = environments.flatMap((env) =>
         [
@@ -323,7 +321,7 @@ export async function servicesView(
             at: file,
             s: { service: a.name, logged: a.resource, file },
           })),
-        ].filter(({ at }) => text.includes(`- ${AZURE_DIR}/${env.slug}/${at}`)),
+        ].filter(({ at }) => its.includes(`${AZURE_DIR}/${env.slug}/${at}`)),
       );
       if (!here.length) return [];
       return [
@@ -373,20 +371,16 @@ export async function runningIn(
     config,
     { resources: true },
   );
-  const services = [...existing].filter(([p]) =>
-    p.startsWith(SERVICE_PAGE_PREFIX),
+  /** The page of a service, by each file it is made of. */
+  const pageOf = new Map(
+    [...existing]
+      .filter(([p]) => p.startsWith(SERVICE_PAGE_PREFIX))
+      .flatMap(([, text]) => sourcesOf(text).map((s) => [s, text] as const)),
   );
   return {
     environments,
-    codeOf: (slug, file) => {
-      // The page's own words for its sources say which figures are its.
-      const line = `- ${AZURE_DIR}/${slug}/${file}\n`;
-      return answerOf(
-        services.find(([, t]) =>
-          t.replaceAll('\r\n', '\n').includes(line),
-        )?.[1],
-      );
-    },
+    codeOf: (slug, file) =>
+      answerOf(pageOf.get(`${AZURE_DIR}/${slug}/${file}`)),
     repositoryOf: (page) =>
       repositories.find((r) => r.page === page)?.name ?? null,
     resourcesOf: (slug) => resourcesIn(path.join(brainDir, AZURE_DIR, slug)),

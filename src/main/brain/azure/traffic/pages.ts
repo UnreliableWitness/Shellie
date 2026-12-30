@@ -54,6 +54,26 @@ export function answerOf(page: string | null | undefined): CodeAnswer {
     : null;
 }
 
+/** The files a page is made of, by their path in the brain. */
+export function sourcesOf(page: string): string[] {
+  const list = splitFrontmatter(page).data?.sources;
+  return Array.isArray(list)
+    ? list.filter((s): s is string => typeof s === 'string')
+    : [];
+}
+
+/**
+ * What a call goes to: one to an app is one to a service, also when that app logs nothing. `apps` are those no service is
+ * known to run in.
+ */
+export function targetIn(
+  apps: ReadonlyMap<string, { name: string }>,
+  to: Target,
+): Target {
+  const app = to.is === 'system' && to.file ? apps.get(to.file) : null;
+  return app ? { is: 'service', name: app.name } : to;
+}
+
 /** Whether a page is one of what runs, and not a person's own with such a name. */
 export function isRunningPage(text: string): boolean {
   const type = splitFrontmatter(text).data?.type;
@@ -133,12 +153,9 @@ export function namesOnPages(
     const kind = p.startsWith(SERVICE_PAGE_PREFIX)
       ? 'app without a log'
       : SYSTEM_KINDS.find((k) => systemKeyOf(text)?.startsWith(`${k} `));
-    if (!title || !kind || !Array.isArray(data?.sources)) continue;
-    for (const s of data.sources as unknown[]) {
-      const file =
-        typeof s === 'string' && s.startsWith(under)
-          ? s.slice(under.length)
-          : '';
+    if (!title || !kind) continue;
+    for (const s of sourcesOf(text)) {
+      const file = s.startsWith(under) ? s.slice(under.length) : '';
       if (file && !file.includes('/'))
         out.set(file, { name: title.replace(` (${kind})`, ''), kind });
     }

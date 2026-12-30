@@ -2,15 +2,11 @@ import type { Rect } from './layout';
 import type { Lid, Pane, Tone } from './scene';
 
 /** The routes are read from closest by, so they are drawn largest. */
-const WIDTH = { routes: 1200, other: 640 };
-/** Of the sheets with figures; the words of the others are in its measure. */
-const lidWidth = (look: Pane['look']): number =>
-  look === 'routes' ? WIDTH.routes : WIDTH.other;
 export const lidSize = (
   look: Pane['look'],
   [, , w, h]: Rect,
 ): [number, number] => {
-  const width = lidWidth(look);
+  const width = look === 'routes' ? 1200 : 640;
   return [width, Math.round((width * h) / w)];
 };
 
@@ -53,14 +49,14 @@ function twoLines(g: Context, name: string, most: number): string[] {
 export function drawLid(
   canvas: HTMLCanvasElement,
   lid: Lid,
-  o: { look: Pane['look']; name: string | null; isBad: boolean; font: string },
+  o: { look: Pane['look']; name: string | null; font: string },
 ): void {
   const g = canvas.getContext('2d');
   if (!g) return;
   const w = canvas.width;
   const h = canvas.height;
   g.textAlign = 'left';
-  g.fillStyle = o.isBad ? '#3a171b' : '#17191c';
+  g.fillStyle = lid.isBad ? '#3a171b' : '#17191c';
   g.fillRect(0, 0, w, h);
   if (o.look === 'routes') return drawRoutes(g, lid, o, w, h);
   if (o.look === 'small') {

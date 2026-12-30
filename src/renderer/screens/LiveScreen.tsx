@@ -10,14 +10,13 @@ import { LIVE } from '../../shared/liveView';
 import { api } from '../api';
 import { HelpTip } from '../components/ui';
 import type { LiveEngine, LiveTold } from '../live/engine';
-import { local } from '../localStorage';
+import { hhmm } from '../format';
 import { activeConnection, useStore } from '../store';
+import { readLiveEnvironment, writeLiveEnvironment } from '../uiPrefs';
 
 /** How often the open branches are asked, and the project itself. */
 const BRANCHES_MS = 3000;
 const FACTS_MS = 60_000;
-/** The environment that was looked at last, by project. */
-const chosenKey = (id: string) => `live-environment:${id}`;
 
 type State = 'reading' | 'shown' | 'no-gpu' | 'lost' | { failed: string };
 
@@ -31,12 +30,6 @@ const momentOf = (at: number) =>
       minute: '2-digit',
     })
     .replaceAll(',', '');
-
-const hourOf = (at: number) =>
-  new Date(at * 1000).toLocaleTimeString('en-GB', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
 
 /** `ask` now and every `ms` after its answer, while the window is on screen. */
 function every(ms: number, ask: () => Promise<void>): () => void {
@@ -107,6 +100,7 @@ function LiveProject({ id, name }: { id: string; name: string }) {
     /** Its figures are only asked while they are on the canvas. */
     let seesTraffic = true;
     let pulsedAt = 0;
+    /** From now on, or from now again. */
     let pulseNow = () => undefined as void;
     const start = async () => {
       const [{ LiveEngine, NoWebGpu }, { sceneOf }] = await Promise.all([
@@ -153,14 +147,13 @@ function LiveProject({ id, name }: { id: string; name: string }) {
       engine.current = made;
       ends.push(() => made.dispose());
 
-      let hasAsked = false;
-      let stopPulse = () => undefined as void;
+      let stopPulse: (() => void) | null = null;
       let facts: LiveFacts | null = null;
       let runs: LiveRunning | null = null;
       let drawn = '';
-      let slug = local()?.getItem(chosenKey(id)) ?? null;
+      let slug = readLiveEnvironment(id);
       const draw = () => {
-        const stamp = facts && JSON.stringify([facts.stamp, runs?.stamp]);
+        const stamp = facts && JSON.stringify([facts.stamp, runs]);
         if (!facts || !stamp || stamp === drawn) return;
         made.setScene(sceneOf(facts, runs));
         drawn = stamp;
@@ -187,9 +180,13 @@ function LiveProject({ id, name }: { id: string; name: string }) {
         setPulse(now);
         made.setPulse(now?.problem === null ? now : null);
       };
+      pulseNow = () => {
+        stopPulse?.();
+        stopPulse = every(FACTS_MS, askPulse);
+      };
       choose.current = (to) => {
         slug = to;
-        local()?.setItem(chosenKey(id), to);
+        writeLiveEnvironment(id, to);
         void askRunning().then((isIt) => {
           if (!isIt) return;
           setPulse(null);
@@ -209,19 +206,12 @@ function LiveProject({ id, name }: { id: string; name: string }) {
             facts = read;
             setMissing(read.missing);
             draw();
-            if (!hasAsked) {
-              hasAsked = true;
-              pulseNow = () => {
-                stopPulse();
-                stopPulse = every(FACTS_MS, askPulse);
-              };
-              pulseNow();
-            }
+            if (!stopPulse) pulseNow();
           } catch (e) {
             if (!isOver && !drawn) setState({ failed: errorMessage(e) });
           }
         }),
-        () => stopPulse(),
+        () => stopPulse?.(),
         every(BRANCHES_MS, async () => {
           // They are only shown at Now.
           if (!isNow) return;
@@ -251,7 +241,7 @@ function LiveProject({ id, name }: { id: string; name: string }) {
       : pulse?.problem
         ? `What is usual, as the brain knows it. ${pulse.problem}`
         : pulse
-          ? `Figures of ${hourOf(pulse.from)} to ${hourOf(pulse.to)}.`
+          ? `Figures of ${hhmm(pulse.from * 1000)} to ${hhmm(pulse.to * 1000)}.`
           : 'Asking what goes on now…';
   const toAzure = () => {
     if (running)

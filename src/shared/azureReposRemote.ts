@@ -9,7 +9,8 @@ const PATTERNS = [
   /^(?:ssh:\/\/)?[^@/]+@vs-ssh\.visualstudio\.com[:/]v3\/([^/]+)\/([^/]+)\/([^/]+?)\/?$/i,
 ];
 
-const decode = (s: string): string => {
+/** Without its `%20` and the like; as it is when it cannot be read so. */
+export const decode = (s: string): string => {
   try {
     return decodeURIComponent(s);
   } catch {

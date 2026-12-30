@@ -230,7 +230,7 @@ export async function askTraffic(read: LogReader): Promise<Answers> {
 }
 
 const NOW_FIGURES =
-  'times = sum(itemCount), failed = sumif(itemCount, tostring(success) =~ "false"), ms = percentile(duration, 50), seen = max(timestamp)';
+  'times = sum(itemCount), failed = sumif(itemCount, tostring(success) =~ "false"), ms = percentile(duration, 50)';
 /** The same questions of some minutes. */
 export function nowQuestions(from: Date, to: Date) {
   const then = `where timestamp between (datetime(${from.toISOString()}) .. datetime(${to.toISOString()})) | ${NAMED_ONLY}`;
@@ -239,16 +239,10 @@ export function nowQuestions(from: Date, to: Date) {
     calls: `dependencies | ${then} | ${CALLED} | summarize ${NOW_FIGURES} by app = cloud_RoleName, host, database, what = type | top ${MOST.calls} by times`,
   };
 }
-const NowFigures = Figures.omit({ lately: true, days: true });
+const NowFigures = Figures.omit({ lately: true, days: true, seen: true });
 const NowRoute = NowFigures.extend({ name: text, absent: number });
 const NowCall = NowFigures.extend({ host: text, database: text, what: text });
-/** What `measure` takes for asked often: whether these minutes had many says nothing of whether it may be named. */
-const OFTEN = { times: 1000, days: new Set([0, 1, 2, 3, 4]) };
-
-/**
- * What one log says of some minutes, in the shape of a whole read, for `measure`: only what the brain knows already may be
- * taken from what that makes of it. `lately` holds the count.
- */
+/** What one log says of some minutes, for `measure` with `onlyKnown`. `lately` holds the count too. */
 export async function askNow(
   read: LogReader,
   from: Date,
@@ -259,25 +253,18 @@ export async function askNow(
   if ([r, c].some((a) => a.error !== undefined && a.error !== null))
     throw new LogFailed('failed', 'The log answered only a part.');
   try {
-    const whole = <T extends { times: number; absent?: number }>(row: T) => ({
+    const whole = <T extends { times: number }>(row: T) => ({
       ...row,
-      ...OFTEN,
       lately: row.times,
-      absent:
-        row.absent !== undefined && row.absent >= row.times ? OFTEN.times : 0,
+      days: new Set<number>(),
+      seen: '',
     });
-    const routes = rowsOf(r, NowRoute).map(whole);
-    const calls = rowsOf(c, NowCall).map(whole);
-    const seen = new Map<string, string>();
-    for (const x of [...routes, ...calls])
-      if (x.seen > (seen.get(x.app) ?? '')) seen.set(x.app, x.seen);
     return {
-      services: [...seen].map(([app, at]) => ({ app, seen: at })),
-      routes,
-      calls,
+      services: [],
+      routes: rowsOf(r, NowRoute).map(whole),
+      calls: rowsOf(c, NowCall).map(whole),
       pairs: [],
-      // Who answers on an address is not looked for in so few minutes: what is known of it stays.
-      cut: true,
+      cut: false,
     };
   } catch {
     throw new LogFailed('failed');

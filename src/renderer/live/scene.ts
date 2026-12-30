@@ -92,6 +92,8 @@ export type Lid = {
   big: string;
   unit: string;
   rows: { text: string; tone: Tone }[];
+  /** Something is wrong with it: it is drawn red. */
+  isBad?: boolean;
   /** Instead of the figure: the routes of a service, `share` of the one that is asked most. */
   routes?: { name: string; text: string; share: number; tone: Tone }[];
 };
@@ -100,6 +102,7 @@ export type Lid = {
  * fades later; `stays`: nothing lies under it, so it does not.
  */
 export type Pane = {
+  /** What it is of: the figures of a service and its routes have the same. */
   key: string;
   look: 'block' | 'card' | 'small' | 'service' | 'routes';
   rect: Rect;
@@ -112,6 +115,16 @@ export type SceneCall = {
   key: string;
   way: Way;
   usual: Usual;
+};
+/** What goes on along such a line. */
+export type Traffic = {
+  isBad: boolean;
+  /** Nothing goes there. */
+  isStill: boolean;
+  /** Seconds between two calls; null when there are none, or nobody knows. */
+  every: number | null;
+  /** The part of them that fails, from 0 to 1. */
+  fails: number;
 };
 /** What the words are made of: the streams so far, and at Now the open branches. */
 export type Moment = {
@@ -153,9 +166,8 @@ export type Scene = {
   x: [number, number];
   z: [number, number];
   streams: Stream[];
-  lid: (key: string, m: Moment) => Lid;
-  /** More of a service fails than usual. */
-  isBad: (key: string, m: Moment) => boolean;
+  lid: (pane: Pick<Pane, 'key' | 'look'>, m: Moment) => Lid;
+  traffic: (call: SceneCall, m: Moment) => Traffic;
   status: (m: Moment) => { text: string; tone: Tone };
 };
 
@@ -264,9 +276,7 @@ const TILES = 3000;
 const num = (n: number) => n.toLocaleString('en-GB');
 /** A figure with no more digits than somebody reads. */
 const about = (n: number) =>
-  num(
-    n >= 100 ? Math.round(n) : n >= 10 ? Math.round(n) : Number(n.toFixed(1)),
-  );
+  num(n >= 10 ? Math.round(n) : Number(n.toFixed(1)));
 const took = (ms: number | null) =>
   ms === null
     ? null
@@ -325,6 +335,7 @@ function serviceLid(
     };
   const isBad = isWorse(n, u);
   return {
+    isBad,
     big: about(perMinute(n, p)),
     unit: 'requests a minute',
     rows: [
@@ -553,7 +564,7 @@ function runningStage(
           ...(hasRoutes
             ? [
                 {
-                  key: `routes ${s.key}`,
+                  key: s.key,
                   look: 'routes' as const,
                   rect,
                   name: s.name,
@@ -824,13 +835,10 @@ export function sceneOf(
             sheets[fileAt.get(`${b.repoId}/${f.path}`) ?? -1]?.block === key,
         ),
     ) ?? false;
-  const lid = (key: string, m: Moment): Lid => {
-    const isRoutes = key.startsWith('routes ');
-    const service = running?.services.find(
-      (s) => s.key === (isRoutes ? key.slice('routes '.length) : key),
-    );
+  const lid: Scene['lid'] = ({ key, look }, m) => {
+    const service = running?.services.find((s) => s.key === key);
     if (service) {
-      if (isRoutes) return routesLid(service, m.pulse);
+      if (look === 'routes') return routesLid(service, m.pulse);
       const { code } = service;
       const own =
         code.is === 'repository'
@@ -866,6 +874,7 @@ export function sceneOf(
       return {
         big: num(n),
         unit: 'failed',
+        isBad: m.fresh(mine) !== null,
         rows: [
           { text: m.last(mine)?.words ?? 'None', tone: n ? 'bad' : 'dim' },
         ],
@@ -895,6 +904,16 @@ export function sceneOf(
       big: num(n),
       unit: n === 1 ? 'pull request' : 'pull requests',
       rows: [{ text: `${num(merged)} merged`, tone: 'dim' }],
+    };
+  };
+
+  const traffic: Scene['traffic'] = ({ key, usual }, { pulse }) => {
+    const n = pulse?.calls[key];
+    return {
+      isBad: n !== undefined && isWorse(n, usual),
+      isStill: usual.quiet || n?.times === 0,
+      every: pulse && n?.times ? (pulse.to - pulse.from) / n.times : null,
+      fails: n?.times ? n.failed / n.times : 0,
     };
   };
 
@@ -987,11 +1006,7 @@ export function sceneOf(
     z: at.z,
     streams: list,
     lid,
-    isBad: (key, m) => {
-      const s = running?.services.find((x) => x.key === key);
-      const n = m.pulse?.services[key];
-      return s !== undefined && n !== undefined && isWorse(n, s.usual);
-    },
+    traffic,
     status,
   };
 }

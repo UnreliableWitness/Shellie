@@ -183,7 +183,6 @@ describe('what runs, for the live view', () => {
     const shop = r.services.find((s) => s.name === 'shop')!;
     expect(shop.code).toEqual({
       is: 'repository',
-      name: 'my shop',
       repoId: 'r1',
     });
     expect(shop.usual).toEqual({

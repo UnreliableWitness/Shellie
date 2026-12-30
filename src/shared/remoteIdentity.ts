@@ -1,6 +1,6 @@
 /** One name for a git repository however its remote is written, its address without secrets, and its page name. Pure. */
 
-import { parseAzureReposRemote } from './azureReposRemote';
+import { decode, parseAzureReposRemote } from './azureReposRemote';
 import { parseGithubRemote } from './githubRemote';
 
 const SCHEMES = new Set(['http', 'https', 'ssh', 'git', 'git+ssh']);
@@ -68,14 +68,6 @@ type Remote = {
   port: string | null;
   /** As written, without query and fragment; starts with `/` in the scheme form. */
   path: string;
-};
-
-const decode = (s: string): string => {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
-  }
 };
 
 /** The parts of a remote on any host; null for a local path or an unreadable URL. */

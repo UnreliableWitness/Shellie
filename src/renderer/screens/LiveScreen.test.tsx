@@ -234,7 +234,6 @@ describe('LiveScreen', () => {
 
   describe('with something that runs', () => {
     const runs = (over: Partial<LiveRunning> = {}): LiveRunning => ({
-      stamp: over.slug ?? 'prod',
       brainId: 'b1',
       environments: [
         { slug: 'dev', name: 'dev' },

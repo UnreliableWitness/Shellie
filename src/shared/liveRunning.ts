@@ -46,15 +46,13 @@ export type RunningService = {
   calls: (Usual & { to: string })[];
   /** Whose code it is, as a person said. `repoId`: null for a repository that is not on this computer. */
   code:
-    | { is: 'repository'; name: string; repoId: string | null }
+    | { is: 'repository'; repoId: string | null }
     | { is: 'not-ours' }
     | { is: 'unknown' };
 };
 export type RunningSystem = { key: string; name: string; kind: SystemKind };
 
 export type LiveRunning = {
-  /** Changes when anything of it did. */
-  stamp: string;
   brainId: string;
   environments: { slug: string; name: string }[];
   /** The one this is of. */
