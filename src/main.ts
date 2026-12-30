@@ -418,6 +418,7 @@ import {
   inspectorProfiler,
   StallWatchdog,
 } from './main/diagnostics/stallWatchdog';
+import { PowerTimes, stallState } from './main/diagnostics/stallState';
 import { startLocalCrashDumps } from './main/diagnostics/crashDumps';
 import { gitOperation, perf } from './main/telemetry/perf';
 import { rendererMemoryMb, startHealthReports } from './main/telemetry/health';
@@ -3881,18 +3882,28 @@ async function boot(): Promise<void> {
     sampleRendererHeap();
     setInterval(sampleRendererHeap, 60_000).unref();
     if (process.env.SHELLIE_STALL_WATCHDOG !== '0') {
+      const powerTimes = new PowerTimes();
       const watchdog = new StallWatchdog({
         profiler: inspectorProfiler(),
         dir: path.join(app.getPath('userData'), 'diagnostics', 'stalls'),
-        context: () => ({
-          activity: perf.activity(),
-          measurements: { uptimeS: process.uptime(), ...hangMeasurements() },
-        }),
+        context: () => {
+          // Whether it was a pause of the whole machine (minimized, locked, just woken) rather than a block.
+          const state = stallState(mainWindow, powerMonitor, powerTimes);
+          return {
+            activity: { ...perf.activity(), ...state.props },
+            measurements: {
+              uptimeS: process.uptime(),
+              ...hangMeasurements(),
+              ...state.measurements,
+            },
+          };
+        },
         // Sent at once, in case the user gives up on a frozen app and ends it.
         onStall: ({ stack, ...measured }, context) => {
           const c = context as
             | {
-                activity: ReturnType<typeof perf.activity>;
+                activity: ReturnType<typeof perf.activity> &
+                  ReturnType<typeof stallState>['props'];
                 measurements: Record<string, number>;
               }
             | undefined;
@@ -3907,7 +3918,12 @@ async function boot(): Promise<void> {
       stallWatchdog = watchdog;
       void watchdog.start();
       powerMonitor.on('suspend', () => watchdog.suspend());
-      powerMonitor.on('resume', () => watchdog.resume());
+      powerMonitor.on('resume', () => {
+        powerTimes.resumed();
+        watchdog.resume();
+      });
+      powerMonitor.on('lock-screen', () => powerTimes.locked());
+      powerMonitor.on('unlock-screen', () => powerTimes.unlocked());
     }
     updates = startAutoUpdate({
       isPackaged: app.isPackaged,

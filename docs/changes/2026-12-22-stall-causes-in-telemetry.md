@@ -19,7 +19,7 @@ What changed:
 - **The watchdog no longer reports itself.** Restarting its profiler blocks the main process. Four of the five profiles on the owner's Mac were such restarts (1.1 to 5.7 s), saved as if the app had stalled, and each of those could start the next restart. That time is now left out, and sent as `watchdogMs` on `app.health`.
 - `window.unresponsive` and `window.responsive` also count window moves. The nightly agent reads the new events (`stall-causes`).
 
-How to read a `main.stall`: a stack that names a function says where to look. `(program)` with a `cpuMs` near 0 is Electron or Windows waiting by itself; then `recent` says what was asked of it just before. The production bundle is minified: build the tag of that version and look up the line and column in `.vite/build/main.cjs`.
+How to read a `main.stall`: a stack that names a function says where to look. `(program)` with a `cpuMs` near 0 is Electron or Windows waiting by itself; then `recent` says what was asked of it just before. The production bundle is minified: build the tag of that version and look up the line and column in `.vite/build/main.cjs`. Since #731 it also says whether the window was minimized or the screen locked, to tell a paused machine from a block (`2026-12-29-731-stall-window-state.md`).
 
 Verified on the owner's Mac: production bundles sending to a stand-in ingestion server. A deliberate 2.5 s block of the main process arrived as `main.stall` with the blocking function in `stack` and `cpuMs` 17; a 1.8 s busy page arrived as `renderer.stall` with its function. The nightly query runs against the real resource.
 
