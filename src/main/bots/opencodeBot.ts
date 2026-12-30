@@ -148,7 +148,7 @@ export async function botProcess(
       await settledWithin(running, RUN_GRACE_MS);
       throw new BotCallFailed('stopped');
     }
-    throw new BotCallFailed(runReason(e, o.timeoutMs), errorMessage(e));
+    throw new BotCallFailed(runReason(e, o.timeoutMs, agent), errorMessage(e));
   } finally {
     clearTimeout(quiet);
     o.signal.removeEventListener('abort', stop);
