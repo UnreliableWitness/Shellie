@@ -383,8 +383,7 @@ describe('brainActivity', () => {
       const got = await brainActivity(git, dir, { installId: 'me' });
       const logs = logCalls(run);
       expect(logs).toHaveLength(1);
-      expect(logs[0]).toContain(`${old}..${head}`);
-      expect(logs[0]).not.toContain('-n');
+      expect(logs[0]).toContain(`${old}...${head}`);
       run.mockRestore();
       expect(got[0].kind).toBe('wayAdded');
       expect(got).toEqual(await fresh());
@@ -410,8 +409,9 @@ describe('brainActivity', () => {
       const run = vi.spyOn(git, 'run');
       const got = await brainActivity(git, dir, { installId: 'me' });
       const logs = logCalls(run);
-      expect(logs).toHaveLength(1);
-      expect(logs[0]).toContain('600');
+      // What is new, which tells that a commit went, and then all of it.
+      expect(logs).toHaveLength(2);
+      expect(logs[1]).toContain('600');
       run.mockRestore();
       expect(got.map((e) => e.subject).slice(0, 2)).toEqual(['c.md', 'a.md']);
       expect(got).toEqual(await fresh());

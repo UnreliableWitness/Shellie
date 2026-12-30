@@ -3,13 +3,13 @@ import { botLimit } from './limit';
 
 describe('this computer’s limit for all projects', () => {
   const reader = (byProject: Record<string, number>) => ({
-    dreamTokens: (_since: number, _until: number, prefix: string) => {
+    dreamTokens: (_since: number, _until: number, prefix = '') => {
       const project = Object.keys(byProject).find((p) => prefix.includes(p));
       return { tokens: project ? byProject[project] : 0, requests: [] };
     },
   });
 
-  it('adds up every project’s bots, also what Claude Code runs reported, and stops them all at the limit', () => {
+  it('adds up every project’s bots, also what Claude Code runs reported, and stops them all at the limit', async () => {
     const l = botLimit({
       reader: reader({ c1: 300_000, c2: 450_000 }),
       reported: (project) =>
@@ -23,13 +23,13 @@ describe('this computer’s limit for all projects', () => {
       },
       now: () => Date.parse('2026-12-07T12:00:00Z'),
     });
-    expect(l.computerUsage()).toEqual({ tokens: 1_000_000, eur: null });
-    expect(l.computerHasRoom()).toBe(false);
+    expect(await l.computerUsage()).toEqual({ tokens: 1_000_000, eur: null });
+    expect(await l.computerHasRoom()).toBe(false);
     // The project's own limit still says what it says: c1 has room of its own.
-    expect(l.hasRoom('c1')).toBe(true);
+    expect(await l.hasRoom('c1')).toBe(true);
   });
 
-  it('under the limit there is room; without one, nothing holds the computer', () => {
+  it('under the limit there is room; without one, nothing holds the computer', async () => {
     const l = botLimit({
       reader: reader({ c1: 10 }),
       limit: () => null,
@@ -39,12 +39,12 @@ describe('this computer’s limit for all projects', () => {
       },
       now: Date.now,
     });
-    expect(l.computerHasRoom()).toBe(true);
+    expect(await l.computerHasRoom()).toBe(true);
     const free = botLimit({
       reader: reader({}),
       limit: () => null,
       now: Date.now,
     });
-    expect(free.computerHasRoom()).toBe(true);
+    expect(await free.computerHasRoom()).toBe(true);
   });
 });

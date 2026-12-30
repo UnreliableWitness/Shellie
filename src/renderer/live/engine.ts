@@ -43,6 +43,8 @@ export type LiveTold = {
   following: boolean;
   /** Figures of what runs are on the canvas, so they are worth asking for. */
   seesTraffic: boolean;
+  /** What is on a branch is on the canvas, or nearly: so are they. */
+  seesBranches: boolean;
   /** The service in the middle of which nobody said where its code is. */
   codeOf: string | null;
 };
@@ -89,6 +91,10 @@ const GLOW_HOURS = 30;
 const GLOW = { none: 0, bot: 1, branch: 2, waits: 3, changed: 10, lit: 0.99 };
 /** From here on lines are thinner than a pixel, and some stand for all. */
 const FAR = 620;
+/** After resting this long it gives back the memory that only drawing needs: some hundreds of megabytes on a large screen. */
+const REST_MS = 3000;
+/** A sheet that is off the canvas this long gives its picture back. */
+const UNSEEN_MS = 10_000;
 /** At least this long at one page of a bot. */
 const STAY_MS = 5000;
 const PAGE: [number, number] = [64, 84];
@@ -109,7 +115,6 @@ type Lid = {
   pane: Pane;
   /** What it is drawn with, made when it is first seen. */
   made: {
-    canvas: HTMLCanvasElement;
     texture: GPUTexture;
     uniform: GPUBuffer;
     group: GPUBindGroup;
@@ -119,6 +124,8 @@ type Lid = {
   said: string;
   alpha: number;
   y: number;
+  /** When it was last on the canvas. */
+  seenAt: number;
 };
 type Pulse = { from: number; way: Way; color: Color; bad: boolean };
 
@@ -147,6 +154,8 @@ const LOW = 36;
 const HIGH = 128;
 /** The nearest it shows what is on a branch and what changed: from farther it is about what runs. */
 const GIT_FROM = 430;
+/** From here on they are asked for, so that they are there when somebody comes nearer. */
+const GIT_SOON = 620;
 const floatOf = (d: number) => smooth(430, 860, d);
 const CYAN: Color = [0.22, 0.62, 0.82];
 const HOT: Color = [0.55, 0.9, 1];
@@ -222,6 +231,17 @@ export class LiveEngine {
   private readonly labels: [number, number, number, number][] = [];
   private color: GPUTexture | null = null;
   private depth: GPUTexture | null = null;
+  private restTimer = 0;
+  /** The sheets are drawn on it one after the other, and kept on the card only. */
+  private readonly board = document.createElement('canvas');
+  /** What the names were last written for; null when they have to be written again. */
+  private wrote: {
+    scene: Scene;
+    moving: Moving[];
+    pulse: LivePulse | null;
+    git: boolean;
+    matrix: Float32Array;
+  } | null = null;
   /** The moment shown, in playing time. */
   private wall = 0;
   private atNow = true;
@@ -416,6 +436,7 @@ export class LiveEngine {
     if (this.isGone) return;
     this.isGone = true;
     cancelAnimationFrame(this.frame);
+    window.clearTimeout(this.restTimer);
     this.abort.abort();
     this.watch.disconnect();
     this.fly?.done();
@@ -533,6 +554,7 @@ export class LiveEngine {
       said: '',
       alpha: 0,
       y: 0,
+      seenAt: 0,
     }));
     this.calls = scene.calls.map((c) => ({ ...c, bounds: boundsOf(c.way) }));
     this.gatherPulses(scene);
@@ -568,10 +590,8 @@ export class LiveEngine {
   }
 
   private makeLid({ look, rect }: Pane): NonNullable<Lid['made']> {
-    const canvas = document.createElement('canvas');
-    [canvas.width, canvas.height] = lidSize(look, rect);
     const texture = this.device.createTexture({
-      size: [canvas.width, canvas.height],
+      size: lidSize(look, rect),
       format: 'rgba8unorm',
       mipLevelCount: MIPS,
       usage: TEXTURE_USE,
@@ -587,7 +607,7 @@ export class LiveEngine {
         { binding: 1, resource: texture.createView() },
       ],
     });
-    return { canvas, texture, uniform, group };
+    return { texture, uniform, group };
   }
 
   private gatherPulses(scene: Scene): void {
@@ -877,19 +897,13 @@ export class LiveEngine {
     const dpr = Math.min(devicePixelRatio || 1, 2);
     c.w = w;
     c.h = h;
-    for (const el of [this.canvas, this.over]) {
-      el.width = Math.round(w * dpr);
-      el.height = Math.round(h * dpr);
+    const size = [Math.round(w * dpr), Math.round(h * dpr)] as const;
+    // A new reading of the project comes by here too: the same size again would empty the canvas and what it draws on.
+    if (this.canvas.width !== size[0] || this.canvas.height !== size[1]) {
+      for (const el of [this.canvas, this.over]) [el.width, el.height] = size;
+      this.wrote = null;
+      this.dropTargets();
     }
-    this.color?.destroy();
-    this.depth?.destroy();
-    const o = {
-      size: [this.canvas.width, this.canvas.height],
-      sampleCount: 4,
-      usage: DRAWN_ON,
-    };
-    this.color = this.device.createTexture({ ...o, format: this.format });
-    this.depth = this.device.createTexture({ ...o, format: 'depth32float' });
     const s = this.scene;
     if (!s) return;
     const was = this.all.d;
@@ -905,6 +919,35 @@ export class LiveEngine {
       ...(s.hasWork ? [s.below] : []),
     ]).d;
     if (c.d === was) Object.assign(c, this.home());
+  }
+
+  /** What a frame is drawn on, before it is on the canvas: four times each pixel. */
+  private targets(): { color: GPUTexture; depth: GPUTexture } {
+    const o = {
+      size: [this.canvas.width, this.canvas.height],
+      sampleCount: 4,
+      usage: DRAWN_ON,
+    };
+    this.color ??= this.device.createTexture({ ...o, format: this.format });
+    this.depth ??= this.device.createTexture({ ...o, format: 'depth32float' });
+    return { color: this.color, depth: this.depth };
+  }
+
+  private dropTargets(): void {
+    this.color?.destroy();
+    this.depth?.destroy();
+    this.color = this.depth = null;
+  }
+
+  /** Gives back the pictures of the sheets nobody saw since then. */
+  private dropLids(since: number): void {
+    for (const l of this.lids) {
+      if (!l.made || l.seenAt >= since) continue;
+      l.made.texture.destroy();
+      l.made.uniform.destroy();
+      l.made = null;
+      l.said = '';
+    }
   }
 
   /** From where it opens. */
@@ -1016,6 +1059,14 @@ export class LiveEngine {
     );
     el.addEventListener('keydown', (e) => this.key(e), { signal });
     this.watch.observe(el);
+    // Out of sight no frame is asked for, also when it was in the middle of something.
+    document.addEventListener(
+      'visibilitychange',
+      () => {
+        if (document.hidden) this.dropTargets();
+      },
+      { signal },
+    );
   }
 
   private key(e: KeyboardEvent): void {
@@ -1056,6 +1107,7 @@ export class LiveEngine {
   private wake(ms = 1500): void {
     this.awakeUntil = Math.max(this.awakeUntil, clock() + ms);
     if (!this.frame && !this.isGone) {
+      window.clearTimeout(this.restTimer);
       this.last = clock();
       this.frame = requestAnimationFrame(this.tick);
     }
@@ -1071,11 +1123,17 @@ export class LiveEngine {
     const dt = clamp((now - this.last) / 1000, 0, 0.1);
     this.last = now;
     this.step(now, dt);
-    if (this.scene && this.color && this.depth && this.group)
+    if (this.scene && this.group && this.camera.w > 1)
       this.draw(this.scene, now, dt);
     if (this.isBusy || this.isLively(now))
       this.frame = requestAnimationFrame(this.tick);
-    else this.frame = 0;
+    else {
+      this.frame = 0;
+      this.restTimer = window.setTimeout(() => {
+        this.dropTargets();
+        this.dropLids(this.last);
+      }, REST_MS);
+    }
   };
 
   /** Something moves that has to be smooth. */
@@ -1686,7 +1744,10 @@ export class LiveEngine {
     const moment = this.moment(scene);
     const isLidTime = now - this.lidAt > 200;
     if (isLidTime) this.lidAt = now;
+    if (isLidTime) this.dropLids(now - UNSEEN_MS);
     let seesTraffic = false;
+    /** A sheet rises or fades: what is named beside it moves too. */
+    let isStill = true;
     const float = scene.services.length > 0 ? floatOf(c.d) : 0;
     const heat = scene.health(moment.pulse)?.heat;
     for (const l of this.lids) {
@@ -1697,6 +1758,7 @@ export class LiveEngine {
       const wide = q ? c.pixels(q[2], Math.max(w, h)) : 1e4;
       const size = wide / Math.max(Math.min(c.w, c.h), 520);
       const gone = smooth(0.5, goneAt, size);
+      const [wasAlpha, wasY] = [l.alpha, l.y];
       l.alpha =
         look === 'routes'
           ? gone * (stays ? 1 : 1 - smooth(1.3, 1.9, size))
@@ -1711,6 +1773,7 @@ export class LiveEngine {
               mix(y, mix(LOW, HIGH, heat?.get(key) ?? 0), float),
               dt,
             );
+      isStill &&= l.alpha === wasAlpha && l.y === wasY;
       const isSeen =
         q === null ||
         (q[0] > -wide &&
@@ -1719,15 +1782,18 @@ export class LiveEngine {
           q[1] < c.h + wide);
       if (isTraffic && isSeen && l.alpha > 0.02) seesTraffic = true;
       if (l.alpha <= 0.02 || !isSeen) continue;
+      l.seenAt = now;
+      const isNew = l.made === null;
       l.made ??= this.makeLid(l.pane);
-      if (isLidTime || !l.lid) {
+      if (isLidTime || isNew || !l.lid) {
         const lid = scene.lid(l.pane, moment);
         const said = JSON.stringify(lid);
         // Most say the same as a moment ago.
         if (said !== l.said) {
           l.said = said;
-          drawLid(l.made.canvas, lid, { look, name, font: this.o.font });
-          this.upload(l.made.canvas, l.made.texture);
+          [this.board.width, this.board.height] = lidSize(look, rect);
+          drawLid(this.board, lid, { look, name, font: this.o.font });
+          this.upload(this.board, l.made.texture);
         }
         l.lid = lid;
       }
@@ -1775,11 +1841,12 @@ export class LiveEngine {
     );
     queue.writeBuffer(this.gear.uniform, 0, u);
 
+    const { color, depth } = this.targets();
     const encoder = this.device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
-          view: this.color!.createView(),
+          view: color.createView(),
           resolveTarget: this.context.getCurrentTexture().createView(),
           loadOp: 'clear',
           storeOp: 'discard',
@@ -1787,7 +1854,7 @@ export class LiveEngine {
         },
       ],
       depthStencilAttachment: {
-        view: this.depth!.createView(),
+        view: depth.createView(),
         depthLoadOp: 'clear',
         depthStoreOp: 'discard',
         depthClearValue: 0,
@@ -1813,7 +1880,8 @@ export class LiveEngine {
     }
     pass.end();
     queue.submit([encoder.finish()]);
-    this.write(scene);
+    const isWritten = this.isWritten(scene);
+    if (!isStill || !isWritten) this.write(scene);
     if (now - this.toldAt > 120) {
       this.toldAt = now;
       this.tell(scene, moment);
@@ -1906,6 +1974,23 @@ export class LiveEngine {
           weight: 600,
         });
     }
+  }
+
+  /** The names are there as they should be: only calls went by since. */
+  private isWritten(scene: Scene): boolean {
+    const { wrote, moving, showsBranches: git } = this;
+    const pulse = this.atNow && !this.playing ? this.pulse : null;
+    const { matrix } = this.camera;
+    if (
+      wrote?.scene === scene &&
+      wrote.moving === moving &&
+      wrote.pulse === pulse &&
+      wrote.git === git &&
+      wrote.matrix.every((v, i) => v === matrix[i])
+    )
+      return true;
+    this.wrote = { scene, moving, pulse, git, matrix: matrix.slice() };
+    return false;
   }
 
   private write(scene: Scene): void {
@@ -2099,6 +2184,7 @@ export class LiveEngine {
       canFollow: this.moving.some((m) => m.page !== null),
       following: this.following,
       seesTraffic: this.seesTraffic,
+      seesBranches: this.showsGit || c.d < GIT_SOON,
       codeOf: c.d < 420 && service?.code.is === 'unknown' ? service.name : null,
     };
     const text = JSON.stringify(told);

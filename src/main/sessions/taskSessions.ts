@@ -14,15 +14,17 @@ import { claudeSessionIds, hasTab, opencodeDirs } from './taskTabs';
  * OpenCode tab or without `texts`, and none when OpenCode's database cannot be read (logged under `tag`, so the
  * Claude sessions still count).
  */
-export function opencodeSessionTurns<T extends Turn>(
+export async function opencodeSessionTurns<T extends Turn>(
   task: Task,
-  texts: ((dirs: readonly string[], since: number) => T[][]) | undefined,
+  texts:
+    | ((dirs: readonly string[], since: number) => T[][] | Promise<T[][]>)
+    | undefined,
   tag = '[sessions] OpenCode sessions not read',
-): T[][] {
+): Promise<T[][]> {
   if (!texts || !hasTab(task, 'opencode')) return [];
   const dirs = opencodeDirs(task);
   try {
-    return texts(dirs, Date.parse(task.createdAt) || 0).map((turns) =>
+    return (await texts(dirs, Date.parse(task.createdAt) || 0)).map((turns) =>
       withoutPrRequests(turns),
     );
   } catch (e) {

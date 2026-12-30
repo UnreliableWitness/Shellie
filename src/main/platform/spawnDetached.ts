@@ -6,6 +6,7 @@ import type { Platform } from './Platform';
  * so closing the app does not take it down.
  */
 export const spawnDetached: Platform['spawnDetached'] = (file, args, o) => {
+  // From main, not the helper process: a Windows job on the helper could end every terminal when the app quits.
   const child = spawn(file, args, {
     cwd: o.cwd,
     env: o.env,

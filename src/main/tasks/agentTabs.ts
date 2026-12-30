@@ -25,7 +25,7 @@ type Deps = {
   opencodeTurns: (
     session: string,
     since: number,
-  ) => { at?: number | null }[] | null;
+  ) => { at?: number | null }[] | null | Promise<{ at?: number | null }[]>;
   /** When the person was active in the task, as [begin, end]. */
   activeIntervals: (taskId: string) => readonly (readonly [number, number])[];
 };
@@ -103,7 +103,7 @@ export function createAgentTabs(d: Deps) {
       return isAfter(turns) || (isWhole && size > 0 ? false : null);
     }
     try {
-      const turns = d.opencodeTurns(session, at);
+      const turns = await d.opencodeTurns(session, at);
       if (!turns) return null;
       // Asked after reading: one that is not there has no turns either.
       return (

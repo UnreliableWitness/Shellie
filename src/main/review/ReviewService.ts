@@ -17,13 +17,14 @@ import { anchorComment, captureAnchor } from '../../shared/reviewAnchor';
 import type { Environment } from '../../shared/secrets';
 import type { Task } from '../../shared/types';
 import { activeWorkspaces, type WorkspaceView } from '../../shared/workspaces';
+import type { DocsWatcher } from '../docs/DocsWatcher';
 import { GitError, type GitClient } from '../services/GitClient';
 import { requireWorktree } from '../workspaces/existing';
+import { ChangeCounter } from './ChangeCounter';
 import type { ReviewStore } from './ReviewStore';
 import {
   assertRelPath,
   countChanges,
-  countFiles,
   countUncommitted,
   listCommits,
   listFiles,
@@ -46,6 +47,8 @@ type ReviewServiceDeps = {
   leakMatcher?: (task: Task) => LeakMatcher;
   /** Telemetry: the Changes of a task hold stored values; the gravest environment among them. */
   onLeak?: (task: Task, env: Environment) => void;
+  /** Tells the count which files changed since the last one; absent: git is asked every time. */
+  watcher?: Pick<DocsWatcher, 'seen' | 'changedSince'>;
   now?: () => Date;
   newId?: () => string;
 };
@@ -56,10 +59,12 @@ const message = (e: unknown): string =>
 export class ReviewService {
   private readonly now: () => Date;
   private readonly newId: () => string;
+  private readonly counter: ChangeCounter;
 
   constructor(private readonly d: ReviewServiceDeps) {
     this.now = d.now ?? (() => new Date());
     this.newId = d.newId ?? randomUUID;
+    this.counter = new ChangeCounter(d.git, d.watcher);
   }
 
   private workspaces(task: Task): WorkspaceView[] {
@@ -129,14 +134,8 @@ export class ReviewService {
       this.workspaces(task).map(async (ws) => {
         if (!existsSync(ws.worktreePath)) return 0;
         try {
-          const wt = ws.worktreePath;
-          const range = await rangeFor(
-            this.d.git,
-            wt,
-            { kind: 'all' },
-            await this.base(ws),
-          );
-          return await countFiles(this.d.git, wt, range);
+          const base = await this.base(ws);
+          return base ? await this.counter.count(ws.worktreePath, base) : 0;
         } catch {
           return 0;
         }

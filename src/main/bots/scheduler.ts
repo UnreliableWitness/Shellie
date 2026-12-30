@@ -281,11 +281,12 @@ export type BotSchedulerDeps = {
   readModels?: () => Promise<unknown>;
   /** Whether Shellie has a price for the model. */
   modelPriced: (model: string) => boolean;
-  hasRoom: (connectionId: string) => boolean;
+  /** A use that cannot be read throws or rejects: then nothing starts. */
+  hasRoom: (connectionId: string) => boolean | Promise<boolean>;
   /** Whether the monthly budget the model is paid from stops work. Not asked for what a person starts. */
   budgetStops?: (model: string | null) => BudgetStop | null;
   /** This computer's limit for all projects is not reached yet. */
-  computerHasRoom?: () => boolean;
+  computerHasRoom?: () => boolean | Promise<boolean>;
   agentWorking: () => boolean;
   onBattery: () => boolean;
   dreamRunning: () => boolean;
@@ -740,8 +741,30 @@ export function startBotScheduler(d: BotSchedulerDeps) {
   }
 
   type Info = NonNullable<ReturnType<BotSchedulerDeps['project']>>;
+  type DayRoom = { own: () => boolean; computer: () => boolean };
   const teamPausedIn = async (info: Info): Promise<boolean> =>
     info.brainDir !== null && (await d.teamPaused?.(info.brainDir)) === true;
+  /**
+   * Whether the limits of the day leave room, for `stepNow` and `gateNow`, which answer in one go. Read before the
+   * pause and all else they look at. A use that could not be read is thrown where it is asked for.
+   */
+  const roomOf = async (project: string): Promise<DayRoom> => {
+    const later = async (ask: () => boolean | Promise<boolean>) => {
+      try {
+        const room = await ask();
+        return () => room;
+      } catch (e) {
+        return () => {
+          throw e;
+        };
+      }
+    };
+    const [own, computer] = await Promise.all([
+      later(() => d.hasRoom(project)),
+      later(() => d.computerHasRoom?.() ?? true),
+    ]);
+    return { own, computer };
+  };
   /**
    * What may start now, of these bots. An audit has a limit of its own, so it has room whatever the others used, and
    * failures of its own (`auditTurns`): what the others fail on, as a refused token, does not stop it.
@@ -750,15 +773,16 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     project: string,
     info: Info,
     o: { settings: BotsSettings; teamPaused: boolean; bots: BotPage[] },
-    isAudit = false,
+    /** Null for an audit. */
+    room: DayRoom | null,
   ) =>
     nextStep({
       ...o,
-      setup: isAudit ? noFailures() : d.store.setup(project),
+      setup: room === null ? noFailures() : d.store.setup(project),
       hasBrain: info.brainDir !== null,
       hold: (b) => holdOfBot(project, b).hold,
-      hasRoom: isAudit || d.hasRoom(project),
-      computerHasRoom: isAudit || (d.computerHasRoom?.() ?? true),
+      hasRoom: room === null || room.own(),
+      computerHasRoom: room === null || room.computer(),
       agentWorking: d.agentWorking(),
       onBattery: d.onBattery(),
       dreamRunning: d.dreamRunning(),
@@ -886,10 +910,11 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     bot: BotPage,
     info: Info,
   ): Promise<Gate | null> {
+    const room = await roomOf(project);
     const teamPaused = await teamPausedIn(info);
     if (holdFacts(project, bot).known === null)
       await d.readModels?.().catch(() => undefined);
-    return gateNow(project, bot, info, teamPaused);
+    return gateNow(project, bot, info, teamPaused, room);
   }
 
   /** The same by what is known at this moment. */
@@ -898,6 +923,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     bot: BotPage,
     info: Info,
     teamPaused: boolean,
+    room: DayRoom,
   ): Gate | null {
     const s = botsOf(d.settings(), project);
     const ends = (why: string): Gate => ({ why, ends: true });
@@ -922,9 +948,9 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     const facts = holdFacts(project, bot);
     const hold = holdOf({ ...facts, setup: { ...facts.setup, failures: 0 } });
     if (hold) return waits(`${holdReason(hold, facts.setup)}.`);
-    if (d.computerHasRoom?.() === false)
+    if (!room.computer())
       return waits('This computer’s limit for bots is used up for today.');
-    if (!d.hasRoom(project))
+    if (!room.own())
       return waits('The project’s limit for bots is used up for today.');
     if (bot.kind !== 'implementer') return null;
     const no = d.buildGate?.({
@@ -1095,12 +1121,14 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     }
     // Asked again: the tracker took a while, and the person or a colleague may have changed their mind meanwhile. From
     // here on nothing waits before the run.
+    const room = await roomOf(project);
     const still = await mayGo(project, wish, waits);
     if (!still || closed || asleep || !isLeft(project, wish)) return false;
     const { bot } = still;
     const practising = bot.shadow === true;
     const model = botModelOf(botsOf(d.settings(), project), bot.id);
-    if (model === null || gateNow(project, bot, info, false)) return false;
+    if (model === null || gateNow(project, bot, info, false, room))
+      return false;
     waitsFor.delete(wish.id);
     const abort = new AbortController();
     const mine: NonNullable<typeof current> = {
@@ -1276,7 +1304,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
         project,
         info,
         { settings: s, teamPaused: await teamPaused(), bots: [auditor] },
-        true,
+        null,
       );
       setStatus(project, {
         wait: 'wait' in own ? own.wait : 'nothing-new',
@@ -1285,9 +1313,13 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       });
       return false;
     }
-    const stepFor = (o: Parameters<typeof stepNow>[2]) =>
-      stepNow(project, info, o);
-    const step = stepFor({ settings: s, teamPaused: await teamPaused(), bots });
+    const room = await roomOf(project);
+    const step = stepNow(
+      project,
+      info,
+      { settings: s, teamPaused: await teamPaused(), bots },
+      room,
+    );
     // The bots this turn is about, as they are held when the status is set: a run may have changed that.
     const about = bots.filter(
       (b) =>
@@ -1409,8 +1441,14 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     // Asked again, not as it was when the turn began: the look took a while, and the person may have switched bots
     // off, paused them, taken back an OK or chosen another model. The team's pause and the bot's page first: from
     // the settings on nothing waits, so nothing changes any more before the run starts.
+    const roomNow = await roomOf(project);
     const pausedNow = await teamPaused();
     const { bots: pagesNow } = await pages(project);
+    // Asleep or closing since: a stop finds no run to end yet, so none may start. The item keeps its place.
+    if (closed || asleep) {
+      queue.splice(at, 0, next);
+      return false;
+    }
     const bot = pagesNow.find((b) => b.id === looked.id);
     // Removed, let go live or put back to practising since: the next look finds what it is to do now.
     if (!bot || (bot.shadow === true) !== (looked.shadow === true)) {
@@ -1418,11 +1456,12 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       return false;
     }
     const fresh = botsOf(d.settings(), project);
-    const still = stepFor({
-      settings: fresh,
-      teamPaused: pausedNow,
-      bots: [bot],
-    });
+    const still = stepNow(
+      project,
+      info,
+      { settings: fresh, teamPaused: pausedNow, bots: [bot] },
+      roomNow,
+    );
     // The Implementer has no second one: its OK is for one model.
     const { facts, instead } = runsWith(project, bot);
     const { model } = facts;
@@ -1555,7 +1594,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       const teamPaused = await teamPausedIn(info);
       const settings = botsOf(d.settings(), project);
       const o = { settings, teamPaused, bots: [page] };
-      return 'run' in stepNow(project, info, o, true);
+      return 'run' in stepNow(project, info, o, null);
     };
     if (!(await mayRun(bot))) return false;
     if (!byHand && !audits.isLookDue(project, LOOK_MS)) return false;
@@ -1710,9 +1749,10 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     if (queue.length === 0) return false;
     const { info, bots } = await pages(project);
     if (!info) return false;
+    const room = await roomOf(project);
     const teamPaused = await teamPausedIn(info);
     const settings = botsOf(d.settings(), project);
-    const step = stepNow(project, info, { settings, teamPaused, bots });
+    const step = stepNow(project, info, { settings, teamPaused, bots }, room);
     return (
       'run' in step && queue.some((q) => step.run.some((b) => b.id === q.botId))
     );

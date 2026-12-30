@@ -18,9 +18,15 @@ import {
   RELATIONS,
 } from '../../shared/shelliePages';
 import { isWayPage } from '../../shared/ways';
-import { citedSources, localTarget } from './check';
+import { citedSources, linkedPaths } from './check';
 import { pageOrder, pageSummaryOrEmpty, pageTitle } from './indexPage';
-import { parsePage, readPages, splitFrontmatter, type WikiPage } from './pages';
+import {
+  parsePage,
+  readPageFile,
+  readPages,
+  splitFrontmatter,
+  type WikiPage,
+} from './pages';
 import { absPath } from './paths';
 import { rankPages, STOP_WORDS, type RankDoc } from './rank';
 import { parseSourceFrontmatter } from './sourceFile';
@@ -81,10 +87,9 @@ function repositoryTargets(
 }
 
 /** The picture files a page links or embeds, repo-relative, in document order, each once. */
-function pagePictures(page: WikiPage): string[] {
+function pagePictures(linked: readonly (string | null)[]): string[] {
   const out = new Set<string>();
-  for (const l of page.links) {
-    const rel = localTarget(page.path, l);
+  for (const rel of linked) {
     if (rel && PICTURE.test(rel)) out.add(rel);
   }
   return [...out];
@@ -99,9 +104,9 @@ export async function pageRows(
   const pages = given ?? (await readPages(brainDir));
   const known = new Set(pages.map((p) => p.path));
   const linkedFrom = new Map<string, Set<string>>();
+  const linked = new Map(pages.map((p) => [p.path, linkedPaths(p)]));
   for (const p of pages)
-    for (const l of p.links) {
-      const rel = localTarget(p.path, l);
+    for (const rel of linked.get(p.path)!) {
       if (!rel || rel === p.path || !known.has(rel)) continue;
       let set = linkedFrom.get(rel);
       if (!set) linkedFrom.set(rel, (set = new Set()));
@@ -131,9 +136,9 @@ export async function pageRows(
           : null,
       verified,
       changedSinceVerified: !!verified && !!updated && updated > verified,
-      sources: citedSources(p),
+      sources: citedSources(p, linked.get(p.path)),
       linkedFrom: [...(linkedFrom.get(p.path) ?? [])].sort(),
-      pictures: pagePictures(p),
+      pictures: pagePictures(linked.get(p.path)!),
       repositories: repo
         ? []
         : repositoryTargets(p.data?.livesInRepository, repoPages, p.path),
@@ -162,6 +167,7 @@ export async function pageRows(
 const SEARCH_MIN = 2;
 const SEARCH_MAX_HITS = 50;
 const SEARCH_PER_FILE = 3;
+const SEARCH_AT_ONCE = 24;
 const SEARCH_MAX_BYTES = 2 * 1024 * 1024;
 const SNIPPET = 160;
 
@@ -254,11 +260,35 @@ export async function searchBrain(
       kind: 'source' as const,
     })),
   ];
-  for (const { rel, kind } of files) {
-    if (out.length >= SEARCH_MAX_HITS) break;
+  const textOf = async ({ rel, kind }: (typeof files)[number]) => {
+    if (kind === 'page') {
+      // Read already for the page list, most of the time.
+      const { text } = await readPageFile(brainDir, rel.slice('wiki/'.length));
+      return Buffer.byteLength(text) > SEARCH_MAX_BYTES ? null : text;
+    }
     const abs = absPath(brainDir, rel);
-    if ((await fs.stat(abs)).size > SEARCH_MAX_BYTES) continue;
-    const text = await fs.readFile(abs, 'utf8');
+    if ((await fs.stat(abs)).size > SEARCH_MAX_BYTES) return null;
+    return fs.readFile(abs, 'utf8');
+  };
+  type Read = { text: string | null } | { error: unknown };
+  let read: Read[] = [];
+  for (const [n, { rel, kind }] of files.entries()) {
+    if (out.length >= SEARCH_MAX_HITS) break;
+    // A few files at a time, no further than the hits go. One that cannot be read counts when it is its turn.
+    if (n % SEARCH_AT_ONCE === 0)
+      read = await Promise.all(
+        files.slice(n, n + SEARCH_AT_ONCE).map((f) =>
+          textOf(f).then(
+            (text): Read => ({ text }),
+            (error: unknown): Read => ({ error }),
+          ),
+        ),
+      );
+    const r = read[n % SEARCH_AT_ONCE];
+    if ('error' in r) throw r.error;
+    const { text } = r;
+    // Most files hold no such word: their lines are not looked at.
+    if (text === null || !text.toLowerCase().includes(q)) continue;
     const { body } = splitFrontmatter(text);
     const offset = text.split(/\r?\n/).length - body.split(/\r?\n/).length;
     const title =

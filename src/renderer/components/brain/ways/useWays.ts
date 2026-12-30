@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { errorMessage } from '../../../../shared/errors';
 import type { Lesson } from '../../../../shared/lessons';
 import { api } from '../../../api';
+import { askBrain } from '../../../hooks/brainAnswers';
 import { useBrainQuery } from '../../../hooks/useBrains';
 import { useWindowHidden } from '../../../hooks/useWindowHidden';
 import { trackBrain, type BrainAction } from '../brainActions';
@@ -28,7 +29,7 @@ export type Ways = ReturnType<typeof useWays>;
 /** What tasks taught and waits for a person's yes, read again when the brain changes. */
 export function useLessons(brainId: string, on: boolean): Lesson[] {
   const { value } = useBrainQuery(
-    on ? () => api().invoke('brain:lessons:list', brainId) : null,
+    on ? () => askBrain('brain:lessons:list', brainId) : null,
     brainId,
     useWindowHidden(),
   );
@@ -52,7 +53,7 @@ export function useWaysWaiting(
   if (!shown && !asks) setAsks(true);
   const { value: counted } = useBrainQuery(
     on && asks
-      ? async () => ({ n: await api().invoke('brain:ways:count', brainId) })
+      ? async () => ({ n: await askBrain('brain:ways:count', brainId) })
       : null,
     brainId,
     shown || windowHidden,

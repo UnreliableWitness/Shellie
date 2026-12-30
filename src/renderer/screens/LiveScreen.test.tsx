@@ -64,6 +64,7 @@ const told: LiveTold = {
   canFollow: false,
   following: false,
   seesTraffic: true,
+  seesBranches: true,
   codeOf: null,
 };
 const open = (over: FakeHandlers = {}) => {
@@ -219,8 +220,38 @@ describe('LiveScreen', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(count('live:branches')).toBe(before);
     act(() => drawn.on!.told(told));
-    await vi.advanceTimersByTimeAsync(3100);
+    await vi.advanceTimersByTimeAsync(1);
     expect(count('live:branches')).toBe(before + 1);
+  });
+
+  it('asks for branches only while they are on the canvas, and at once when they are again', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { count } = open();
+    await shown({ seesBranches: false });
+    const before = count('live:branches');
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(count('live:branches')).toBe(before);
+    act(() => drawn.on!.told(told));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(count('live:branches')).toBe(before + 1);
+    await vi.advanceTimersByTimeAsync(3100);
+    expect(count('live:branches')).toBe(before + 2);
+  });
+
+  it('says which reading it has, and keeps it when there is no other', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const asked: unknown[] = [];
+    open({
+      'live:facts': async (_id, _fresh, have) => {
+        asked.push(have);
+        return have === '1' ? null : facts({ missing: ['No pull requests.'] });
+      },
+    });
+    await shown();
+    await vi.advanceTimersByTimeAsync(120_200);
+    expect(asked).toEqual([null, '1', '1']);
+    expect(drawn.asked.filter((a) => a === 'scene')).toHaveLength(1);
+    expect(screen.queryByRole('status')).toBeNull();
   });
 
   it('says so when the graphics card stops, and lets go of it', async () => {

@@ -165,7 +165,7 @@ export async function botCall(
     platform: Pick<Platform, 'opencodeCommand'>;
     /** It MUST kill the process when `signal` aborts (`runWithInput` does). */
     run: typeof runWithInput;
-    sessionModels: (sessionId: string) => string[];
+    sessionModels: (sessionId: string) => string[] | Promise<string[]>;
   },
   o: {
     model: string;
@@ -207,6 +207,9 @@ export async function botCall(
   }
   return {
     sessionId,
-    others: otherModels(sessionId ? d.sessionModels(sessionId) : [], o.model),
+    others: otherModels(
+      sessionId ? await d.sessionModels(sessionId) : [],
+      o.model,
+    ),
   };
 }

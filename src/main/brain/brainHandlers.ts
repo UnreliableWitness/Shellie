@@ -124,7 +124,7 @@ import {
 } from './share/keeper';
 import { SERVER, unsentCount } from './share/gitUtil';
 import { readOrigin } from './share/files';
-import { gitDirOnDisk, refOnDisk } from './share/onDisk';
+import { gitDirOnDisk, inStepOnDisk, refOnDisk } from './share/onDisk';
 import {
   isFolderHome,
   isKeeper,
@@ -227,7 +227,8 @@ import {
 } from './takeBack';
 import { prune, readTidy, saveTidy, sortFindings } from './tidy';
 import { rebuildIndex } from './indexPage';
-import { listPageFiles, readPages } from './pages';
+import { touches } from './newCommits';
+import { listPageFiles, readPages, type WikiPage } from './pages';
 import { brainReads, checkWriteTarget } from './reads';
 import { absPath, brainRel, JOB_OUTPUT, relUnder } from './paths';
 import { refreshMirror, type MirrorAuth } from './mirror';
@@ -519,7 +520,11 @@ export type BrainHandlerDeps = {
     Repo,
     'id' | 'connectionId' | 'name' | 'path' | 'baseBranch' | 'discovered'
   >[];
-  ledgerToday: (brainId: string) => { tokens: number; costEur: number };
+  ledgerToday: (
+    brainId: string,
+  ) =>
+    | { tokens: number; costEur: number }
+    | Promise<{ tokens: number; costEur: number }>;
   broadcast: <
     K extends 'brain:changed' | 'brain:shareProgress' | 'brain:joinProgress',
   >(
@@ -751,6 +756,7 @@ const keptUnsent = keptAtHead<number>();
 
 /** `unsentCount`, counted again only when the brain or what is known of the server moved. */
 async function unsentHere(git: GitClient, dir: string): Promise<number> {
+  if (await inStepOnDisk(dir)) return 0;
   const gitDir = await gitDirOnDisk(dir);
   const server = gitDir && (await refOnDisk(gitDir, `refs/remotes/${SERVER}`));
   return server
@@ -765,10 +771,15 @@ async function pagesMoved(
   git: Pick<GitClient, 'run'>,
   dir: string,
 ): Promise<boolean> {
-  const at = await keptIndexAt.get(git, dir, '', async (rev) =>
-    (
-      await git.run(dir, ['log', '-1', '--format=%H', rev, '--', 'index.md'])
-    ).trim(),
+  const at = await keptIndexAt.get(
+    git,
+    dir,
+    '',
+    async (rev) =>
+      (
+        await git.run(dir, ['log', '-1', '--format=%H', rev, '--', 'index.md'])
+      ).trim(),
+    (had, commits) => commits.find((c) => touches(c, 'index.md'))?.id ?? had,
   );
   if (!at) return true;
   const listed = ['wiki', AZURE_DIR, 'brain/azure.json'];
@@ -810,12 +821,20 @@ export async function refreshIndex(
   git: GitClient,
   brainDir: string,
   brainName: string,
-  o: { onlyForPages?: boolean } = {},
+  o: {
+    onlyForPages?: boolean;
+    onPages?: (pages: WikiPage[]) => void;
+  } = {},
 ): Promise<boolean> {
   // Under the git queue like a job's commit, so the two rebuilds never interleave.
   return withBrainGit(brainDir, async () => {
     if (o.onlyForPages && !(await pagesMoved(git, brainDir))) return false;
-    if (!(await rebuildIndex(brainDir, brainName, { forPages: true })))
+    if (
+      !(await rebuildIndex(brainDir, brainName, {
+        forPages: true,
+        onPages: o.onPages,
+      }))
+    )
       return false;
     await git.run(brainDir, ['add', '--', 'index.md']);
     await git.run(brainDir, [
@@ -1403,9 +1422,11 @@ export function createBrainHandlers(
     const jobs = d.runner.jobs(b.id);
     const paused = jobs.some((j) => j.status === 'paused');
     // A stale index (a page added by hand) is rebuilt here, never while a job writes the brain.
+    let pages: WikiPage[] | undefined;
     if (withHealth && !d.runner.running(b.id))
       await refreshIndex(d.git, b.path, b.name, {
         onlyForPages: isFolderHome(b.sharing),
+        onPages: (read) => (pages = read),
       }).catch((e: unknown) => console.error('[brain] index not rebuilt', e));
     // A source with a capture queued or running is not "uncaptured": a job is on it.
     const inFlight = jobs.flatMap((j) =>
@@ -1420,12 +1441,13 @@ export function createBrainHandlers(
       ? await brainHealth(
           b.path,
           d.git,
-          d.ledgerToday(b.id),
+          await d.ledgerToday(b.id),
           paused,
           now(),
           inFlight,
           d.runner.held(b.id),
           { connection: brainConnection(b) },
+          pages,
         )
       : null;
     // Held for a newer Shellie, not for the skills: updating the skills here would not help.

@@ -272,16 +272,17 @@ export function useBrainState(brainId: string): {
   );
   useEffect(() => {
     let live = true;
-    api()
-      .invoke('brain:list')
-      .then(
-        (all) => {
-          const quick = all.find((b) => b.id === brainId);
-          // Never over the full answer, should that come first.
-          if (live && quick) setBrain((b) => b ?? quick);
-        },
-        () => undefined,
-      );
+    // The window's list, when it has the brain: no second `brain:list` beside `brain:get`.
+    const listed = listNow().brains;
+    const had = listed.some((b) => b.id === brainId);
+    (had ? Promise.resolve(listed) : api().invoke('brain:list')).then(
+      (all) => {
+        const quick = all.find((b) => b.id === brainId);
+        // Never over the full answer, should that come first.
+        if (live && quick) setBrain((b) => b ?? quick);
+      },
+      () => undefined,
+    );
     void load();
     return () => {
       live = false;

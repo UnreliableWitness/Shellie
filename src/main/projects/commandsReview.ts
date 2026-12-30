@@ -19,8 +19,11 @@ export type CommandsReviewDeps = {
   repo: (id: string) => Repo | undefined;
   /** `commandsFor`: the page's commands as they are now, and the gate's answer. */
   gated: (repo: Repo) => Promise<GatedConfig>;
-  /** The same for what is only shown, where many cards ask at once; absent: `gated`. An accept never uses it. */
-  shown?: (repo: Repo) => Promise<GatedConfig>;
+  /**
+   * Only the gate, for what is only shown, where every repository asks at once (`shownGateOf`); absent: `gated`. An
+   * accept never uses it.
+   */
+  shown?: (repo: Repo) => Promise<Pick<GatedConfig, 'gate'>>;
   /** `RepoRegistry.acceptCommands`. */
   accept: (repoId: string, commands: Partial<PageCommands>) => Promise<unknown>;
   /**

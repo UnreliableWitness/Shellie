@@ -1,4 +1,3 @@
-import { execFile } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,7 +10,8 @@ import {
   type RunCommand,
 } from './Platform';
 import { isInside } from '../paths';
-import { run as execRun } from './run';
+import { execProgram, taskkill } from './program';
+import { run as execRun, runHere } from './run';
 import { spawnDetached } from './spawnDetached';
 import { npmWay, scriptWay, wingetWay } from './setupWays';
 import type { SetupWay } from '../../shared/setup';
@@ -78,15 +78,11 @@ export const windowsKillTree: Platform['killTree'] = (pid, kill, done) => {
     done();
     return;
   }
-  execFile(
-    'taskkill',
-    ['/pid', String(pid), '/T', '/F'],
-    { windowsHide: true },
-    () => {
-      kill();
-      done();
-    },
-  );
+  const after = () => {
+    kill();
+    done();
+  };
+  void execProgram(taskkill(pid)).then(after, after);
 };
 
 /**
@@ -234,7 +230,8 @@ export function windowsPlatform(
     'OneDrive.exe',
   );
   const start = async (target: string) =>
-    (await run('cmd', ['/c', 'start', '', target], t)).code === 0;
+    (await (deps.run ?? runHere)('cmd', ['/c', 'start', '', target], t))
+      .code === 0;
   type Registry = { accounts: OneDriveAccount[]; mounts: string[] };
   let known: Registry = { accounts: [], mounts: [] };
   /** Null: the question did not start or ran out of time, which is no answer. */

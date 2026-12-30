@@ -164,6 +164,49 @@ describe('DocsWatcher', () => {
     w.stopAll();
   });
 
+  it('says what changed since a moment, and nothing when it cannot know', () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'shellie-watch-'));
+    const w = new DocsWatcher(() => undefined, 10);
+    w.start('t', dir);
+    const emit = (ev: string, name: string | null) =>
+      (
+        w as unknown as {
+          entries: Map<string, { w: { emit(...a: unknown[]): void } }>;
+        }
+      ).entries
+        .get('t')!
+        .w.emit('change', ev, name);
+    const start = w.seen(dir)!;
+    expect(w.changedSince(dir, start)).toEqual([]);
+    emit('rename', 'src\\a.ts');
+    emit('change', 'src');
+    emit('change', '.git/index');
+    const later = w.seen(dir)!;
+    emit('change', 'src/a.ts');
+    emit('rename', 'web/node_modules/x/1.js');
+    emit('rename', 'web/node_modules/x/2.js');
+    expect(w.changedSince(dir, later)).toEqual([
+      { path: 'src/a.ts', moved: false },
+      { path: 'web/node_modules', moved: true },
+    ]);
+    expect(w.changedSince(dir, start)).toContainEqual({
+      path: 'src/a.ts',
+      moved: true,
+    });
+    // More than is remembered: only what came after is known.
+    for (let i = 0; i < 2000; i++) emit('rename', `out/${i}`);
+    expect(w.changedSince(dir, later)).toBeNull();
+    const now = w.seen(dir)!;
+    emit('change', 'src/a.ts');
+    expect(w.changedSince(dir, now)).toHaveLength(1);
+    // A burst Windows could not name.
+    emit('change', null);
+    expect(w.changedSince(dir, now)).toBeNull();
+    expect(w.changedSince(dir, w.seen(dir)!)).toEqual([]);
+    w.stopAll();
+    expect(w.changedSince(dir, start)).toBeNull();
+  });
+
   it('is reference-counted, and stopTask closes regardless', () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), 'shellie-watch-'));
     const w = new DocsWatcher(() => undefined, 10);

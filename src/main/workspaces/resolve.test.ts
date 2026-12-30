@@ -1,4 +1,10 @@
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
@@ -122,9 +128,40 @@ describe('checkoutsOn', () => {
     expect(await checkoutsOn(repo, main)).toEqual([repo]);
   });
 
-  it('leaves a .git file, a missing repo and a bare one to git', async () => {
+  it('says the same from inside a linked worktree as git does', async () => {
+    const { repo, wt, branch } = withWorktree('feat/v');
+    const main = git(repo, 'branch', '--show-current').trim();
+    for (const b of [branch, main, 'feat/none'])
+      expect(await checkoutsOn(wt, b)).toEqual(
+        (await client.worktreeList(wt))
+          .filter((w) => w.branch === b)
+          .map((w) => w.path),
+      );
+  });
+
+  it('passes over what a removed worktree left behind, as git does', async () => {
+    const { repo, wt, branch } = withWorktree('feat/u');
+    const kept = path.join(repo, '.git', 'worktrees');
+    mkdirSync(path.join(kept, 'left'));
+    mkdirSync(path.join(kept, 'half'));
+    writeFileSync(path.join(kept, 'half', 'HEAD'), `ref: refs/heads/${branch}`);
+    writeFileSync(path.join(kept, 'stray'), '');
+    expect(await checkoutsOn(repo, branch)).toEqual([wt]);
+    expect(
+      (await client.worktreeList(repo)).filter((w) => w.branch === branch),
+    ).toHaveLength(1);
+  });
+
+  it('leaves a submodule, a missing repo and a bare one to git', async () => {
     const { repo, wt } = withWorktree('feat/w');
-    expect(await checkoutsOn(wt, 'feat/none')).toBeNull();
+    const sub = path.join(path.dirname(repo), 'sub');
+    mkdirSync(path.join(repo, '.git', 'modules', 'sub'), { recursive: true });
+    mkdirSync(sub);
+    writeFileSync(
+      path.join(sub, '.git'),
+      `gitdir: ${path.join(repo, '.git', 'modules', 'sub')}\n`,
+    );
+    expect(await checkoutsOn(sub, 'feat/none')).toBeNull();
     expect(await checkoutsOn(path.join(wt, 'nope'), 'feat/none')).toBeNull();
     const main = git(repo, 'branch', '--show-current').trim();
     git(repo, 'config', 'core.bare', 'true');

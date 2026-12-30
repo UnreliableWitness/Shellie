@@ -188,6 +188,7 @@ describe.skipIf(!MODEL)('a real dream', () => {
       const used: DreamUsed[] = [];
       const checks = limitChecks({
         reader,
+        readerNow: reader,
         dreamsWith: () => null,
         projectsOf: () => [],
         brainUsed: () => ({ tokens: 0, eur: 0 }),

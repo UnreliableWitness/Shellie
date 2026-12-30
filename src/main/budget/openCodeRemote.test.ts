@@ -1,4 +1,8 @@
 import { EventEmitter } from 'node:events';
+import { mkdtempSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, vi } from 'vitest';
 import { OpenCodeReader } from './openCode';
 import {
@@ -90,6 +94,129 @@ describe('OpenCodeRemote', () => {
     workers[0].reply(handle(sent));
     await expect(reading).resolves.toEqual(turns);
     expect(sessionWork).toHaveBeenCalledWith(['a', 'b']);
+  });
+
+  describe('dreamTokens', () => {
+    /** A database with `rounds` of messages of two projects' dreams and bots, and of others. */
+    function database(rounds: number) {
+      const file = path.join(
+        mkdtempSync(path.join(os.tmpdir(), 'oc-remote-')),
+        'opencode.db',
+      );
+      const db = new DatabaseSync(file);
+      db.exec(
+        'CREATE TABLE session (id TEXT, title TEXT, parent_id TEXT); CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)',
+      );
+      const titles = [
+        'Shellie dream p1: x',
+        'Shellie dream p2: x',
+        'Shellie bot p1: x',
+        'Mine',
+      ];
+      titles.forEach((t, i) => {
+        const add = db.prepare('INSERT INTO session VALUES (?, ?, ?)');
+        add.run(`s${i}`, t, null);
+        add.run(`c${i}`, 'A helper', `s${i}`);
+      });
+      let seed = 7;
+      const random = (max: number) =>
+        (seed = (seed * 48271) % 2147483647) % max;
+      const write = () => {
+        const add = db.prepare('INSERT INTO message VALUES (?, ?, ?, ?, ?)');
+        // One transaction: Windows waits for the disk at every commit.
+        db.exec('BEGIN');
+        for (let i = 0; i < 50; i++) {
+          const t = random(3000);
+          add.run(
+            `m${random(2 ** 30)}`,
+            `${'sc'[random(2)]}${random(4)}`,
+            t,
+            t,
+            JSON.stringify({
+              role: random(9) ? 'assistant' : 'user',
+              modelID: ['big', 'small'][random(2)],
+              providerID: 'p',
+              time: { created: t || 1, completed: random(9) ? t + 1 : null },
+              tokens: {
+                input: random(200_000),
+                output: random(900),
+                reasoning: random(50),
+                cache: { read: random(9000), write: random(9000) },
+              },
+            }),
+          );
+        }
+        db.exec('COMMIT');
+      };
+      for (let i = 0; i < rounds; i++) write();
+      return { file, write, random };
+    }
+    /** The worker's side answers as soon as it is asked. */
+    const answering = (handle = createReadHandler()) => {
+      const asked: WorkerRequest[] = [];
+      const remote = new OpenCodeRemote(() => {
+        const w = new FakeWorker();
+        w.postMessage = (m) => {
+          asked.push(m);
+          const reply = structuredClone(handle(m));
+          queueMicrotask(() => w.reply(reply));
+        };
+        return w;
+      });
+      return { remote, asked };
+    };
+
+    it('says what the reader itself says, whatever was written in between', async () => {
+      const { file, write, random } = database(4);
+      const here = new OpenCodeReader(file);
+      const later = answering().remote.reader(file, {}, here);
+      for (let i = 0; i < 200; i++) {
+        if (random(5) === 0) write();
+        const since = random(2) * 1000;
+        const args = [
+          since,
+          since + 1000 * (1 + random(2)),
+          ['Shellie dream p1:', 'Shellie dream p2:', 'Shellie bot p1:'][
+            random(3)
+          ],
+        ] as const;
+        // A reader of its own, so nothing it kept can help.
+        expect(await later.dreamTokens(...args)).toEqual(
+          new OpenCodeReader(file).dreamTokens(...args),
+        );
+      }
+    });
+
+    it('tells the reader here, which then opens nothing until OpenCode wrote', async () => {
+      const { file, write } = database(1);
+      const here = new OpenCodeReader(file);
+      const { remote, asked } = answering();
+      const later = remote.reader(file, {}, here);
+      const read = await later.dreamTokens(0, 3000, 'Shellie dream p1:');
+      expect(here.keptDreams(0, 3000, 'Shellie dream p1:')).toEqual(read);
+      expect(here.dreamTokens(0, 3000, 'Shellie dream p1:')).toEqual(read);
+      await later.dreamTokens(0, 3000, 'Shellie dream p1:');
+      expect(asked).toHaveLength(1);
+      write();
+      expect(here.keptDreams(0, 3000, 'Shellie dream p1:')).toBeNull();
+      await later.dreamTokens(0, 3000, 'Shellie dream p1:');
+      expect(asked).toHaveLength(2);
+    });
+
+    it('rejects when the read failed, and keeps nothing of it', async () => {
+      const { file } = database(1);
+      const here = new OpenCodeReader(file);
+      const { remote, asked } = answering((m) => ({
+        id: m.id,
+        error: 'database is locked',
+      }));
+      const later = remote.reader(file, {}, here);
+      for (const n of [1, 2]) {
+        await expect(later.dreamTokens(0, 3000)).rejects.toThrow('locked');
+        expect(asked).toHaveLength(n);
+      }
+      expect(here.keptDreams(0, 3000)).toBeNull();
+    });
   });
 
   it('shares one worker between readers', () => {

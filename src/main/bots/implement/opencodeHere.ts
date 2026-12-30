@@ -8,10 +8,12 @@ const LATER_MS = 60 * 60_000;
  * What OpenCode's database says, null when it cannot say it. Another program may be writing in it: it is asked some
  * times, with the app going on in between.
  */
-export async function askOpencode<T>(ask: () => T | null): Promise<T | null> {
+export async function askOpencode<T>(
+  ask: () => T | null | Promise<T | null>,
+): Promise<T | null> {
   for (let left = 4; ; left--) {
     try {
-      return ask();
+      return await ask();
     } catch {
       if (left === 0) return null;
     }

@@ -615,6 +615,20 @@ describe('BrainJobRunner', () => {
     expect(calls.map((c) => c.input)).toEqual(['/lint']);
   });
 
+  it('waits for what was used before a job starts', async () => {
+    let used = 0;
+    const r = runner({
+      readUsed: async () => {
+        await Promise.resolve();
+        used = Number.MAX_SAFE_INTEGER;
+      },
+      usedToday: () => used,
+    });
+    r.enqueue('b1', 'sync');
+    await vi.waitFor(() => expect(r.jobs('b1')[0].status).toBe('paused'));
+    expect(calls).toHaveLength(0);
+  });
+
   it('does not start jobs after stop', async () => {
     const r = runner();
     r.stop();

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { BotsView } from '../../../../shared/botView';
 import type { BrainView } from '../../../../shared/brain';
 import type { AzureStatus } from '../../../../shared/brainAzure';
@@ -6,6 +6,7 @@ import type { BrainRunsView } from '../../../../shared/brainRuns';
 import type { DreamView } from '../../../../shared/dreams';
 import { api } from '../../../api';
 import { useBrainChanged } from '../../../hooks/useBrains';
+import { rereadBots, useBotsState } from '../../bots/useBots';
 import type { Loaded } from './sourcesModel';
 
 type Answers = {
@@ -13,7 +14,6 @@ type Answers = {
   brainId: string;
   runs: Loaded<BrainRunsView>;
   dreams: Loaded<DreamView>;
-  bots: Loaded<BotsView>;
   azure: Loaded<AzureStatus>;
 };
 
@@ -21,9 +21,9 @@ const settled = <T>(r: PromiseSettledResult<T>): Loaded<T> =>
   r.status === 'fulfilled' ? { ok: true, value: r.value } : { ok: false };
 
 /**
- * The four inputs of the Sources page, fetched together when the tab is shown (`active`) and again when the
- * brain changes, an Azure read starts (its first progress, so the row says it reads) or ends. `null` is still
- * loading; an input that failed is `{ ok: false }`.
+ * The four inputs of the Sources page, fetched when the tab is shown (`active`) and again when the
+ * brain changes, an Azure read starts (its first progress, so the row says it reads) or ends. The bots come from the
+ * window's one view of them. `null` is still loading; an input that failed is `{ ok: false }`.
  */
 export function useBrainSources(brain: BrainView | null, active: boolean) {
   const [answers, setAnswers] = useState<Answers | null>(null);
@@ -37,26 +37,16 @@ export function useBrainSources(brain: BrainView | null, active: boolean) {
   const load = useCallback(() => {
     if (brainId === null || connectionId === null) return;
     const n = ++asked.current;
-    const bots: Promise<Loaded<BotsView>> = api()
-      .invoke('bot:get', connectionId)
-      .then(
-        (value) => ({ ok: true, value }),
-        () => ({ ok: false }),
-      );
     void Promise.allSettled([
       api().invoke('brain:runs', brainId),
       api().invoke('dream:get', connectionId),
-      bots,
       api().invoke('brain:azure:status', brainId, false),
-    ]).then(([runs, dreams, botsLoaded, azure]) => {
+    ]).then(([runs, dreams, azure]) => {
       if (n !== asked.current) return;
       setAnswers({
         brainId,
         runs: settled(runs),
         dreams: settled(dreams),
-        // `bots` never rejects.
-        bots:
-          botsLoaded.status === 'fulfilled' ? botsLoaded.value : { ok: false },
         azure: settled(azure),
       });
     });
@@ -82,17 +72,38 @@ export function useBrainSources(brain: BrainView | null, active: boolean) {
     };
   }, [on, brainId, load]);
 
-  // Null would mean every brain: the hook listens to this brain, and does nothing while the page is not on.
-  useBrainChanged(brainId, () => {
-    if (on) load();
-  });
+  // Null would mean every brain: the hook listens to this brain, and does nothing while the page is not on. While it is
+  // on and the window is out of sight, a change waits.
+  useBrainChanged(
+    brainId,
+    () => {
+      if (on) load();
+    },
+    on || undefined,
+  );
+  const { view: botsView, failed: botsFailed } = useBotsState(
+    on ? connectionId : null,
+  );
+  const bots = useMemo<Loaded<BotsView> | null>(
+    () =>
+      botsView
+        ? { ok: true, value: botsView }
+        : botsFailed
+          ? { ok: false }
+          : null,
+    [botsView, botsFailed],
+  );
+  const reload = useCallback(() => {
+    load();
+    if (connectionId !== null) rereadBots(connectionId);
+  }, [load, connectionId]);
 
   const mine = on && answers?.brainId === brainId ? answers : null;
   return {
     runs: mine?.runs ?? null,
     dreams: mine?.dreams ?? null,
-    bots: mine?.bots ?? null,
+    bots: mine && bots,
     azure: mine?.azure ?? null,
-    reload: load,
+    reload,
   };
 }

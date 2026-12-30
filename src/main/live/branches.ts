@@ -2,6 +2,8 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { LIVE, type LiveBranch, type LivePage } from '../../shared/liveView';
 import type { GitClient } from '../services/GitClient';
+import { statusStamp } from '../services/gitAnswers';
+import { mapLimit } from '../async';
 import { lineMarks, linesOf } from './marks';
 
 type Git = Pick<GitClient, 'run' | 'resolveBase'>;
@@ -103,6 +105,52 @@ export async function readLines(file: string): Promise<string[] | null> {
   }
 }
 
+/** With more changed files than this, whether one changed again is not looked up: all is read each time. */
+const STAMPED = 2000;
+
+/** What a look at a worktree found, and all it hangs on. */
+export type Look = {
+  own: Pick<LiveBranch, 'files' | 'pages'>;
+  /** The refs and settings, and where the branch left its base; null when that cannot be told without git. */
+  refs: string | null;
+  base: string | null;
+  /** The refs, the changed files and when each was written; null: it is read again whatever happens. */
+  stamp: string | null;
+};
+
+/** The paths `git status --porcelain=v2 -z` names, without renames; null for what its words do not tell all of. */
+export function changedIn(
+  status: string,
+): { path: string; isUntracked: boolean }[] | null {
+  const out: { path: string; isUntracked: boolean }[] = [];
+  for (const entry of status.split('\0')) {
+    if (entry === '') continue;
+    const m =
+      /^(?:1 \S+ (\S+)(?: \S+){5}|u \S+ (\S+)(?: \S+){7}|\?) ([^]+)$/.exec(
+        entry,
+      );
+    const sub = m?.[1] ?? m?.[2];
+    // Of a repository inside this one it does not say which commit it is at.
+    if (!m || sub?.startsWith('S')) return null;
+    out.push({ path: m[3]!, isUntracked: entry.startsWith('?') });
+  }
+  return out;
+}
+
+/** Each file as it is now; null when one cannot be told. */
+async function writtenAt(
+  worktree: string,
+  paths: readonly string[],
+): Promise<string | null> {
+  const all = await mapLimit(paths, 16, (p) =>
+    fsp.lstat(path.join(worktree, p), { bigint: true }).then(
+      (s) => `${s.ino}:${s.mtimeNs}:${s.ctimeNs}:${s.size}`,
+      (e: NodeJS.ErrnoException) => (e.code === 'ENOENT' ? '-' : null),
+    ),
+  );
+  return all.includes(null) ? null : all.join('\n');
+}
+
 /** What the worktree changed since its base, committed or not; null when it cannot be read (it is being made or removed). */
 export async function readBranch(
   git: Git,
@@ -112,17 +160,59 @@ export async function readBranch(
     baseSha: string | null;
     /** What the pages showed before; null for a branch without pages. */
     pages: Seen | null;
+    /** The last look at it: given again, after one git and not four, while nothing changed. */
+    before?: Look | null;
   },
-): Promise<Pick<LiveBranch, 'files' | 'pages'> | null> {
+): Promise<Look | null> {
   try {
-    // Not where the task began: what came in from the default branch since is not its own.
-    const base =
-      (
-        await git
+    const { before } = o;
+    // All of this before git reads: a change meanwhile gives the next look another stamp.
+    const refsNow = await statusStamp(o.worktree, {
+      branch: '',
+      baseRef: o.baseRef,
+      upstream: null,
+    });
+    const refs = refsNow && JSON.stringify([o.worktree, o.baseRef, refsNow]);
+    // Other refs are another stamp, so the base is asked for beside the status and does not wait for it.
+    const known = refs && before?.refs === refs ? before.base : null;
+    const [status, left] = await Promise.all([
+      git.run(
+        o.worktree,
+        [
+          'status',
+          '--porcelain=v2',
+          '-z',
+          '--no-renames',
+          '--untracked-files=all',
+          '--ignore-submodules=none',
+        ],
+        NO_LOCKS,
+      ),
+      // Not where the task began: what came in from the default branch since is not its own.
+      known ??
+        git
           .run(o.worktree, ['merge-base', o.baseRef, 'HEAD'])
-          .catch(() => '')
-      ).trim() || (await git.resolveBase(o.worktree, o));
+          .then((sha) => sha.trim())
+          .catch(() => ''),
+    ]);
+    const changed = changedIn(status);
+    const written =
+      refs && changed && changed.length <= STAMPED
+        ? await writtenAt(
+            o.worktree,
+            changed.map((c) => c.path),
+          )
+        : null;
+    let stamp =
+      written === null
+        ? null
+        : JSON.stringify([refs, o.baseSha, o.pages !== null, status, written]);
+    if (before && stamp !== null && before.stamp === stamp) return before;
+
+    const base = left || (await git.resolveBase(o.worktree, o));
     if (!base) return null;
+    // Git gave no answer: that is not kept for one.
+    if (!left) stamp = null;
     const diff = ['diff', '--no-ext-diff', '--no-renames', '--no-color'];
     const [names, patch, untracked] = await Promise.all([
       git.run(o.worktree, [...diff, '--name-status', '-z', base], NO_LOCKS),
@@ -131,11 +221,15 @@ export async function readBranch(
         [...diff, '--no-textconv', '-U0', base, '--'],
         NO_LOCKS,
       ),
-      git.run(
-        o.worktree,
-        ['ls-files', '--others', '--exclude-standard', '-z'],
-        NO_LOCKS,
-      ),
+      changed
+        ? changed.flatMap((c) => (c.isUntracked ? [c.path] : []))
+        : git
+            .run(
+              o.worktree,
+              ['ls-files', '--others', '--exclude-standard', '-z'],
+              NO_LOCKS,
+            )
+            .then((all) => all.split('\0').filter(Boolean)),
     ]);
     // Each file once per look: a new one is read for its length, its marks and its page.
     const read = new Map<string, Promise<string[] | null>>();
@@ -153,12 +247,12 @@ export async function readBranch(
         isNew: told[i] === 'A',
         ranges: told[i] === 'D' ? [] : (ranges[i / 2] ?? []),
       });
-    for (const p of untracked.split('\0').filter(Boolean).slice(0, NEW_FILES)) {
+    for (const p of untracked.slice(0, NEW_FILES)) {
       const lines = await linesAt(p);
       if (lines)
         files.push({ path: p, isNew: true, ranges: [[0, lines.length]] });
     }
-    return {
+    const own = {
       files: await Promise.all(
         files.map(async (f, i) => {
           const lines =
@@ -174,6 +268,7 @@ export async function readBranch(
       ),
       pages: o.pages ? await newest(o.worktree, files, o.pages, linesAt) : [],
     };
+    return { own, refs, base: left || null, stamp };
   } catch {
     return null;
   }

@@ -4,6 +4,11 @@ import path from 'node:path';
 /** In a git folder: GitDirWatcher follows what matters there. */
 const GIT = /(^|\/)\.git(\/|$)/;
 const IGNORED = /(^|\/)(node_modules|\.git)(\/|$)/;
+/** Changed paths remembered per watcher; past it they are forgotten, and nothing is said about the time before. */
+const MAX_PATHS = 2000;
+
+/** A path that changed. `moved`: made, removed or renamed (a rename moves a whole folder in one event). */
+export type ChangedPath = { path: string; moved: boolean };
 
 /** One recursive watcher per docs target (a task's workspace worktree), shared by every open Docs tab, with changes debounced into one event. */
 export class DocsWatcher {
@@ -15,6 +20,10 @@ export class DocsWatcher {
       dir: string;
       /** `ticks` at its start or its last change, those `emit` leaves out (node_modules) included. */
       seen: number;
+      /** Per path, the `ticks` of its last change and of the last time it was made, removed or renamed (0: not seen). */
+      paths: Map<string, { at: number; movedAt: number }>;
+      /** The tick from which on `paths` has everything. */
+      pathsFrom: number;
       w: FSWatcher;
       /** The watcher of `also`'s folder, when there is one. */
       extra: FSWatcher | null;
@@ -55,9 +64,12 @@ export class DocsWatcher {
     } catch {
       return false;
     }
+    const started = ++this.ticks;
     const entry = {
       dir,
-      seen: ++this.ticks,
+      seen: started,
+      paths: new Map<string, { at: number; movedAt: number }>(),
+      pathsFrom: started,
       w,
       extra: null as FSWatcher | null,
       count: 1,
@@ -74,14 +86,30 @@ export class DocsWatcher {
       },
     };
     const changed = entry.changed;
-    w.on('change', (_ev, name) => {
+    w.on('change', (ev, name) => {
       if (!name) {
         // Too much happened at once to say what (Windows).
         entry.seen = ++this.ticks;
+        entry.paths.clear();
+        entry.pathsFrom = entry.seen;
         return;
       }
       const rel = String(name).split('\\').join('/');
-      if (!GIT.test(rel)) entry.seen = ++this.ticks;
+      if (!GIT.test(rel)) {
+        entry.seen = ++this.ticks;
+        if (entry.paths.size >= MAX_PATHS) {
+          entry.paths.clear();
+          entry.pathsFrom = entry.seen - 1;
+        }
+        // An install changes thousands of files in there: one path stands for them.
+        const under = /^(.*?\/)?node_modules(?=\/)/.exec(rel)?.[0] ?? rel;
+        const had = entry.paths.get(under)?.movedAt ?? 0;
+        entry.paths.set(under, {
+          at: entry.seen,
+          // For the folder that stands for them it is not known what happened in it.
+          movedAt: ev === 'rename' || under !== rel ? entry.seen : had,
+        });
+      }
       if (IGNORED.test(rel)) return;
       changed(rel);
     });
@@ -149,6 +177,21 @@ export class DocsWatcher {
   /** Where the watcher of `dir` stands: the same number means no change since. Null when nothing watches it. */
   seen(dir: string): number | null {
     for (const e of this.entries.values()) if (e.dir === dir) return e.seen;
+    return null;
+  }
+
+  /**
+   * What changed in `dir` after `since` (a number `seen` gave), outside `.git`; a change in node_modules is that folder.
+   * Null when that is not known: nothing watches it, or too much happened.
+   */
+  changedSince(dir: string, since: number): ChangedPath[] | null {
+    for (const e of this.entries.values())
+      if (e.dir === dir)
+        return since < e.pathsFrom
+          ? null
+          : [...e.paths]
+              .filter(([, c]) => c.at > since)
+              .map(([p, c]) => ({ path: p, moved: c.movedAt > since }));
     return null;
   }
 

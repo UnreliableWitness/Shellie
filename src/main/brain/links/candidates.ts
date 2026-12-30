@@ -10,10 +10,14 @@ import {
 } from '../../../shared/shelliePages';
 import { isWayPage } from '../../../shared/ways';
 import { pageType } from '../browse';
-import { fileCache, mapAtOnce } from '../fileCache';
+import { mapAtOnce } from '../fileCache';
 import { pageSummaryOrEmpty, pageTitle } from '../indexPage';
-import { listPageFiles, parsePage, type WikiPage } from '../pages';
-import { absPath } from '../paths';
+import {
+  listPageFiles,
+  readPageFile,
+  type PageFile,
+  type WikiPage,
+} from '../pages';
 import { canNoteRepositories } from './frontMatter';
 
 /** How much of a page's text the agent is given. */
@@ -52,19 +56,24 @@ const ROLES = new Set(['work', 'reference', 'sample']);
 export const isRepositoryPage = (p: Pick<WikiPage, 'path' | 'type'>) =>
   p.type === REPOSITORY_TYPE && REPOSITORY_PAGE_PATH.test(p.path);
 
-/** Each page as last read, by its file: Home asks for its links every time the brain changes. Callers only read it. */
-const linkPages = fileCache<LinkPageText>();
+/** The same page as long as its file did not change: Home asks for its links every time the brain changes. */
+const linkPages = new WeakMap<PageFile, LinkPageText>();
+
+const linkPageOf = (file: PageFile): LinkPageText => {
+  const had = linkPages.get(file);
+  if (had) return had;
+  const { page, text } = file;
+  const made = { parsed: page, text, body: bodyOf(text) };
+  linkPages.set(file, made);
+  return made;
+};
 
 /** Every wiki page with its text, and the repository pages, sorted by path. */
 export async function readLinkPages(dir: string): Promise<LinkPages> {
   const files = await listPageFiles(dir);
   const read = await mapAtOnce(files, (rel) => {
-    return linkPages
-      .read(absPath(dir, `wiki/${rel}`), (text) => ({
-        parsed: parsePage(`wiki/${rel}`, text),
-        text,
-        body: bodyOf(text),
-      }))
+    return readPageFile(dir, rel)
+      .then(linkPageOf)
       .catch(() => null);
   });
   const pages = new Map<string, LinkPageText>();

@@ -22,6 +22,7 @@ import {
   round6,
 } from '../pricing/RateTable';
 import { JsonFileStore } from './JsonFileStore';
+import { shareValues } from './shareValues';
 
 const BillableSchema = z.record(z.string(), z.array(z.string()));
 type Billable = z.infer<typeof BillableSchema>;
@@ -64,6 +65,18 @@ export class UsageStore extends EventEmitter<{ changed: [taskId: string] }> {
   }> {
     let damaged = 0;
     let n = 0;
+    const share = shareValues<UsageRecord>(
+      [
+        'taskId',
+        'tool',
+        'sessionId',
+        'model',
+        'parentSessionId',
+        'agent',
+        'rateId',
+      ],
+      ['rate'],
+    );
     for (const f of await monthFiles(this.dir)) {
       const text = await fs.readFile(path.join(this.dir, f), 'utf8');
       for (const line of text.split('\n')) {
@@ -74,7 +87,7 @@ export class UsageStore extends EventEmitter<{ changed: [taskId: string] }> {
           const rec = JSON.parse(line) as UsageRecord;
           if (typeof rec.id !== 'string' || typeof rec.taskId !== 'string')
             throw new Error('bad record');
-          this.index(rec);
+          this.index(share(rec));
         } catch {
           damaged++;
         }

@@ -4,6 +4,7 @@ import { brainView } from '../../../test-helpers/brainFixture';
 import { installFakeApi } from '../../../test-helpers/fakeApi';
 import { projectOf } from '../../../test-helpers/project';
 import { useStore } from '../../../store';
+import { useBots } from '../../bots/useBots';
 import { useBrainSources } from './useBrainSources';
 
 const RUNS = { since: null, runs: [] };
@@ -21,7 +22,9 @@ function start(over: Parameters<typeof installFakeApi>[0] = {}) {
   });
   const fetched = () =>
     fake.calls.filter((c) => SOURCE_CHANNELS.includes(c.channel));
-  return { ...fake, fetched };
+  /** What the hook asks itself: the bots come from the window's one view of them. */
+  const own = () => fetched().filter((c) => c.channel !== 'bot:get');
+  return { ...fake, fetched, own };
 }
 
 const flush = () => act(() => vi.advanceTimersByTimeAsync(300));
@@ -111,40 +114,54 @@ describe('useBrainSources', () => {
   });
 
   it('refetches on brain:changed for this brain and not for another', async () => {
-    const { fetched, emit } = start();
+    const { own, emit } = start();
     renderHook(() => useBrainSources(brainView({ id: 'b1' }), true));
     await flush();
-    expect(fetched()).toHaveLength(4);
+    expect(own()).toHaveLength(3);
     emit('brain:changed', { brainId: 'other' });
     await flush();
-    expect(fetched()).toHaveLength(4);
+    expect(own()).toHaveLength(3);
     emit('brain:changed', { brainId: 'b1' });
     await flush();
-    expect(fetched()).toHaveLength(8);
+    expect(own()).toHaveLength(6);
+  });
+
+  it('shares the bots with who shows them already: one bot:get per change', async () => {
+    const { fetched, emit } = start();
+    const gets = () => fetched().filter((c) => c.channel === 'bot:get').length;
+    renderHook(() => {
+      useBots('c1');
+      return useBrainSources(brainView({ id: 'b1', connectionId: 'c1' }), true);
+    });
+    await flush();
+    expect(gets()).toBe(1);
+    emit('brain:changed', { brainId: 'b1' });
+    await flush();
+    expect(gets()).toBe(2);
   });
 
   it('refetches once when an Azure read starts and again when it ends', async () => {
-    const { fetched, emit } = start();
+    const { own, emit } = start();
     renderHook(() => useBrainSources(brainView({ id: 'b1' }), true));
     await flush();
     const step = { id: 'b1', progress: { step: 'x' } as never };
     emit('brain:azure:progress', step);
     await flush();
-    expect(fetched()).toHaveLength(8);
+    expect(own()).toHaveLength(6);
     emit('brain:azure:progress', step);
     emit('brain:azure:progress', { ...step, id: 'other' });
     await flush();
-    expect(fetched()).toHaveLength(8);
+    expect(own()).toHaveLength(6);
     emit('brain:azure:progress', { id: 'other', progress: null });
     await flush();
-    expect(fetched()).toHaveLength(8);
+    expect(own()).toHaveLength(6);
     emit('brain:azure:progress', { id: 'b1', progress: null });
     await flush();
-    expect(fetched()).toHaveLength(12);
+    expect(own()).toHaveLength(9);
     // The next read is a new read: its first progress refetches again.
     emit('brain:azure:progress', step);
     await flush();
-    expect(fetched()).toHaveLength(16);
+    expect(own()).toHaveLength(12);
   });
 
   it('does nothing on brain:changed while not active', async () => {

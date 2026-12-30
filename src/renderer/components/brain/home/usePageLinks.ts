@@ -5,6 +5,7 @@ import {
   type PageLinksView,
 } from '../../../../shared/pageLinks';
 import { api } from '../../../api';
+import { askBrain } from '../../../hooks/brainAnswers';
 import { useLiveQuery } from '../../../hooks/useLiveQuery';
 
 /** Batches of changes are asked for once. */
@@ -39,7 +40,7 @@ export type PageLinks = {
  */
 export function usePageLinks(brainId: string, active: boolean): PageLinks {
   const { value, error, reload } = useLiveQuery(
-    active ? () => api().invoke('brain:links:view', brainId) : null,
+    active ? () => askBrain('brain:links:view', brainId) : null,
     (refetch) =>
       api().on('brain:changed', (e) => e.brainId === brainId && refetch()),
     [brainId, active],

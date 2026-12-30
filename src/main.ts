@@ -223,7 +223,6 @@ import {
 } from './main/brain/brainHandlers';
 import { telemetryEnv } from './main/usage/telemetryEnv';
 import { colorFgBg } from './main/services/claudeTheme';
-import { runWithInput } from './main/services/prSummary';
 import {
   claudeConfigDir,
   claudeProjectsDir,
@@ -330,7 +329,8 @@ import {
   GithubSignInStore,
 } from './main/brain/share/githubSignIn';
 import { GITHUB_CLIENT_ID } from './shared/githubApp';
-import { commandsFor } from './main/services/commandsFor';
+import type { Commands } from './shared/commandsGate';
+import { commandsFor, shownGateOf } from './main/services/commandsFor';
 import {
   configBaseOf,
   copyLists,
@@ -361,6 +361,8 @@ import { ClaudeRetheme } from './main/services/ClaudeRetheme';
 import { TerminalManager } from './main/services/TerminalManager';
 import { PtyHostClient } from './main/ptyHost/client';
 import { utilityPtyHost } from './main/ptyHost/utility';
+import { setProgramRun } from './main/platform/program';
+import { programHost } from './main/programHost/programs';
 import { GitHostClient } from './main/gitHost/client';
 import { utilityGitHost } from './main/gitHost/utility';
 import { setGitRun } from './main/services/gitRun';
@@ -636,10 +638,20 @@ function openJoinLink(link: string): void {
   w.show();
   w.focus();
 }
+const helper = utilityPtyHost(path.join(__dirname, 'ptyHost.cjs'));
 /** Runs headless brain jobs in a utility process, so a slow Windows spawn never blocks main (#271). */
-const ptyHost = new PtyHostClient(
-  utilityPtyHost(path.join(__dirname, 'ptyHost.cjs')),
-);
+const ptyHost = new PtyHostClient(helper.pty);
+/** Starts every other program but git in the same process, for the same reason. */
+const programs = programHost({
+  start: helper.programs,
+  onSlowStart: (command, ms) =>
+    telemetry.event(
+      'program.slowStart',
+      { binary: path.basename(command).toLowerCase() },
+      { ms },
+    ),
+});
+setProgramRun(programs.run);
 /** Starts git in a utility process: Windows can hold a process start for seconds, and in main that froze the window. */
 const gitHost = new GitHostClient({
   start: utilityGitHost(path.join(__dirname, 'gitHost.cjs')),
@@ -1660,6 +1672,12 @@ async function boot(): Promise<void> {
       );
     // OpenCode's sessions: a brain terminal's, a task's, a dream's and a bot's.
     const openCodeSessions = new OpenCodeReader(openCodeDbPath());
+    // The same, read in the worker: whoever can wait asks here.
+    const openCodeLater = openCodeRemote.reader(
+      openCodeDbPath(),
+      {},
+      openCodeSessions,
+    );
     /** The project's brain on this computer that a dream may use; an archived or newer one is none. */
     const projectBrain = (connectionId: string | null) => {
       const b = taskBrainOf(brains, connectionId, null, (id) =>
@@ -1698,7 +1716,8 @@ async function boot(): Promise<void> {
     };
     // The brain's day with its projects' dreams in it, one for `dream:get`, the scheduler and the runner.
     const dreamLimit = limitChecks({
-      reader: openCodeSessions,
+      reader: openCodeLater,
+      readerNow: openCodeSessions,
       dreamsWith,
       projectsOf: (id) =>
         connections
@@ -1726,9 +1745,8 @@ async function boot(): Promise<void> {
           );
     };
     // What the brain used today: its own runs, and the dreams of the projects it is the brain of. One limit holds both.
-    const brainToday = (id: string) => {
+    const brainToday = (id: string, dreamt = dreamLimit.dreamsToday(id)) => {
       const own = ledgerToday(ledgerStore.values(), id);
-      const dreamt = dreamLimit.dreamsToday(id);
       own.tokens += dreamt.tokens;
       own.costEur += dreamt.eur ?? 0;
       if (dreamt.eur === null) own.unpriced = true;
@@ -1756,7 +1774,10 @@ async function boot(): Promise<void> {
       brains,
       runner: () => brainRunner,
       git,
-      rasterize: createRasterizer({ platform, run: runWithInput }),
+      rasterize: createRasterizer({
+        platform,
+        run: (cmd, o) => ptyHost.run(cmd, o),
+      }),
     });
     // The first arrangement of the book: a background sync with the `book` argument, counted when it ends.
     const bookHooks = createBookHooks({ brains, runner: () => brainRunner });
@@ -1784,6 +1805,7 @@ async function boot(): Promise<void> {
       runner: () => brainRunner,
       git,
       usedToday: brainUsedToday,
+      readUsed: dreamLimit.dreamsTodayLater,
     });
     // The brain's run log, in Shellie's data folder (never the brain's, so it makes no commit).
     const runLog = new RunLog({ dir: path.join(userData, 'brain-runs') });
@@ -2078,6 +2100,7 @@ async function boot(): Promise<void> {
       run: agents.run,
       env: (id) => brainJobEnv(id, brainEnv(id)),
       usedToday: brainUsedToday,
+      readUsed: dreamLimit.dreamsTodayLater,
       cap: (id) => brainLimitOf(brainOf(id).options).perDay,
       brainDir: (id) => brainOf(id).path,
       model: (id, work) => {
@@ -2385,8 +2408,11 @@ async function boot(): Promise<void> {
       return limitRows({
         limits: await dailyLimits({ ...limitFacts(), buildOf }, { all: true }),
         used: {
-          brain: (id) => {
-            const { tokens, costEur, unpriced } = brainToday(id);
+          brain: async (id) => {
+            const { tokens, costEur, unpriced } = brainToday(
+              id,
+              await dreamLimit.dreamsTodayLater(id),
+            );
             return { tokens, eur: unpriced ? null : costEur };
           },
           bots: botUse.usage,
@@ -2426,7 +2452,7 @@ async function boot(): Promise<void> {
       git,
       platform,
       run: agents.run,
-      sessionModels: (id) => openCodeSessions.sessionModels(id),
+      sessionModels: openCodeLater.sessionModels,
       models: dreamModels,
       dreamsWith,
       onUsed: dreamUsed,
@@ -2467,7 +2493,7 @@ async function boot(): Promise<void> {
         return botTrackers.tracker(connectionId).repos.memberIds(conn.project);
       });
     const botUse = botLimit({
-      reader: openCodeSessions,
+      reader: openCodeLater,
       limit: (project) => botsOf(settings.get().bots, project).limit,
       // What Claude Code runs reported themselves: without it the page showed none of their use.
       reported: (project, day) => botStore.reportedOn(project, day),
@@ -2663,6 +2689,13 @@ async function boot(): Promise<void> {
       tasks: () => store.state.tasks,
       pageSettings: settingsFrom(),
     };
+    const gateDeps = {
+      pageSettings: configDeps.pageSettings,
+      accept: (id: string, commands: Commands) =>
+        repos.acceptUnchanged(id, commands),
+      autoAccepted: () =>
+        telemetry.event('commands.accepted', { source: 'auto' }),
+    };
     /** A repository's commands as they may run here, for the report's line, the Review and its Accept. */
     const gatedCommands = (
       repo: Repo,
@@ -2681,9 +2714,7 @@ async function boot(): Promise<void> {
                 : configDeps,
               o,
             ),
-          accept: (id, commands) => repos.acceptUnchanged(id, commands),
-          autoAccepted: () =>
-            telemetry.event('commands.accepted', { source: 'auto' }),
+          ...gateDeps,
         },
         { lenient: true },
       );
@@ -2965,7 +2996,7 @@ async function boot(): Promise<void> {
           repo: (id) => repos.find(id),
           // What an accept compares with is read from the pages as they are now.
           gated: (repo) => gatedCommands(repo, readShelliePages),
-          shown: (repo) => gatedCommands(repo),
+          shown: (repo) => shownGateOf(repo, gateDeps),
           accept: (repoId, commands) => repos.acceptCommands(repoId, commands),
           waited: (repoId) =>
             store.state.tasks
@@ -3052,7 +3083,12 @@ async function boot(): Promise<void> {
         ontology: ontologyPass,
         ways: waysTraining,
         lessons: lessonStore,
-        ledgerToday: brainToday,
+        // Left out when the worker could not answer: it is read here then.
+        ledgerToday: async (id) =>
+          brainToday(
+            id,
+            await dreamLimit.dreamsTodayLater(id).catch(() => undefined),
+          ),
         userData,
         installId: installIdHere,
         sync: brainSyncing.sync,
@@ -3170,7 +3206,7 @@ async function boot(): Promise<void> {
           rounds: buildStore?.ofTask(taskId).flatMap((b) => b.rounds) ?? [],
         }),
       opencodeSessionIds: (dirs, since) =>
-        openCodeSessions.sessionIds(dirs, since),
+        openCodeLater.sessionIds(dirs, since),
       brainAgentPlugin: (b) => {
         // An older Claude Code that does not know the flag would not start at all: no agent until it is known.
         if (!claudeKnowsPluginDir) return null;
@@ -3196,10 +3232,11 @@ async function boot(): Promise<void> {
         }
       },
       opencodeSessionTexts: (dirs, since) =>
-        openCodeSessions.sessionTexts(dirs, since),
+        openCodeLater.sessionTexts(dirs, since),
       opencodeLatestSession: (dirs, since) =>
-        openCodeSessions.latestSession(dirs, since),
-      opencodeTurnsSince: (id, since) => openCodeSessions.turnsSince(id, since),
+        openCodeLater.latestSession(dirs, since),
+      opencodeTurnsSince: (id, since) => openCodeLater.turnsSince(id, since),
+      opencodeWrittenPaths: openCodeLater.writtenPaths,
       claudeSpawned: (id) =>
         retheme.spawned(
           id,
@@ -3298,6 +3335,7 @@ async function boot(): Promise<void> {
       terminals,
       repos,
       // Copied env files leave out every name stored for the repo, in any environment.
+      runAgent: (cmd, o) => ptyHost.run(cmd, o),
       runner: new SetupRunner(git, platform, (repoId) => [
         ...new Set(secrets.list({ repoId }).map((v) => v.name)),
       ]),
@@ -3697,7 +3735,7 @@ async function boot(): Promise<void> {
         git,
         platform,
         run: agents.run,
-        reader: openCodeSessions,
+        reader: openCodeLater,
         limit: dreamLimit,
         budgetStops,
         dreamsWith,
@@ -3748,7 +3786,7 @@ async function boot(): Promise<void> {
         git,
         platform,
         run: agents.run,
-        reader: openCodeSessions,
+        reader: openCodeLater,
         trackers: botTrackers,
         teamMembers: botTeamMembers,
         tasks: () => store.state.tasks,
@@ -4006,6 +4044,7 @@ async function smokeWithTerminalHost(): Promise<boolean> {
       log: (line) => console.error(line),
       openCode: openCodeRemote.reader(openCodeDbPath()),
       git: gitHost,
+      programs,
     });
   } finally {
     const closed = client.closed();
@@ -4182,7 +4221,10 @@ app.on('before-quit', (e) => {
   stopReader();
   updates?.stop();
   stallWatchdog?.stop();
-  openCodeRemote.stop();
+  // A dream or bot stopped by the quit still asks what it used.
+  void Promise.allSettled([dreamsQuit, botsQuit]).then(() =>
+    openCodeRemote.stop(),
+  );
 });
 
 let quitHeld = false;

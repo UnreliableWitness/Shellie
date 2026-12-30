@@ -1,7 +1,6 @@
 /** Which sources a brain has, and the list of them for its index: the one place an agent learns what there is. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { SourceType } from '../../shared/brain';
 import {
   BRAIN_SOURCES,
   describeSource,
@@ -20,8 +19,12 @@ export type SourceFile = {
   source: SourceId | OwnSource;
 };
 
-/** The type of a source as its head says it: a source can be megabytes and is read again only when it changed. */
-const types = fileCache<SourceType | null>();
+/** Each source's head by its file: a source can be megabytes and is read again only when it changed. */
+const heads = fileCache<ReturnType<typeof parseSourceFrontmatter>>();
+
+/** What the head of a source's file says; null when it has none. Shared: do not change it. */
+export const readSourceHead = (file: string) =>
+  heads.read(file, parseSourceFrontmatter);
 
 /** Every text of the brain's sources. A folder that is not there is empty; one that cannot be read throws. */
 export async function sourceFiles(brainDir: string): Promise<SourceFile[]> {
@@ -47,13 +50,8 @@ export async function sourceFiles(brainDir: string): Promise<SourceFile[]> {
     const byPlace = sourceOf(rel, null);
     // Its place says it already, for all but what lies loose or in a folder of its own.
     if (typeof byPlace === 'string' && byPlace !== 'documents') return byPlace;
-    const type = await types
-      .read(
-        path.join(root, rel),
-        (text) => parseSourceFrontmatter(text)?.content_type ?? null,
-      )
-      .catch(() => null);
-    return sourceOf(rel, type);
+    const head = await readSourceHead(path.join(root, rel)).catch(() => null);
+    return sourceOf(rel, head?.content_type ?? null);
   });
   return found.flatMap((rel, i) => {
     const source = of[i];

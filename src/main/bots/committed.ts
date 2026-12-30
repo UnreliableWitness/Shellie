@@ -15,7 +15,7 @@ export const BOTS_DIR = 'bots';
 export const TEAM_PAUSE_FILE = 'brain/bots-pause.json';
 
 const LITERAL = ['--literal-pathspecs', '-c', 'core.quotepath=off'];
-/** How many pages are read at once: each is a git process. */
+/** How many pages are read at once when each needs a git process of its own. */
 const SHOWS_AT_ONCE = 4;
 
 type File = {
@@ -30,6 +30,37 @@ export type Committed = {
 
 const failed = (c: Committed): boolean =>
   c.files === null || [...c.files.values()].some((f) => f.text === null);
+
+/** The texts of these blobs, read by one git process; one it does not give is left out. */
+async function blobTexts(
+  git: Git,
+  brainDir: string,
+  blobs: string[],
+): Promise<Map<string, string>> {
+  const texts = new Map<string, string>();
+  // Byte for byte: git says a blob's size in bytes.
+  const raw = await git
+    .run(brainDir, ['cat-file', '--batch'], {
+      input: blobs.map((b) => `${b}\n`).join(''),
+      encoding: 'latin1',
+    })
+    .catch(() => '');
+  let at = 0;
+  for (const blob of blobs) {
+    const eol = raw.indexOf('\n', at);
+    const [, id, size] =
+      /^([0-9a-f]+) blob (\d+)$/.exec(raw.slice(at, Math.max(at, eol))) ?? [];
+    const end = eol + 1 + Number(size);
+    // Not what was asked, or cut off: each that is left is asked by itself.
+    if (id !== blob || raw[end] !== '\n') break;
+    texts.set(
+      blob,
+      Buffer.from(raw.slice(eol + 1, end), 'latin1').toString('utf8'),
+    );
+    at = end + 1;
+  }
+  return texts;
+}
 
 async function readAt(
   git: Git,
@@ -47,16 +78,30 @@ async function readAt(
       ? [{ blob, file }]
       : [];
   });
+  // Most commits in a brain touch no bot: what has the same content is not read again.
+  const known = ({ blob, file }: (typeof entries)[number]): File | null => {
+    const was = before?.files?.get(file);
+    return was?.blob === blob && was.text !== null ? was : null;
+  };
+  const news = [
+    ...new Set(entries.filter((e) => !known(e)).map((e) => e.blob)),
+  ];
+  const texts =
+    news.length > 1
+      ? await blobTexts(git, brainDir, news)
+      : new Map<string, string>();
   const files = await mapLimit(
     entries,
     SHOWS_AT_ONCE,
-    async ({ blob, file }): Promise<[string, File]> => {
-      // Most commits in a brain touch no bot: what has the same content is not shown again.
-      const was = before?.files?.get(file);
-      if (was?.blob === blob && was.text !== null) return [file, was];
-      const text = await git
-        .run(brainDir, [...LITERAL, 'show', `${at}:${file}`])
-        .catch(() => null);
+    async (e): Promise<[string, File]> => {
+      const { blob, file } = e;
+      const was = known(e);
+      if (was) return [file, was];
+      const text =
+        texts.get(blob) ??
+        (await git
+          .run(brainDir, [...LITERAL, 'show', `${at}:${file}`])
+          .catch(() => null));
       return [file, { blob, text }];
     },
   );
@@ -124,17 +169,24 @@ const keep = (
 };
 
 /**
- * Who changed the bot's page last, and when; null when nobody did or git failed. Asking walks the brain's history
- * back to that commit, so an answer is kept until a commit touches a bot page.
+ * Who changed each of these bots' pages last, and when, in the order of `ids`; null when nobody did or git failed.
+ * Asking walks the brain's history back to that commit, so an answer is kept until a commit touches a bot page. All
+ * are told at one HEAD, which is read once: finding it opens a handful of files.
  */
-export async function lastBotChange(
+export async function lastBotChanges(
   git: Git,
   brainDir: string,
-  id: string,
-): Promise<LastChange | null> {
-  const file = `${BOTS_DIR}/${id}.md`;
+  ids: string[],
+): Promise<(LastChange | null)[]> {
+  if (ids.length === 0) return [];
+  const pages = ids.map((id) => `${BOTS_DIR}/${id}.md`);
   const sha = await headOfFolder(git, brainDir);
-  if (sha === '') return lastOf(git, brainDir, 'HEAD', file).catch(() => null);
+  if (sha === '')
+    return Promise.all(
+      pages.map((file) =>
+        lastOf(git, brainDir, 'HEAD', file).catch(() => null),
+      ),
+    );
   let at = changes.get(brainDir);
   if (at?.sha !== sha) {
     const was = at;
@@ -164,10 +216,14 @@ export async function lastBotChange(
     changes.set(brainDir, at);
   }
   const by = await at.by;
-  let answer = by.get(file);
-  if (!answer) {
-    answer = lastOf(git, brainDir, sha, file);
-    keep(by, file, answer);
-  }
-  return answer.catch(() => null);
+  return Promise.all(
+    pages.map((file) => {
+      let answer = by.get(file);
+      if (!answer) {
+        answer = lastOf(git, brainDir, sha, file);
+        keep(by, file, answer);
+      }
+      return answer.catch(() => null);
+    }),
+  );
 }

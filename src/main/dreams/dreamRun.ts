@@ -115,7 +115,7 @@ export type DreamCallDeps = {
   platform: Pick<Platform, 'opencodeCommand' | 'claudeCommand'>;
   /** It MUST kill the process when `signal` aborts (`runWithInput` does). */
   run: typeof runWithInput;
-  sessionModels: (sessionId: string) => string[];
+  sessionModels: (sessionId: string) => string[] | Promise<string[]>;
   /** What a Claude Code run used so far, with every message it prints; `done` once, when it ended, well or not. */
   onUsed?: (project: string, used: DreamUsed, done: boolean) => void;
   /** Another command line than plain `claude` (a fake in tests). */
@@ -204,7 +204,7 @@ async function opencodeCall(d: DreamCallDeps, o: DreamCall): Promise<string[]> {
   });
   const stdout = await dreamProcess(d, cmd, env, 'OpenCode', o);
   const session = sessionOf(stdout);
-  return otherModels(session ? d.sessionModels(session) : [], o.model);
+  return otherModels(session ? await d.sessionModels(session) : [], o.model);
 }
 
 /** On Claude Code (`claudeDream.ts`): what it used is said as it goes, so the day's limit stops a run under way. */

@@ -19,6 +19,7 @@ import {
   NoBaseError,
   parseNameStatus,
   parseNumstat,
+  parseRawNumstat,
   rangeFor,
   readContent,
   readSide,
@@ -63,6 +64,56 @@ describe('parsers', () => {
     expect(m.get('a.ts')).toEqual({ added: 3, removed: 1, binary: false });
     expect(m.get('new.ts')).toEqual({ added: 2, removed: 0, binary: false });
     expect(m.get('logo.png')).toEqual({ added: 0, removed: 0, binary: true });
+  });
+});
+
+describe('one diff for the files and their lines', () => {
+  it('says what name-status, numstat and ls-tree say apart, also for renames and binaries', async () => {
+    const { repo, base } = taskRepo();
+    commitFile(repo, 'odd é.ts', 'x\n');
+    writeFileSync(path.join(repo, 'logo.bin'), Buffer.from([0, 1, 2, 0]));
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-q', '-m', 'more');
+    writeFileSync(path.join(repo, 'committed.ts'), 'c1\n');
+    for (const to of [[], ['HEAD']]) {
+      const diff = (...form: string[]) =>
+        git(repo, 'diff', '-z', '-M', ...form, base, ...to, '--');
+      const rows = parseRawNumstat(diff('--raw', '--no-abbrev', '--numstat'));
+      const stats = parseNumstat(diff('--numstat'));
+      expect(rows.map((r) => r.file)).toEqual(
+        parseNameStatus(diff('--name-status')).map((r) => ({
+          ...r,
+          ...stats.get(r.path)!,
+        })),
+      );
+      expect(
+        rows.some((r) => r.file.oldPath) && rows.some((r) => r.file.binary),
+      ).toBe(true);
+      for (const { sha, file } of rows)
+        if (to.length && file.status !== 'D')
+          expect(sha).toBe(git(repo, 'rev-parse', `HEAD:${file.path}`).trim());
+    }
+  });
+
+  it('starts one diff for a list, and nothing else for a commit', async () => {
+    const { repo, base } = taskRepo();
+    const spy = vi.spyOn(client, 'run');
+    const commands = () =>
+      spy.mock.calls
+        .splice(0)
+        .map(([, args]) =>
+          args.find((a) =>
+            ['diff', 'ls-files', 'hash-object', 'ls-tree'].includes(a),
+          ),
+        )
+        .sort();
+    await listFiles(client, repo, { from: base, to: null });
+    expect(commands()).toEqual(['diff', 'hash-object', 'ls-files']);
+    await countChanges(client, repo, { from: base, to: null });
+    expect(commands()).toEqual(['diff', 'ls-files']);
+    await listFiles(client, repo, { from: base, to: 'HEAD' });
+    expect(commands()).toEqual(['diff']);
+    spy.mockRestore();
   });
 });
 

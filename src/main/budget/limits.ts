@@ -8,20 +8,20 @@ import type { ListedLimit } from './unattended';
 const LOOK_BACK_MS = 28 * 86_400_000;
 
 /** Every daily limit of this computer (`dailyLimits` with `all`), each with what it counted today. */
-export function limitRows(d: {
+export async function limitRows(d: {
   limits: ListedLimit[];
   used: {
-    brain: (brainId: string) => Used;
-    bots: (project: string) => Used;
+    brain: (brainId: string) => Used | Promise<Used>;
+    bots: (project: string) => Used | Promise<Used>;
     bot: (project: string, bot: string) => Used;
     builds: (project: string, bot: string) => Used;
-    computer: () => Used;
+    computer: () => Used | Promise<Used>;
   };
   priced: (model: string) => boolean;
   records: () => Iterable<CostRecord>;
   buildOf?: BuildOf;
   now: number;
-}): LimitRow[] {
+}): Promise<LimitRow[]> {
   const priced = (model: string | null) => model !== null && d.priced(model);
   const since = new Date(d.now - LOOK_BACK_MS).toISOString();
   const recent = [...d.records()].filter(
@@ -38,7 +38,7 @@ export function limitRows(d: {
     }
     return tokens > 0 && eur > 0 ? eur / tokens : null;
   };
-  const usedOf = (w: LimitOf): Used => {
+  const usedOf = (w: LimitOf): Used | Promise<Used> => {
     switch (w.of) {
       case 'brain':
         return d.used.brain(w.brainId);
@@ -52,13 +52,14 @@ export function limitRows(d: {
         return d.used.computer();
     }
   };
-  return d.limits.map((l) => ({
+  const rows = d.limits.map(async (l) => ({
     what: l.what,
     name: l.short,
     limit: l.limit,
     ...(l.usual ? { usual: l.usual } : {}),
-    used: usedOf(l.what),
+    used: await usedOf(l.what),
     eurPerToken: price(l.counts),
     euros: l.models.every(priced),
   }));
+  return Promise.all(rows);
 }

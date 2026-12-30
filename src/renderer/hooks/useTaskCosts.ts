@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import type { AgentTool } from '../../shared/time';
+import { whenSeen } from './whenSeen';
 
 const NONE: Costs = {};
 /** At most one read per this long while the ledger stores records. */
@@ -26,7 +27,7 @@ const asking = new Set<Reader>();
 let asked = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
 /** The one `ledger:changed` listener, while there is a reader. */
-let off: (() => void) | null = null;
+let off: (() => void)[] | null = null;
 
 function readNow(): void {
   const byRange = new Map<string, Reader[]>();
@@ -69,12 +70,19 @@ function ask(list: Iterable<Reader>): void {
 function addReader(reader: Reader): () => void {
   readers.add(reader);
   // The ledger is the source: its values change when it stores records (its passes, a price change).
-  off ??= api().on('ledger:changed', () => {
-    timer ??= setTimeout(() => {
-      timer = null;
-      ask(readers);
-    }, REFETCH_MS);
-  });
+  if (!off) {
+    // While nobody can see a cost, a change waits.
+    const seen = whenSeen(() => ask(readers));
+    off = [
+      seen.stop,
+      api().on('ledger:changed', () => {
+        timer ??= setTimeout(() => {
+          timer = null;
+          seen.run();
+        }, REFETCH_MS);
+      }),
+    ];
+  }
   ask([reader]);
   return () => {
     readers.delete(reader);
@@ -82,7 +90,7 @@ function addReader(reader: Reader): () => void {
     if (readers.size > 0) return;
     if (timer) clearTimeout(timer);
     timer = null;
-    off?.();
+    for (const f of off ?? []) f();
     off = null;
   };
 }

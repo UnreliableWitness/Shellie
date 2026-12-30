@@ -208,12 +208,12 @@ describe('what the calls of one run used', () => {
     answers = [{ tokens: 1000 }, { tokens: 200 }];
     const c = make(false);
     await c.call();
-    const first = c.usage();
+    const first = await c.usage();
     expect(first.tokens).toBe(1000);
     await c.call({ goesOn: true });
-    expect(c.usage().tokens).toBe(1200);
-    expect(c.usage().eur).toBeCloseTo(first.eur! * 1.2);
-    expect(c.limit.usage('c1').tokens).toBe(1200);
+    expect((await c.usage()).tokens).toBe(1200);
+    expect((await c.usage()).eur).toBeCloseTo(first.eur! * 1.2);
+    expect((await c.limit.usage('c1')).tokens).toBe(1200);
   });
 
   it.each([0, 1])(
@@ -224,7 +224,7 @@ describe('what the calls of one run used', () => {
       const c = make(false);
       await c.call();
       await c.call({ goesOn: true });
-      expect(c.usage()).toEqual({ tokens: 1200, eur: null });
+      expect(await c.usage()).toEqual({ tokens: 1200, eur: null });
     },
   );
 });
@@ -235,14 +235,14 @@ describe('an audit, counted apart', () => {
     inOpencode = { 'Shellie bot c1:': 499_999 };
     const c = make(true);
     await c.call();
-    expect(c.usage().tokens).toBe(2_000_000);
-    expect(c.limit.hasRoom('c1')).toBe(true);
-    expect(c.limit.computerHasRoom()).toBe(true);
+    expect((await c.usage()).tokens).toBe(2_000_000);
+    expect(await c.limit.hasRoom('c1')).toBe(true);
+    expect(await c.limit.computerHasRoom()).toBe(true);
     // Both are used up now, by the other bots.
     inOpencode = { 'Shellie bot c1:': 1_000_000 };
-    expect(c.limit.computerHasRoom()).toBe(false);
+    expect(await c.limit.computerHasRoom()).toBe(false);
     await c.call({ goesOn: true });
-    expect(c.usage().tokens).toBe(2_000_001);
+    expect((await c.usage()).tokens).toBe(2_000_001);
   });
 
   it('is held to its own limit, less what this run used before', async () => {
@@ -304,9 +304,9 @@ describe('an audit, counted apart', () => {
     const c = make(true);
     await c.call({ model: OPENCODE });
     expect(fake.calls()[0].args).toContain('Shellie bot audit c1: audit');
-    expect(c.usage().tokens).toBe(2_000_000);
-    expect(c.limit.hasRoom('c1')).toBe(true);
-    expect(c.limit.computerHasRoom()).toBe(true);
+    expect((await c.usage()).tokens).toBe(2_000_000);
+    expect(await c.limit.hasRoom('c1')).toBe(true);
+    expect(await c.limit.computerHasRoom()).toBe(true);
   });
 
   it('keeps no secret: not of the prompt, a line or the report', async () => {

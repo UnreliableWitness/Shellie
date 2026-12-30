@@ -16,7 +16,7 @@ import {
 import type { PulseSnapshot } from '../../shared/pulse';
 import type { Repo, Task } from '../../shared/types';
 import { HOME_ID } from '../../shared/workspaces';
-import type { OpenCodeReader } from '../budget/openCode';
+import type { OpenCodeAsk } from '../budget/openCodeRemote';
 import type { TurnAt } from '../sessions/claudeTranscript';
 import { targetBranch } from '../services/azureRepos';
 import type { GitClient } from '../services/GitClient';
@@ -63,9 +63,15 @@ export function taskAgentWorking(
 type SessionReads = {
   sessionFile: (sessionId: string) => string | null;
   /** OpenCode's turns with their times (epoch ms), as Claude's carry them. */
-  opencodeSessionTurns: (dirs: readonly string[], since: number) => TurnAt[][];
+  opencodeSessionTurns: (
+    dirs: readonly string[],
+    since: number,
+  ) => TurnAt[][] | Promise<TurnAt[][]>;
   /** When the task's OpenCode session updated last changed (epoch ms); null when it has none. */
-  opencodeUpdatedAt?: (dirs: readonly string[], since: number) => number | null;
+  opencodeUpdatedAt?: (
+    dirs: readonly string[],
+    since: number,
+  ) => number | null | Promise<number | null>;
 };
 
 /**
@@ -87,7 +93,7 @@ async function changedAfter(
   if (!hasTab(t, 'opencode')) return false;
   if (!read.opencodeUpdatedAt) return true;
   try {
-    const at = read.opencodeUpdatedAt(
+    const at = await read.opencodeUpdatedAt(
       opencodeDirs(t),
       Date.parse(t.createdAt) || 0,
     );
@@ -129,11 +135,11 @@ export async function dreamSessionsOf(
       merge: null,
       sessions: [
         ...(await claudeSessionTurns(t, read.sessionFile)),
-        ...opencodeSessionTurns(
+        ...(await opencodeSessionTurns(
           t,
           read.opencodeSessionTurns,
           '[dreams] OpenCode sessions not read',
-        ),
+        )),
       ],
     });
   }
@@ -317,7 +323,7 @@ export async function startDreams(
     Pick<DreamRunnerDeps, 'git' | 'platform' | 'run' | 'onUsed'> & {
       store: DreamStore;
       reader: Pick<
-        OpenCodeReader,
+        OpenCodeAsk,
         'sessionModels' | 'sessionTurns' | 'latestSession'
       >;
       /** The day's limit, the one `dream:get` shows the usage of. */
@@ -366,8 +372,8 @@ export async function startDreams(
         sessionFile: d.sessionFile,
         opencodeSessionTurns: (dirs, since) =>
           d.reader.sessionTurns(dirs, since),
-        opencodeUpdatedAt: (dirs, since) =>
-          d.reader.latestSession(dirs, since)?.updatedAt ?? null,
+        opencodeUpdatedAt: async (dirs, since) =>
+          (await d.reader.latestSession(dirs, since))?.updatedAt ?? null,
       },
       covered,
       keep,

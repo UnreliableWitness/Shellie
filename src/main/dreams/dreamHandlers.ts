@@ -304,13 +304,13 @@ export type DreamHandlerDeps = {
   /** The spawn helper the runner uses (main: the pty host's); it kills the process on its timeout. */
   run: typeof runWithInput;
   /** The models of every assistant message of a session and its child sessions. */
-  sessionModels: (sessionId: string) => string[];
+  sessionModels: (sessionId: string) => string[] | Promise<string[]>;
   /** OpenCode's model list, for `testModel`. */
   models: Pick<OpencodeModelList, 'get'>;
   /** What the project's brain has dreams run on; null without a brain here. */
   dreamsWith: (project: string) => DreamsWith | null;
   /** What the project's brain used today, its dreams included (`limitChecks(...).usage`). */
-  usage: (project: string) => DreamUsage;
+  usage: (project: string) => DreamUsage | Promise<DreamUsage>;
   /** Every dream's folder lies in it; nothing outside it is ever removed. */
   dreamsDir: string;
   /** Sends `dream:changed`. */
@@ -1357,7 +1357,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       let answered: string[];
       try {
         const session = sessionOf(stdout);
-        answered = session ? d.sessionModels(session) : [];
+        answered = session ? await d.sessionModels(session) : [];
       } catch {
         answered = [];
       }
@@ -1373,9 +1373,9 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     }
   };
 
-  const usageNow = (project: string): DreamUsage => {
+  const usageNow = async (project: string): Promise<DreamUsage> => {
     try {
-      return d.usage(project);
+      return await d.usage(project);
     } catch (e) {
       console.error('[dreams] today’s usage could not be read', e);
       return { day: '', tokens: 0, eur: null };
@@ -1450,6 +1450,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       phrased('Dreams could not be read', async (): Promise<DreamView> => {
         const project = projectOf(connectionId);
         const settings = dreamingOf(d.settings.get().dreaming, project);
+        const usage = await usageNow(project);
         const by = d.dreamsWith(project);
         const st = status(project);
         // The project's repos, and a repo without a project that still has something to review.
@@ -1484,7 +1485,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
         return {
           settings,
           with: by,
-          usage: usageNow(project),
+          usage,
           waiting: st?.wait ?? null,
           next: st?.next ?? null,
           running: st?.running ?? null,

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { BrainConflicts } from '../../../../shared/brain';
-import { api } from '../../../api';
+import { askBrain } from '../../../hooks/brainAnswers';
 import { useBrainChanged } from '../../../hooks/useBrains';
 
 export const NO_CONFLICTS: BrainConflicts = {
@@ -16,15 +16,13 @@ export function useBrainConflicts(brainId: string) {
   const [loaded, setLoaded] = useState(false);
   const load = useCallback(
     () =>
-      api()
-        .invoke('brain:conflicts', brainId)
-        .then(
-          (c) => {
-            setConflicts(c);
-            setLoaded(true);
-          },
-          () => setLoaded(true),
-        ),
+      askBrain('brain:conflicts', brainId).then(
+        (c) => {
+          setConflicts(c);
+          setLoaded(true);
+        },
+        () => setLoaded(true),
+      ),
     [brainId],
   );
   useEffect(() => void load(), [load]);

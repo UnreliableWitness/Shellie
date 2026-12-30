@@ -8,6 +8,7 @@ import type { GitClient } from '../../services/GitClient';
 import { keptAtHead } from '../atHead';
 import { listedPages, ONTOLOGY_RECORD_MESSAGE } from '../brainCommits';
 import { withBrainGit } from '../gitMutex';
+import { mayRename } from '../newCommits';
 import { listPageFiles, splitFrontmatter } from '../pages';
 import { absPath, JOB_OUTPUT } from '../paths';
 import { shellieKindOf } from '../projectGuard';
@@ -52,7 +53,7 @@ export async function wikiPages(dir: string): Promise<string[]> {
 const isPagePath = (f: string) =>
   f.startsWith('wiki/') && f.toLowerCase().endsWith('.md');
 
-/** The pages added found per brain folder, by the HEAD and time they were found for: read again only when either moved. */
+/** The pages added found per brain folder, by the HEAD and time they were found for. */
 const keptAdded = keptAtHead<ReadonlySet<string>>();
 
 /**
@@ -70,8 +71,24 @@ export async function pagesAddedSince(
   if (!Number.isFinite(from)) return new Set();
   const secs = Math.floor(from / 1000);
   return new Set(
-    await keptAdded.get(git, dir, String(secs), (rev) =>
-      readPagesAddedSince(git, dir, secs, rev),
+    await keptAdded.get(
+      git,
+      dir,
+      String(secs),
+      (rev) => readPagesAddedSince(git, dir, secs, rev),
+      (had, commits) =>
+        commits.some((c) => mayRename(c, 'wiki'))
+          ? undefined
+          : new Set([
+              ...had,
+              ...commits.flatMap((c) =>
+                c.atSecs > secs && c.committedSecs >= secs
+                  ? c.files
+                      .filter((f) => f.status === 'A' && isPagePath(f.path))
+                      .map((f) => f.path)
+                  : [],
+              ),
+            ]),
     ),
   );
 }

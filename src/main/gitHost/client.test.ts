@@ -77,7 +77,7 @@ describe('GitHostClient', () => {
     hosts[0].answer({ t: 'ready' });
     clock += 3000;
     hosts[0].answer({ t: 'started', n: 1, ms: 40 });
-    hosts[0].answer({ t: 'done', n: 1, stdout: 'A' });
+    hosts[0].answer({ t: 'done', n: 1, result: 'A' });
     expect(await a).toBe('A');
     stats.report({ ...NoopTelemetry, metric });
     expect(metric).toHaveBeenCalledWith(
@@ -108,8 +108,8 @@ describe('GitHostClient', () => {
     const [first] = hosts[0].posted;
     expect(first.t === 'run' && first.job.env).toEqual({ A: '1' });
     hosts[0].answer({ t: 'slowStart', n: 1, ms: 5000 });
-    hosts[0].answer({ t: 'done', n: 2, stdout: 'B' });
-    hosts[0].answer({ t: 'done', n: 1, stdout: 'A' });
+    hosts[0].answer({ t: 'done', n: 2, result: 'B' });
+    hosts[0].answer({ t: 'done', n: 1, result: 'A' });
     expect(await Promise.all([a, b])).toEqual(['A', 'B']);
     expect(slow).toEqual([[['a'], 5000]]);
   });

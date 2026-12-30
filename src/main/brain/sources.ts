@@ -22,13 +22,14 @@ import {
   type ConvertedMail,
 } from './convert';
 import type { MailMessage } from './convert/mail';
-import { fileCache, mapAtOnce } from './fileCache';
+import { mapAtOnce } from './fileCache';
 import { MAIL_ATTACHMENTS_MESSAGE } from './brainCommits';
 import { withBrainGit } from './gitMutex';
 import { absPath, relUnder } from './paths';
 import { DROPPED_FILE, readDropped, writeDropped } from './pictures';
 import { findSecrets, secretMessage } from './secrets';
 import { tracked } from './scrub';
+import { readSourceHead } from './sourceList';
 import { readState, writeState } from './state';
 import {
   parseSourceFrontmatter,
@@ -65,9 +66,6 @@ type SourceEntry = {
   fm: NonNullable<ReturnType<typeof parseSourceFrontmatter>>;
 };
 
-/** Each source's frontmatter as last parsed, by its file: a source can be megabytes, and only its head is used. */
-const sourceHeads = fileCache<ReturnType<typeof parseSourceFrontmatter>>();
-
 async function readSources(brainDir: string): Promise<SourceEntry[]> {
   const root = path.join(brainDir, 'sources');
   const found: string[] = [];
@@ -86,7 +84,7 @@ async function readSources(brainDir: string): Promise<SourceEntry[]> {
   };
   await walk('');
   const heads = await mapAtOnce(found, (next) =>
-    sourceHeads.read(path.join(root, next), parseSourceFrontmatter),
+    readSourceHead(path.join(root, next)),
   );
   return found.flatMap((next, i) => {
     const fm = heads[i];

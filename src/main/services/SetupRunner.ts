@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { Brain } from '../../shared/brain';
@@ -8,6 +7,7 @@ import { isInside } from '../paths';
 import { entrySegments } from '../copyEntry';
 import { copyKept, linkInWorktree, sourceOf } from '../projects/localFiles';
 import type { Command, Platform } from '../platform/Platform';
+import { errorFrom, streamProgram } from '../platform/program';
 import { GitAuthError, type GitClient } from './GitClient';
 import { nodeModulesMatch } from './nodeModules';
 import { normalizeOpenCodeAgents } from './opencodeAgents';
@@ -1145,90 +1145,56 @@ export class SetupRunner {
    * Runs a command, logging its output. With `timeoutMs` (or the runner's `commandTimeoutMs`) a command still
    * running then is killed with everything it started and fails with `<cmd> timed out after <s> s`.
    */
-  private spawnLogged(
+  private async spawnLogged(
     { command, args, env }: Command,
     cwd: string,
     log: Log,
     cmd: string,
     timeoutMs = this.opts.commandTimeoutMs,
   ): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const child = spawn(command, args, {
-        cwd,
-        env: { ...process.env, ...env },
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true,
-      });
-      let settled = false;
-      let timedOut = false;
-      let timer: NodeJS.Timeout | undefined;
-      let drain: NodeJS.Timeout | undefined;
-      const settle = (err: Error | null) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        clearTimeout(drain);
-        log.signal?.removeEventListener('abort', onStop);
-        if (err) reject(err);
-        else resolve();
-      };
-      const stopReading = () => {
-        child.stdout.destroy();
-        child.stderr.destroy();
-      };
-      const outcome = (code: number | null, signal: NodeJS.Signals | null) =>
-        code === 0
-          ? null
-          : code === null
-            ? new Error(`${cmd} was killed by signal ${signal}`)
-            : new Error(`${cmd} exited with code ${code}`);
-      const pipe = (stream: NodeJS.ReadableStream) => {
-        let buf = '';
-        stream.on('data', (chunk: Buffer | string) => {
-          buf += chunk.toString();
+    const lines = () => {
+      let buf = '';
+      return {
+        take: (text: string) => {
+          buf += text;
           let nl = buf.indexOf('\n');
           while (nl >= 0) {
             log(buf.slice(0, nl).replace(/\r$/, ''));
             buf = buf.slice(nl + 1);
             nl = buf.indexOf('\n');
           }
-        });
-        stream.on('end', () => {
+        },
+        end: () => {
           if (buf.length > 0) log(buf);
-        });
+        },
       };
-      pipe(child.stdout);
-      pipe(child.stderr);
-      child.on('error', settle);
-      child.on('close', (code, signal) => {
-        if (!timedOut) settle(outcome(code, signal));
-      });
-      // 'close' also waits for the pipes, which a helper the command left running (on Windows) can hold open.
-      child.on('exit', (code, signal) => {
-        if (timedOut) return;
-        drain = setTimeout(() => {
-          stopReading();
-          settle(outcome(code, signal));
-        }, EXIT_DRAIN_MS);
-      });
-      const end = (why: string) => {
-        timedOut = true;
-        stopReading();
-        this.platform.killTree(
-          child.pid,
-          () => child.kill(),
-          () => settle(new Error(`${cmd} ${why}`)),
-        );
-      };
-      const onStop = () => end('was stopped');
-      log.signal?.addEventListener('abort', onStop, { once: true });
-      if (log.signal?.aborted) onStop();
-      if (timeoutMs !== undefined)
-        timer = setTimeout(
-          () => end(`timed out after ${timeoutMs / 1000} s`),
-          timeoutMs,
-        );
-    });
+    };
+    const out = lines();
+    const err = lines();
+    const end = await streamProgram(
+      {
+        command,
+        args,
+        cwd,
+        env: { ...process.env, ...env },
+        timeoutMs,
+        wholeTree: true,
+        drainMs: EXIT_DRAIN_MS,
+      },
+      { signal: log.signal, onStdout: out.take, onStderr: err.take },
+    );
+    if (end.error) throw errorFrom(end.error);
+    if (end.ended === 'stopped') throw new Error(`${cmd} was stopped`);
+    if (end.ended === 'timeout')
+      throw new Error(`${cmd} timed out after ${(timeoutMs ?? 0) / 1000} s`);
+    out.end();
+    err.end();
+    if (end.code === 0) return;
+    throw new Error(
+      end.code === null
+        ? `${cmd} was killed by signal ${end.signal}`
+        : `${cmd} exited with code ${end.code}`,
+    );
   }
 }
 

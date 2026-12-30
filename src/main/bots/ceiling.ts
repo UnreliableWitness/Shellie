@@ -36,6 +36,8 @@ export const COMPUTER_USED_UP =
 /** Why a run did not start: the bot's own limit on this computer is reached. */
 export const BOT_USED_UP = 'This bot’s daily limit is used up';
 
+type InUse = { tokens: number; eur: number | null };
+
 /** How often a run's use is looked at while it goes. */
 const EVERY_MS = 10_000;
 
@@ -53,7 +55,7 @@ export async function withCeiling<T>(o: {
   /** The person's stop, a quit, sleep. */
   signal: AbortSignal;
   /** What the run used so far. */
-  used: () => { tokens: number; eur: number | null };
+  used: () => InUse | Promise<InUse>;
   everyMs?: number;
   run: (signal: AbortSignal) => Promise<T>;
 }): Promise<T> {
@@ -85,14 +87,21 @@ export async function withCeiling<T>(o: {
   const share = (r: Room, u: { tokens: number; eur: number | null }) =>
     // A use without a price cannot be judged in euros while it goes; it is when the run ends.
     ((r.kind === 'tokens' ? u.tokens : u.eur) ?? 0) / r.left;
-  const timer = setInterval(() => {
-    if (hit) return;
-    let u: { tokens: number; eur: number | null };
+  let looking = false;
+  let ended = false;
+  const look = async () => {
+    // A look that takes longer than the time between two is not joined by another.
+    if (hit || looking) return;
+    looking = true;
+    let u: InUse;
     try {
-      u = o.used();
+      u = await o.used();
     } catch {
       return;
+    } finally {
+      looking = false;
     }
+    if (ended) return;
     // One look can find several passed. The least of them, whatever its unit, is the one passed by the most.
     let most = 1;
     for (const h of rooms) {
@@ -103,7 +112,8 @@ export async function withCeiling<T>(o: {
       }
     }
     if (hit) over.abort();
-  }, o.everyMs ?? EVERY_MS);
+  };
+  const timer = setInterval(() => void look(), o.everyMs ?? EVERY_MS);
   try {
     return await o.run(AbortSignal.any([o.signal, over.signal]));
   } catch (e) {
@@ -116,6 +126,7 @@ export async function withCeiling<T>(o: {
       );
     throw e;
   } finally {
+    ended = true;
     clearInterval(timer);
   }
 }

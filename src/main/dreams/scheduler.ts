@@ -98,7 +98,9 @@ export type DreamSchedulerDeps = {
   /** What the project's brain has dreams run on; null without a brain here. */
   dreamsWith: (project: string) => DreamsWith | null;
   /** Whether the project's brain has room under its daily limit; one a person asked for may use what is left. */
-  limit: { hasRoom(project: string, asked?: boolean): boolean };
+  limit: {
+    hasRoom(project: string, asked?: boolean): boolean | Promise<boolean>;
+  };
   /** Whether the monthly budget the model is paid from stops work. Not asked for what a person starts. */
   budgetStops?: (model: string | null) => BudgetStop | null;
   /** Sends `dream:changed`. */
@@ -185,9 +187,9 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
   };
   const unsubscribe = d.store.onChange(() => material.clear());
 
-  const hasRoom = (project: string, asked: boolean): boolean => {
+  const hasRoom = async (project: string, asked: boolean): Promise<boolean> => {
     try {
-      return d.limit.hasRoom(project, asked);
+      return await d.limit.hasRoom(project, asked);
     } catch {
       // A usage that cannot be read leaves no room.
       return false;
@@ -300,7 +302,7 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
     if (botAgentOf(model) === 'opencode') base.models = await d.models.get();
     const listed = nextDream(base, manual);
     if ('wait' in listed && listed.wait !== 'nothing-ready') return listed;
-    base.overLimit = !hasRoom(project, manual !== undefined);
+    base.overLimit = !(await hasRoom(project, manual !== undefined));
     if (base.overLimit) return { wait: 'limit' };
     const stop = manual ? null : d.budgetStops?.(model);
     if (stop === 'plan') return { wait: 'plan-limit' };

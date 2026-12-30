@@ -2,6 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TaskView } from '../../shared/types';
 import { installFakeApi } from '../test-helpers/fakeApi';
+import { hideWindow } from '../test-helpers/windowHidden';
 import { useChangeCount, useReview } from './useReview';
 
 const task = {
@@ -20,7 +21,10 @@ const settle = () =>
   });
 
 beforeEach(() => vi.useFakeTimers());
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 const hooks: [
   string,
@@ -67,6 +71,23 @@ describe.each(hooks)('%s', (_name, channel, hook) => {
         await vi.advanceTimersByTimeAsync(50);
       });
     }
+    await settle();
+    expect(files()).toBe(before + 1);
+  });
+
+  it('runs no git while the window is hidden, and once when it shows again', async () => {
+    const api = installFakeApi();
+    renderHook(hook);
+    await settle();
+    const files = () => api.calls.filter((c) => c.channel === channel).length;
+    const before = files();
+    hideWindow(true);
+    for (let i = 0; i < 5; i++) {
+      act(() => api.emit('review:changed', { taskId: 't1' }));
+      await settle();
+    }
+    expect(files()).toBe(before);
+    hideWindow(false);
     await settle();
     expect(files()).toBe(before + 1);
   });

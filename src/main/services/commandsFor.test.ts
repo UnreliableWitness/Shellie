@@ -16,6 +16,7 @@ import {
   setupOf,
   setupWaitLineOf,
   setupWaits,
+  shownGateOf,
 } from './commandsFor';
 
 const tmpDirs: string[] = [];
@@ -356,5 +357,52 @@ describe('apmWaits and setupWaitLineOf', () => {
       "api's agent packages wait for someone to accept them in Shellie. None are installed until then.",
     );
     expect(setupWaitLineOf(repo, { state: 'accepted', use: next })).toBeNull();
+  });
+});
+
+describe('shownGateOf', () => {
+  it('gives the gate commandsFor gives, without asking for the defaults', async () => {
+    const all = { setup: ['make bootstrap'], run: { dev: 'make dev' } };
+    const at = '2026-12-21T10:00:00Z';
+    const cases: [PageSettings | null, Partial<Repo>, string | null][] = [
+      [null, {}, null],
+      [PAGE, {}, null],
+      // The file says what the page says: accepted by itself, and stored.
+      [
+        PAGE,
+        {},
+        'setup:\n  - make bootstrap\nrun:\n  dev: make dev\napm: [claude]\n',
+      ],
+      [PAGE, { acceptedCommands: { ...all, apm: ['claude'], at } }, null],
+      [PAGE, { acceptedCommands: { setup: ['make'], at } }, null],
+      [PAGE, { overrides: { setup: ['mine'] } }, null],
+    ];
+    const states: string[] = [];
+    for (const [page, over, file] of cases) {
+      const { repo, deps, accept } = setUp(page, over);
+      if (file) writeFileSync(path.join(repo.path, '.shellie.yml'), file);
+      const full = await commandsFor(repo, deps, { lenient: true });
+      const stored = accept.mock.calls.splice(0);
+      const { gate } = await shownGateOf(repo, {
+        accept,
+        pageSettings: async () => page,
+      });
+      expect(gate).toEqual(full.gate);
+      expect(accept.mock.calls).toEqual(stored);
+      states.push(gate.state);
+    }
+    expect(new Set(states)).toEqual(
+      new Set(['file', 'never', 'accepted', 'waiting']),
+    );
+  });
+
+  it('has nothing waiting for a page that could not be read', async () => {
+    const { repo, accept } = setUp(null);
+    expect(
+      await shownGateOf(repo, {
+        accept,
+        pageSettings: async () => ({ unreadable: 'It is locked.' }),
+      }),
+    ).toEqual({ gate: { state: 'file' } });
   });
 });

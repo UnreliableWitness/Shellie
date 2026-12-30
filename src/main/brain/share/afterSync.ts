@@ -11,6 +11,7 @@ import type { GitClient } from '../../services/GitClient';
 import { PENDING } from '../bookPass';
 import { jobTarget, jobTargetOpts, type JobRef } from '../brainCommits';
 import type { BrainStore } from '../BrainStore';
+import { keptAtHead } from '../atHead';
 import { readState } from '../state';
 import type { SyncRunner } from './BrainSync';
 import { readConfluenceFile } from './confluenceFile';
@@ -136,27 +137,18 @@ export async function pickUpUncaptured(
   }
 }
 
-/** Per brain folder, the sources git tracked and their last commits, with the HEAD and index they were read at. */
-const known = new Map<
-  string,
-  {
-    sources?: { at: string; files: string[] };
-    times?: { head: string; times: Map<string, number> };
-  }
->();
-const knownOf = (dir: string) => {
-  const kept = known.get(dir) ?? {};
-  known.set(dir, kept);
-  return kept;
-};
+/** Per brain folder, the sources git tracked, with the HEAD and index they were read at. */
+const known = new Map<string, { at: string; files: string[] }>();
+/** Per brain folder, when each source was last committed. */
+const keptTimes = keptAtHead<Map<string, number>>();
 
 /** The tracked sources a capture can be for; git is asked again only when HEAD or the index changed. */
 async function sourcesOf(git: GitClient, dir: string): Promise<string[]> {
-  const kept = knownOf(dir);
+  const kept = known.get(dir);
   // before git: a change meanwhile makes the next look ask again
   const stamp = await trackedStamp(dir);
   const at = stamp && `${stamp.head} ${stamp.index}`;
-  if (at && kept.sources?.at === at) return kept.sources.files;
+  if (at && kept?.at === at) return kept.files;
   const raw = ['-c', 'core.quotepath=off'];
   const files = (
     await git.run(dir, [...raw, 'ls-files', '-z', '--', 'sources'])
@@ -169,29 +161,36 @@ async function sourcesOf(git: GitClient, dir: string): Promise<string[]> {
         !isAzureFile(p) &&
         !isWaysRecord(p),
     );
-  if (at) kept.sources = { at, files };
-  else delete kept.sources;
+  if (at) known.set(dir, { at, files });
+  else known.delete(dir);
   return files;
 }
 
-/** `readCommitTimes`, read again only when HEAD moved: the log goes through the whole history. */
-async function lastCommitTimes(
+/** `readCommitTimes`, once: after that only the new commits are read, as the log goes through the whole history. */
+const lastCommitTimes = (
   git: GitClient,
   dir: string,
-): Promise<Map<string, number>> {
-  const kept = knownOf(dir);
-  const head = (await trackedStamp(dir))?.head;
-  if (head && kept.times?.head === head) return kept.times.times;
-  const times = await readCommitTimes(git, dir);
-  if (head) kept.times = { head, times };
-  else delete kept.times;
-  return times;
-}
+): Promise<Map<string, number>> =>
+  keptTimes.get(
+    git,
+    dir,
+    '',
+    (rev) => readCommitTimes(git, dir, rev),
+    (had, commits) => {
+      const times = new Map(had);
+      for (const c of commits.toReversed())
+        for (const f of c.files)
+          if (f.path.startsWith('sources/'))
+            times.set(f.path, c.committedSecs * 1000);
+      return times;
+    },
+  );
 
 /** The time (milliseconds) of the newest commit that touched each path under sources/, from one `git log`. */
 async function readCommitTimes(
   git: GitClient,
   dir: string,
+  rev: string,
 ): Promise<Map<string, number>> {
   const log = await git.run(dir, [
     '-c',
@@ -201,6 +200,7 @@ async function readCommitTimes(
     // A merge names the paths it made itself (a clash's `-local` source), as `git log -- <path>` shows it.
     '--cc',
     '--name-only',
+    rev,
     '--',
     'sources',
   ]);

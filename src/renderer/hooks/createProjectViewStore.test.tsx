@@ -1,3 +1,4 @@
+import { hideWindow } from '../test-helpers/windowHidden';
 import {
   act,
   render,
@@ -5,7 +6,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { DreamView } from '../../shared/dreams';
 import { viewOf } from '../test-helpers/dreamFixtures';
 import { installFakeApi } from '../test-helpers/fakeApi';
@@ -194,5 +195,24 @@ describe('createProjectViewStore', () => {
     expect(result.current.view?.usage.tokens).toBe(1);
     await act(async () => second.resolve(withTokens(2)));
     expect(result.current.view?.usage.tokens).toBe(2);
+  });
+
+  it('changes while the window is hidden are one get when it shows again', async () => {
+    const { calls, emit } = install({ 'dream:get': () => withTokens(1) });
+    const Probe = setup();
+    render(<Probe name="a" project="p1" />);
+    await screen.findByText('tokens 1');
+    try {
+      hideWindow(true);
+      for (let i = 0; i < 3; i++) {
+        emit('dream:changed', {} as never);
+        await act(() => new Promise((r) => setTimeout(r, 120)));
+      }
+      expect(getCalls(calls)).toBe(1);
+      hideWindow(false);
+      await waitFor(() => expect(getCalls(calls)).toBe(2));
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });

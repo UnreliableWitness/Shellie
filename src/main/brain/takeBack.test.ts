@@ -315,7 +315,8 @@ describe('takeBackOntology', () => {
     let logs = 0;
     const counting = {
       run: (d: string, args: string[]) => {
-        if (args[0] === 'log') logs++;
+        // The whole history; the log of only the new commits (`a...b`) is shared and small.
+        if (args[0] === 'log' && !args.some((x) => x.includes('...'))) logs++;
         return git.run(d, args);
       },
     };

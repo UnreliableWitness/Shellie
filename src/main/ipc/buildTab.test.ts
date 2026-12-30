@@ -44,7 +44,7 @@ async function setup() {
     claudeSessionExists: (id) => files.has(id),
     claudeSessionFile: (id) => files.get(id) ?? null,
     opencodeSessionExists: (id) => opencode.has.has(id),
-    opencodeTurnsSince: (_id, since) => {
+    opencodeTurnsSince: (_id, since = 0) => {
       if (opencode.fails) throw new Error('database is locked');
       if (opencode.gone) opencode.has.clear();
       return opencode.turns.filter((t) => t.at >= since);

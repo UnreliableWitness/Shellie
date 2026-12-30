@@ -168,7 +168,7 @@ export function createPast(d: PastDeps) {
       if (others.length > 0) throw new BotCallFailed(WRONG_MODEL);
       return (await readReport(o.out)) ?? said;
     } finally {
-      o.used(usage(since, d.now()));
+      o.used(await usage(since, d.now()));
     }
   };
 

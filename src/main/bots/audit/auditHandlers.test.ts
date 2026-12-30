@@ -58,6 +58,8 @@ function computer(installId: string, user: string) {
     isPublic: false as boolean | null,
     repos: null as string[] | null,
     onCreate: async () => undefined as unknown,
+    /** Waited for by both questions that come before an item is made. */
+    onAsk: async (_what: 'types' | 'public') => undefined as unknown,
   };
   /** The run that goes on, if any. */
   const live = { run: null as ReturnType<Bots['running']> };
@@ -119,8 +121,12 @@ function computer(installId: string, user: string) {
     tracker: () =>
       ({
         items: {
-          types: async () =>
-            ['Epic', 'Issue', 'Task', 'Test Case'].map((name) => ({ name })),
+          types: async () => {
+            await tracker.onAsk('types');
+            return ['Epic', 'Issue', 'Task', 'Test Case'].map((name) => ({
+              name,
+            }));
+          },
           newIn: async () => tracker.repos,
           fields: async (place: string, type: string) => [
             { id: 'Custom.Kind', name: `${place} ${type}`, required: true },
@@ -134,7 +140,12 @@ function computer(installId: string, user: string) {
             `https://tracker/${k.place}/${k.id}`,
         },
         marks: {},
-        repos: { isPublic: async () => tracker.isPublic },
+        repos: {
+          isPublic: async () => {
+            await tracker.onAsk('public');
+            return tracker.isPublic;
+          },
+        },
       }) as never,
     repos: () =>
       [{ id: 'r1', name: 'web', path: '/code/web', connectionId: P }] as never,
@@ -914,6 +925,20 @@ describe('Make work item', () => {
     await expect(make()).rejects.toThrow('Everyone on the internet');
     expect(robin.tracker.made).toEqual([]);
     await make({ publicOk: true });
+    expect(robin.tracker.made).toHaveLength(1);
+  });
+
+  it('asks for the types and who can read it together', async () => {
+    const asked: string[] = [];
+    let go = () => {};
+    const both = new Promise<void>((resolve) => (go = resolve));
+    robin.tracker.onAsk = async (what) => {
+      asked.push(what);
+      if (asked.length === 2) go();
+      await both;
+    };
+    await make();
+    expect(asked.sort()).toEqual(['public', 'types']);
     expect(robin.tracker.made).toHaveLength(1);
   });
 

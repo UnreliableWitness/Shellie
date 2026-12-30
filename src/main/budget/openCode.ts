@@ -134,6 +134,13 @@ const json = (raw: string): Record<string, unknown> => {
 /** How many answers a reader's memo keeps before it starts again. */
 const MEMO_MAX = 200;
 
+/** What `dreamTokens` answers are kept by. */
+const dreamKey = (
+  since: number,
+  until: number,
+  titlePrefix: string = DREAM_JOB_TITLE,
+) => `${since}\n${until}\n${titlePrefix}`;
+
 /** How long a look for one session waits for a busy database: the whole app waits with it. */
 const BRIEF_MS = 100;
 
@@ -577,7 +584,7 @@ export class OpenCodeReader {
     const sums = byTier();
     let tokens = 0;
     if (!existsSync(this.file)) return { tokens, requests: [] };
-    const key = `${since}\n${until}\n${titlePrefix}`;
+    const key = dreamKey(since, until, titlePrefix);
     // Taken before the query, so a write during it shows as a change next time.
     const fp = fingerprint(this.file);
     const kept = this.dreams.get(key);
@@ -614,6 +621,36 @@ export class OpenCodeReader {
     } finally {
       db.close();
     }
+  }
+
+  /** `dreamTokens`, with the files' fingerprint it was read at, for another reader of the same file to keep. */
+  stampedDreams(since: number, until: number, titlePrefix?: string) {
+    const value = this.dreamTokens(since, until, titlePrefix);
+    const kept = this.dreams.get(dreamKey(since, until, titlePrefix));
+    return { value, stamp: kept?.fingerprint ?? null };
+  }
+
+  /** The answer kept of unchanged files; null when the database must be read. Never opens it. */
+  keptDreams(since: number, until: number, titlePrefix?: string) {
+    const kept = this.dreams.get(dreamKey(since, until, titlePrefix));
+    return kept && kept.fingerprint === fingerprint(this.file)
+      ? structuredClone(kept.value)
+      : null;
+  }
+
+  /** Keeps what another reader of the same file read, so `dreamTokens` here need not read it again. */
+  keepDreams(
+    since: number,
+    until: number,
+    titlePrefix: string | undefined,
+    read: ReturnType<OpenCodeReader['stampedDreams']>,
+  ): void {
+    if (read.stamp === null) return;
+    if (this.dreams.size >= MEMO_MAX) this.dreams.clear();
+    this.dreams.set(dreamKey(since, until, titlePrefix), {
+      fingerprint: read.stamp,
+      value: structuredClone(read.value),
+    });
   }
 
   /** One session's turns from messages created at or after `since` (epoch ms), with when each was said. */

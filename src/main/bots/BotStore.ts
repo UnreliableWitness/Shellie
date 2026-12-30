@@ -349,6 +349,17 @@ export class BotStore {
       path.join(dataDir, 'bots.json'),
       FileSchema,
       () => ({ version: 1 as const, projects: {} }),
+      0,
+      // Runs can be megabytes. A change replaces a run or a list whole; in place it only changes what is copied here.
+      (f: BotFile): BotFile => ({
+        ...f,
+        projects: Object.fromEntries(
+          Object.entries(f.projects).map(([id, p]) => [
+            id,
+            { ...p, items: { ...p.items }, models: { ...p.models } },
+          ]),
+        ),
+      }),
     );
   }
 

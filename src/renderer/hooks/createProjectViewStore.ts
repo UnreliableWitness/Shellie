@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import type { Events } from '../../shared/ipc';
 import { api } from '../api';
+import { whenSeen } from './whenSeen';
 
 /** Bursts of change events collapse into one refetch. */
 const DEBOUNCE_MS = 100;
@@ -13,7 +14,8 @@ export type PatchView<V> = (project: string, fn: (view: V) => V) => void;
 /**
  * One view per project for every mounted consumer of it, with one `get` per change however many components show
  * it. A project's view is dropped when its last consumer unmounts, so nothing of it lingers after the active project
- * changes. Each call makes a store of its own (dreams, bots): a new per-project feature uses this, not a copy.
+ * changes. What changes while the window is out of sight is read once, when it shows again. Each call makes a store of
+ * its own (dreams, bots): a new per-project feature uses this, not a copy.
  */
 export function createProjectViewStore<V>(options: {
   get: 'dream:get' | 'bot:get';
@@ -108,6 +110,8 @@ export function createProjectViewStore<V>(options: {
     }
   };
 
+  let seen: ReturnType<typeof whenSeen> | null = null;
+
   const reread = (project: string) => {
     const x = entries.get(project);
     if (!x || x.subs.size === 0) return;
@@ -127,8 +131,11 @@ export function createProjectViewStore<V>(options: {
     (fn: () => void): (() => void) => {
       const e = entryOf(project);
       e.subs.add(fn);
+      if (!off) seen = whenSeen(refetch);
+      const { run, stop } = seen!;
       off ??= [
-        ...options.changed.map((event) => api().on(event, refetch)),
+        stop,
+        ...options.changed.map((event) => api().on(event, run)),
         ...(options.onFirstConsumer ? [options.onFirstConsumer(patch)] : []),
       ];
       // A screen that mounts shows fresh numbers; screens that mount together share one call.

@@ -22,11 +22,13 @@ export function localTarget(fromPage: string, target: string): string | null {
   const t = target.trim().replace(/\\/g, '/');
   if (!t || t.startsWith('#') || isUrl(t)) return null;
   let p = t.split('#')[0].split('?')[0];
-  try {
-    p = decodeURIComponent(p);
-  } catch {
-    /* keep as written */
-  }
+  // Asked for every link of a brain, at every look: most have nothing to decode.
+  if (p.includes('%'))
+    try {
+      p = decodeURIComponent(p);
+    } catch {
+      /* keep as written */
+    }
   if (!p) return null;
   const from = path.posix.dirname(fromPage.replace(/\\/g, '/'));
   const joined = p.startsWith('/')
@@ -46,8 +48,18 @@ export function localDay(iso: string): string {
   return dayKey(d);
 }
 
-/** The sources a page cites: its `sources` frontmatter entries and its links into sources/, repo-relative. */
-export function citedSources(page: WikiPage): string[] {
+/** A page's links as repo-relative paths (`localTarget`), in order; null for one that is no local path. */
+export const linkedPaths = (page: WikiPage): (string | null)[] =>
+  page.links.map((l) => localTarget(page.path, l));
+
+/**
+ * The sources a page cites: its `sources` frontmatter entries and its links into sources/, repo-relative. `linked`: the
+ * page's `linkedPaths` when the caller has them.
+ */
+export function citedSources(
+  page: WikiPage,
+  linked: readonly (string | null)[] = linkedPaths(page),
+): string[] {
   const out = new Set<string>();
   for (const s of page.sources ?? []) {
     // A `sources/…` entry is root-relative; anything else relative to the page.
@@ -57,8 +69,7 @@ export function citedSources(page: WikiPage): string[] {
     );
     if (rel?.startsWith('sources/')) out.add(rel);
   }
-  for (const l of page.links) {
-    const rel = localTarget(page.path, l);
+  for (const rel of linked) {
     if (rel?.startsWith('sources/') && rel.endsWith('.md')) out.add(rel);
   }
   return [...out];
@@ -88,7 +99,10 @@ export async function checkBrain(
   const out: BrainFinding[] = [];
   const add = (kind: BrainFinding['kind'], page: string, detail: string) =>
     out.push({ kind, page, detail, at });
-  const exists = new Map<string, Promise<boolean>>();
+  // The pages and sources were just found there: most links lead to one, and need no look at the disk.
+  const exists = new Map<string, Promise<boolean>>(
+    [...pages, ...sources].map((f) => [f.path, Promise.resolve(true)]),
+  );
   const has = (rel: string) => {
     let p = exists.get(rel);
     if (!p) {

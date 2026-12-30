@@ -1,5 +1,5 @@
 import type { OntologyStatus } from '../../../../shared/brainOntologyMap';
-import { api } from '../../../api';
+import { askBrain } from '../../../hooks/brainAnswers';
 import { useBrainQuery } from '../../../hooks/useBrains';
 
 /**
@@ -12,7 +12,7 @@ export function useOntologyStatus(
   enabled: boolean,
 ): { status: OntologyStatus | null; reload: () => void } {
   const { value, reload } = useBrainQuery(
-    enabled ? () => api().invoke('brain:ontology:status', brainId) : null,
+    enabled ? () => askBrain('brain:ontology:status', brainId) : null,
     brainId,
   );
   return { status: value, reload };

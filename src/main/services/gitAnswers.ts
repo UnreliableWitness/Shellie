@@ -483,3 +483,19 @@ export async function statusStamp(
     configs(p),
   ]);
 }
+
+/**
+ * What a worktree's lists of tracked, untracked and ignored files depend on besides the files themselves: its index
+ * and the settings. Null when that cannot be told.
+ */
+export async function indexStamp(worktree: string): Promise<string | null> {
+  if (process.env.GIT_INDEX_FILE) return null;
+  const p = await locate(worktree);
+  if (!p) return null;
+  return allOf([
+    Promise.resolve(p.stamp),
+    fileStamp(path.join(p.gitDir, 'index')),
+    fileStamp(path.join(p.commonDir, 'info', 'exclude')),
+    configs(p),
+  ]);
+}

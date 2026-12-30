@@ -1,6 +1,7 @@
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installFakeApi } from '../test-helpers/fakeApi';
+import { hideWindow } from '../test-helpers/windowHidden';
 import { useTaskCost, useTaskCosts } from './useTaskCosts';
 
 const renders: Record<string, number> = {};
@@ -30,6 +31,25 @@ describe('useTaskCosts', () => {
     for (const k of Object.keys(renders)) delete renders[k];
   });
   afterEach(() => vi.useRealTimers());
+
+  it('waits while the window is hidden, and then reads once', async () => {
+    const { calls, emit } = installFakeApi({ 'usage:costs': () => ({}) });
+    render(<One id="a" />);
+    await pass();
+    try {
+      hideWindow(true);
+      for (let i = 0; i < 3; i++) {
+        act(() => emit('ledger:changed', {}));
+        await pass(2_000);
+      }
+      expect(reads(calls)).toHaveLength(1);
+      hideWindow(false);
+      await pass();
+      expect(reads(calls)).toHaveLength(2);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
 
   it('reads once for everything that shows costs, on mount and per ledger change', async () => {
     let costs: Record<string, number> = { a: 1, b: 2 };

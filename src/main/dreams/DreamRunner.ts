@@ -124,14 +124,14 @@ export type DreamRunnerDeps = {
     merge: TaskMerge,
   ) => Promise<TaskCode>;
   /** The models of every assistant message of the session and its child sessions. */
-  sessionModels: (sessionId: string) => string[];
+  sessionModels: (sessionId: string) => string[] | Promise<string[]>;
   /** Tokens of the OpenCode sessions of dreams between the two times (ms). */
-  dreamTokens: (since: number, until: number) => number;
+  dreamTokens: (since: number, until: number) => number | Promise<number>;
   /** The repo's PR target branch (`main`), as its tasks branch from it. */
   baseBranch: (repo: DreamRepoArg) => Promise<string>;
   now: () => number;
   /** Polled every 30 s during a dream; true stops it with `why: 'limit'`. */
-  overLimit: () => boolean;
+  overLimit: () => boolean | Promise<boolean>;
   /** The folders a dream of the repo may change as the settings say now; asked again when a run ends. */
   folders: (repoId: string) => string[];
   /**
@@ -296,13 +296,20 @@ export class DreamRunner {
       stop.abort(o.signal.reason === 'suspend' ? 'suspend' : 'stopped');
     if (o.signal.aborted) onAbort();
     o.signal.addEventListener('abort', onAbort, { once: true });
-    const poll = setInterval(() => {
+    let looking = false;
+    let ended = false;
+    const look = async () => {
+      if (looking) return;
+      looking = true;
       try {
-        if (d.overLimit()) stop.abort('limit');
+        if ((await d.overLimit()) && !ended) stop.abort('limit');
       } catch {
         // a failed usage read is checked again next time
+      } finally {
+        looking = false;
       }
-    }, LIMIT_CHECK_MS);
+    };
+    const poll = setInterval(() => void look(), LIMIT_CHECK_MS);
     let outcome: DreamOutcome;
     try {
       outcome = await this.attempt(m);
@@ -315,6 +322,7 @@ export class DreamRunner {
               reason: e instanceof DreamFailed ? e.reason : REASON.other,
             };
     } finally {
+      ended = true;
       clearInterval(poll);
       o.signal.removeEventListener('abort', onAbort);
     }
@@ -859,8 +867,8 @@ export class DreamRunner {
           () => false,
         );
     let { tokens } = m;
-    await safe(() => {
-      tokens += d.dreamTokens(m.startedAt, d.now());
+    await safe(async () => {
+      tokens += await d.dreamTokens(m.startedAt, d.now());
     });
     const at = new Date(d.now()).toISOString();
     const sightings = (): DreamSighting[] =>

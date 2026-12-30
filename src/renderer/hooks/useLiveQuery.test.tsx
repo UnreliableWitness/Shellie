@@ -1,3 +1,4 @@
+import { hideWindow } from '../test-helpers/windowHidden';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { useLiveQuery } from './useLiveQuery';
@@ -142,6 +143,35 @@ describe('useLiveQuery', () => {
       expect(reads).toBe(6);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it('changes while the window is hidden are one read when it shows again', async () => {
+    let changed: () => void = () => undefined;
+    const load = vi.fn(async () => 'v');
+    renderHook(() =>
+      useLiveQuery(
+        load,
+        (r) => {
+          changed = r;
+          return () => undefined;
+        },
+        [],
+      ),
+    );
+    await act(async () => undefined);
+    try {
+      hideWindow(true);
+      for (let i = 0; i < 3; i++) await act(async () => changed());
+      expect(load).toHaveBeenCalledTimes(1);
+      hideWindow(false);
+      await act(async () => undefined);
+      expect(load).toHaveBeenCalledTimes(2);
+      // Shown again with nothing new.
+      hideWindow(false);
+      expect(load).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.restoreAllMocks();
     }
   });
 });

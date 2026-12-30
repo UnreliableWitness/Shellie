@@ -181,8 +181,21 @@ export function parsePage(relPath: string, text: string): WikiPage {
   };
 }
 
-/** Each page as last parsed, by its file. */
-const parsedPages = fileCache<WikiPage>();
+/** A page with its whole text; callers only read it. */
+export type PageFile = { page: WikiPage; text: string };
+
+/** Each page as last read, by its file: one read for all who look at the page or its text. */
+const pageFiles = fileCache<PageFile>();
+
+/** The page `wiki/<rel>` with its text, read again only when the file changed. Shared: do not change it. */
+export const readPageFile = (
+  brainDir: string,
+  rel: string,
+): Promise<PageFile> =>
+  pageFiles.read(absPath(path.join(brainDir, 'wiki'), rel), (text) => ({
+    page: parsePage(`wiki/${rel}`, text),
+    text,
+  }));
 
 /** Every `wiki/**\/*.md` file, relative to wiki/, in walk order; nothing is read. A missing wiki/ is an empty list. */
 export async function listPageFiles(brainDir: string): Promise<string[]> {
@@ -213,7 +226,7 @@ export async function listPageFiles(brainDir: string): Promise<string[]> {
 
 /** Drops the pages kept for a brain folder that is gone for good (a scratch worktree of the line). */
 export function forgetPages(brainDir: string): void {
-  parsedPages.forget(path.join(brainDir, 'wiki'));
+  pageFiles.forget(path.join(brainDir, 'wiki'));
 }
 
 /** Every `wiki/**\/*.md` page, sorted by path. A missing wiki/ is an empty list. A page that did not change since the last read is not read again. */
@@ -222,14 +235,11 @@ export async function readPages(
   /** Only these, by `wiki/<path>`: the others are not looked at. */
   isWanted: (path: string) => boolean = () => true,
 ): Promise<WikiPage[]> {
-  const root = path.join(brainDir, 'wiki');
   const found = (await listPageFiles(brainDir)).filter((f) =>
     isWanted(`wiki/${f}`),
   );
   const out = await mapAtOnce(found, async (next) => {
-    const page = await parsedPages.read(absPath(root, next), (text) =>
-      parsePage(`wiki/${next}`, text),
-    );
+    const { page } = await readPageFile(brainDir, next);
     // A copy: callers may change what they are given.
     return { ...page, links: [...page.links], headings: [...page.headings] };
   });
