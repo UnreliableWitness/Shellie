@@ -1666,7 +1666,9 @@ describe('writing an end into the brain', { timeout: 60_000 }, () => {
     const [kept] = await readUses(dir);
     expect(kept).toEqual({
       ...fresh,
-      ...figures,
+      size: null,
+      days: 1.5,
+      rounds: 0,
       install: 'aaaaaaaa',
       end: 'good',
       endAt: at,
@@ -1675,6 +1677,33 @@ describe('writing an end into the brain', { timeout: 60_000 }, () => {
     expect(t.event).not.toHaveBeenCalled();
     expect(t.changed).toHaveBeenCalledOnce();
     expect(await write()).toBe('done-already');
+  });
+
+  it('takes the cost out of the records of a brain that is here and in use, and says when it did', async () => {
+    const dir = await makeRepo();
+    const file = useFile('item-7', 'aaaaaaaa');
+    await fs.mkdir(path.dirname(path.join(dir, file)), { recursive: true });
+    await fs.writeFile(
+      path.join(dir, file),
+      JSON.stringify({
+        ...USE,
+        install: 'aaaaaaaa',
+        end: 'good',
+        endAt: at,
+        cost: { tokens: 9, eur: 0.1 },
+      }),
+    );
+    await git.run(dir, ['add', '-A']);
+    await git.run(dir, ['commit', '-q', '-m', 'old']);
+    const text = () => fs.readFile(path.join(dir, file), 'utf8');
+    await ends({ path: dir, archived: true }).cleanCosts('b1');
+    expect(await text()).toContain('eur');
+    const t = ends({ path: dir });
+    await t.cleanCosts('b1');
+    await t.cleanCosts('b1');
+    await t.cleanCosts('gone');
+    expect(await text()).not.toContain('eur');
+    expect(t.changed.mock.calls).toEqual([['b1']]);
   });
 
   describe('from skills 26 on', () => {

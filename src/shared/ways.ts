@@ -331,7 +331,10 @@ export type WayUse = {
   size?: BotSize | null;
   /** The type of the work item, as Bug; only of a bot's work (`kindRecords`). */
   type?: string | null;
-  /** `eur` is null when a part of the tokens has no price: what they cost is not known. */
+  /**
+   * `eur` is null when a part of the tokens has no price: what they cost is not known. Kept on the computer that did the
+   * work and never in the brain's file, which others can read; there when a Shellie from before 2026-12-30 wrote it.
+   */
   cost?: { tokens: number; eur: number | null } | null;
   /** Calendar days, to one decimal. */
   days?: number | null;

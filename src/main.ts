@@ -3600,7 +3600,17 @@ async function boot(): Promise<void> {
           startReviews: () => {
             waysHooks.startReviews();
             // How work ended may have let some in, on a colleague's computer too.
-            for (const b of brains.list()) settleWays(b.id);
+            for (const b of brains.list()) {
+              settleWays(b.id);
+              wayEnds
+                .cleanCosts(b.id)
+                .catch((e: unknown) =>
+                  console.error(
+                    '[brain] what work cost stays in its records',
+                    errorMessage(e),
+                  ),
+                );
+            }
           },
           staged: (brainId) => broadcast('brain:changed', { brainId }),
           signals: {

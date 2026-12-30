@@ -264,8 +264,8 @@ changes for a repo until you import something.
 <summary><b>What anonymous usage data is collected, and how to turn it off</b></summary>
 
 Shellie sends anonymous usage events and errors to Azure Application Insights to find bugs. Paths and repo, task, work
-item and organization names are scrubbed first, and local builds send nothing. Turn it off in **Settings ›
-Appearance** or with `SHELLIE_TELEMETRY=0`. Everything collected is listed in [docs/telemetry.md](docs/telemetry.md).
+item and organization names are scrubbed first, and local builds send nothing. Turn it off in **Settings › User ›
+About** or with `SHELLIE_TELEMETRY=0`. Everything collected is listed in [docs/telemetry.md](docs/telemetry.md).
 Crash dumps stay on your machine, under `Crashpad` in Shellie's data folder; they can hold secrets, so look before you
 share one.
 

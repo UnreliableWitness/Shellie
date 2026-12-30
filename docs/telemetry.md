@@ -6,7 +6,7 @@ This is separate from the AI usage capture (the OTLP receiver on 127.0.0.1:4319 
 
 ## Turning it off
 
-- Settings > Appearance > **Send anonymous usage and error data** (on by default). Turning it off takes effect at once: queued items are dropped and nothing more is sent.
+- Settings > User > About > **Send anonymous usage data** (on by default). Turning it off takes effect at once: queued items are dropped and nothing more is sent.
 - Environment variable `SHELLIE_TELEMETRY=0` disables it for a launch.
 - Builds without the `APPINSIGHTS_CONNECTION_STRING` environment variable at build time (all local builds, `npm start`) send nothing. CI injects it from the repo variable of the same name.
 
