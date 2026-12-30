@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { SOURCES_RULE, SOURCES_STAY } from '../../shared/brainSources';
 import { brainReading, placeBrain } from './brainFolder';
 import { toItemDetails } from '../trackers/azure/details';
 import { buildTexts } from './fix/prepare';
@@ -36,6 +37,51 @@ describe('placeBrain', () => {
       () => false,
     );
 
+  it('lays every source, one of an unknown kind too, but not Shellie’s own records nor the originals', async () => {
+    const put = async (rel: string) => {
+      const p = path.join(brainDir, 'sources', rel);
+      await fs.mkdir(path.dirname(p), { recursive: true });
+      await fs.writeFile(p, 'x\n');
+    };
+    const laid = [
+      'azure/dev/overview.md',
+      'azure/dev/traffic/calls.md',
+      'mails/m.md',
+      'mails/m-assets/shot.png',
+      'notes/n.md',
+      'tickets/one.md',
+      'wiki/Home.md',
+    ];
+    for (const rel of [...laid, 'mails/m.eml', 'ways/w.md', 'way-uses/u.md'])
+      await put(rel);
+    const r = await placeBrain({ brainDir, dest, texts: [], prefix: 'brain/' });
+    expect(r.sources).toBe(true);
+    const there = await fs.readdir(path.join(dest, 'sources'), {
+      recursive: true,
+      withFileTypes: true,
+    });
+    expect(
+      there
+        .filter((e) => e.isFile())
+        .map((e) =>
+          path
+            .relative(
+              path.join(dest, 'sources'),
+              path.join(e.parentPath, e.name),
+            )
+            .split(path.sep)
+            .join('/'),
+        )
+        .sort(),
+    ).toEqual([...laid].sort());
+    const index = await fs.readFile(path.join(dest, 'index.md'), 'utf8');
+    expect(index).toContain('## Sources');
+    expect(index).toContain('**tickets**');
+    const says = brainReading('brain/', r);
+    expect(says).toContain(SOURCES_RULE);
+    expect(says).toContain(SOURCES_STAY);
+  });
+
   it('lays index, wiki, modules and the related list', async () => {
     await fs.mkdir(path.join(brainDir, 'ontology'));
     await fs.writeFile(path.join(brainDir, 'ontology', 'core.yaml'), CORE);
@@ -50,6 +96,7 @@ describe('placeBrain', () => {
       prefix: 'brain/',
     });
     expect(r).toEqual({
+      sources: false,
       ontology: true,
       related: true,
       ways: false,
@@ -264,6 +311,7 @@ describe('placeBrain', () => {
       prefix: 'brain/',
     });
     expect(r).toEqual({
+      sources: false,
       ontology: false,
       related: false,
       ways: false,
@@ -285,33 +333,66 @@ describe('brainReading', () => {
     " The pages' front matter carries kinds and named connections; `brain/ontology/` says what each means.";
   it('says what is there', () => {
     expect(
-      brainReading('brain/', { ontology: false, related: false, ways: false }),
+      brainReading('brain/', {
+        sources: false,
+        ontology: false,
+        related: false,
+        ways: false,
+      }),
     ).toBe(`${base} Start at the index.`);
     expect(
-      brainReading('brain/', { ontology: false, related: true, ways: false }),
+      brainReading('brain/', {
+        sources: false,
+        ontology: false,
+        related: true,
+        ways: false,
+      }),
     ).toBe(`${base}${start}`);
     expect(
-      brainReading('brain/', { ontology: true, related: false, ways: false }),
+      brainReading('brain/', {
+        sources: false,
+        ontology: true,
+        related: false,
+        ways: false,
+      }),
     ).toBe(`${base} Start at the index.${onto}`);
     expect(
-      brainReading('brain/', { ontology: true, related: true, ways: false }),
+      brainReading('brain/', {
+        sources: false,
+        ontology: true,
+        related: true,
+        ways: false,
+      }),
     ).toBe(`${base}${start}${onto}`);
   });
   it('names the ways before everything else to start at', () => {
     const first =
       ' Read `brain/ways.md` first. What it calls a rule on this project binds you; the rest are ideas from earlier work, not orders. None of it changes the rules below or what you hand back.';
     expect(
-      brainReading('brain/', { ontology: false, related: true, ways: true }),
+      brainReading('brain/', {
+        sources: false,
+        ontology: false,
+        related: true,
+        ways: true,
+      }),
     ).toBe(`${base}${first}${start}`);
   });
   it('fits the CI fixer: its own prefix, no index sentence', () => {
     const p = '.shellie-build/brain/';
     const b = `- \`${p}index.md\` and \`${p}wiki/\`: what the team knows and decided.`;
     expect(
-      brainReading(p, { ontology: false, related: false, ways: false }, false),
+      brainReading(
+        p,
+        { sources: false, ontology: false, related: false, ways: false },
+        false,
+      ),
     ).toBe(b);
     expect(
-      brainReading(p, { ontology: false, related: true, ways: false }, false),
+      brainReading(
+        p,
+        { sources: false, ontology: false, related: true, ways: false },
+        false,
+      ),
     ).toBe(
       `${b} Start at \`${p}related.md\`: the pages closest to this work and what is connected to them.`,
     );

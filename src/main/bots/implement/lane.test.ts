@@ -289,6 +289,7 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
     const lane = createLane({
       builds,
       steps,
+      outbound: () => async (text: string) => text,
       services: {
         ops: {
           taskById: (id: string) => k.tasks.find((t) => t.id === id),

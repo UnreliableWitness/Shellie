@@ -683,7 +683,10 @@ export function commitJobOutput(
     // A half-finished write of Shellie's own is not an outside edit.
     if (message === OUTSIDE_EDIT_MESSAGE) await putBackWays(git, brainDir);
     if (!o.onlyForPages || (await pagesMoved(git, brainDir)))
-      await rebuildIndex(brainDir, brainName);
+      await rebuildIndex(brainDir, brainName, {
+        // A pull right after an outside edit has nothing to merge when all that moved is the list of sources.
+        forPages: message === OUTSIDE_EDIT_MESSAGE,
+      });
     const paths = await stageable(git, brainDir);
     if (!paths.length) return;
     await git.run(brainDir, ['add', '-A', '--', ...paths]);
@@ -812,7 +815,8 @@ export async function refreshIndex(
   // Under the git queue like a job's commit, so the two rebuilds never interleave.
   return withBrainGit(brainDir, async () => {
     if (o.onlyForPages && !(await pagesMoved(git, brainDir))) return false;
-    if (!(await rebuildIndex(brainDir, brainName))) return false;
+    if (!(await rebuildIndex(brainDir, brainName, { forPages: true })))
+      return false;
     await git.run(brainDir, ['add', '--', 'index.md']);
     await git.run(brainDir, [
       'commit',

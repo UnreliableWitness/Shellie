@@ -43,6 +43,7 @@ import type { GitClient } from '../services/GitClient';
 import type { runWithInput } from '../services/prSummary';
 import { parseGithubRemote } from '../trackers/github/remote';
 import type { Tracker } from '../trackers/Tracker';
+import { createOutbound, guarded } from './outbound';
 import type { BotStore } from './BotStore';
 import { dayWindow } from '../dreams/limit';
 import { agentCall } from './agentCall';
@@ -298,9 +299,12 @@ export async function startBots(d: StartBotsDeps): Promise<
   const logs = createRunLogs(botsDirOf(d.userData));
   const connection = (project: string) =>
     d.connections().find((c) => c.id === project) ?? null;
+  const outbound = (project: string) =>
+    createOutbound(d.brainOf(project)?.dir ?? null);
+  /** What bots write on it for people goes through `outbound` first. */
   const tracker = (project: string) => {
     try {
-      return d.trackers.tracker(project);
+      return guarded(d.trackers.tracker(project), outbound(project));
     } catch {
       return null;
     }
@@ -704,6 +708,7 @@ export async function startBots(d: StartBotsDeps): Promise<
       mayBuild: (project, bot, model) =>
         mayBuild(settingsOf(project), bot, model),
       room,
+      outbound,
       root,
       endMarked: (mark, of) =>
         endMarked(of === 'agent' ? CALL_MARK : CHECK_MARK, mark),

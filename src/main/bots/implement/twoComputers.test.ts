@@ -85,7 +85,7 @@ async function computer(
       out,
       repos: ['web'],
       notes: [],
-      brain: { ontology: false, related: false, ways: false },
+      brain: { sources: false, ontology: false, related: false, ways: false },
       ways: [],
       hasPage: () => false,
       pageText: () => null,

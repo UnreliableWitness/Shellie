@@ -68,7 +68,7 @@ export async function prepareAudit(
 ): Promise<AuditFolder> {
   const { work, out, reposDir, hooks } = await freshFolders(o.root);
   const brain = path.join(work, 'brain');
-  const { ontology, related, ways } = await placeBrain({
+  const { sources, ontology, related, ways } = await placeBrain({
     brainDir: o.brainDir,
     dest: brain,
     texts: o.texts,
@@ -120,7 +120,7 @@ export async function prepareAudit(
     out,
     repos: placed,
     notes,
-    brain: { ontology, related, ways },
+    brain: { sources, ontology, related, ways },
     commits,
     hasPage: (p) => brainPage(brain, p) !== null,
     fileLines: (repo, file) =>

@@ -121,7 +121,12 @@ describe('what the builder is told', () => {
       build({
         brain: {
           prefix: '/brain/',
-          files: { ontology: false, related: false, ways: false },
+          files: {
+            sources: false,
+            ontology: false,
+            related: false,
+            ways: false,
+          },
         },
       }),
     ).toContain('`/brain/index.md`');

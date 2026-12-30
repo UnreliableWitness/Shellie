@@ -136,7 +136,7 @@ describe.each(TRACKERS)('from a check to a build, on %s', (name) => {
         out,
         repos: ['web'],
         notes: [],
-        brain: { ontology: false, related: false, ways: false },
+        brain: { sources: false, ontology: false, related: false, ways: false },
         ways: [],
         hasPage: () => false,
         pageText: () => null,

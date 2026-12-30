@@ -1,11 +1,14 @@
 import { openAsked } from '../../../shared/botAsked';
 import { isUnbilled, type Build } from '../../../shared/botBuild';
+import { botItemKey } from '../../../shared/botTracker';
+import { errorMessage } from '../../../shared/errors';
 import type { PullRequestRef } from '../../../shared/types';
 import {
   activeWorkspaces,
   type WorkspaceView,
 } from '../../../shared/workspaces';
 import type { PullAsk } from '../../tasks/taskPulls';
+import { itemWords } from '../outbound';
 import { isHeld, takeAgain } from './item';
 import type { LaneCore } from './lane';
 import { lookBlocked, taskAsked } from './look';
@@ -59,7 +62,20 @@ export async function openPulls(
         b,
         new AbortController().signal,
       ));
-      const text = pullBody(b, { changedSince });
+      let text: string;
+      try {
+        text = await d.outbound(b.project)(
+          pullBody(b, { changedSince }),
+          async () =>
+            itemWords(
+              await item.tracker.items.details(
+                botItemKey(item.place, b.item.repo, b.item.itemId),
+              ),
+            ),
+        );
+      } catch (e) {
+        return no(errorMessage(e));
+      }
       const rows: PullAsk[] = [];
       for (const workspace of activeWorkspaces(now)) {
         const summary = await summaryOf(workspace);

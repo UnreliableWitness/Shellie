@@ -8,8 +8,8 @@ import { keeperPrompt } from './keeper/prompt';
 import { prPrompt } from './pr/prompt';
 import { triagePrompt } from './prompt';
 
-const both = { ontology: true, related: true, ways: true };
-const none = { ontology: false, related: false, ways: false };
+const both = { sources: false, ontology: true, related: true, ways: true };
+const none = { sources: false, ontology: false, related: false, ways: false };
 const reads = ['brain'] as BotBlocks['reads'];
 const blocks = {
   starts: 'new-work-item',

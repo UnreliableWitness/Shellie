@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SOURCES_STAY } from '../../shared/brainSources';
 import { GitClient } from '../services/GitClient';
 import {
   appendBrainContext,
@@ -78,24 +79,20 @@ describe('brain context', () => {
     expect(both.match(/### Index/g)).toHaveLength(1);
   });
 
-  it('contextSection points at the Azure files only when the index lists them', () => {
-    const sentence =
-      'For how the system is deployed and configured, read the Azure files listed in its index.md.';
-    const plain = contextSection(
+  it('contextSection has the list of sources whole, however much of the index is cut', () => {
+    const list = '## Sources\n\nWhat the pages rest on.\n\n- **Mails**: M.';
+    const pages = Array.from({ length: 300 }, (_, i) => `- page ${i}`);
+    const plain = contextSection('Acme', '/b', '# Acme brain\n\n- [A](a.md)\n');
+    expect(plain).not.toContain('ources hold');
+    const text = contextSection(
       'Acme',
       '/b',
-      '# Acme brain\n\n- [A](wiki/a.md): A\n',
+      `# Acme brain\n\n${pages.join('\n')}\n\n${list}\n`,
+      '- [A](wiki/a.md)',
     );
-    expect(plain).not.toContain(sentence);
-    const withAzure = contextSection(
-      'Acme',
-      '/b',
-      '# Acme brain\n\n- [A](wiki/a.md): A\n\n## Azure (read from Azure, not written by anyone)\n\n- [prod](sources/azure/prod/overview.md): 3 resources\n',
-    );
-    expect(withAzure.split('\n')[1]).toBe(
-      `${plain.split('\n')[1]} ${sentence}`,
-    );
-    expect(withAzure).toContain('- [prod](sources/azure/prod/overview.md)');
+    expect(text).toContain('… 262 more in index.md\n\n### Sources\n\nWhat');
+    expect(text.trimEnd().endsWith('- **Mails**: M.')).toBe(true);
+    expect(text).toContain(SOURCES_STAY);
   });
 
   describe('taskBrainOf (#370)', () => {

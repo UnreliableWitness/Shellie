@@ -20,6 +20,7 @@ import { setupWaits } from '../../services/commandsFor';
 import { buildUnreadHere, type TaskServices } from '../../tasks/taskServices';
 import type { UsageStore } from '../../usage/UsageStore';
 import type { Room } from '../ceiling';
+import type { Outbound } from '../outbound';
 import type { BuildBlock } from '../scheduler';
 import type { BuildTeller } from './buildLive';
 import type { BuildStore } from './BuildStore';
@@ -92,6 +93,8 @@ export type LaneDeps = {
   /** Since when a person lets the bot answer comments on its pull requests, on this computer; null when they do not. */
   answersSince: (project: string, bot: string) => string | null;
   askedPulls: (project: string) => AskedPulls | null;
+  /** What a pull request's text goes through before others can read it. */
+  outbound: (project: string) => Outbound;
   /** When a person or an agent last did something in the task; null when that is not known. */
   activeAt: (taskId: string) => number | null;
   /** Whether the person's OK on this computer covers building, with this model or the bot's own. */
