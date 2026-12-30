@@ -13,6 +13,8 @@ export type ProbeDeps = {
   home: string;
   /** How long an agent's sign-in probe may take; AGENT_SIGN_IN_LIMIT_MS when absent (tests make it short). */
   signInLimitMs?: number;
+  /** Resolves when the probe's first program starts (it may wait in a queue before): the sign-in limit counts from then. */
+  started?: Promise<void>;
 };
 
 type Result = Omit<SetupCheck, 'needed'>;
@@ -214,9 +216,22 @@ function parseAuthStatus(text: string): Record<string, unknown> | null {
 const AGENT_SIGN_IN_LIMIT_MS = 10_000;
 
 /** An agent's sign-in; "could not be checked" (unknown) when it takes longer than the limit. */
-export function probeAgentSignIn(d: ProbeDeps, id: AgentId): Promise<SignIn> {
+export async function probeAgentSignIn(
+  d: ProbeDeps,
+  id: AgentId,
+): Promise<SignIn> {
+  const read = readAgentSignIn(d, id);
+  // The limit is for the programs, not for the wait for a place to run them in.
+  if (d.started)
+    await Promise.race([
+      d.started,
+      read.then(
+        () => undefined,
+        () => undefined,
+      ),
+    ]);
   return withTimeout(
-    readAgentSignIn(d, id),
+    read,
     d.signInLimitMs ?? AGENT_SIGN_IN_LIMIT_MS,
     () => UNKNOWN,
   );
