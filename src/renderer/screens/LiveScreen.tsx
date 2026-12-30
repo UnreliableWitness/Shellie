@@ -1,15 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  RUNNING,
+  type LivePulse,
+  type LiveRunning,
+} from '../../shared/liveRunning';
 import type { LiveFacts } from '../../shared/liveView';
 import { errorMessage } from '../../shared/errors';
 import { LIVE } from '../../shared/liveView';
 import { api } from '../api';
 import { HelpTip } from '../components/ui';
 import type { LiveEngine, LiveTold } from '../live/engine';
+import { local } from '../localStorage';
 import { activeConnection, useStore } from '../store';
 
 /** How often the open branches are asked, and the project itself. */
 const BRANCHES_MS = 3000;
 const FACTS_MS = 60_000;
+/** The environment that was looked at last, by project. */
+const chosenKey = (id: string) => `live-environment:${id}`;
 
 type State = 'reading' | 'shown' | 'no-gpu' | 'lost' | { failed: string };
 
@@ -23,6 +31,12 @@ const momentOf = (at: number) =>
       minute: '2-digit',
     })
     .replaceAll(',', '');
+
+const hourOf = (at: number) =>
+  new Date(at * 1000).toLocaleTimeString('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 
 /** `ask` now and every `ms` after its answer, while the window is on screen. */
 function every(ms: number, ask: () => Promise<void>): () => void {
@@ -76,6 +90,10 @@ function LiveProject({ id, name }: { id: string; name: string }) {
   const [state, setState] = useState<State>('reading');
   const [told, setTold] = useState<LiveTold | null>(null);
   const [missing, setMissing] = useState<string[]>([]);
+  const [running, setRunning] = useState<LiveRunning | null>(null);
+  const [pulse, setPulse] = useState<LivePulse | null>(null);
+  /** Another environment: what is asked and shown is of that one at once. */
+  const choose = useRef<(slug: string) => void>(() => undefined);
 
   useEffect(() => {
     let isOver = false;
@@ -86,6 +104,10 @@ function LiveProject({ id, name }: { id: string; name: string }) {
       for (const e of ends.splice(0)) e();
     };
     let isNow = true;
+    /** Its figures are only asked while they are on the canvas. */
+    let seesTraffic = true;
+    let pulsedAt = 0;
+    let pulseNow = () => undefined as void;
     const start = async () => {
       const [{ LiveEngine, NoWebGpu }, { sceneOf }] = await Promise.all([
         import('../live/engine'),
@@ -101,7 +123,10 @@ function LiveProject({ id, name }: { id: string; name: string }) {
           {
             told: (t) => {
               isNow = t.at === null;
+              const isBack = t.seesTraffic && isNow && !seesTraffic;
+              seesTraffic = t.seesTraffic && isNow;
               setTold(t);
+              if (isBack && Date.now() - pulsedAt > FACTS_MS) pulseNow();
             },
             text: (repoId, path, branch) =>
               api().invoke('live:text', id, repoId, path, branch),
@@ -128,23 +153,75 @@ function LiveProject({ id, name }: { id: string; name: string }) {
       engine.current = made;
       ends.push(() => made.dispose());
 
-      let stamp = '';
-      const take = (facts: LiveFacts) => {
-        setMissing(facts.missing);
-        if (facts.stamp === stamp) return;
-        made.setScene(sceneOf(facts));
-        stamp = facts.stamp;
+      let hasAsked = false;
+      let stopPulse = () => undefined as void;
+      let facts: LiveFacts | null = null;
+      let runs: LiveRunning | null = null;
+      let drawn = '';
+      let slug = local()?.getItem(chosenKey(id)) ?? null;
+      const draw = () => {
+        const stamp = facts && JSON.stringify([facts.stamp, runs?.stamp]);
+        if (!facts || !stamp || stamp === drawn) return;
+        made.setScene(sceneOf(facts, runs));
+        drawn = stamp;
         setState('shown');
+      };
+      /** False when the answer is of an environment that is not looked at any more. */
+      const askRunning = async (): Promise<boolean> => {
+        const asked = slug;
+        const now = await api()
+          .invoke('live:running', id, asked)
+          // Without it the code is there all the same.
+          .catch(() => runs);
+        if (isOver || asked !== slug) return false;
+        runs = now;
+        setRunning(now);
+        return true;
+      };
+      const askPulse = async () => {
+        if (!runs?.asks || !isNow || !seesTraffic) return;
+        const of = runs.slug;
+        pulsedAt = Date.now();
+        const now = await api().invoke('live:pulse', id, of);
+        if (isOver || runs?.slug !== of) return;
+        setPulse(now);
+        made.setPulse(now?.problem === null ? now : null);
+      };
+      choose.current = (to) => {
+        slug = to;
+        local()?.setItem(chosenKey(id), to);
+        void askRunning().then((isIt) => {
+          if (!isIt) return;
+          setPulse(null);
+          made.setPulse(null);
+          draw();
+          pulseNow();
+        });
       };
       ends.push(
         every(FACTS_MS, async () => {
           try {
-            const facts = await api().invoke('live:facts', id);
-            if (!isOver) take(facts);
+            const [read] = await Promise.all([
+              api().invoke('live:facts', id),
+              askRunning(),
+            ]);
+            if (isOver) return;
+            facts = read;
+            setMissing(read.missing);
+            draw();
+            if (!hasAsked) {
+              hasAsked = true;
+              pulseNow = () => {
+                stopPulse();
+                stopPulse = every(FACTS_MS, askPulse);
+              };
+              pulseNow();
+            }
           } catch (e) {
-            if (!isOver && !stamp) setState({ failed: errorMessage(e) });
+            if (!isOver && !drawn) setState({ failed: errorMessage(e) });
           }
         }),
+        () => stopPulse(),
         every(BRANCHES_MS, async () => {
           // They are only shown at Now.
           if (!isNow) return;
@@ -166,6 +243,25 @@ function LiveProject({ id, name }: { id: string; name: string }) {
     [],
   );
   const isShown = state === 'shown';
+  /** What the figures of what runs are of, or why there are none. */
+  const figures = !running
+    ? null
+    : !running.asks
+      ? 'What is usual, as the brain knows it. What goes on now is not read here.'
+      : pulse?.problem
+        ? `What is usual, as the brain knows it. ${pulse.problem}`
+        : pulse
+          ? `Figures of ${hourOf(pulse.from)} to ${hourOf(pulse.to)}.`
+          : 'Asking what goes on now…';
+  const toAzure = () => {
+    if (running)
+      useStore.getState().go({
+        kind: 'brain',
+        brainId: running.brainId,
+        focus: 'sources',
+        source: 'azure',
+      });
+  };
   return (
     <div className="page live">
       <canvas
@@ -180,6 +276,31 @@ function LiveProject({ id, name }: { id: string; name: string }) {
         <h1>
           {name}
           <HelpTip label="What is on it">
+            {running && (
+              <>
+                <p>
+                  Above is what runs in {running.name}: each service with its
+                  requests, and the systems it uses. Come nearer to a service
+                  for its routes, and nearer still for its code.
+                </p>
+                <p>
+                  A line is a service that calls another, or uses a system. A
+                  dot on it stands for a call, a red one for a call that failed;
+                  of a very busy line not every call has one.
+                </p>
+                <p>
+                  The figures are of {RUNNING.minutes} minutes that ended{' '}
+                  {RUNNING.late} minutes ago, for Application Insights gets its
+                  data late. They count the routes the brain has a name for, and
+                  are not kept. “Usually” is a whole day, night included, over
+                  the last week.
+                </p>
+                <p>Red is at least twice as many failures as usual.</p>
+                {running.missing.map((m) => (
+                  <p key={m}>{m}</p>
+                ))}
+              </>
+            )}
             <p>
               Every block is code of the default branch, as last fetched. The
               figures count the last {LIVE.days} days.
@@ -203,6 +324,41 @@ function LiveProject({ id, name }: { id: string; name: string }) {
           <>
             <p className={`live-status is-${told.tone}`}>{told.status}</p>
             {told.where && <p className="live-where">{told.where}</p>}
+            {running && (
+              <p className="live-runs">
+                {running.environments.length > 1 ? (
+                  <select
+                    className="field"
+                    aria-label="Environment"
+                    value={running.slug}
+                    onChange={(e) => choose.current(e.target.value)}
+                  >
+                    {running.environments.map((e) => (
+                      <option key={e.slug} value={e.slug}>
+                        {e.name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span>{running.name}</span>
+                )}
+                <span>
+                  {told.at === null
+                    ? figures
+                    : 'What is usual. What went on then is not kept.'}
+                </span>
+                {!running.asks && (
+                  <button type="button" className="btn" onClick={toAzure}>
+                    Read its traffic
+                  </button>
+                )}
+                {told.codeOf && (
+                  <button type="button" className="btn" onClick={toAzure}>
+                    Say where the code of {told.codeOf} is
+                  </button>
+                )}
+              </p>
+            )}
           </>
         )}
       </header>

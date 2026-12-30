@@ -164,6 +164,8 @@ import { getInstallId } from './main/installId';
 import { brainPasses, startBrainScheduler } from './main/brain/scheduler';
 import { createBrainAzure } from './main/brain/azure/service';
 import { azRunner } from './main/brain/azure/az';
+import { readAzureConfig } from './main/brain/azure/config';
+import { createRunning } from './main/live/running';
 import { BotStore } from './main/bots/BotStore';
 import { BuildStore } from './main/bots/implement/BuildStore';
 import { createBuildLookBack } from './main/bots/implement/lookBack';
@@ -186,6 +188,7 @@ import {
   repoBusyFor,
   startBots,
   type Bots,
+  remoteRepoName,
 } from './main/bots/startBots';
 import { createBotHandlers } from './main/bots/botHandlers';
 import { memberCache } from './main/bots/fix/team';
@@ -3104,6 +3107,29 @@ async function boot(): Promise<void> {
             ),
         };
       },
+      running: createRunning({
+        brain: projectBrain,
+        config: readAzureConfig,
+        repositories: async (id) =>
+          new Map(
+            await Promise.all(
+              repos
+                .list()
+                .filter((r) => r.connectionId === id)
+                .map(async (r) => {
+                  const url = await registeredRemoteUrl(
+                    r.path,
+                    AbortSignal.timeout(10_000),
+                  ).catch(() => null);
+                  const name = remoteRepoName(url ?? '') ?? r.name;
+                  return [name.toLowerCase(), r.id] as const;
+                }),
+            ),
+          ),
+        run: azRunner(platform),
+        fetcher: (url, init) => fetch(url, init),
+        now: Date.now,
+      }),
       agentRuns: () => agentRuns.all(),
       dreamNames: () => {
         // A dream's id is unique in its repo only: named by the repo's name with it (`dreamKey`).

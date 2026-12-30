@@ -6,7 +6,18 @@ import {
   type LiveRepo,
   type LiveWho,
 } from '../../shared/liveView';
+import {
+  failsOf,
+  isWorse,
+  partKey,
+  type LivePulse,
+  type LiveRunning,
+  type Now,
+  type RunningService,
+  type Usual,
+} from '../../shared/liveRunning';
 import { plural } from '../../shared/text';
+import { callOrder, CELL, gridOf } from './grid';
 import {
   calendarSize,
   calendarTiles,
@@ -19,6 +30,7 @@ import {
   type Sheet,
 } from './layout';
 import { clockOf, type Clock } from './time';
+import { routes, type Way } from './ways';
 
 /**
  * The choices of the view: what of a project's facts is a block, a card, a pulse and a tile, and in which words. A
@@ -80,6 +92,26 @@ export type Lid = {
   big: string;
   unit: string;
   rows: { text: string; tone: Tone }[];
+  /** Instead of the figure: the routes of a service, `share` of the one that is asked most. */
+  routes?: { name: string; text: string; share: number; tone: Tone }[];
+};
+/**
+ * A sheet with words that lies over something. `block` and `service` fade as somebody comes nearer, `routes` comes then and
+ * fades later; `stays`: nothing lies under it, so it does not.
+ */
+export type Pane = {
+  key: string;
+  look: 'block' | 'card' | 'small' | 'service' | 'routes';
+  rect: Rect;
+  /** On the sheet itself; a block has its name above it. */
+  name: string | null;
+  stays: boolean;
+};
+/** A service that calls another, or uses a system. */
+export type SceneCall = {
+  key: string;
+  way: Way;
+  usual: Usual;
 };
 /** What the words are made of: the streams so far, and at Now the open branches. */
 export type Moment = {
@@ -89,6 +121,8 @@ export type Moment = {
   fresh: (stream: (s: Stream) => boolean) => SceneEvent | null;
   /** Null while an earlier moment is shown. */
   branches: LiveBranch[] | null;
+  /** What goes on in the environment, at Now. */
+  pulse: LivePulse | null;
 };
 
 export type Scene = {
@@ -101,14 +135,27 @@ export type Scene = {
   /** The sheet of a file, by `<repository's id>/<path>`. */
   fileAt: Map<string, number>;
   marks: Uint8Array;
+  panes: Pane[];
+  /** Ground under what lies on it; `deep`: a step higher. */
+  plates: { rect: Rect; deep: boolean }[];
+  calls: SceneCall[];
+  /** The services by their place, each with whose code it is. */
+  services: { rect: Rect; name: string; code: RunningService['code'] }[];
+  notes: { text: string; x: number; z: number }[];
+  /** What is seen when it opens, and after "Show all". */
+  home: Rect[];
+  /** Which environment it is of, or none: another one is another place to stand. */
+  place: string;
+  way: (from: string, to: string, tile: Rect | null) => Way | null;
   below: Rect;
   belowName: string;
   weekNames: { text: string; z: number }[];
-  lane: number;
   x: [number, number];
   z: [number, number];
   streams: Stream[];
   lid: (key: string, m: Moment) => Lid;
+  /** More of a service fails than usual. */
+  isBad: (key: string, m: Moment) => boolean;
   status: (m: Moment) => { text: string; tone: Tone };
 };
 
@@ -192,6 +239,20 @@ const daysFrom = (first: Date, at: number) => {
 const titleOf = (title: string) =>
   title.replace(/ \(#\d+\)$/, '').replace(/^Merged PR \d+: /, '');
 
+/** The service of which most fails, when that is more than usual. */
+function worstOf(running: LiveRunning, p: LivePulse): string | null {
+  const bad = running.services
+    .flatMap((s) => {
+      const n = p.services[s.key];
+      return n && isWorse(n, s.usual) ? [{ s, n }] : [];
+    })
+    .toSorted((a, b) => failsOf(b.n) - failsOf(a.n));
+  const [first] = bad;
+  return first
+    ? `${first.s.name} fails more than usual: ${percent(failsOf(first.n))} of its requests, usually ${percent(first.s.usual?.fails ?? 0)}.${bad.length > 1 ? ` And ${plural(bad.length - 1, 'other service')}.` : ''}`
+    : null;
+}
+
 const WHO: Record<LiveWho, string> = {
   you: 'You',
   colleagues: 'Colleagues',
@@ -200,13 +261,345 @@ const WHO: Record<LiveWho, string> = {
 /** As many tiles as the calendar takes; the oldest go. */
 const TILES = 3000;
 
-export function sceneOf(facts: LiveFacts): Scene {
+const num = (n: number) => n.toLocaleString('en-GB');
+/** A figure with no more digits than somebody reads. */
+const about = (n: number) =>
+  num(
+    n >= 100 ? Math.round(n) : n >= 10 ? Math.round(n) : Number(n.toFixed(1)),
+  );
+const took = (ms: number | null) =>
+  ms === null
+    ? null
+    : ms >= 1000
+      ? `${Number((ms / 1000).toFixed(1))} s`
+      : `${Math.round(ms)} ms`;
+const percent = (n: number) =>
+  n > 0 && n < 1 ? 'under 1%' : `${Math.round(n)}%`;
+const perMinute = (n: Now, p: LivePulse) =>
+  n.times / Math.max(1, (p.to - p.from) / 60);
+
+/** The figures of a service: now when they are known, beside what is usual. */
+function serviceLid(
+  s: RunningService,
+  p: LivePulse | null,
+  isBuilding: boolean,
+): Lid {
+  const bot = isBuilding
+    ? [{ text: 'A bot is writing in its code', tone: 'good' as const }]
+    : [];
+  if (!s.usual)
+    return {
+      big: '',
+      unit: s.logs ? 'No requests seen' : 'It has no log',
+      rows: [
+        ...bot,
+        ...(s.calls.length > 0
+          ? [
+              {
+                text: `It calls ${plural(s.calls.length, 'other', 'others')}`,
+                tone: 'dim' as const,
+              },
+            ]
+          : []),
+      ],
+    };
+  const u = s.usual;
+  const usual = `${about(u.perDay)} a day`;
+  const n = p?.services[s.key];
+  if (!p || !n)
+    return {
+      big: about(u.perDay),
+      unit: 'requests a day',
+      rows: [
+        ...bot,
+        ...(u.quiet
+          ? [{ text: 'Not seen lately', tone: 'wait' as const }]
+          : []),
+        {
+          text: [took(u.ms), `${percent(u.fails)} fail`]
+            .filter(Boolean)
+            .join(', '),
+          tone: 'dim',
+        },
+      ],
+    };
+  const isBad = isWorse(n, u);
+  return {
+    big: about(perMinute(n, p)),
+    unit: 'requests a minute',
+    rows: [
+      ...(n.times > 0
+        ? [
+            {
+              text: `${percent(failsOf(n))} fail${isBad ? `, usually ${percent(u.fails)}` : ''}`,
+              tone: isBad ? ('bad' as const) : ('plain' as const),
+            },
+          ]
+        : []),
+      ...bot,
+      ...(n.ms !== null
+        ? [
+            {
+              text: `${took(n.ms)}${u.ms === null ? '' : `, usually ${took(u.ms)}`}`,
+              tone: 'dim' as const,
+            },
+          ]
+        : []),
+      { text: `Usually ${usual}`, tone: 'dim' },
+    ],
+  };
+}
+
+function routesLid(s: RunningService, p: LivePulse | null): Lid {
+  const now = (name: string) => p?.routes[partKey(s.key, name)];
+  const size = (r: RunningService['routes'][number]) =>
+    p ? (now(r.name)?.times ?? 0) : r.perDay;
+  const most = Math.max(1e-9, ...s.routes.map(size));
+  return {
+    big: '',
+    unit: '',
+    routes: s.routes.map((r) => {
+      const n = now(r.name);
+      const isBad = n !== undefined && isWorse(n, r);
+      const [rate, ms, fails] =
+        p && n
+          ? [`${about(perMinute(n, p))} a minute`, n.ms, failsOf(n)]
+          : [`${about(r.perDay)} a day`, r.ms, r.fails];
+      return {
+        name: r.name,
+        text: [
+          rate,
+          took(ms),
+          fails > 0 || isBad ? `${percent(fails)} fail` : null,
+        ]
+          .filter(Boolean)
+          .join(', '),
+        share: size(r) / most,
+        tone: isBad ? 'bad' : r.quiet || (n && n.times === 0) ? 'dim' : 'plain',
+      };
+    }),
+    rows:
+      s.otherRoutes > 0
+        ? [
+            {
+              text: `and ${plural(s.otherRoutes, 'other route')}`,
+              tone: 'dim',
+            },
+          ]
+        : [],
+  };
+}
+
+type Cut = Split & { repo: LiveRepo; key: string; lines: number };
+type Stage = Pick<
+  Scene,
+  | 'x'
+  | 'z'
+  | 'below'
+  | 'way'
+  | 'plates'
+  | 'home'
+  | 'notes'
+  | 'calls'
+  | 'services'
+  | 'panes'
+> & {
+  blocks: Rect[];
+  left: Rect[];
+  right: Rect[];
+};
+
+/** The code in the middle: of a project of which nothing is known that runs. */
+function codeStage(cuts: readonly Cut[], whos: readonly LiveWho[]): Stage {
+  const at = places({
+    blocks: cuts,
+    left: whos.length,
+    right: 2,
+    below: calendarSize(LIVE.weeks),
+  });
+  const [first, end] = [at.blocks[0], at.blocks.at(-1)];
+  return {
+    ...at,
+    way: routes({
+      blocks: cuts.map((c, i) => ({ key: c.key, rect: at.blocks[i]! })),
+      cards: [
+        ...whos.map((key, i) => ({ key, rect: at.left[i]! })),
+        { key: 'failed', rect: at.right[0]! },
+        { key: 'releases', rect: at.right[1]! },
+      ],
+      below: at.below,
+      lane: at.lane,
+    }),
+    plates: [
+      { rect: at.below, deep: true },
+      ...(first && end
+        ? [
+            {
+              rect: [
+                first[0] - 22,
+                first[1] - 46,
+                end[0] + end[2] - first[0] + 44,
+                at.z[1] - first[1] + 68,
+              ] satisfies Rect,
+              deep: false,
+            },
+          ]
+        : []),
+    ],
+    home: [...at.blocks, ...at.left, ...at.right, at.below],
+    notes: [],
+    calls: [],
+    services: [],
+    panes: cuts.map((c, i) => ({
+      key: c.key,
+      look: 'block',
+      rect: at.blocks[i]!,
+      name: null,
+      stays: false,
+    })),
+  };
+}
+
+/** What runs above, each service on its code, and the work below. */
+function runningStage(
+  running: LiveRunning,
+  cuts: readonly Cut[],
+  whos: readonly LiveWho[],
+): Stage {
+  const by = new Map(running.services.map((s) => [s.key, s]));
+  const homeOf = (s: RunningService) => {
+    const id = s.code.is === 'repository' ? s.code.repoId : null;
+    return cuts.find((c) => c.repo.id === id)?.key ?? null;
+  };
+  const houses = new Map<
+    string,
+    { key: string; services: string[]; code: boolean }
+  >();
+  const calls = running.services.flatMap((s) =>
+    s.calls.map((c) => ({ from: s.key, ...c })),
+  );
+  for (const key of callOrder([...by.keys()], calls)) {
+    const code = homeOf(by.get(key)!);
+    const id = code ?? key;
+    const h = houses.get(id) ?? { key: id, services: [], code: code !== null };
+    houses.set(id, h);
+    h.services.push(key);
+  }
+  /** Under the service that uses it. */
+  const callerAt = new Map<string, number>();
+  const order = [...houses.values()].flatMap((h) => h.services);
+  for (const c of calls)
+    if (!by.has(c.to))
+      callerAt.set(
+        c.to,
+        Math.min(callerAt.get(c.to) ?? Infinity, order.indexOf(c.from)),
+      );
+  const whereOf = (key: string) => callerAt.get(key) ?? 1e6;
+  const g = gridOf({
+    houses: [...houses.values()],
+    systems: running.systems
+      .map((s) => s.key)
+      .toSorted((a, b) => whereOf(a) - whereOf(b)),
+    others: cuts.filter((c) => !houses.has(c.key)).map((c) => c.key),
+    left: [...whos],
+    right: ['failed', 'releases'],
+    below: calendarSize(LIVE.weeks),
+  });
+  const at = (key: string) => g.at.get(key)!;
+  const [bx, bz, bw, bh] = g.below;
+  return {
+    ...g,
+    blocks: cuts.map((c) => at(c.key)),
+    left: whos.map(at),
+    right: [at('failed'), at('releases')],
+    plates: [
+      { rect: g.below, deep: true },
+      ...running.services
+        .filter((s) => homeOf(s) === null)
+        .map((s) => ({ rect: at(s.key), deep: true })),
+      {
+        rect: [g.runs[0] - 34, g.runs[1] - 34, g.runs[2] + 68, g.runs[3] + 68],
+        deep: false,
+      },
+      { rect: [bx - 22, bz - 22, bw + 44, bh + 44], deep: false },
+    ],
+    home: [g.runs],
+    notes:
+      g.othersTop === null
+        ? []
+        : [
+            {
+              text: 'Code that runs nowhere we know of',
+              x: g.runs[0] + CELL.w * 0.6,
+              z: g.othersTop - 40,
+            },
+          ],
+    calls: calls.flatMap(({ from, to, ...usual }) => {
+      const way = g.way(from, to, null);
+      return way ? [{ key: partKey(from, to), way, usual }] : [];
+    }),
+    services: running.services.map((s) => ({
+      rect: at(s.key),
+      name: s.name,
+      code: s.code,
+    })),
+    panes: [
+      ...running.services.flatMap((s): Pane[] => {
+        const isBare = homeOf(s) === null;
+        const hasRoutes = s.routes.length > 0;
+        const rect = at(s.key);
+        return [
+          // First, so that the figures lie over it while one makes way for the other.
+          ...(hasRoutes
+            ? [
+                {
+                  key: `routes ${s.key}`,
+                  look: 'routes' as const,
+                  rect,
+                  name: s.name,
+                  stays: isBare,
+                },
+              ]
+            : []),
+          {
+            key: s.key,
+            look: 'service',
+            rect,
+            name: s.name,
+            stays: isBare && !hasRoutes,
+          },
+        ];
+      }),
+      ...running.systems.map((s) => ({
+        key: s.key,
+        look: 'small' as const,
+        rect: at(s.key),
+        name: s.name,
+        stays: true,
+      })),
+      ...cuts
+        .filter((c) => !houses.has(c.key))
+        .map((c) => ({
+          key: c.key,
+          look: 'block' as const,
+          rect: at(c.key),
+          name: null,
+          stays: false,
+        })),
+    ],
+  };
+}
+
+export function sceneOf(
+  facts: LiveFacts,
+  running: LiveRunning | null = null,
+): Scene {
   const start = facts.readAt - LIVE.days * DAY;
   const span = LIVE.days * DAY;
 
   // The blocks: a repository each, or one repository in its largest folders.
-  const cuts = facts.repos.flatMap((repo) =>
-    (facts.repos.length === 1
+  const cuts: Cut[] = facts.repos.flatMap((repo) =>
+    (facts.repos.length === 1 && !running
       ? splitRepo(repo.name, repo.files)
       : [{ name: repo.name, files: repo.files.map((_, i) => i), base: '' }]
     ).map((s, i) => ({
@@ -224,12 +617,9 @@ export function sceneOf(facts: LiveFacts): Scene {
         r.changes.some((c) => c.who === w && c.at >= start),
       ),
   );
-  const at = places({
-    blocks: cuts,
-    left: whos.length,
-    right: 2,
-    below: calendarSize(LIVE.weeks),
-  });
+  const at = running
+    ? runningStage(running, cuts, whos)
+    : codeStage(cuts, whos);
   const blocks: Block[] = [];
   const sheets: SceneSheet[] = [];
   const marks: Uint8Array[] = [];
@@ -381,7 +771,10 @@ export function sceneOf(facts: LiveFacts): Scene {
       words: p.title,
     });
   }
-  const last = blocks.at(-1)?.key;
+  // Which code a check or a tag was of is not told: it comes from the last block, or the largest under what runs.
+  const last = (
+    running ? blocks.toSorted((a, b) => b.lines - a.lines)[0] : blocks.at(-1)
+  )?.key;
   if (last) {
     for (const f of facts.failed)
       if (inside(f.at))
@@ -420,19 +813,38 @@ export function sceneOf(facts: LiveFacts): Scene {
     ),
   );
   const hasPulls = facts.pulls.length > 0;
-  const num = (n: number) => n.toLocaleString('en-GB');
 
-  const lid = (key: string, m: Moment): Lid => {
-    const block = blocks.find((b) => b.key === key);
-    if (block) {
-      const n = m.count((s) => s.from === key && s.to === 'below');
-      const here = m.branches?.filter((b) => b.repoId === block.repoId) ?? [];
-      const has = (b: LiveBranch) =>
+  /** Whether a bot writes in a block of code. */
+  const isWritten = (key: string | undefined, m: Moment) =>
+    m.branches?.some(
+      (b) =>
+        b.building &&
         b.files.some(
           (f) =>
             sheets[fileAt.get(`${b.repoId}/${f.path}`) ?? -1]?.block === key,
-        );
-      const bot = here.some((b) => b.building && has(b));
+        ),
+    ) ?? false;
+  const lid = (key: string, m: Moment): Lid => {
+    const isRoutes = key.startsWith('routes ');
+    const service = running?.services.find(
+      (s) => s.key === (isRoutes ? key.slice('routes '.length) : key),
+    );
+    if (service) {
+      if (isRoutes) return routesLid(service, m.pulse);
+      const { code } = service;
+      const own =
+        code.is === 'repository'
+          ? blocks.find((b) => b.repoId === code.repoId)
+          : undefined;
+      return serviceLid(service, m.pulse, own ? isWritten(own.key, m) : false);
+    }
+    const system = running?.systems.find((s) => s.key === key);
+    if (system)
+      return { big: '', unit: '', rows: [{ text: system.kind, tone: 'dim' }] };
+    const block = blocks.find((b) => b.key === key);
+    if (block) {
+      const n = m.count((s) => s.from === key && s.to === 'below');
+      const bot = isWritten(key, m);
       return {
         big: num(n),
         unit: n === 1 ? 'change merged' : 'changes merged',
@@ -493,6 +905,8 @@ export function sceneOf(facts: LiveFacts): Scene {
     if (released) return { text: `Released: ${released.words}`, tone: 'good' };
     const merged = m.fresh((s) => s.to === 'below');
     if (merged) return { text: `Merged: ${merged.words}`, tone: 'plain' };
+    const worst = m.pulse && running && worstOf(running, m.pulse);
+    if (worst) return { text: worst, tone: 'bad' };
     const bot = m.branches?.find((b) => b.building);
     if (bot) return { text: `A bot works on: ${bot.title}`, tone: 'good' };
     const waiting = m.branches?.filter((b) => b.waiting).length ?? 0;
@@ -513,6 +927,21 @@ export function sceneOf(facts: LiveFacts): Scene {
     return { text: m.branches ? 'Nothing goes on.' : ' ', tone: 'dim' };
   };
 
+  const cards: Card[] = [
+    ...whos.map((w, i) => ({
+      key: w,
+      name: WHO[w],
+      side: 'left' as const,
+      rect: at.left[i]!,
+    })),
+    {
+      key: 'failed',
+      name: 'Failed checks',
+      side: 'right',
+      rect: at.right[0]!,
+    },
+    { key: 'releases', name: 'Releases', side: 'right', rect: at.right[1]! },
+  ];
   return {
     start,
     span,
@@ -521,21 +950,17 @@ export function sceneOf(facts: LiveFacts): Scene {
       list.flatMap((s) => (s.to ? s.events.map((e) => e.t) : [])),
     ),
     blocks,
-    cards: [
-      ...whos.map((w, i) => ({
-        key: w,
-        name: WHO[w],
-        side: 'left' as const,
-        rect: at.left[i]!,
+    panes: [
+      ...at.panes,
+      ...cards.map((c) => ({
+        key: c.key,
+        look: 'card' as const,
+        rect: c.rect,
+        name: c.name,
+        stays: true,
       })),
-      {
-        key: 'failed',
-        name: 'Failed checks',
-        side: 'right',
-        rect: at.right[0]!,
-      },
-      { key: 'releases', name: 'Releases', side: 'right', rect: at.right[1]! },
     ],
+    cards,
     sheets,
     fileAt,
     marks: all,
@@ -551,11 +976,22 @@ export function sceneOf(facts: LiveFacts): Scene {
       ),
       z: CALENDAR.edge + (i + 0.4) * CALENDAR.day[1],
     })),
-    lane: at.lane,
+    plates: at.plates,
+    calls: at.calls,
+    services: at.services,
+    notes: at.notes,
+    home: at.home,
+    place: running?.slug ?? '',
+    way: at.way,
     x: at.x,
     z: at.z,
     streams: list,
     lid,
+    isBad: (key, m) => {
+      const s = running?.services.find((x) => x.key === key);
+      const n = m.pulse?.services[key];
+      return s !== undefined && n !== undefined && isWorse(n, s.usual);
+    },
     status,
   };
 }

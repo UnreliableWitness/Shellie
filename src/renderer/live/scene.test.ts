@@ -1,4 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import {
+  partKey,
+  type LivePulse,
+  type LiveRunning,
+  type RunningService,
+} from '../../shared/liveRunning';
 import type { LiveBranch, LiveFacts, LiveRepo } from '../../shared/liveView';
 import { sceneOf, splitRepo, type Moment, type Stream } from './scene';
 
@@ -40,6 +46,7 @@ const end = (
   last: (of) => streams.find(of)?.events.at(-1) ?? null,
   fresh: () => null,
   branches,
+  pulse: null,
 });
 
 describe('splitRepo', () => {
@@ -158,5 +165,128 @@ describe('sceneOf', () => {
     expect(s.blocks).toEqual([]);
     expect(s.cards.map((c) => c.key)).toEqual(['you', 'failed', 'releases']);
     expect(s.clock.length).toBe(30);
+  });
+});
+
+describe('what runs', () => {
+  const usual = { perDay: 1440, ms: 100, fails: 1, quiet: false };
+  const service = (
+    name: string,
+    over: Partial<RunningService> = {},
+  ): RunningService => ({
+    key: `service ${name}`,
+    name,
+    usual,
+    logs: true,
+    routes: [{ name: 'GET /cart', ...usual }],
+    otherRoutes: 0,
+    calls: [],
+    code: { is: 'unknown' },
+    ...over,
+  });
+  const inShop = {
+    code: { is: 'repository', name: 'shop', repoId: 'r1' },
+  } as const;
+  const running: LiveRunning = {
+    stamp: 's',
+    brainId: 'b1',
+    environments: [{ slug: 'prod', name: 'prod' }],
+    slug: 'prod',
+    name: 'prod',
+    asks: true,
+    services: [
+      service('web', {
+        ...inShop,
+        calls: [
+          { to: 'service orders', ...usual },
+          { to: 'system database db', ...usual },
+        ],
+      }),
+      service('orders', inShop),
+      service('mail', { usual: null, routes: [], logs: false }),
+    ],
+    systems: [{ key: 'system database db', name: 'db', kind: 'database' }],
+    missing: [],
+  };
+  const pulse = (failed: number): LivePulse => ({
+    slug: 'prod',
+    from: 0,
+    to: 600,
+    services: { 'service web': { times: 200, failed, ms: 90 } },
+    routes: {
+      [partKey('service web', 'GET /cart')]: { times: 200, failed, ms: 90 },
+    },
+    calls: {},
+    problem: null,
+  });
+  const scene = () =>
+    sceneOf(
+      facts({ repos: [repo(), repo({ id: 'r2', name: 'tools' })] }),
+      running,
+    );
+
+  it('is one block of code under all services that come from it', () => {
+    const s = scene();
+    expect(s.blocks.map((b) => b.name)).toEqual(['shop', 'tools']);
+    const looks = (key: string) =>
+      s.panes.filter((p) => p.key.endsWith(key)).map((p) => [p.look, p.stays]);
+    expect(looks('service web')).toEqual([
+      ['routes', false],
+      ['service', false],
+    ]);
+    // Nothing lies under it: its figures stay.
+    expect(looks('service mail')).toEqual([['service', true]]);
+    // Of the code no service comes from, the figures are of the code.
+    expect(looks('r1:0')).toEqual([]);
+    expect(looks('r2:0')).toEqual([['block', false]]);
+    expect(s.notes).toHaveLength(1);
+    expect(s.calls).toHaveLength(2);
+    expect(s.place).toBe('prod');
+  });
+
+  it('says what goes on beside what is usual, and only at Now', () => {
+    const s = scene();
+    const at = (p: LivePulse | null): Moment => ({
+      ...end(s.streams),
+      pulse: p,
+    });
+    expect(s.lid('service web', at(null))).toMatchObject({
+      big: '1,440',
+      unit: 'requests a day',
+    });
+    expect(s.lid('service web', at(pulse(2)))).toMatchObject({
+      big: '20',
+      unit: 'requests a minute',
+      rows: [
+        { text: '1% fail', tone: 'plain' },
+        { text: '90 ms, usually 100 ms' },
+        { text: 'Usually 1,440 a day' },
+      ],
+    });
+    expect(s.isBad('service web', at(pulse(2)))).toBe(false);
+    expect(s.isBad('service web', at(pulse(40)))).toBe(true);
+    expect(s.status(at(pulse(40)))).toEqual({
+      text: 'web fails more than usual: 20% of its requests, usually 1%.',
+      tone: 'bad',
+    });
+    expect(s.lid('routes service web', at(pulse(40))).routes).toEqual([
+      {
+        name: 'GET /cart',
+        text: '20 a minute, 90 ms, 20% fail',
+        share: 1,
+        tone: 'bad',
+      },
+    ]);
+    expect(s.lid('service mail', at(null)).unit).toBe('It has no log');
+    expect(s.lid('system database db', at(null)).rows[0]!.text).toBe(
+      'database',
+    );
+  });
+
+  it('draws what runs of a project without code here', () => {
+    const s = sceneOf(facts({ repos: [] }), running);
+    expect(s.blocks).toEqual([]);
+    expect(s.services).toHaveLength(3);
+    expect(s.panes.every((p) => p.rect.every(Number.isFinite))).toBe(true);
   });
 });

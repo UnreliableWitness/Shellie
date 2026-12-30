@@ -2,6 +2,7 @@ import type { ServicesView } from './running';
 import type { RoomToday } from './roomToday';
 import type { LineView } from './line';
 import type { LiveBranch, LiveFacts } from './liveView';
+import type { LivePulse, LiveRunning } from './liveRunning';
 import type { BrainWork } from './brainWork';
 import type { LimitRow } from './limitsView';
 import type { DayLimit } from './dayLimit';
@@ -971,6 +972,19 @@ export type Channels = {
   'live:facts': {
     args: [connectionId: string, fresh?: boolean];
     result: LiveFacts;
+  };
+  /**
+   * What runs in an environment (`slug`; null: the one people use) as the project's brain knows it; null when it knows
+   * nothing that runs. Files only.
+   */
+  'live:running': {
+    args: [connectionId: string, slug: string | null];
+    result: LiveRunning | null;
+  };
+  /** What goes on there now, asked of Application Insights; null when nobody said yes to that. Never stored. */
+  'live:pulse': {
+    args: [connectionId: string, slug: string];
+    result: LivePulse | null;
   };
   /** What the project's open tasks changed so far; asked every few seconds while the view is on screen. */
   'live:branches': { args: [connectionId: string]; result: LiveBranch[] };

@@ -101,7 +101,9 @@ const PAIR_DAYS = 2;
 export const MOST = { services: 200, routes: 3000, calls: 2000, pairs: 500 };
 
 /** What nobody but a check asked for does not count, nor what does not say which service it is of. */
-const FROM = `where timestamp > ago(${DAYS}d) | where isnotempty(cloud_RoleName) and isempty(operation_SyntheticSource)`;
+const NAMED_ONLY =
+  'where isnotempty(cloud_RoleName) and isempty(operation_SyntheticSource)';
+const FROM = `where timestamp > ago(${DAYS}d) | ${NAMED_ONLY}`;
 const LATELY = `timestamp > ago(${RECENT_DAYS}d)`;
 const FIGURES = [
   'times = sum(itemCount)',
@@ -116,6 +118,9 @@ const HOST = String.raw`host = extract(@"^([^/|,:?\s]+)", 1, replace_regex(repla
 /** What is of one person or order goes out in Azure already; `cleanRoute` does the rest. */
 const NAME = String.raw`extend name = replace_regex(name, @"[?#;].*$", "") | extend name = replace_regex(name, @"[^/\s]*(@|%40)[^/\s]*", ":id") | extend name = replace_regex(name, @"[0-9]{3,}", ":id")`;
 
+/** Which computer and database a call went to. */
+const CALLED = `where isnotempty(target) and type !startswith "InProc" | extend ${HOST}, database = iff(type has "SQL", trim(@"\\s", extract(@"\\|([^|]+)$", 1, target)), "")`;
+
 /**
  * The questions. `absent`, `other` and `what` are not the first words to think of: `missing`, `to` and `kind` are words
  * of the language itself, and make a question fail.
@@ -123,7 +128,7 @@ const NAME = String.raw`extend name = replace_regex(name, @"[?#;].*$", "") | ext
 export const QUESTIONS = {
   services: `union (requests | ${FROM} | project timestamp, itemCount, cloud_RoleName), (dependencies | ${FROM} | project timestamp, itemCount, cloud_RoleName) | summarize times = sum(itemCount), seen = max(timestamp) by app = cloud_RoleName | top ${MOST.services} by times`,
   routes: `requests | ${FROM} | ${NAME} | summarize ${FIGURES}, absent = sumif(itemCount, tostring(resultCode) == "404") by app = cloud_RoleName, name | top ${MOST.routes} by times`,
-  calls: `dependencies | ${FROM} | where isnotempty(target) and type !startswith "InProc" | extend ${HOST}, database = iff(type has "SQL", trim(@"\\s", extract(@"\\|([^|]+)$", 1, target)), "") | summarize ${FIGURES} by app = cloud_RoleName, host, database, what = type | top ${MOST.calls} by times`,
+  calls: `dependencies | ${FROM} | ${CALLED} | summarize ${FIGURES} by app = cloud_RoleName, host, database, what = type | top ${MOST.calls} by times`,
   pairs: `dependencies | where timestamp > ago(${PAIR_DAYS}d) and isnotempty(cloud_RoleName) and isnotempty(id) | extend ${HOST} | project id, operation_Id, app = cloud_RoleName, host, itemCount, what = type | join kind=inner (requests | where timestamp > ago(${PAIR_DAYS}d) and isnotempty(cloud_RoleName) | project operation_ParentId, operation_Id, other = cloud_RoleName) on $left.id == $right.operation_ParentId, operation_Id | where app != other | summarize times = sum(itemCount), logged = count() by app, other, host, what | top ${MOST.pairs} by times`,
 } as const;
 
@@ -220,6 +225,61 @@ export async function askTraffic(read: LogReader): Promise<Answers> {
     };
   } catch {
     // Not zod's words: they hold what the log answered.
+    throw new LogFailed('failed');
+  }
+}
+
+const NOW_FIGURES =
+  'times = sum(itemCount), failed = sumif(itemCount, tostring(success) =~ "false"), ms = percentile(duration, 50), seen = max(timestamp)';
+/** The same questions of some minutes. */
+export function nowQuestions(from: Date, to: Date) {
+  const then = `where timestamp between (datetime(${from.toISOString()}) .. datetime(${to.toISOString()})) | ${NAMED_ONLY}`;
+  return {
+    routes: `requests | ${then} | ${NAME} | summarize ${NOW_FIGURES}, absent = sumif(itemCount, tostring(resultCode) == "404") by app = cloud_RoleName, name | top ${MOST.routes} by times`,
+    calls: `dependencies | ${then} | ${CALLED} | summarize ${NOW_FIGURES} by app = cloud_RoleName, host, database, what = type | top ${MOST.calls} by times`,
+  };
+}
+const NowFigures = Figures.omit({ lately: true, days: true });
+const NowRoute = NowFigures.extend({ name: text, absent: number });
+const NowCall = NowFigures.extend({ host: text, database: text, what: text });
+/** What `measure` takes for asked often: whether these minutes had many says nothing of whether it may be named. */
+const OFTEN = { times: 1000, days: new Set([0, 1, 2, 3, 4]) };
+
+/**
+ * What one log says of some minutes, in the shape of a whole read, for `measure`: only what the brain knows already may be
+ * taken from what that makes of it. `lately` holds the count.
+ */
+export async function askNow(
+  read: LogReader,
+  from: Date,
+  to: Date,
+): Promise<Answers> {
+  const q = nowQuestions(from, to);
+  const [r, c] = await Promise.all([read(q.routes), read(q.calls)]);
+  if ([r, c].some((a) => a.error !== undefined && a.error !== null))
+    throw new LogFailed('failed', 'The log answered only a part.');
+  try {
+    const whole = <T extends { times: number; absent?: number }>(row: T) => ({
+      ...row,
+      ...OFTEN,
+      lately: row.times,
+      absent:
+        row.absent !== undefined && row.absent >= row.times ? OFTEN.times : 0,
+    });
+    const routes = rowsOf(r, NowRoute).map(whole);
+    const calls = rowsOf(c, NowCall).map(whole);
+    const seen = new Map<string, string>();
+    for (const x of [...routes, ...calls])
+      if (x.seen > (seen.get(x.app) ?? '')) seen.set(x.app, x.seen);
+    return {
+      services: [...seen].map(([app, at]) => ({ app, seen: at })),
+      routes,
+      calls,
+      pairs: [],
+      // Who answers on an address is not looked for in so few minutes: what is known of it stays.
+      cut: true,
+    };
+  } catch {
     throw new LogFailed('failed');
   }
 }

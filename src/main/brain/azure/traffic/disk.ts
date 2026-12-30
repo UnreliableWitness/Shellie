@@ -353,6 +353,46 @@ export async function servicesView(
   };
 }
 
+/** What runs with whose code it is, for the live view. */
+export type RunningHere = {
+  environments: RunningEnvironment[];
+  /** Whose code a service is, by its file in the environment's folder (`traffic/shop.md`, or the resource's own). */
+  codeOf: (slug: string, file: string) => CodeAnswer;
+  /** The repository of a page: the name in its address. */
+  repositoryOf: (page: string) => string | null;
+  resourcesOf: (slug: string) => Promise<KnownResource[]>;
+};
+
+/** Files only: never runs `az`. */
+export async function runningIn(
+  brainDir: string,
+  config: AzureConfig,
+): Promise<RunningHere> {
+  const { environments, existing, repositories } = await load(
+    brainDir,
+    config,
+    { resources: true },
+  );
+  const services = [...existing].filter(([p]) =>
+    p.startsWith(SERVICE_PAGE_PREFIX),
+  );
+  return {
+    environments,
+    codeOf: (slug, file) => {
+      // The page's own words for its sources say which figures are its.
+      const line = `- ${AZURE_DIR}/${slug}/${file}\n`;
+      return answerOf(
+        services.find(([, t]) =>
+          t.replaceAll('\r\n', '\n').includes(line),
+        )?.[1],
+      );
+    },
+    repositoryOf: (page) =>
+      repositories.find((r) => r.page === page)?.name ?? null,
+    resourcesOf: (slug) => resourcesIn(path.join(brainDir, AZURE_DIR, slug)),
+  };
+}
+
 const UNKNOWN_ANSWER =
   'That service or repository is not in this brain any more';
 
