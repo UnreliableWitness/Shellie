@@ -349,6 +349,11 @@ export const RUNNING_TEMPLATES = 33;
 /** Whether the brain has pages for what runs (templates v33 or later): reading an environment's traffic needs it. */
 export const runningReady = (brain: Pick<Brain, 'templatesVersion'>) =>
   brain.templatesVersion >= RUNNING_TEMPLATES;
+/** The skills version from which every app, database and the like that Azure lists has a page, seen in a log or not (v35). */
+export const RESOURCE_PAGE_TEMPLATES = 35;
+/** Whether those pages are written: a colleague's older Shellie would take them out again. */
+export const resourcePagesReady = (brain: Pick<Brain, 'templatesVersion'>) =>
+  brain.templatesVersion >= RESOURCE_PAGE_TEMPLATES;
 /** The skills version from which work that was given ways always leaves a use, with what it cost (v26). */
 export const SIGNALS_TEMPLATES = 26;
 /** Whether the brain keeps what was given and what the work cost (templates v26 or later). */

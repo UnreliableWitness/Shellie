@@ -2,6 +2,7 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   writeFileSync,
 } from 'node:fs';
@@ -75,10 +76,15 @@ describe('a read with traffic', () => {
             properties:
               r === INSIGHTS
                 ? { AppId: APP_ID }
-                : { fullyQualifiedDomainName: 'shop-sql.database.windows.net' },
+                : r === DATABASE
+                  ? {
+                      fullyQualifiedDomainName: 'shop-sql.database.windows.net',
+                    }
+                  : {},
           })
         : { code: 3, stdout: '', stderr: '(ResourceNotFound) gone' };
     }
+    if (listed.length > 2) return ok({ value: [] });
     return { code: 3, stdout: '', stderr: '(ResourceNotFound) none' };
   };
   const fetcher = (async (url: string, init: RequestInit) => {
@@ -355,6 +361,60 @@ describe('a read with traffic', () => {
     await read();
     expect(text(file)).not.toContain('<<<<<<<');
     expect(text(SHOP)).toContain(`runsRepository: ${REPO}`);
+  });
+
+  describe('resources no log told of', () => {
+    const pages = () =>
+      readdirSync(at('wiki'))
+        .filter((n) => /^shellie-(service|system)-/.test(n))
+        .sort();
+    const all = () => [
+      INSIGHTS,
+      DATABASE,
+      resource('Microsoft.App/containerApps', 'shop-dev'),
+      resource('Microsoft.App/containerApps', 'mailer-dev'),
+      resource('Microsoft.Storage/storageAccounts', 'stshopdev'),
+      resource('Microsoft.ServiceBus/namespaces', 'bus-dev'),
+      resource('Microsoft.Network/virtualNetworks', 'net-dev'),
+    ];
+
+    it('have a page, one per thing, and it goes when Azure has it no more', async () => {
+      listed = all();
+      await read({ resourcePages: true });
+      expect(pages()).toEqual([
+        'shellie-service-files.md',
+        'shellie-service-mailer.md',
+        'shellie-service-shop.md',
+        'shellie-system-bus.md',
+        'shellie-system-shop-sql.md',
+        'shellie-system-stshopdev.md',
+      ]);
+      expect(status()).toBe('');
+      const shop = text(SHOP);
+      expect(shop).toContain(
+        '- Runs in [shop](../sources/azure/dev/containerapps-shop-dev.md)',
+      );
+      expect(shop.match(/^## dev$/gm)).toHaveLength(1);
+      const was = head();
+      await read({ resourcePages: true });
+      expect(head()).toBe(was);
+      // Its repository can be said like that of any service.
+      const view = await servicesView(brain, config);
+      expect(view.services.map((s) => s.name)).toContain('mailer');
+      listed = all().filter((x) => x.name !== 'bus-dev');
+      await read({ resourcePages: true });
+      expect(pages()).not.toContain('shellie-system-bus.md');
+    });
+
+    it('have none in a brain with older skills', async () => {
+      listed = all();
+      await read();
+      expect(pages()).toEqual([
+        'shellie-service-files.md',
+        'shellie-service-shop.md',
+        'shellie-system-shop-sql.md',
+      ]);
+    });
   });
 
   it('never takes or removes a person’s own page with such a name', async () => {

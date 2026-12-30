@@ -1,6 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { azureReady, runningReady, type Brain } from '../../../shared/brain';
+import {
+  azureReady,
+  resourcePagesReady,
+  runningReady,
+  type Brain,
+} from '../../../shared/brain';
 import {
   AZURE_DIR,
   AZURE_OVERVIEW,
@@ -277,6 +282,7 @@ export function createBrainAzure(d: BrainAzureDeps) {
         config,
         now().toISOString().slice(0, 10),
         answers,
+        { resources: resourcePagesReady(b) },
       );
       if (!paths.length) return 0;
       await d.git.run(b.path, ['add', '-A', '--', ...paths]);
@@ -363,6 +369,7 @@ export function createBrainAzure(d: BrainAzureDeps) {
         // The index lists the environments; a running job's own commit rebuilds it, asked at commit time.
         index: { brainName: b.name, jobRunning: () => d.jobRunning(id) },
         fetcher: runningReady(b) ? d.fetcher : undefined,
+        resourcePages: resourcePagesReady(b),
         onProgress: (p) => {
           progress.set(id, p);
           d.progress(id, p);

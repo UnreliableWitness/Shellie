@@ -51,8 +51,9 @@ import { WAY_LIMITS, WAY_USES_DIR, WAYS_DIR } from '../../shared/ways';
  * figures (`sources/azure/<environment>/traffic/`) Shellie writes from Application Insights and no job touches.
  * v34: one list of sources: `index.md` says what each source holds, when to read it and how far to trust it
  * (`src/shared/brainSources.ts`), and the schema and `/ask` point there; neither names a source any more.
+ * v35: every app, database, queue and storage Azure lists has a page (`shellie-service-*`, `shellie-system-*`), seen in a log or not.
  */
-export const TEMPLATES_VERSION = 34;
+export const TEMPLATES_VERSION = 35;
 
 /** `path` is relative to the brain folder, with forward slashes. */
 type TemplateFile = {
@@ -150,7 +151,7 @@ A source with \`content_type: mail\` is a mail. Its front matter adds \`from\` (
 - People are roles here too: \`raisedBy\` and \`ownedBy\` hold a role as text, never a name.
 - A job never edits a file under \`ontology/\`, not even to make a page fit. \`ontology/core.yaml\`, \`ontology/shellie-project.yaml\`, \`ontology/shellie-ways.yaml\` and \`ontology/shellie-running.yaml\` are Shellie's and nobody edits them. A module of this brain changes only when a person asks for it. A page that does not fit is reported, not changed to fit.
 - A job never edits a project page (\`wiki/shellie-project.md\`, \`type: shellieProject\`) or a repository page (\`wiki/shellie-repo-*.md\`, \`type: shellieRepository\`), and never writes a new one: Shellie proposes them to a person, who accepts. Read them like any page; another page may point at a repository page with \`livesInRepository\`.
-- A job never edits, adds or removes the page of a service (\`wiki/shellie-service-*.md\`, \`type: shellieService\`) or of a system the services use (\`wiki/shellie-system-*.md\`, \`type: shellieSystem\`): Shellie writes them from what was measured. Read them like any page. What people know about a service goes on a page of its own that links to it.
+- A job never edits, adds or removes the page of a service (\`wiki/shellie-service-*.md\`, \`type: shellieService\`) or of a system (\`wiki/shellie-system-*.md\`, \`type: shellieSystem\`: a database, a queue, storage): Shellie writes them from what Azure lists and what was measured. Read them like any page. What people know about a service goes on a page of its own that links to it.
 
 A page with records and relations:
 
@@ -870,7 +871,7 @@ types:
       code: { values: [known, not-ours, not-known] }
   shellieSystem:
     kind: page
-    description: 'What the services use and is no service of the project: a database, a queue, storage or an outside system.'
+    description: 'What is no service of the project itself: a database, a queue, storage or an outside system, with who uses it when that was measured.'
 
 relations:
   callsService: { from: [shellieService], to: [shellieService], cardinality: many }

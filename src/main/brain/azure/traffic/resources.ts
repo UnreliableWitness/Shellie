@@ -144,3 +144,28 @@ export function systemKind(
     ? 'database'
     : 'outside system';
 }
+
+/** The types that get a page beside those that run code: what a team would name when it tells how the system works. */
+const SYSTEM_TYPES =
+  /^microsoft\.(?:sql\/(?:servers|managedinstances)(?:\/databases)?|documentdb\/(?:databaseaccounts|mongoclusters)|dbfor\w+\/(?:flexible)?servers|cache\/redis(?:enterprise)?|servicebus\/namespaces|eventhub\/namespaces|eventgrid\/(?:topics|domains|namespaces)|storage\/storageaccounts|keyvault\/vaults|search\/searchservices|cognitiveservices\/accounts)$/;
+const APP_TYPES =
+  /^microsoft\.(?:app\/(?:containerapps|jobs)|web\/sites|containerinstance\/containergroups|appplatform\/spring)$/;
+
+export const isApp = (r: KnownResource): boolean => APP_TYPES.test(r.type);
+
+/** The systems that get a page. A server whose databases are listed is only where those are; `master` is Azure's own. */
+export function systemsOf(all: readonly KnownResource[]): KnownResource[] {
+  const lower = (r: KnownResource) => r.name.toLowerCase();
+  return all.filter(
+    (r) =>
+      SYSTEM_TYPES.test(r.type) &&
+      !(r.type.endsWith('/databases')
+        ? lower(r).split('/').at(-1) === 'master'
+        : all.some(
+            (x) =>
+              x.type === `${r.type}/databases` &&
+              lower(x).startsWith(`${lower(r)}/`) &&
+              !lower(x).endsWith('/master'),
+          )),
+  );
+}

@@ -20,7 +20,9 @@ import {
   type Target,
 } from './model';
 
-/** An environment with the services in its files. */
+export type System = { name: string; kind: SystemKind };
+
+/** An environment with what its files say. */
 export type RunningEnvironment = {
   /** Its name, and its folder under `sources/azure/`. */
   name: string;
@@ -29,6 +31,12 @@ export type RunningEnvironment = {
   live: boolean;
   /** By file name in its `traffic` folder. */
   services: ReadonlyMap<string, ServiceTraffic>;
+  /** Azure is still read here. */
+  read: boolean;
+  /** The apps no service is known to run in, by the file of their resource. */
+  apps: ReadonlyMap<string, { name: string; resource: string }>;
+  /** The databases, queues, storage and the like, by the file of their resource. */
+  systems: ReadonlyMap<string, System>;
 };
 
 /** Where a service's code is, as a person said: a repository's page, `not-ours`, or null while nobody said. */
@@ -90,7 +98,6 @@ function page(
   return text(today);
 }
 
-type System = { name: string; kind: SystemKind };
 const kindWords = (kind: SystemKind) => {
   const words = systemWords(kind);
   return `${words[0].toUpperCase()}${words.slice(1)}`;
@@ -101,11 +108,42 @@ function systemKeyOf(page: string): string | null {
   const { data } = splitFrontmatter(page);
   const [title, summary] = [str(data?.title), str(data?.summary)];
   const kind = SYSTEM_KINDS.find((k) =>
-    summary?.startsWith(`${kindWords(k)}, used by `),
+    [', used by ', ' in '].some((then) =>
+      summary?.startsWith(`${kindWords(k)}${then}`),
+    ),
   );
   return title && kind
     ? systemKey({ name: title.replace(` (${kind})`, ''), kind })
     : null;
+}
+
+/**
+ * What each resource of an environment is called on the page it has, by its file: a new resource with a like name takes
+ * no page over.
+ */
+export function namesOnPages(
+  existing: ReadonlyMap<string, string>,
+  slug: string,
+): Map<string, System> {
+  const out = new Map<string, System>();
+  const under = `${AZURE_DIR}/${slug}/`;
+  for (const [p, text] of existing) {
+    const data = splitFrontmatter(text).data;
+    const title = str(data?.title);
+    const kind = p.startsWith(SERVICE_PAGE_PREFIX)
+      ? 'app without a log'
+      : SYSTEM_KINDS.find((k) => systemKeyOf(text)?.startsWith(`${k} `));
+    if (!title || !kind || !Array.isArray(data?.sources)) continue;
+    for (const s of data.sources as unknown[]) {
+      const file =
+        typeof s === 'string' && s.startsWith(under)
+          ? s.slice(under.length)
+          : '';
+      if (file && !file.includes('/'))
+        out.set(file, { name: title.replace(` (${kind})`, ''), kind });
+    }
+  }
+  return out;
 }
 
 /**
@@ -135,6 +173,13 @@ export function runningPages(o: {
         if (to.is === 'system' && !systems.has(systemKey(to)))
           systems.set(systemKey(to), to);
     }
+  for (const env of o.environments) {
+    for (const { name } of env.apps.values())
+      if (!services.has(name.toLowerCase()))
+        services.set(name.toLowerCase(), name);
+    for (const s of env.systems.values())
+      if (!systems.has(systemKey(s))) systems.set(systemKey(s), s);
+  }
 
   // Each keeps the page it has: other pages point at it.
   const paths = (
@@ -197,6 +242,11 @@ export function runningPages(o: {
     `../${folder(env)}/${file}`;
   const notRead = (env: RunningEnvironment) =>
     env.live ? [] : ['Its traffic is not read any more: this is how it was.'];
+  const gone = (env: RunningEnvironment) =>
+    env.read ? [] : ['Azure is not read here any more: this is how it was.'];
+  /** Its figures are damaged: the page stays as it is until a read has them again. */
+  const isBroken = (p: string) =>
+    o.broken?.some((file) => o.existing.get(p)?.includes(file)) === true;
 
   for (const [key, name] of services) {
     const p = servicePaths.get(key)!;
@@ -205,6 +255,15 @@ export function runningPages(o: {
         .filter(([, s]) => s.service.toLowerCase() === key)
         .map(([file, s]) => ({ env, file, s })),
     );
+    const apps = o.environments.flatMap((env) =>
+      [...env.apps]
+        .filter(([, a]) => a.name.toLowerCase() === key)
+        .map(([file, a]) => ({ env, file, resource: a.resource })),
+    );
+    if (!here.length && isBroken(p)) {
+      pages.set(p, o.existing.get(p)!);
+      continue;
+    }
     const said =
       o.answers && o.answers.has(p)
         ? o.answers.get(p)!
@@ -222,9 +281,13 @@ export function runningPages(o: {
     };
     const calls = called('service');
     const uses = called('system');
-    const running = [
-      ...new Set(here.filter((h) => !h.s.quiet).map((h) => h.env.name)),
-    ];
+    const running = o.environments
+      .filter(
+        (env) =>
+          here.some((h) => h.env === env && !h.s.quiet) ||
+          apps.some((a) => a.env === env),
+      )
+      .map((env) => env.name);
     const names = (list: [string, Target][]) =>
       andList(list.map(([, t]) => nameOf(t)));
     const summary = [
@@ -244,9 +307,12 @@ export function runningPages(o: {
         ...(answer && answer !== NOT_OURS && { runsRepository: answer }),
         ...(calls.length && { callsService: calls.map(([at]) => at) }),
         ...(uses.length && { usesSystem: uses.map(([at]) => at) }),
-        sources: here.map(
-          ({ env, file }) => `${folder(env)}/${TRAFFIC_DIR}/${file}`,
-        ),
+        sources: [
+          ...here.map(
+            ({ env, file }) => `${folder(env)}/${TRAFFIC_DIR}/${file}`,
+          ),
+          ...apps.map(({ env, file }) => `${folder(env)}/${file}`),
+        ],
       },
       [
         `# ${esc(name)}`,
@@ -273,6 +339,16 @@ export function runningPages(o: {
             `- ${link('How often, how long and what fails', resource(env, `${TRAFFIC_DIR}/${file}`))}`,
           ].join('\n'),
         ]),
+        ...apps.flatMap(({ env, file, resource: name }) => [
+          `## ${esc(env.name)}`,
+          ...gone(env),
+          [
+            `- Runs in ${link(name, resource(env, file))}`,
+            env.live
+              ? '- It logs nothing that was read, so what it calls is not known'
+              : '- Its traffic is not read, so what it calls is not known',
+          ].join('\n'),
+        ]),
         CODE,
         codeLines(answer, o.repositories),
       ],
@@ -290,17 +366,25 @@ export function runningPages(o: {
       const users = found.map(([, s]) => s);
       for (const s of users)
         by.set(servicePaths.get(s.service.toLowerCase())!, s.service);
-      const file = users
-        .flatMap((s) => s.calls)
-        .map((c) =>
-          pathOf(c.to) === p && c.to.is === 'system' ? c.to.file : null,
-        )
-        .find((f) => f);
-      return users.length
+      const file =
+        users
+          .flatMap((s) => s.calls)
+          .map((c) =>
+            pathOf(c.to) === p && c.to.is === 'system' ? c.to.file : null,
+          )
+          .find((f) => f) ??
+        [...env.systems].find(([, s]) => systemKey(s) === key)?.[0];
+      return users.length || file
         ? [{ env, users, file: file ?? null, figures: found.map(([f]) => f) }]
         : [];
     });
-    const summary = `${kindWords(system.kind)}, used by ${andList([...by.values()].sort())}.`;
+    if (!by.size && isBroken(p)) {
+      pages.set(p, o.existing.get(p)!);
+      continue;
+    }
+    const summary = by.size
+      ? `${kindWords(system.kind)}, used by ${andList([...by.values()].sort())}.`
+      : `${kindWords(system.kind)} in ${andList(here.map((h) => h.env.name))}.`;
     put(
       p,
       {
@@ -317,7 +401,7 @@ export function runningPages(o: {
         esc(summary),
         ...here.flatMap(({ env, users, file }) => [
           `## ${esc(env.name)}`,
-          ...notRead(env),
+          ...(users.length ? notRead(env) : gone(env)),
           [
             ...(file
               ? [`- ${link('How it is set up', resource(env, file))}`]
@@ -326,6 +410,13 @@ export function runningPages(o: {
               const at = servicePaths.get(s.service.toLowerCase())!;
               return `- Used by ${link(s.service, beside(at))}`;
             }),
+            ...(users.length
+              ? []
+              : [
+                  env.live
+                    ? '- No service was seen using it'
+                    : '- Traffic is not read here, so who uses it is not known',
+                ]),
           ].join('\n'),
         ]),
       ],

@@ -11,6 +11,7 @@ import { templateFiles } from '../../templates';
 import type { Call, ServiceTraffic } from './model';
 import {
   answerOf,
+  namesOnPages,
   NOT_OURS,
   runningPages,
   type RunningEnvironment,
@@ -43,11 +44,16 @@ const env = (
   name: string,
   services: ServiceTraffic[],
   live = true,
+  o: Partial<RunningEnvironment> = {},
 ): RunningEnvironment => ({
   name,
   slug: name,
   live,
   services: new Map(services.map((s) => [`${s.service}.md`, s])),
+  read: true,
+  apps: new Map(),
+  systems: new Map(),
+  ...o,
 });
 const REPO = 'wiki/shellie-repo-shop.md';
 const repositories = new Map([[REPO, 'shop']]);
@@ -129,6 +135,66 @@ Not known. A person can say it on the brain's Sources page, under Azure.
     expect(writes.get(ORDERS)).toContain(
       'sources:\n  - sources/azure/production/databases-orders.md\n  - sources/azure/production/traffic/shop.md\n',
     );
+  });
+
+  const listed = {
+    apps: new Map([
+      ['containerapps-shop.md', { name: 'shop', resource: 'shop-prod' }],
+    ]),
+    systems: new Map([
+      ['databases-orders.md', { name: 'orders', kind: 'database' as const }],
+    ]),
+  };
+  it('gives an app and a database that no log told of a page', () => {
+    const { writes } = make([env('production', [], false, listed)]);
+    expect(writes.get(SHOP)).toContain(
+      'summary: A service that runs in production.\n',
+    );
+    expect(writes.get(SHOP)).toContain(`## production
+
+- Runs in [shop-prod](../sources/azure/production/containerapps-shop.md)
+- Its traffic is not read, so what it calls is not known
+
+## Code`);
+    expect(writes.get(ORDERS)).toContain(`summary: A database in production.
+type: shellieSystem
+sources:
+  - sources/azure/production/databases-orders.md
+`);
+    expect(writes.get(ORDERS)).toContain(
+      '- Traffic is not read here, so who uses it is not known',
+    );
+    // Its traffic is read from now on: the same two pages, with what is known.
+    const next = make(
+      [both[0], env('test', [], false, { ...listed, read: false })],
+      { existing: writes },
+    );
+    expect(next.removes).toEqual([]);
+    expect([...next.writes.keys()].sort()).toEqual([FILES, SHOP, ORDERS]);
+    expect(next.writes.get(SHOP)).toContain('runs in production and test.');
+    expect(next.writes.get(SHOP)).toContain(
+      'Azure is not read here any more: this is how it was.',
+    );
+    expect(next.writes.get(ORDERS)).toContain('A database, used by shop.');
+  });
+
+  it('keeps the page of a service whose figures are damaged, though Azure lists its app', () => {
+    const existing = make(both).writes;
+    const { writes, removes } = make([env('production', [], true, listed)], {
+      existing,
+      broken: ['sources/azure/production/traffic/shop.md'],
+    });
+    expect([...writes.keys()]).toEqual([]);
+    expect(removes).toEqual([FILES]);
+  });
+
+  it('reads back what each resource is called on its page', () => {
+    const { writes } = make([env('production', [], false, listed)]);
+    expect([...namesOnPages(writes, 'production')]).toEqual([
+      ['containerapps-shop.md', { name: 'shop', kind: 'app without a log' }],
+      ['databases-orders.md', { name: 'orders', kind: 'database' }],
+    ]);
+    expect(namesOnPages(writes, 'prod').size).toBe(0);
   });
 
   it('fits the brain’s own structure, with every relation there', () => {
