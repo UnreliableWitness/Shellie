@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import type { AgentsDetected } from '../../shared/agents';
+import { describe, expect, it, vi } from 'vitest';
+import { AGENT_PICK_ORDER, type AgentsDetected } from '../../shared/agents';
 import type { SetupReport } from '../../shared/setup';
 import type { Platform } from '../platform/Platform';
 import { AdoError } from '../services/AdoClient';
@@ -30,7 +30,11 @@ function setup(
   replies: Record<string, string | 'throw' | 'hang'> = {},
 ) {
   const calls: string[] = [];
-  const events: Record<string, boolean | number>[] = [];
+  const events: Record<string, boolean | number | string>[] = [];
+  const timings: {
+    props: Record<string, boolean | number | string>;
+    ms: number | undefined;
+  }[] = [];
   const changed: SetupReport[] = [];
   let t = 1_000_000;
   const d: SetupCheckDeps = {
@@ -57,7 +61,10 @@ function setup(
     verify: async () => undefined,
     now: () => t,
     onChanged: (r) => changed.push(r),
-    event: (_n, p) => events.push(p),
+    event: (n, p, m) => {
+      if (n === 'setup.checked') events.push(p);
+      else timings.push({ props: p, ms: m?.ms });
+    },
     ...o,
   };
   const defaults: Record<string, string> = {
@@ -73,6 +80,7 @@ function setup(
     svc: createSetupCheck(d),
     calls,
     events,
+    timings,
     changed,
     d,
   };
@@ -487,5 +495,118 @@ describe('createSetupCheck', () => {
     });
     for (const v of Object.values(events[0]))
       expect(typeof v).not.toBe('string');
+  });
+
+  const everyAgent = () =>
+    detected({
+      claude: '2.1.0',
+      copilot: '1.0.0',
+      opencode: '0.5.0',
+      codex: '0.9.0',
+    });
+
+  it('runs at most two probe processes at once, with the same report as all at once', async () => {
+    const all = await setup({ detect: async () => everyAgent() }).svc.check();
+    let running = 0;
+    let peak = 0;
+    const { d } = setup({ detect: async () => everyAgent() });
+    const svc = createSetupCheck({
+      ...d,
+      run: async (cmd, timeoutMs) => {
+        running++;
+        peak = Math.max(peak, running);
+        await new Promise((r) => setImmediate(r));
+        try {
+          return await d.run(cmd, timeoutMs);
+        } finally {
+          running--;
+        }
+      },
+    });
+    const r = await svc.check();
+    expect(peak).toBe(2);
+    expect(r).toEqual(all);
+  });
+
+  it('starts an agent sign-in limit when its program starts, not while it waits for a place', async () => {
+    const { d } = setup({
+      detect: async () => everyAgent(),
+      signInLimitMs: 100,
+    });
+    const svc = createSetupCheck({
+      ...d,
+      run: async (cmd, timeoutMs) => {
+        await new Promise((r) => setTimeout(r, 60));
+        return d.run(cmd, timeoutMs);
+      },
+    });
+    const r = await svc.check();
+    expect(state(r, 'claude')).toBe('ok');
+  });
+
+  it('runs the detection programs in the same probe places', async () => {
+    let running = 0;
+    let peak = 0;
+    const { d } = setup({ detect: async () => everyAgent() });
+    const svc = createSetupCheck({
+      ...d,
+      run: async (cmd, timeoutMs) => {
+        running++;
+        peak = Math.max(peak, running);
+        await new Promise((r) => setImmediate(r));
+        try {
+          return await d.run(cmd, timeoutMs);
+        } finally {
+          running--;
+        }
+      },
+      // Like the real detection: one program per agent, all started together, through the runner it is given.
+      detect: async (_force, run) => {
+        await Promise.all(
+          AGENT_PICK_ORDER.map((id) =>
+            run?.({ command: 'tool', args: ['detect', id] }, 5000),
+          ),
+        );
+        return everyAgent();
+      },
+    });
+    await svc.check();
+    expect(peak).toBe(2);
+  });
+
+  it('frees a probe place once its process outlives its time limit', async () => {
+    vi.useFakeTimers();
+    try {
+      const { svc } = setup(
+        { detect: async () => everyAgent() },
+        {
+          'tool claude auth status': 'hang',
+          'tool opencode auth list': 'hang',
+        },
+      );
+      const first = svc.check();
+      await vi.advanceTimersByTimeAsync(11_000);
+      expect(state(await first, 'claude')).toBe('unknown');
+      // Both hung sign-ins have long passed their 5 s: a probe after them runs.
+      let node: string | undefined;
+      void svc.recheck('node').then((r) => (node = state(r, 'node')));
+      await vi.advanceTimersByTimeAsync(10);
+      expect(node).toBe('ok');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('times each probe that ran a program, with only its check id', async () => {
+    const { svc, timings } = setup({ detect: async () => everyAgent() });
+    await svc.check();
+    // Copilot's sign-in is read from a file: no program, no timing.
+    expect(timings.map((t) => t.props.probe).sort()).toEqual(
+      ['claude', 'codex', 'git', 'git-identity', 'node', 'opencode'].sort(),
+    );
+    for (const t of timings) {
+      expect(Object.keys(t.props)).toEqual(['probe']);
+      expect(typeof t.ms).toBe('number');
+    }
   });
 });

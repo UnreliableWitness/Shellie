@@ -841,8 +841,11 @@ export function createHandlers(s: Services): Handlers {
     });
   let agentsCache: AgentsDetected | null = null;
   /** One detection for `agents:detect` and the setup check, so a setup install shows up for every reader. */
-  const detectAgentsNow = async () => {
-    const result = await detectAgents(s.platform, s.runProbe ?? runProbe);
+  const detectAgentsNow = async (run?: ProbeRunner) => {
+    const result = await detectAgents(
+      s.platform,
+      run ?? s.runProbe ?? runProbe,
+    );
     agentsCache = result;
     tel.event('agents.detected', {
       claude: result.agents.claude.found,
@@ -854,11 +857,11 @@ export function createHandlers(s: Services): Handlers {
   };
   /** The detection that runs now: screens that ask meanwhile join it (three processes each, slow on Windows). */
   let agentsRun: Promise<AgentsDetected> | null = null;
-  const detectAgentsCached = async (force: boolean) => {
+  const detectAgentsCached = async (force: boolean, probeRun?: ProbeRunner) => {
     if (!force && agentsCache) return agentsCache;
     if (!force && agentsRun) return agentsRun;
     // A forced one never joins: the agent may have been installed after the running one looked.
-    const run = detectAgentsNow().finally(() => {
+    const run = detectAgentsNow(probeRun).finally(() => {
       if (agentsRun === run) agentsRun = null;
     });
     agentsRun = run;
@@ -1166,7 +1169,7 @@ export function createHandlers(s: Services): Handlers {
       s.broadcast('setup:changed', r);
       void sayNewAgents(r);
     },
-    event: (name, props) => tel.event(name, props),
+    event: (name, props, measurements) => tel.event(name, props, measurements),
   });
   s.setupReady?.({
     cached: () => setupCheck.cached(),
