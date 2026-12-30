@@ -1,4 +1,10 @@
-import { mkdtempSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -6,6 +12,8 @@ import { describe, expect, it } from 'vitest';
 import { prRequestLine, withoutPrRequests } from '../prDraft/protocol';
 import {
   OpenCodeReader,
+  dbSizeBucket,
+  dreamReadReporter,
   openCodeDbPath,
   parseOpenCodeMessage,
 } from './openCode';
@@ -959,6 +967,80 @@ describe('OpenCodeReader dream reads', () => {
     expect(again.requests[0].t.outputTokens).toBe(10);
     // Another window is queried.
     expect(() => r.dreamTokens(1000, 3000)).toThrow();
+  });
+
+  it('dreamTokens says how long a real read took, how large the files were and how many rows it read; a memo hit says nothing', () => {
+    const { file, session, message, close } = makeDb();
+    session('ses_d1', 'Shellie dream: propose');
+    message('ses_d1', 1000, { provider: 'zai', model: 'glm-5.3', output: 10 });
+    message('ses_d1', 1500, { role: 'user' });
+    close();
+    pinFingerprint(file);
+    const reads: { ms: number; bytes: number; rows: number }[] = [];
+    const r = new OpenCodeReader(file, { onDreamRead: (m) => reads.push(m) });
+    r.dreamTokens(1000, 2000);
+    const wal = `${file}-wal`;
+    const bytes =
+      statSync(file).size + (existsSync(wal) ? statSync(wal).size : 0);
+    expect(reads).toEqual([{ ms: expect.any(Number), bytes, rows: 2 }]);
+    expect(reads[0].ms).toBeGreaterThanOrEqual(0);
+    r.dreamTokens(1000, 2000);
+    expect(reads).toHaveLength(1);
+    // A missing database is no read.
+    const none: unknown[] = [];
+    new OpenCodeReader('/nope/opencode.db', {
+      onDreamRead: (m) => none.push(m),
+    }).dreamTokens(0, 1);
+    expect(none).toEqual([]);
+  });
+
+  it('dreamTokens says so when the read throws, as a locked database does after its wait', () => {
+    const { file, close } = makeDb();
+    close();
+    // Not a database: the query throws, as a lock does after the timeout.
+    writeFileSync(file, 'x'.repeat(4096));
+    const reads: { failed?: boolean; rows: number }[] = [];
+    const r = new OpenCodeReader(file, { onDreamRead: (m) => reads.push(m) });
+    expect(() => r.dreamTokens(1000, 2000)).toThrow();
+    expect(reads).toEqual([
+      expect.objectContaining({
+        failed: true,
+        rows: 0,
+        ms: expect.any(Number),
+      }),
+    ]);
+  });
+
+  it('dreamReadReporter sends the launch\u2019s first read and the slow ones, in buckets, and stops after twenty', () => {
+    const sent: unknown[][] = [];
+    let uptime = 5_000;
+    const report = dreamReadReporter(
+      (props, measurements) => sent.push([props, measurements]),
+      () => uptime,
+    );
+    report({ ms: 6160.4, bytes: 300 * 1024 * 1024, rows: 41 });
+    uptime = 120_000;
+    report({ ms: 40, bytes: 1024, rows: 1 });
+    report({ ms: 1200, bytes: 5 * 1024 * 1024, rows: 2 });
+    report({ ms: 2000, bytes: 0, rows: 0, failed: true });
+    expect(sent).toEqual([
+      [
+        { size: '100-1000', rows: 41, firstMinute: true, failed: false },
+        { durationMs: 6160 },
+      ],
+      [
+        { size: '<10', rows: 2, firstMinute: false, failed: false },
+        { durationMs: 1200 },
+      ],
+      [
+        { size: '<10', rows: 0, firstMinute: false, failed: true },
+        { durationMs: 2000 },
+      ],
+    ]);
+    for (let i = 0; i < 30; i++) report({ ms: 2000, bytes: 0, rows: 0 });
+    expect(sent).toHaveLength(20);
+    expect(dbSizeBucket(2000 * 1024 * 1024)).toBe('>1000');
+    expect(dbSizeBucket(50 * 1024 * 1024)).toBe('10-100');
   });
 
   it('dreamTokens with a project\u2019s title prefix counts that project\u2019s dream sessions only', () => {
