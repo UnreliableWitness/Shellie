@@ -226,7 +226,7 @@ const nowOf = (c: Pick<Counted, 'lately' | 'failedLately' | 'ms'>): Now => ({
 export function createRunning(d: RunningDeps) {
   const logs = new Map<string, { until: number; readers: LogReader[] }>();
   const resting = new Map<string, { until: number; problem: string }>();
-  const asking = new Map<string, Promise<LivePulse>>();
+  const asking = new Map<string, Promise<LivePulse | null>>();
 
   const open = async (env: AzureEnvironment): Promise<LogReader[]> => {
     const key = lookKey(env);
@@ -388,17 +388,17 @@ export function createRunning(d: RunningDeps) {
     },
 
     /** Null for an environment nobody said yes to: nothing is asked then. */
-    pulse: async (
-      connectionId: string,
-      slug: string,
-    ): Promise<LivePulse | null> => {
-      const r = await read(connectionId, slug);
-      if (!r?.place || r.env.slug !== slug) return null;
-      const { here, env, place } = r;
-      const key = lookKey(place);
+    pulse: (connectionId: string, slug: string): Promise<LivePulse | null> => {
+      // Asked twice at once it is one question, from the reading of the brain on.
+      const key = `${connectionId}/${slug}`;
       const going = asking.get(key);
       if (going) return going;
-      const answer = ask(here, env, place).finally(() => asking.delete(key));
+      const answer = (async () => {
+        const r = await read(connectionId, slug);
+        return r?.place && r.env.slug === slug
+          ? ask(r.here, r.env, r.place)
+          : null;
+      })().finally(() => asking.delete(key));
       asking.set(key, answer);
       return answer;
     },
