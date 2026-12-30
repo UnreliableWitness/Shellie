@@ -212,11 +212,7 @@ import {
 } from './main/dreams/startDreams';
 import { createDreamHandlers } from './main/dreams/dreamHandlers';
 import type { DreamCallDeps } from './main/dreams/dreamRun';
-import {
-  deferUntilSettled,
-  limitChecks,
-  STARTUP_SETTLE_MS,
-} from './main/dreams/limit';
+import { limitChecks } from './main/dreams/limit';
 import { pinnedWays } from './main/dreams/ruleWays';
 import type { DreamsWith } from './shared/dreams';
 import { opencodeModelList } from './main/dreams/models';
@@ -1675,11 +1671,6 @@ async function boot(): Promise<void> {
         () => process.uptime() * 1000,
       ),
     });
-    // The limit checks leave the database alone for the launch's first minute (#758).
-    const startupSafeReader = deferUntilSettled(
-      openCodeSessions,
-      () => process.uptime() * 1000 >= STARTUP_SETTLE_MS,
-    );
     /** The project's brain on this computer that a dream may use; an archived or newer one is none. */
     const projectBrain = (connectionId: string | null) => {
       const b = taskBrainOf(brains, connectionId, null, (id) =>
@@ -1718,7 +1709,7 @@ async function boot(): Promise<void> {
     };
     // The brain's day with its projects' dreams in it, one for `dream:get`, the scheduler and the runner.
     const dreamLimit = limitChecks({
-      reader: startupSafeReader,
+      reader: openCodeSessions,
       dreamsWith,
       projectsOf: (id) =>
         connections
@@ -2487,7 +2478,7 @@ async function boot(): Promise<void> {
         return botTrackers.tracker(connectionId).repos.memberIds(conn.project);
       });
     const botUse = botLimit({
-      reader: startupSafeReader,
+      reader: openCodeSessions,
       limit: (project) => botsOf(settings.get().bots, project).limit,
       // What Claude Code runs reported themselves: without it the page showed none of their use.
       reported: (project, day) => botStore.reportedOn(project, day),

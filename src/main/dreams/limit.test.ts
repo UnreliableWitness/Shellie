@@ -5,7 +5,6 @@ import { priceBook } from '../pricing/priceBook';
 import { priceEur } from '../pricing/requests';
 import {
   dayWindow,
-  deferUntilSettled,
   hasPrice,
   limitChecks,
   overLimit,
@@ -21,19 +20,6 @@ const zero: BudgetTokens = {
 };
 const at = (d: number, h: number, m: number) =>
   new Date(2026, 10, d, h, m, 0).getTime();
-
-describe('deferUntilSettled', () => {
-  it('does not read the database before startup settled, and does after', () => {
-    const dreamTokens = vi.fn(() => ({ tokens: 7, requests: [] }));
-    let settled = false;
-    const r = deferUntilSettled({ dreamTokens }, () => settled);
-    expect(r.dreamTokens(0, 1, 'p')).toEqual({ tokens: 0, requests: [] });
-    expect(dreamTokens).not.toHaveBeenCalled();
-    settled = true;
-    expect(r.dreamTokens(0, 1, 'p').tokens).toBe(7);
-    expect(dreamTokens).toHaveBeenCalledTimes(1);
-  });
-});
 
 describe('overLimit', () => {
   it('tokens: at the limit is over, below it is not', () => {
