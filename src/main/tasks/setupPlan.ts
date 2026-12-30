@@ -73,7 +73,7 @@ const START_LABEL_TIMEOUT_MS = 3_000;
 /** How long the update step trusts the label's read; an older one is read again. */
 const START_READ_MAX_AGE_MS = 60_000;
 
-export type StartRead = {
+type StartRead = {
   detail: string;
   current: Awaited<ReturnType<ItemsPart['forStart']>>;
   states: Parameters<typeof planStartUpdate>[1];

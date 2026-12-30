@@ -64,7 +64,6 @@ function configResult(
 ): ConfigResult {
   const { sourceOf, config, ...rest } = over;
   return {
-    worktreeRoot: '/src/webshop.worktrees',
     ...noOverrides,
     sources: { ...noOverrides.sources, ...sourceOf },
     ...rest,

@@ -1,3 +1,4 @@
+import { capital } from '../../shared/text';
 import { useTaskCost, useTaskCostByTool } from '../hooks/useTaskCosts';
 import { ArrowUndo16Regular } from '@fluentui/react-icons';
 import { type ReactNode, useEffect, useState } from 'react';
@@ -8,6 +9,7 @@ import {
   taskWorkspaces,
   type WorkspaceView,
 } from '../../shared/workspaces';
+import { onTracker } from '../../shared/trackers';
 import { api, tryInvoke } from '../api';
 import { StartAgentMenu } from '../components/StartAgentMenu';
 import { TaughtLine } from '../components/TaughtLine';
@@ -58,7 +60,7 @@ function useLivePullRequest(
 
 function prLabel(pr: PullRequestRef): string {
   if (pr.isDraft && pr.status === 'active') return 'Draft';
-  return pr.status.charAt(0).toUpperCase() + pr.status.slice(1);
+  return capital(pr.status);
 }
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
@@ -283,8 +285,7 @@ export function DoneTaskPage({ task }: { task: TaskView }) {
     } else openTask(task.id);
   };
   const connectionId = useTaskConnectionId(task);
-  const site =
-    useTaskProvider(task) === 'github' ? 'on GitHub' : 'in Azure DevOps';
+  const site = onTracker({ provider: useTaskProvider(task) ?? undefined });
   const usage = useTaskUsage(task.id);
   const { time } = useTaskTime(task.id);
   const booking = time?.booking ?? null;

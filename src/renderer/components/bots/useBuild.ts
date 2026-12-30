@@ -61,22 +61,10 @@ export function useTaskBuild(
   };
 }
 
-/** The time now, told again every so often while `ticks`. */
-export function useNow(ticks: boolean, everyMs = 15_000): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!ticks) return;
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), everyMs);
-    return () => clearInterval(timer);
-  }, [ticks, everyMs]);
-  return now;
-}
-
 /** Where a button stands: a refusal is said there. */
 export type ActPlace = 'top' | 'card' | 'bar';
 /** What the page asks about first. Keep the task, while the bot still makes it, is done at once. */
-export type BuildQuestion = 'letGo' | 'handBack' | 'keep';
+type BuildQuestion = 'letGo' | 'handBack' | 'keep';
 
 export type BuildActs = {
   busy: BuildAct | null;

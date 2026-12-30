@@ -10,13 +10,14 @@ import type {
   BotsView,
   FindingView,
 } from '../../../../shared/botView';
+import { trackerWords } from '../../../../shared/trackers';
 import { api } from '../../../api';
 import { plural, shortDate } from '../../../format';
 import { useCopied } from '../../../hooks/useCopied';
 import { HelpTip } from '../../ui';
 import { Failed, Loading } from '../../ui/LoadState';
 import { Refused } from '../BotBits';
-import { pauseLines, runsHere } from '../botWords';
+import { inWords, pauseLines, runsHere } from '../botWords';
 import { useStore } from '../../../store';
 import { useStartableBots } from '../ItemBots';
 import { useBotActions } from '../useBotActions';
@@ -239,8 +240,8 @@ function Found({
   const findings = audit?.findings ?? [];
   const open = findings.filter((f) => f.state === 'open');
   const answered = findings.filter((f) => f.state !== 'open');
-  const isGithub = useStore(
-    (s) => s.connections.find((c) => c.id === project)?.provider === 'github',
+  const words = trackerWords(
+    useStore((s) => s.connections.find((c) => c.id === project)),
   );
   // Asked only once there is an item to start it on.
   const bots = useStartableBots(open.some((f) => f.item) ? project : null);
@@ -272,7 +273,7 @@ function Found({
           audit={audit}
           open={open.filter(isUndecided).length}
           made={open.filter((f) => !isUndecided(f)).length}
-          isGithub={isGithub}
+          anItem={inWords('a work item', words)}
           isEmpty={shown.length === 0}
         />
       )}
@@ -281,7 +282,7 @@ function Found({
           key={f.id}
           project={project}
           botId={card.bot.id}
-          noun={isGithub ? 'issue' : 'work item'}
+          noun={words.item}
           bot={bots.find((b) => b.kind === 'implementer') ?? null}
           brainId={brainId}
           finding={f}
@@ -313,14 +314,15 @@ function HowFar({
   audit,
   open,
   made,
-  isGithub,
+  anItem,
   isEmpty,
   ...of
 }: Of & {
   audit: Audit;
   open: number;
   made: number;
-  isGithub: boolean;
+  /** "a work item", or "an issue" for a GitHub project. */
+  anItem: string;
   isEmpty: boolean;
 }) {
   const parts = audit.parts.filter((p) => !p.leftOut).length;
@@ -330,8 +332,7 @@ function HowFar({
         <p className="audit-count">
           Looked at {audit.looked} of {plural(parts, 'part')} ·{' '}
           {plural(open, 'open finding')}
-          {made > 0 &&
-            ` · ${made} with ${isGithub ? 'an issue' : 'a work item'}`}{' '}
+          {made > 0 && ` · ${made} with ${anItem}`}{' '}
           <HelpTip label="Parts and findings">
             <p>
               <strong>Parts</strong> are those of the plan below. Looked at
@@ -345,9 +346,9 @@ function HowFar({
               are gone are under Answered.
             </p>
             <p>
-              <strong>With {isGithub ? 'an issue' : 'a work item'}</strong> are
-              those you made one of. They stay in the list until the bot looks
-              at the part again and no longer sees them.
+              <strong>With {anItem}</strong> are those you made one of. They
+              stay in the list until the bot looks at the part again and no
+              longer sees them.
             </p>
             <p>
               All of it is kept on this computer only. Your colleagues do not

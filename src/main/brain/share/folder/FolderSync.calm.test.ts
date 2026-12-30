@@ -7,7 +7,7 @@ import { onBrainGitIdle, withBrainGit } from '../../gitMutex';
 import { unsentSecretFile } from '../secretScan';
 import type { FolderBrain } from './changeFiles';
 import { MAX_FILE_BYTES } from './checks';
-import { LOOK_MS } from './FolderSync';
+import { LOOK_MS } from './waits';
 import { MARKER, readMarker } from './layout';
 import { MarkerReads, NotHereYetError } from './markers';
 import { readRecord, writeRecord } from './record';

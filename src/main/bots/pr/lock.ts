@@ -6,7 +6,7 @@ import type { Lock } from '../run/lock';
  * the tracker's (`MarksPart.prClaim`; on Azure DevOps statuses on the pull request, `trackers/azure/prLock.ts`);
  * what they say is the same everywhere (`prState` in `shared/botPr`).
  */
-export type PrLockTracker = {
+type PrLockTracker = {
   marks: Pick<MarksPart, 'prClaim' | 'prRelease' | 'prMark'>;
 };
 export type PrWhere = {

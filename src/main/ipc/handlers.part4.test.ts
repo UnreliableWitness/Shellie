@@ -19,7 +19,7 @@ import { adoClientOf } from '../test-helpers/trackerParts';
 import { GitAuthError, GitClient } from '../services/GitClient';
 import { TaskStore } from '../services/TaskStore';
 import { NoopTelemetry } from '../telemetry/AppInsightsClient';
-import { ExitError } from '../services/prSummary';
+import { ExitError } from '../agents/run';
 import type { WorkspaceDetector } from '../workspaces/WorkspaceDetector';
 import { addOrigin, commitFile, git, makeRepo } from '../test-helpers/gitRepo';
 import {

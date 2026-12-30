@@ -1,29 +1,15 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BrainBook, BrainPageRow } from '../../../shared/brain';
+import type { BrainBook } from '../../../shared/brain';
 import { installFakeApi } from '../../test-helpers/fakeApi';
 import { BrainChapter } from './BrainChapter';
 import type { ReadControls } from './ReadBar';
+import { pageRow } from '../../test-helpers/brainFixture';
 
-const row = (over: Partial<BrainPageRow> & { path: string }): BrainPageRow => ({
-  title: over.path,
-  summary: '',
-  type: 'other',
-  lastUpdated: null,
-  confidence: null,
-  verified: null,
-  changedSinceVerified: false,
-  sources: [],
-  linkedFrom: [],
-  pictures: [],
-  repositories: [],
-  repository: null,
-  ...over,
-});
 const PIC = 'sources/x-assets/slide.png';
 const rows = [
-  row({
+  pageRow({
     path: 'wiki/one.md',
     title: 'Overview',
     summary: 'Summary that is also the first paragraph.',
@@ -32,13 +18,13 @@ const rows = [
     pictures: [PIC],
     sources: ['sources/deck.md'],
   }),
-  row({
+  pageRow({
     path: 'wiki/two.md',
     title: 'Order flow',
     pictures: [PIC],
     linkedFrom: ['wiki/one.md'],
   }),
-  row({ path: 'wiki/three.md', title: 'Integrations' }),
+  pageRow({ path: 'wiki/three.md', title: 'Integrations' }),
 ];
 const book: BrainBook = {
   chapters: [

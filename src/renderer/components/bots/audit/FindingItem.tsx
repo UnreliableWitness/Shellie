@@ -1,3 +1,4 @@
+import { capital } from '../../../../shared/text';
 import { useState } from 'react';
 import type { FindingItem as Item } from '../../../../shared/botAudit';
 import { startName, type StartableBot } from '../../../../shared/botStart';
@@ -68,7 +69,7 @@ export function FindingItem({
           className="link"
           onClick={() => void api().invoke('shell:openExternal', item.url)}
         >
-          {label[0].toUpperCase() + label.slice(1)}
+          {capital(label)}
         </button>{' '}
         <span className="muted">
           made {shortDate(item.at)}. The finding stays until the bot no longer

@@ -4,11 +4,12 @@ import {
   formatDuration,
   measuredTime,
   parseDuration,
+  type TaskTime,
   TOOL_LABEL,
 } from '../../shared/time';
-import type { TaskTime } from '../../shared/time';
 import type { TaskView } from '../../shared/types';
 import { dateTime } from '../format';
+import { EstimateBar } from './EstimateBar';
 
 const STEP = 300;
 /** Marks closer than this (percent of the track) share one label; marks this close to an end align to it. */
@@ -53,7 +54,6 @@ export function TimeSpentSection({
   const max = Math.max(...all);
   const span = Math.max(1, max - min);
   const parsed = parseDuration(text);
-  const hasEstimate = estimateHours !== null && estimateHours > 0;
   const invalid = parsed === null;
   const pct0 = (seconds: number) =>
     Math.min(100, Math.max(0, ((seconds - min) / span) * 100));
@@ -80,11 +80,6 @@ export function TimeSpentSection({
   }
   const shown = parsed ?? min;
   const agents = AGENT_TOOLS.filter((t) => time.agentSeconds[t] > 0);
-  const estimateSeconds = hasEstimate ? estimateHours * 3600 : 0;
-  const pct =
-    estimateSeconds > 0 && parsed !== null
-      ? (parsed / estimateSeconds) * 100
-      : 0;
 
   return (
     <div className="finish-section time-spent">
@@ -142,16 +137,8 @@ export function TimeSpentSection({
           Enter a time like 3h 30m or 3.5
         </div>
       )}
-      {hasEstimate && parsed !== null && (
-        <div className="time-est">
-          <span className="small">{`${formatDuration(parsed)} of ${formatDuration(estimateSeconds)} estimate`}</span>
-          <div
-            className={pct > 100 ? 'time-bar over' : 'time-bar'}
-            data-testid="time-bar"
-          >
-            <i style={{ width: `${Math.min(100, pct)}%` }} />
-          </div>
-        </div>
+      {estimateHours !== null && estimateHours > 0 && parsed !== null && (
+        <EstimateBar seconds={parsed} estimateSeconds={estimateHours * 3600} />
       )}
       {agents.length > 0 && (
         <div className="time-agents small muted">

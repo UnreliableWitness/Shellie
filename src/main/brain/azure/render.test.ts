@@ -11,7 +11,6 @@ import {
   parseResourceFile,
   renderOverview,
   renderResource,
-  resourceFileName,
 } from './render';
 
 const res = (
@@ -45,10 +44,12 @@ const ok: AzureEnvironmentResult = {
 };
 const AT = '2026-12-12T09:05:59.123Z';
 
+const nameOf = (r: AzResource) => fileNames([r]).get(r.id);
+
 describe('file names', () => {
   it('slugs a name with spaces and mixed case', () => {
     expect(
-      resourceFileName(
+      nameOf(
         res(
           'Application Insights Smart Detection',
           '/x',
@@ -58,7 +59,7 @@ describe('file names', () => {
     ).toBe('actiongroups-application-insights-smart-detection.md');
   });
   it('slugs slashes and keeps only [a-z0-9-]', () => {
-    expect(resourceFileName(res('A/B  c_d'))).toMatch(/^[a-z0-9-]+\.md$/);
+    expect(nameOf(res('A/B  c_d'))).toMatch(/^[a-z0-9-]+\.md$/);
   });
   it('gives clashes -2 by id order, whatever the input order', () => {
     const a = res('My App', '/s/a');
@@ -89,13 +90,13 @@ describe('file names, edge cases', () => {
     expect(one.get('/s/b')!.length).toBeLessThanOrEqual(84);
     expect(one.get('/s/a')).not.toBe(one.get('/s/b'));
     expect([...fileNames([b, a])].sort()).toEqual([...one].sort());
-    expect(resourceFileName(a)).toMatch(/^[a-z0-9-]+\.md$/);
+    expect(nameOf(a)).toMatch(/^[a-z0-9-]+\.md$/);
   });
   it('writes a reserved device name as an ordinary file', () => {
-    expect(resourceFileName(res('con'))).toBe('containerapps-con.md');
+    expect(nameOf(res('con'))).toBe('containerapps-con.md');
   });
   it('uses the unnamed form for a name without ASCII letters', () => {
-    expect(resourceFileName(res('日本語'))).toBe('containerapps-unnamed.md');
+    expect(nameOf(res('日本語'))).toBe('containerapps-unnamed.md');
   });
   it('maps ids that differ only in case the same way every time', () => {
     const a = res('x', '/S/Foo');

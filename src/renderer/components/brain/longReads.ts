@@ -5,8 +5,9 @@ import {
   type BrainReadRow,
   type BrainReads,
 } from '../../../shared/brain';
+import { isRecord } from '../../../shared/guards';
 import { isMarkedRead, type ReaderMarkSet } from '../../../shared/reader';
-import { local } from '../../localStorage';
+import { readJson, writeStored } from '../../localStorage';
 
 export { bodyOf, splitLetter, splitRead } from '../../../shared/readParts';
 
@@ -20,30 +21,20 @@ export type ReadMarks = ReaderMarkSet;
 const MARKS = (brainId: string) => `shellie.brain.reads.${brainId}`;
 
 export function loadMarks(brainId: string): ReadMarks {
-  try {
-    const raw = local()?.getItem(MARKS(brainId));
-    const parsed: unknown = raw ? JSON.parse(raw) : null;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
-      return {};
-    const out: ReadMarks = {};
-    for (const [path, m] of Object.entries(parsed as Record<string, unknown>)) {
-      const mark = m as { hash?: unknown; at?: unknown; read?: unknown } | null;
-      if (typeof mark?.hash === 'string' && typeof mark.at === 'string')
-        // A mark from before the phone has no `read`: only read ones were kept then.
-        out[path] = { hash: mark.hash, at: mark.at, read: mark.read !== false };
-    }
-    return out;
-  } catch {
-    return {};
+  const kept = readJson(MARKS(brainId));
+  const out: ReadMarks = {};
+  if (!isRecord(kept)) return out;
+  for (const [path, m] of Object.entries(kept)) {
+    const mark = m as { hash?: unknown; at?: unknown; read?: unknown } | null;
+    if (typeof mark?.hash === 'string' && typeof mark.at === 'string')
+      // A mark from before the phone has no `read`: only read ones were kept then.
+      out[path] = { hash: mark.hash, at: mark.at, read: mark.read !== false };
   }
+  return out;
 }
 
 export function saveMarks(brainId: string, marks: ReadMarks) {
-  try {
-    local()?.setItem(MARKS(brainId), JSON.stringify(marks));
-  } catch {
-    /* no storage: the marks last as long as the view */
-  }
+  writeStored(MARKS(brainId), JSON.stringify(marks));
 }
 
 /** Read is said of one text: a long read brought up to date is unread again. */

@@ -158,7 +158,6 @@ export function LoadState<T>({
   query,
   what,
   stale,
-  details,
   loading,
   isEmpty,
   empty,
@@ -169,7 +168,6 @@ export function LoadState<T>({
   what: string;
   /** What Stale names, e.g. "the log". */
   stale: string;
-  details?: string | null;
   loading?: string;
   isEmpty?: (value: T) => boolean;
   empty?: ReactNode;
@@ -183,7 +181,7 @@ export function LoadState<T>({
   }, [value, error]);
   if (value === null)
     return error ? (
-      <Failed what={what} details={details} onRetry={reload} />
+      <Failed what={what} onRetry={reload} />
     ) : (
       <Loading text={loading} />
     );

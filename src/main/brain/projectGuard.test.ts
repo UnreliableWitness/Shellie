@@ -4,7 +4,8 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { sightingFile, useFile, type Sighting } from '../../shared/ways';
 import { GitClient } from '../services/GitClient';
-import { commitJobOutput, OUTSIDE_EDIT_MESSAGE } from './brainHandlers';
+import { commitJobOutput } from './jobOutput';
+import { OUTSIDE_EDIT_MESSAGE } from './brainCommits';
 import {
   isShellieTarget,
   putBackSuggestions,

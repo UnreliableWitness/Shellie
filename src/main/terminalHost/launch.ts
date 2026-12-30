@@ -24,7 +24,7 @@ import { TERMINAL_HOST_VERSION } from './protocol';
 type HostFiles = ReturnType<typeof hostFiles>;
 
 /** One file of the runtime copy: an absolute source (may be inside the app's asar) and its place in the copy. */
-export type CopyFile = { from: string; to: string };
+type CopyFile = { from: string; to: string };
 
 const COPY_NAME = /^runtime-[0-9a-f]{16}$/;
 /** A copy being made (or cut short by a crash): `runtime-<hash>.tmp-<random>`. */

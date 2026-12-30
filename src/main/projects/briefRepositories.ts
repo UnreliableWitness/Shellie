@@ -11,7 +11,7 @@ import type { RemoteReader } from './remotes';
 
 export type { BriefRepository } from '../../shared/briefRepository';
 
-export type BriefDeps = {
+type BriefDeps = {
   repos: readonly Repo[];
   /** The project's brain folder; null when the project has none (then no roles, lines or relations). */
   pagesDir: string | null;

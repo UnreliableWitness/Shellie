@@ -8,7 +8,7 @@ import type { Build } from '../../../shared/botBuild';
 import type { BuildLiveChange } from '../../../shared/buildLive';
 import { botItemKey } from '../../../shared/botTracker';
 import { realGit } from '../../ipc/handlersHarness';
-import { runWithInput } from '../../services/prSummary';
+import { runWithInput } from '../../agents/run';
 import { buildApp } from '../../test-helpers/buildApp';
 import { git } from '../../test-helpers/gitRepo';
 import {

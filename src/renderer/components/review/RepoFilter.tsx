@@ -1,7 +1,7 @@
 import { ChevronDown16Regular } from '@fluentui/react-icons';
-import { type ReactNode, useCallback, useState } from 'react';
+import type { ReactNode } from 'react';
 import { RepoMark } from '../RepoMark';
-import { PopupMenu } from '../ui';
+import { PopupMenu, usePopup } from '../ui';
 
 type RepoChip = {
   workspaceId: string;
@@ -22,9 +22,7 @@ export function RepoFilter({
   locked: boolean;
   onChange: (workspaceId: string | null) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
-  const close = useCallback(() => setOpen(false), []);
+  const { anchor, setAnchor, open, setOpen, close } = usePopup();
   const current = chips.find((c) => c.workspaceId === value);
   const pick = (id: string | null) => {
     setOpen(false);

@@ -1,4 +1,5 @@
 import { IMPLEMENTER_TAGS, hasTag } from '../../../../shared/botTags';
+import { sameName } from '../../../../shared/text';
 import { PAST } from '../../../../shared/botPast';
 import {
   fromJobKey,
@@ -45,7 +46,7 @@ async function workOf(
   const [pr] = merged;
   if (merged.length !== 1 || pr.base === null || pr.head === null) return null;
   const repository = d.repositories.find(
-    (r) => r.here && r.name.toLowerCase() === pr.repo.toLowerCase(),
+    (r) => r.here && sameName(r.name, pr.repo),
   );
   if (!repository) return null;
   const files = await d.changed(repository, pr.base, pr.head);

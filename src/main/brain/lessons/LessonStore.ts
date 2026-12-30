@@ -24,7 +24,6 @@ type File = z.infer<typeof FileSchema>;
 
 export class LessonStore {
   private readonly store: JsonFileStore<File>;
-  private loaded: Promise<void> | null = null;
 
   constructor(file: string) {
     this.store = new JsonFileStore<File>(file, FileSchema, () => ({
@@ -35,14 +34,7 @@ export class LessonStore {
   }
 
   load(): Promise<void> {
-    this.loaded ??= this.store.load().then(
-      () => undefined,
-      (e: unknown) => {
-        this.loaded = null;
-        throw e;
-      },
-    );
-    return this.loaded;
+    return this.store.loadOnce();
   }
 
   waiting(brainId: string): Lesson[] {

@@ -120,13 +120,12 @@ const NOT_FOUND = () =>
 export async function serveView(
   views: HtmlViews,
   url: string,
-  readFile: (p: string) => Promise<Uint8Array> = (p) => fs.readFile(p),
 ): Promise<Response> {
   const real = await views.lookup(url);
   if (!real) return NOT_FOUND();
   let body: Uint8Array;
   try {
-    body = await readFile(real);
+    body = await fs.readFile(real);
   } catch {
     return NOT_FOUND();
   }

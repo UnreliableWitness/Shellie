@@ -178,7 +178,7 @@ const PairRow = z.object({
 });
 export type RouteRow = z.infer<typeof RouteRow>;
 export type CallRow = z.infer<typeof CallRow>;
-export type PairRow = z.infer<typeof PairRow>;
+type PairRow = z.infer<typeof PairRow>;
 
 export type Answers = {
   services: z.infer<typeof ServiceRow>[];
@@ -232,7 +232,7 @@ export async function askTraffic(read: LogReader): Promise<Answers> {
 const NOW_FIGURES =
   'times = sum(itemCount), failed = sumif(itemCount, tostring(success) =~ "false"), ms = percentile(duration, 50)';
 /** The same questions of some minutes. */
-export function nowQuestions(from: Date, to: Date) {
+function nowQuestions(from: Date, to: Date) {
   const then = `where timestamp between (datetime(${from.toISOString()}) .. datetime(${to.toISOString()})) | ${NAMED_ONLY}`;
   return {
     routes: `requests | ${then} | ${NAME} | summarize ${NOW_FIGURES}, absent = sumif(itemCount, tostring(resultCode) == "404") by app = cloud_RoleName, name | top ${MOST.routes} by times`,

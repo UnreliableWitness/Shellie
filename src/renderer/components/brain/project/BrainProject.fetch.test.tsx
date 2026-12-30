@@ -7,6 +7,7 @@ import type { Repo, TaskView } from '../../../../shared/types';
 import { NO_WORK } from '../../../../shared/workAtRisk';
 import { useStore } from '../../../store';
 import {
+  callsOf,
   installFakeApi,
   type FakeHandlers,
 } from '../../../test-helpers/fakeApi';
@@ -80,8 +81,6 @@ function setup(
   return { fake, push, reads: () => reads, actions };
 }
 const card = (name: string) => partOf(name);
-const callsOf = (fake: ReturnType<typeof installFakeApi>, channel: string) =>
-  fake.calls.filter((c) => c.channel === channel).map((c) => c.args);
 
 describe('BrainProject: fetching', () => {
   it('fetches a repository that is not here, shows its progress with Cancel, a failure with Try again, and reads the view again when done', async () => {
@@ -89,7 +88,7 @@ describe('BrainProject: fetching', () => {
     const t = setup(projectView({ repositories: [notHere] }));
     const api = await card('api');
     await user.click(within(api).getByRole('button', { name: 'Download api' }));
-    expect(callsOf(t.fake, 'project:fetch')).toEqual([['c1', [API]]]);
+    expect(callsOf(t.fake.calls, 'project:fetch')).toEqual([['c1', [API]]]);
 
     await t.push({
       [API]: { state: 'fetching', step: 'receiving', percent: 40 },
@@ -99,7 +98,7 @@ describe('BrainProject: fetching', () => {
     await user.click(
       within(api).getByRole('button', { name: 'Cancel downloading api' }),
     );
-    expect(callsOf(t.fake, 'project:fetchCancel')).toEqual([['c1', API]]);
+    expect(callsOf(t.fake.calls, 'project:fetchCancel')).toEqual([['c1', API]]);
 
     await t.push({
       [API]: {
@@ -115,7 +114,7 @@ describe('BrainProject: fetching', () => {
     await user.click(
       within(api).getByRole('button', { name: 'Try again to download api' }),
     );
-    expect(callsOf(t.fake, 'project:fetch')).toHaveLength(2);
+    expect(callsOf(t.fake.calls, 'project:fetch')).toHaveLength(2);
 
     const before = t.reads();
     await t.push({
@@ -132,7 +131,7 @@ describe('BrainProject: fetching', () => {
       ),
     ).toBeTruthy();
     // The states come with each event: asked once, on mount (before: once more on every event, four in all).
-    expect(callsOf(t.fake, 'project:fetchStates')).toHaveLength(1);
+    expect(callsOf(t.fake.calls, 'project:fetchStates')).toHaveLength(1);
     expect(t.actions()).toEqual([
       'project-fetch',
       'project-fetch-cancel',
@@ -217,7 +216,7 @@ describe('BrainProject: fetching', () => {
     await user.click(
       within(ask).getByRole('button', { name: 'Let Shellie keep it' }),
     );
-    expect(callsOf(t.fake, 'project:keep')).toEqual([
+    expect(callsOf(t.fake.calls, 'project:keep')).toEqual([
       ['c1', 'r-web', 'seen-7'],
     ]);
 
@@ -243,8 +242,8 @@ describe('BrainProject: fetching', () => {
     await user.click(
       within(again).getByRole('button', { name: 'Let Shellie keep it' }),
     );
-    expect(callsOf(t.fake, 'project:keep')).toHaveLength(2);
-    expect(callsOf(t.fake, 'project:fetch')).toEqual([]);
+    expect(callsOf(t.fake.calls, 'project:keep')).toHaveLength(2);
+    expect(callsOf(t.fake.calls, 'project:fetch')).toEqual([]);
     expect(t.actions()).toEqual([
       'project-keep',
       'project-keep-confirm',
@@ -267,7 +266,7 @@ describe('BrainProject: fetching', () => {
       ),
     ).toBeTruthy();
     await user.click(within(w).getByRole('button', { name: 'Dismiss' }));
-    expect(callsOf(t.fake, 'repos:dismissKept')).toEqual([['r-web']]);
+    expect(callsOf(t.fake.calls, 'repos:dismissKept')).toEqual([['r-web']]);
   });
 
   it('says why Shellie cannot keep it when main refuses, and cancels the question without asking', async () => {
@@ -291,7 +290,7 @@ describe('BrainProject: fetching', () => {
     const ask = await within(w).findByRole('alertdialog');
     await user.click(within(ask).getByRole('button', { name: 'Cancel' }));
     expect(within(w).queryByRole('alertdialog')).toBeNull();
-    expect(callsOf(t.fake, 'project:keep')).toEqual([]);
+    expect(callsOf(t.fake.calls, 'project:keep')).toEqual([]);
   });
 
   it('leaves a page’s repository out on this computer, and fetches one left out at the join after all', async () => {
@@ -316,11 +315,11 @@ describe('BrainProject: fetching', () => {
       within(api).getByRole('button', { name: 'Download api after all' }),
     );
     await waitFor(() =>
-      expect(callsOf(t.fake, 'brain:project:setLeftOut')).toEqual([
+      expect(callsOf(t.fake.calls, 'brain:project:setLeftOut')).toEqual([
         ['b1', API, false],
       ]),
     );
-    expect(callsOf(t.fake, 'project:fetch')).toEqual([['c1', [API]]]);
+    expect(callsOf(t.fake.calls, 'project:fetch')).toEqual([['c1', [API]]]);
     // Off the list: Fetch, and Leave out on this computer beside it, outlined like Fetch.
     const leaveOut = await within(api).findByRole('button', {
       name: 'Leave api out on this computer',
@@ -328,7 +327,7 @@ describe('BrainProject: fetching', () => {
     expect(leaveOut).not.toHaveClass('btn-ghost');
     await user.click(leaveOut);
     await waitFor(() =>
-      expect(callsOf(t.fake, 'brain:project:setLeftOut').at(-1)).toEqual([
+      expect(callsOf(t.fake.calls, 'brain:project:setLeftOut').at(-1)).toEqual([
         'b1',
         API,
         true,
@@ -360,7 +359,7 @@ describe('BrainProject: fetching', () => {
       }),
     );
     await waitFor(() =>
-      expect(callsOf(t.fake, 'brain:project:setLeftOut')).toEqual([
+      expect(callsOf(t.fake.calls, 'brain:project:setLeftOut')).toEqual([
         ['b1', API, true],
       ]),
     );
@@ -385,7 +384,7 @@ describe('BrainProject: fetching', () => {
     expect(await within(w).findByRole('alert')).toHaveTextContent(
       'Shellie cannot keep its own copy of web now.',
     );
-    expect(callsOf(t.fake, 'project:keepCheck')).toEqual([]);
+    expect(callsOf(t.fake.calls, 'project:keepCheck')).toEqual([]);
   });
 
   it('offers nothing for Shellie’s own copy, a repository with an open task, or without a connection', async () => {
@@ -541,7 +540,7 @@ describe('BrainProject: This computer', () => {
     expect(
       within(api).queryByRole('button', { name: 'Download api' }),
     ).toBeNull();
-    expect(callsOf(fake, 'brain:project:setLeftOut')).toEqual([
+    expect(callsOf(fake.calls, 'brain:project:setLeftOut')).toEqual([
       ['b1', API, true],
     ]);
   });

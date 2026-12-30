@@ -1,5 +1,5 @@
 import { ChevronDown16Regular, Send16Regular } from '@fluentui/react-icons';
-import { useCallback, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { isAgentKind } from '../../../shared/agents';
 import type { ReviewComment, ReviewState } from '../../../shared/review';
 import type { TaskView } from '../../../shared/types';
@@ -13,7 +13,7 @@ import {
 import { buildReviewPrompt } from '../../review/reviewPrompt';
 import { useStore } from '../../store';
 import { track } from '../../telemetry';
-import { PopupMenu } from '../ui';
+import { PopupMenu, usePopup } from '../ui';
 import { plural } from '../../format';
 
 export function SendComments({
@@ -30,14 +30,12 @@ export function SendComments({
   onSent: (s: ReviewState) => void;
 }) {
   const notify = useStore((s) => s.notify);
-  const [menu, setMenu] = useState(false);
-  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const { anchor, setAnchor, open: menu, setOpen: setMenu, close } = usePopup();
   const [chosen, setChosen] = useState<string | null>(() =>
     readSendTarget(task.id),
   );
   const [sending, setSending] = useState(false);
   const busy = useRef(false);
-  const close = useCallback(() => setMenu(false), []);
   // Agent tabs only: a shell would run each line of the paste.
   const targets = task.terminals.filter((t) => isAgentKind(t.kind));
   const open = comments.filter((c) => c.status === 'open');

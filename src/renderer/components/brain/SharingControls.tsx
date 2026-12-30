@@ -2,13 +2,13 @@ import { useState } from 'react';
 import type { BrainSharing, BrainView } from '../../../shared/brain';
 import { errorMessage } from '../../../shared/errors';
 import { isFolderHome, sharedOnGithub } from '../../../shared/brainShare';
+import { onTracker } from '../../../shared/trackers';
 import { api } from '../../api';
 import { ShareAccess } from './share/ShareAccess';
 import { orgName } from './sharing';
 
 type Step = null | 'ask' | 'stop' | 'take' | 'leave' | 'access';
 
-/** The keeper of a shared brain with colleagues who joined: archiving, deleting or stopping first asks to hand over. */
 /** How a brain in a repo of the person's own signs in, for the sharing line; nothing for an Azure DevOps home. */
 const signedInAs = (sharing: BrainSharing): string =>
   sharing.home !== 'repo' // a project's or company's home and a Teams folder have no sign-in of their own
@@ -25,10 +25,9 @@ const signedInAs = (sharing: BrainSharing): string =>
 const repoPlace = (sharing: BrainSharing): string =>
   sharing.home === 'repo'
     ? 'on its host'
-    : sharedOnGithub(sharing)
-      ? 'on GitHub'
-      : 'in Azure DevOps';
+    : onTracker({ provider: sharedOnGithub(sharing) ? 'github' : undefined });
 
+/** The keeper of a shared brain with colleagues who joined: archiving, deleting or stopping first asks to hand over. */
 export const asksHandOver = (brain: BrainView): boolean =>
   !!brain.sharing && !!brain.keeper?.me && brain.keeper.members.length > 0;
 

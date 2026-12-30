@@ -9,7 +9,7 @@ import { addUsed, type Used } from '../../shared/dayLimit';
 import type { OpenCodeAsk } from '../budget/openCodeRemote';
 import { dayWindow } from '../dreams/limit';
 import type { Platform } from '../platform/Platform';
-import type { runWithInput } from '../services/prSummary';
+import type { runWithInput } from '../agents/run';
 import { agentCall } from './agentCall';
 import { hideSecrets, secretsOf } from './audit/report';
 import type { BotStore } from './BotStore';

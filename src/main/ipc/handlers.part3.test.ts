@@ -1533,7 +1533,7 @@ describe('handlers: usage', () => {
     const t = await hx.h['tasks:create'](hx.input({ openShell: false }));
     await done;
     const now = Date.now();
-    await hx.services.time.addAgent(t.id, 'claude-code', [now - 60_000, now]);
+    await hx.services.time.addAgent(t.id, 'claude-code', [[now - 60_000, now]]);
     const rep = await hx.h['cost:report']({
       from: new Date(now - 3_600_000).toISOString(),
       to: new Date(now + 3_600_000).toISOString(),
@@ -1593,8 +1593,7 @@ describe('handlers: usage', () => {
     await done;
     const now = Date.now();
     await hx.services.time.addAgent(t.id, 'claude-code', [
-      now - 3_600_000,
-      now,
+      [now - 3_600_000, now],
     ]);
     const line = await hx.h['line:get'](c.id);
     expect(line.items).toHaveLength(1);
@@ -1641,8 +1640,7 @@ describe('handlers: usage', () => {
     await done;
     const now = Date.now();
     await hx.services.time.addAgent(t.id, 'claude-code', [
-      now - 3_600_000,
-      now,
+      [now - 3_600_000, now],
     ]);
     // Home and the Overview may ask at once: that is one read.
     const [first, same] = await Promise.all([
@@ -1652,8 +1650,7 @@ describe('handlers: usage', () => {
     expect(same).toBe(first);
     expect(first.items[0].took).toMatchObject({ agentSeconds: 3600 });
     await hx.services.time.addAgent(t.id, 'claude-code', [
-      now - 7_200_000,
-      now - 3_600_000,
+      [now - 7_200_000, now - 3_600_000],
     ]);
     records.mockClear();
     expect(await hx.h['line:get'](c.id)).toEqual(first);

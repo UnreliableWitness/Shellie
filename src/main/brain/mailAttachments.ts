@@ -2,7 +2,7 @@ import path from 'node:path';
 import { SMALL_PICTURE, type MailMessage } from './convert/mail';
 
 /** What the person can tick for one attachment of a mail. */
-export type AttachmentChoice = {
+type AttachmentChoice = {
   name: string;
   bytes: number;
   ticked: boolean;

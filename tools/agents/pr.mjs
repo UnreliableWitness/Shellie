@@ -4,13 +4,7 @@
 //   run          (Claude token only)  .github/workflows/agents-pr-task.yml: the fix agent on the PR branch, checks, bundle
 //   publish      (App token)          agents-pr-task.yml: fast-forward the PR branch with the fix, or count the round
 // Like the implementer, the fix agent runs code and never shares a machine with the App token.
-import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-} from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { canRunAgent, recordPause, recordRun } from './activity.mjs';
@@ -20,7 +14,7 @@ import {
   loadActivity,
   saveActivity,
 } from './activityStore.mjs';
-import { isTrusted, parseConfig, parseTrusted } from './config.mjs';
+import { isTrusted } from './config.mjs';
 import {
   createGitHub,
   readTokenFile,
@@ -45,12 +39,20 @@ import {
 } from './pr-decide.mjs';
 import { classifyPaths, countChangedLines } from './publish-checks.mjs';
 import {
+  dataWith,
   defang,
   findStatusComment,
   parseStatus,
   renderStatus,
 } from './state.mjs';
 import { NOT_RUN_QUESTION, commentText } from './verify-io.mjs';
+import {
+  REPOSITORY,
+  loadConfig,
+  loadTrusted,
+  readJson,
+  summary,
+} from './start.mjs';
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const LIVE_MODES = ['implement', 'full'];
@@ -968,7 +970,7 @@ export async function runDecide({
 const verifierText = (text) => commentText(String(text), 1000);
 
 const TAGS = /<(\/?)(spec|finding|ci-failure|comment)\b/gi;
-const data = (text) => String(text ?? '').replace(TAGS, '&lt;$1$2');
+const data = dataWith(TAGS);
 
 /** @param {FixTask & { images?: any[] }} task */
 export function buildFixPrompt(task) {
@@ -1156,34 +1158,16 @@ export async function runPublishFix({
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const step = process.argv[2];
-  const repo = process.env.GITHUB_REPOSITORY ?? 'UnreliableWitness/Shellie';
-  const config = parseConfig(
-    readFileSync(
-      new URL('../../.github/agents/config.yml', import.meta.url),
-      'utf8',
-    ),
-  );
-  const trusted = parseTrusted(
-    readFileSync(
-      new URL('../../.github/agents/trusted.yml', import.meta.url),
-      'utf8',
-    ),
-  );
-  const out = process.env.GITHUB_STEP_SUMMARY;
-  const summary = (line) => {
-    console.log(line);
-    if (out) appendFileSync(out, `- ${line}\n`);
-  };
-  const readJson = (file) =>
-    existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null;
+  const config = loadConfig();
+  const trusted = loadTrusted();
   mkdirSync(workDir(), { recursive: true });
   if (step === 'decide') {
     const actions = createGitHub(
-      repo,
+      REPOSITORY,
       readTokenFile(process.env.AGENTS_ACTIONS_TOKEN_FILE),
     );
     const gh = createGitHub(
-      repo,
+      REPOSITORY,
       readTokenFile(process.env.AGENTS_GH_TOKEN_FILE),
     );
     const { fixes, verifies, failures, startImplement } = await runDecide({
@@ -1245,13 +1229,17 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     );
   } else if (step === 'publish') {
     const token = readTokenFile(process.env.AGENTS_GH_TOKEN_FILE);
-    const gh = createGitHub(repo, token);
+    const gh = createGitHub(REPOSITORY, token);
     await runPublishFix({
       gh,
       config,
       task: readJson(join(workDir(), 'fix-task.json')),
       result: readJson(join(workDir(), 'result', 'result.json')),
-      git: bundleGit(join(workDir(), 'result', 'branch.bundle'), repo, token),
+      git: bundleGit(
+        join(workDir(), 'result', 'branch.bundle'),
+        REPOSITORY,
+        token,
+      ),
       now: new Date(),
       summary,
     });

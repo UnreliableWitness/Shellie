@@ -10,6 +10,7 @@ import {
   type RepoOverrides,
   type StartSettings,
 } from '../../shared/types';
+import { errorMessage } from '../../shared/errors';
 import type { GitClient } from './GitClient';
 import {
   OVERRIDE_KEYS,
@@ -460,7 +461,7 @@ export class RepoRegistry {
         await opts.alsoDelete?.();
         if (real !== null) await removeTree(real);
       } catch (e) {
-        const error = e instanceof Error ? e.message : String(e);
+        const error = errorMessage(e);
         await this.patch(id, (r) => {
           r.removing = { since: r.removing?.since ?? since, error };
         }).catch(() => undefined);

@@ -7,6 +7,34 @@ export type TrackerProvider = z.infer<typeof TrackerProviderSchema>;
 export const trackerName = (c: { provider?: TrackerProvider }): string =>
   c.provider === 'github' ? 'GitHub' : 'Azure DevOps';
 
+/** Where something is, in a sentence: "on GitHub", "in Azure DevOps". */
+export const onTracker = (c: { provider?: TrackerProvider }): string =>
+  c.provider === 'github' ? 'on GitHub' : 'in Azure DevOps';
+
+/** What the bot screens call a project's tracker and its items. */
+export type TrackerWords = {
+  tracker: string;
+  item: string;
+  items: string;
+  /** "Work item", "Issue": the item as a label starts it. */
+  Item: string;
+};
+export const AZURE_WORDS: TrackerWords = {
+  tracker: 'Azure DevOps',
+  item: 'work item',
+  items: 'work items',
+  Item: 'Work item',
+};
+export const GITHUB_WORDS: TrackerWords = {
+  tracker: 'GitHub',
+  item: 'issue',
+  items: 'issues',
+  Item: 'Issue',
+};
+/** The words for a project: GitHub's for a GitHub project, Azure DevOps' otherwise. */
+export const trackerWords = (o: { provider?: string } | null | undefined) =>
+  o?.provider === 'github' ? GITHUB_WORDS : AZURE_WORDS;
+
 /**
  * Whether a connection offers what only Azure DevOps has: the brain's wiki import, and finding brains shared through
  * the project; and whether its ids and join links are Azure DevOps's. False for a GitHub project, which can hold a

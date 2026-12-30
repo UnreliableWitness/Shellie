@@ -3,7 +3,7 @@ import type { ReaderPiece } from '../../../src/shared/reader';
 import { failureOf } from './api';
 import type { Reader } from './sync';
 
-export type Loaded =
+type Loaded =
   | { status: 'loading' }
   | { status: 'ready'; piece: ReaderPiece }
   /** It is not kept on the phone and the server could not be asked. */

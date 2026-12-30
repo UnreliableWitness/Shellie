@@ -1,10 +1,12 @@
 import {
   isPrFree,
+  personOf,
   PR_FAILURES,
   PR_GENRE,
   prState,
 } from '../../../shared/botPr';
 import type { BotPrMark } from '../../../shared/botTracker';
+import { escapeRegExp } from '../../../shared/text';
 import type { MarksPart } from '../Tracker';
 import { TrackerError } from '../TrackerError';
 import type { GitHubClient } from './GitHubClient';
@@ -36,14 +38,6 @@ const contextOf = (botId: string) => `${PR_GENRE}/${botId}`;
 /** GitHub cuts a status's description at 140 characters. */
 const DESCRIPTION_MAX = 140;
 const SHA_SHOWN = 12;
-
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-/** "failed 2 · Anna Peeters’s computer" gives "Anna Peeters". */
-const personOf = (description: string): string | null => {
-  const m = /·\s*(.+?)[’']s computer\s*$/.exec(description);
-  return m ? m[1].trim() : null;
-};
 
 /** `<what> · <person>’s computer`, the person cut so it fits GitHub's description. */
 function described(what: string, person: string): string {
@@ -122,7 +116,7 @@ export function githubPrLock(
     botId: string | null,
   ): Promise<Claim[]> {
     const shape = new RegExp(
-      `^refs/shellie/bots/(${botId === null ? '[^/]+' : escape(botId)})/pr-${escape(repo)}-${prId}-([0-9a-f]{${SHA_SHOWN}})(?:-(\\d+))?$`,
+      `^refs/shellie/bots/(${botId === null ? '[^/]+' : escapeRegExp(botId)})/pr-${escapeRegExp(repo)}-${prId}-([0-9a-f]{${SHA_SHOWN}})(?:-(\\d+))?$`,
     );
     const refs = await refsStartingWith(
       client,

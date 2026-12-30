@@ -12,9 +12,11 @@ import {
   type BrainFinding,
   type ConflictKind,
 } from '../../shared/brain';
+import { serialByKey } from '../async';
 import { readJson, writeJsonAtomic } from '../fsRetry';
 import type { GitClient } from '../services/GitClient';
 import { withBrainGit } from './gitMutex';
+import { commitIfStaged } from './share/gitUtil';
 
 const ConflictsFileSchema = z.object({
   version: z.literal(1),
@@ -78,23 +80,18 @@ export async function readConflicts(dir: string): Promise<ConflictsFile> {
 }
 
 // One write at a time per brain folder: a park and a settle at once must both land.
-const queues = new Map<string, Promise<unknown>>();
+const queued = serialByKey();
 
 /** Changes the conflicts file atomically, one change at a time per brain folder. */
 export function updateConflicts(
   dir: string,
   change: (f: ConflictsFile) => ConflictsFile,
 ): Promise<ConflictsFile> {
-  const run = (queues.get(dir) ?? Promise.resolve()).then(async () => {
+  return queued(dir, async () => {
     const next = ConflictsFileSchema.parse(change(await readConflicts(dir)));
     await writeJsonAtomic(fileOf(dir), next);
     return next;
   });
-  queues.set(
-    dir,
-    run.catch(() => undefined),
-  );
-  return run;
 }
 
 /**
@@ -212,21 +209,6 @@ export const raised =
     return { ...f, conflicts };
   };
 
-/** Records the conflicts a dream raised (kind `contradiction` or `scope-change`, each with its `conflict`), one commit. */
-export async function raiseConflicts(
-  git: GitClient,
-  dir: string,
-  findings: BrainFinding[],
-  message: string,
-): Promise<void> {
-  await saveConflicts(
-    git,
-    dir,
-    raised(findings, new Date().toISOString()),
-    message,
-  );
-}
-
 /** Changes the conflicts file and commits it alone, under the brain's git lock, as `message`. */
 export function saveConflicts(
   git: GitClient,
@@ -237,15 +219,7 @@ export function saveConflicts(
   return withBrainGit(dir, async () => {
     const next = await updateConflicts(dir, change);
     await git.run(dir, ['add', '--', CONFLICTS_FILE]);
-    // Nothing staged (the same record written again): no commit.
-    const staged = await git
-      .run(dir, ['diff', '--cached', '--quiet', '--', CONFLICTS_FILE])
-      .then(
-        () => false,
-        () => true,
-      );
-    if (staged)
-      await git.run(dir, ['commit', '-q', '-m', message, '--', CONFLICTS_FILE]);
+    await commitIfStaged(git, dir, CONFLICTS_FILE, message);
     return next;
   });
 }

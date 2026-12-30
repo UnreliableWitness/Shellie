@@ -1,11 +1,11 @@
 // The triage agent's input (a prompt with the issue as data) and what the script does with its answer (spec 5.1).
 import { imageLines } from './images.mjs';
 import { waitsForOwner } from './sources.mjs';
-import { defang, renderStatus } from './state.mjs';
+import { dataWith, defang, renderStatus, str } from './state.mjs';
 
 const TAGS = /<(\/?)(issue|comment|possible-duplicates|previous-triage)\b/gi;
 /** Text from GitHub with our own tag names defused, so it cannot close a data block. */
-const data = (text) => String(text ?? '').replace(TAGS, '&lt;$1$2');
+const data = dataWith(TAGS);
 
 /**
  * @param {{ issue: any, comments: { id: number, user: { login: string } | null, body: string }[], newCommentIds: number[],
@@ -66,8 +66,6 @@ export function buildTriagePrompt({
   );
   return parts.join('\n');
 }
-
-const str = (v) => typeof v === 'string' && v.trim().length > 0;
 
 /**
  * Checks the agent's answer in code too: the CLI's schema check is not trusted alone.

@@ -91,7 +91,7 @@ export function inspectorProfiler(): Profiler {
 }
 
 /** One stall, for telemetry: what blocked the main process, without the profile itself. */
-export type Stall = {
+type Stall = {
   ms: number;
   /** CPU time the process used meanwhile, all threads: near 0 means it waited, near `ms` or more that it computed. */
   cpuMs: number;

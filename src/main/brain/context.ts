@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Brain } from '../../shared/brain';
 import type { Task } from '../../shared/types';
-import { sleep, withTimeout } from '../async';
+import { serialByKey, sleep, withTimeout } from '../async';
 import type { GitClient } from '../services/GitClient';
 import type { BrainStore } from './BrainStore';
 import { withBrainGit } from './gitMutex';
@@ -172,7 +172,7 @@ type AppendLogOptions = {
 };
 
 /** One appendLog at a time per brain folder (a read-modify-write of log.md). */
-const logQueues = new Map<string, Promise<void>>();
+const logQueued = serialByKey();
 
 /**
  * Puts the line at the top of log.md's entries (right after the `# Log` heading, newest first) and commits it,
@@ -184,16 +184,9 @@ export function appendLog(
   line: string,
   opts: AppendLogOptions = {},
 ): Promise<void> {
-  const key = path.resolve(brainDir);
-  const run = (logQueues.get(key) ?? Promise.resolve()).then(() =>
+  return logQueued(path.resolve(brainDir), () =>
     appendLogLocked(git, brainDir, line, opts),
   );
-  const tail = run.catch(() => undefined);
-  logQueues.set(key, tail);
-  void tail.then(() => {
-    if (logQueues.get(key) === tail) logQueues.delete(key);
-  });
-  return run;
 }
 
 /**

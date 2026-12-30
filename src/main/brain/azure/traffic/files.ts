@@ -36,7 +36,7 @@ export const timeWords = (ms: number | null): string =>
       ? `${n(ms)} ms`
       : `${n(oneDigit(ms / 1000))} s`;
 
-export const failWords = (fails: number): string =>
+const failWords = (fails: number): string =>
   fails > 0 ? `${n(fails)}%` : 'none';
 
 const A_SYSTEM: Record<SystemKind, string> = {

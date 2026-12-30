@@ -844,7 +844,7 @@ const REPOS = { 'shop-web': web, 'shop-jobs': jobs };
 type Repo = keyof typeof REPOS;
 
 /** A line of the project, by a piece of its text. */
-export type Place = { repo: Repo; file: string; text: string };
+type Place = { repo: Repo; file: string; text: string };
 export type Thing = {
   name: string;
   /** Where a finding about it may point. */

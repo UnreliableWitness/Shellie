@@ -8,7 +8,9 @@ import {
   filePattern,
   hasOwnModule,
   loadOntology,
+  newProblem,
   readModule,
+  refuseEdited,
   typeOfPage,
 } from './modules';
 import { GitClient } from '../../services/GitClient';
@@ -31,6 +33,27 @@ async function write(name: string, text: string) {
 }
 const mod = (name: string, body: string) =>
   `module: ${name}\nversion: 1\n${body}`;
+
+describe('before a module is written', () => {
+  it('refuses one with a change that is not committed', async () => {
+    const at = (status: string) => ({ run: async () => status });
+    await refuseEdited(at(''), dir, 'ontology/a.yaml');
+    await expect(
+      refuseEdited(at(' M ontology/a.yaml'), dir, 'ontology/a.yaml'),
+    ).rejects.toThrow('ontology/a.yaml has a change that is not committed');
+  });
+
+  it('newProblem names only a problem that was not there before', async () => {
+    await write('a.yaml', 'module: [');
+    const before = (await loadOntology(dir)).problems;
+    expect(before).toHaveLength(1);
+    expect(await newProblem(before, dir)).toBeUndefined();
+    await write('b.yaml', 'module: [');
+    expect(await newProblem(before, dir)).toMatchObject({
+      file: expect.stringContaining('b.yaml'),
+    });
+  });
+});
 
 describe('loadOntology', () => {
   it('loads two modules into one ontology', async () => {

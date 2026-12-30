@@ -23,13 +23,8 @@ import {
 import { BotStore } from '../BotStore';
 import { BotCallFailed, BotWentQuiet } from '../opencodeBot';
 import type { BotJob } from '../run/driver';
-import {
-  AUDIT_TIMEOUT_MS,
-  auditItem,
-  lookAudit,
-  whyNoLook,
-  type AuditDeps,
-} from './audit';
+import { AUDIT_TIMEOUT_MS, auditItem, type AuditDeps } from './audit';
+import { lookAudit, whyNoLook } from './look';
 import { AuditUnreadable, createAuditStore } from './AuditStore';
 import { prepareAudit } from './prepare';
 import { pageMarks, treesOf } from './trees';

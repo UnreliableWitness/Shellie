@@ -14,6 +14,19 @@ const onDisk = (file: string) => JSON.parse(readFileSync(file, 'utf8')).n;
 
 afterEach(() => vi.useRealTimers());
 
+describe('loadOnce', () => {
+  it('reads the file once, and again after a read that failed', async () => {
+    const { store } = make();
+    const load = vi
+      .spyOn(store, 'load')
+      .mockRejectedValueOnce(new Error('held'));
+    await expect(store.loadOnce()).rejects.toThrow('held');
+    await Promise.all([store.loadOnce(), store.loadOnce()]);
+    await store.loadOnce();
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('JsonFileStore delayed writes', () => {
   it('keeps the change in memory and writes it within the given time', async () => {
     vi.useFakeTimers();

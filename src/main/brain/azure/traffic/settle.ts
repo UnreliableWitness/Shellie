@@ -11,7 +11,7 @@ import { DAYS, RECENT_DAYS } from './ask';
 import { cleanRoute, foldRoutes } from './routes';
 
 /** After how many days without being seen something goes from the brain. Git keeps what it was. */
-export const GONE_DAYS = { route: 90, call: 365, service: 365 };
+const GONE_DAYS = { route: 90, call: 365, service: 365 };
 
 const DAY_MS = 86_400_000;
 const dayOf = (iso: string | number) =>

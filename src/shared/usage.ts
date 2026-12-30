@@ -198,13 +198,13 @@ export const AppSettingsSchema = z.object({
   whatsNewSeen: z.string().nullable().optional(),
   /** Auto-update (packaged Windows builds). No UI yet: set false in settings.json to turn it off. */
   autoUpdate: z.boolean().optional(),
+  /** The "Dreams can now update the brain" line was shown until the dream setup was opened. */
+  dreamBrainNoticeSeen: z.boolean().optional(),
   /**
    * Dreams: idle-time skill and rule proposals from past agent sessions. A block that does not parse (hand-edited, an
    * old shape) loads as dreaming off, and the rest of the file still loads. Writers validate it first
    * (`dream:save`), since a bad block written here would also become dreaming off without an error.
    */
-  /** The "Dreams can now update the brain" line was shown until the dream setup was opened. */
-  dreamBrainNoticeSeen: z.boolean().optional(),
   dreaming: DreamingAllSchema.default(defaultDreamingAll()).catch(() =>
     defaultDreamingAll(),
   ),

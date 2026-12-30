@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { rulePaths } from '../bots/claudeBot';
+import { rulePaths } from '../agents/claudeOutput';
 import { testPlatform } from '../test-helpers/shell';
 import {
   claudeDreamArgs,

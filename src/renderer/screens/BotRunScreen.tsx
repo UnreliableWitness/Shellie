@@ -1,3 +1,4 @@
+import { capital } from '../../shared/text';
 import { auditKey, isAuditKey, PLAN_PART } from '../../shared/botAudit';
 import { insteadWords } from '../../shared/secondModel';
 import { FIX_UNTESTED, fixSaid, isBuildKey } from '../../shared/botFix';
@@ -259,8 +260,7 @@ function KeeperOutcome({
     return <ProposalCard key={p.id} project={project} p={p} />;
   if (answer.state === 'open' && q)
     return <QuestionCard key={q.id} project={project} q={q} />;
-  const words = keeperAnswerWords(answer);
-  return <p>{`${words.charAt(0).toUpperCase()}${words.slice(1)}`}</p>;
+  return <p>{capital(keeperAnswerWords(answer))}</p>;
 }
 
 /** A run of the Implementer: the build it led to, or what the check came to while there is none. */

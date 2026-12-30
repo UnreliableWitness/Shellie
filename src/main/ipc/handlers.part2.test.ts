@@ -896,7 +896,6 @@ describe('handlers: reopen a finished task', () => {
       branch: '',
       ahead: 0,
       behind: 0,
-      hasUpstream: false,
       files: [],
     });
   });

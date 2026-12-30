@@ -18,7 +18,7 @@ import {
   writeDropped,
   type PictureDrop,
 } from './pictures';
-import { findSecrets } from './secrets';
+import { findSecrets } from '../secrets/findSecrets';
 import { parseSourceFrontmatter, renderSource, sha256 } from './sourceFile';
 
 const ATTACHMENTS = '.attachments';

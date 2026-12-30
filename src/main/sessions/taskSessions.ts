@@ -4,7 +4,7 @@
  */
 
 import type { Task } from '../../shared/types';
-import type { Turn } from '../brain/sessionDigest';
+import type { Turn } from './sessionDigest';
 import { withoutPrRequests } from '../prDraft/protocol';
 import { readClaudeTurns, type TurnAt } from './claudeTranscript';
 import { claudeSessionIds, hasTab, opencodeDirs } from './taskTabs';

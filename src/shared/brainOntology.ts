@@ -65,11 +65,11 @@ const ExtendSchema = z.strictObject({
 });
 
 /** A question a module asks of the brain: instances of `type` that miss a relation, or are not the target of one. */
-export const QuestionRuleSchema = z.union([
+const QuestionRuleSchema = z.union([
   z.strictObject({ type: z.string(), missing: z.string() }),
   z.strictObject({ type: z.string(), incoming: z.string() }),
 ]);
-export type QuestionRule = z.infer<typeof QuestionRuleSchema>;
+type QuestionRule = z.infer<typeof QuestionRuleSchema>;
 
 /** One `ontology/<name>.yaml` file. */
 export const ModuleSchema = z.strictObject({

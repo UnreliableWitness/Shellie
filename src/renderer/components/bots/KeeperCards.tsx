@@ -12,6 +12,7 @@ import { ItemId } from './BotBits';
 import { botError } from './useBotActions';
 import { useTrackerWords } from './useBots';
 import { pageName } from './botNeeds';
+import { DiffWords } from './DiffWords';
 import { wordDiff } from './wordDiff';
 
 /** What a Brain keeper's run came to, for a row. */
@@ -137,15 +138,7 @@ export function ProposalCard({
         </>
       ) : (
         <div className="keeper-diff" aria-label="What would change">
-          {parts.map((part, i) =>
-            part.kind === 'same' ? (
-              <span key={i}>{part.text}</span>
-            ) : part.kind === 'gone' ? (
-              <del key={i}>{part.text}</del>
-            ) : (
-              <ins key={i}>{part.text}</ins>
-            ),
-          )}
+          <DiffWords parts={parts} />
         </div>
       )}
       <ul className="keeper-evidence small" aria-label="What it rests on">

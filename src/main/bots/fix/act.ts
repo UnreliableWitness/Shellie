@@ -1,4 +1,5 @@
 import { plain } from '../../../shared/botComment';
+import { errorMessage } from '../../../shared/errors';
 import {
   FIX_LIMITS,
   fixBranch,
@@ -96,7 +97,7 @@ export async function pushFix(
     await forget(d, r.repoPath, o.runId);
     return { ok: true };
   } catch (e) {
-    return { ok: false, reason: e instanceof Error ? e.message : String(e) };
+    return { ok: false, reason: errorMessage(e) };
   }
 }
 
@@ -142,7 +143,7 @@ export async function openFix(
           () => true,
           () => false,
         );
-      const why = e instanceof Error ? e.message : String(e);
+      const why = errorMessage(e);
       return {
         ok: false,
         reason: back
@@ -160,7 +161,7 @@ export async function openFix(
     await forget(d, r.repoPath, o.runId);
     return { ok: true };
   } catch (e) {
-    return { ok: false, reason: e instanceof Error ? e.message : String(e) };
+    return { ok: false, reason: errorMessage(e) };
   }
 }
 

@@ -7,7 +7,7 @@ import { renderQuestions } from '../../../shared/botImplement';
 import type { BotOnItem } from '../../../shared/botStart';
 import { ConnectionSchema } from '../../../shared/types';
 import { realGit } from '../../ipc/handlersHarness';
-import { runWithInput } from '../../services/prSummary';
+import { runWithInput } from '../../agents/run';
 import { botGrant, GRANT_BEFORE_BUILDS } from '../../../shared/bots';
 import { SETUP_MAX_MS } from '../../../shared/buildLive';
 import { finishWaitsWords } from '../../../shared/buildView';

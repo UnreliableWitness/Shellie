@@ -491,7 +491,6 @@ export const botsView = (over: Partial<BotsView> = {}): BotsView =>
     project: 'Fenix Logistics',
     brain: { id: 'b1', name: 'Fenix Logistics', shared: true },
     brainOutdated: false,
-    euroLimitOffered: false,
     settings: {
       ...defaultBots(),
       enabled: true,
@@ -547,7 +546,6 @@ export const botsOff = (over: Partial<BotsView> = {}): BotsView =>
   botsView({
     settings: defaultBots(),
     // No bot is on here, so none lacks a price.
-    euroLimitOffered: true,
     wait: 'off',
     bots: [botCard({ state: 'not-on' })],
     runs: [],

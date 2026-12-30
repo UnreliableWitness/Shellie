@@ -7,8 +7,8 @@ import {
   type PageLinksFile,
 } from '../../../shared/pageLinks';
 import {
+  candidatesOf,
   linkBatches,
-  linkCandidates,
   linkEstimate,
   linkOffer,
   readLinkPages,
@@ -74,8 +74,8 @@ describe('which pages a pass asks about', () => {
   });
 
   it('leaves out repository pages, the project page, digests, the glossary, ways of working, linked, answered, removed and unwritable pages', async () => {
-    const got = await linkCandidates(
-      dir,
+    const got = candidatesOf(
+      await readLinkPages(dir),
       record({
         answered: ['wiki/answered.md'],
         removed: {
@@ -175,25 +175,23 @@ describe('when the pass is offered', () => {
     undone: false,
     computer: null,
   });
-  const euros = () => 0.01;
 
   it('the first time: one repository page and one page to ask about', () => {
-    expect(linkOffer(read(['r1'], 1), record(), euros)).toMatchObject({
+    expect(linkOffer(read(['r1'], 1), record())).toMatchObject({
       pages: 1,
       repositories: 1,
-      euros: 0.01,
     });
-    expect(linkOffer(read([], 5), record(), euros)).toBeNull();
-    expect(linkOffer(read(['r1'], 0), record(), euros)).toBeNull();
+    expect(linkOffer(read([], 5), record())).toBeNull();
+    expect(linkOffer(read(['r1'], 0), record())).toBeNull();
   });
 
   it('after a pass: when a repository page was added since, or 10 pages wait', () => {
     const after = record({ passes: [pass(['r1'])] });
-    expect(linkOffer(read(['r1'], 9), after, euros)).toBeNull();
-    expect(linkOffer(read(['r1'], 10), after, euros)).toMatchObject({
+    expect(linkOffer(read(['r1'], 9), after)).toBeNull();
+    expect(linkOffer(read(['r1'], 10), after)).toMatchObject({
       pages: 10,
     });
-    expect(linkOffer(read(['r1', 'r2'], 1), after, euros)).toMatchObject({
+    expect(linkOffer(read(['r1', 'r2'], 1), after)).toMatchObject({
       pages: 1,
       repositories: 2,
     });
@@ -206,13 +204,12 @@ describe('when the pass is offered', () => {
       ended: 'stopped' as const,
     };
     expect(
-      linkOffer(read(['r1'], 1), record({ passes: [stopped] }), euros),
+      linkOffer(read(['r1'], 1), record({ passes: [stopped] })),
     ).toMatchObject({ pages: 1 });
     expect(
       linkOffer(
         read(['r1'], 1),
         record({ passes: [{ ...stopped, ended: 'failed' }] }),
-        euros,
       ),
     ).toMatchObject({ pages: 1 });
     // Pages that were never part of it wait for the usual rule.
@@ -220,7 +217,6 @@ describe('when the pass is offered', () => {
       linkOffer(
         read(['r1'], 1),
         record({ passes: [{ ...stopped, pages: ['wiki/other.md'] }] }),
-        euros,
       ),
     ).toBeNull();
   });
@@ -232,19 +228,14 @@ describe('when the pass is offered', () => {
       undone: true,
     };
     expect(
-      linkOffer(read(['r1'], 2), record({ passes: [undone] }), euros),
+      linkOffer(read(['r1'], 2), record({ passes: [undone] })),
     ).toMatchObject({ pages: 2 });
     // Not one that was not taken back.
     expect(
       linkOffer(
         read(['r1'], 2),
         record({ passes: [{ ...undone, undone: false }] }),
-        euros,
       ),
     ).toBeNull();
-  });
-
-  it('gives null euros without a price', () => {
-    expect(linkOffer(read(['r1'], 1), record(), () => null)?.euros).toBeNull();
   });
 });

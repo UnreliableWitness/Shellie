@@ -10,17 +10,13 @@ import { kindName } from '../../../shared/botRecord';
 import { recordWords } from './cockpit/OpensItself';
 import { buildsForYou, buildWaitsWords } from './buildHere';
 import { holdsRepositoryWords, youHave } from './buildWords';
-import {
-  implementSaid,
-  inSentence,
-  waitingForYou,
-  type BotLine,
-} from './botWords';
+import { implementSaid, waitingForYou } from './botWords';
+import { inSentence, type BotLine } from './botLine';
 
 export const pageName = (page: string) => page.replace(/^wiki\//, '');
 
 /** One thing of the bots that waits for the person, in words and data; the Bots page adds the cards. */
-export type BotNeed = {
+type BotNeed = {
   key: string;
   creature: BotCreature | null;
   /** The bot's name. */

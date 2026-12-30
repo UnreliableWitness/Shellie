@@ -14,7 +14,7 @@ import { bearer, type ReaderKeys } from '../../../src/shared/reader';
  * - `conflict`: someone else wrote the item first (412);
  * - `other`: anything else.
  */
-export type ApiFailure =
+type ApiFailure =
   | 'gone'
   | 'offline'
   | 'later'
@@ -36,8 +36,8 @@ export class ApiError extends Error {
 export const failureOf = (err: unknown): ApiFailure =>
   err instanceof ApiError ? err.kind : 'other';
 
-export type ListedItem = { id: string; rev: number };
-export type FetchedItem = { rev: number; bytes: Uint8Array<ArrayBuffer> };
+type ListedItem = { id: string; rev: number };
+type FetchedItem = { rev: number; bytes: Uint8Array<ArrayBuffer> };
 
 export type ReaderApi = {
   list(): Promise<ListedItem[]>;

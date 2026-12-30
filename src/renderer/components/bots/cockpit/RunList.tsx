@@ -11,7 +11,7 @@ import { compact, dateTime, eur } from '../../../format';
 import { useStore } from '../../../store';
 import { HelpTip } from '../../ui';
 import { ItemId, Refused, RiskTags } from '../BotBits';
-import { trackerWords } from '../botWords';
+import { trackerWords } from '../../../../shared/trackers';
 import {
   knownRuns,
   newestFirst,

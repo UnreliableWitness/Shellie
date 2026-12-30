@@ -1,3 +1,4 @@
+import { sameName } from '../../../../shared/text';
 import { useEffect, useSyncExternalStore } from 'react';
 import type { Brain, BrainView } from '../../../../shared/brain';
 import { parseJoinLink, parseRepoJoin } from '../../../../shared/brainShare';
@@ -20,7 +21,7 @@ type Way = JoinPlace['way'];
  * and a guide that opens shows it. One that failed is kept until a guide showed why. Memory only; a typed token is
  * never in it.
  */
-export type JoinRun = {
+type JoinRun = {
   place: JoinPlace;
   /** The brain's name, for a guide that opens before it looked. */
   name: string;
@@ -93,14 +94,11 @@ export const isBrainOf = (
       !!s.folder && pathTextKey(s.folder.path) === pathTextKey(place.folder)
     );
   const id = parseJoinLink(place.link)?.repositoryId;
-  return id
-    ? id.toLowerCase() === s.repositoryId.toLowerCase()
-    : sameRepo(place.link, s.remoteUrl);
+  return id ? sameName(id, s.repositoryId) : sameRepo(place.link, s.remoteUrl);
 };
 
 const sameProject = (a: Project, b: Project) =>
-  a.connectionId === b.connectionId &&
-  a.project.toLowerCase() === b.project.toLowerCase();
+  a.connectionId === b.connectionId && sameName(a.project, b.project);
 
 /** A followed join is not waited for any more. */
 const giveUp = (key: string, error: string) => {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { parseEuros, parseTokens, spacedNumber } from './folders';
+import { parseEuros, parseTokens } from './folders';
+import { spacedNumber } from '../../../shared/text';
 
 describe('parseTokens', () => {
   it('reads digit groups separated by spaces or dots', () => {

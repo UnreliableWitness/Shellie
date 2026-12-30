@@ -53,7 +53,7 @@ function open(): Promise<IDBDatabase> {
   return done(request);
 }
 
-export function idbStore(): ItemStore {
+function idbStore(): ItemStore {
   let db: Promise<IDBDatabase> | null = null;
   const items = async (mode: IDBTransactionMode): Promise<IDBObjectStore> => {
     db ??= open();

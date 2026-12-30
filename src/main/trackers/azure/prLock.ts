@@ -1,5 +1,6 @@
 import {
   isPrFree,
+  personOf,
   PR_FAILURES,
   PR_GENRE,
   prState,
@@ -23,12 +24,6 @@ export type PrStatusClient = Pick<
   AdoClient,
   'botPrStatuses' | 'addPrStatus' | 'deletePrStatus'
 >;
-
-/** "checked · Anna Peeters’s computer" gives "Anna Peeters". */
-const personOf = (description: string): string | null => {
-  const m = /·\s*(.+?)[’']s computer\s*$/.exec(description);
-  return m ? m[1].trim() : null;
-};
 
 const stateOf = (description: string): BotPrMark['state'] | null =>
   description.startsWith('checking')

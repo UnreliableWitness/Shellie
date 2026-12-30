@@ -25,7 +25,7 @@ export function HomeLegend({
   const palette =
     useColorScheme() === 'light' ? SKY_TYPE_COLOR_LIGHT : SKY_TYPE_COLOR;
   const kinds = LEGEND_KINDS.filter((k) => sky.stars.some((s) => s.type === k));
-  const left = sky.total - (sky.apart?.ages.length ?? 0) - sky.stars.length;
+  const left = sky.total - sky.apart - sky.stars.length;
   return (
     <div className="bhome-legend">
       <p className="muted">

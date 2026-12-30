@@ -1,4 +1,5 @@
 import type { ReviewSide } from '../../shared/review';
+import { oneLine } from '../../shared/text';
 import { cleanPasteText } from '../docs/quote';
 
 type PromptComment = {
@@ -37,7 +38,7 @@ export function buildReviewPrompt(
   opts: { singleLine?: boolean } = {},
 ): string {
   if (opts.singleLine) {
-    const flat = (s: string) => cleanPasteText(s).replace(/\s+/g, ' ').trim();
+    const flat = (s: string) => oneLine(cleanPasteText(s));
     return `${HEAD} ${items.map((c, i) => `${i + 1}. ${loc(c)}: ${flat(c.text)}`).join(' ')} `;
   }
   const blocks = items.map((c, i) => {

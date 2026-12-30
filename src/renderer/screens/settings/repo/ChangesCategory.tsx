@@ -33,7 +33,6 @@ export function ChangesCategory({
               items={config.reviewCollapse ?? []}
               onChange={(next) => void settings.set('reviewCollapse', next)}
               placeholder="src/generated/**"
-              mono
             />
           ) : (
             <Loading />

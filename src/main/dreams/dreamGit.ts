@@ -9,6 +9,7 @@ import path from 'node:path';
 import { pathExists, removeTree } from '../fsRetry';
 import { dayKey } from '../../shared/budget';
 import { DREAM_PREFIX } from '../brain/brainCommits';
+import { statusPaths } from '../brain/share/gitUtil';
 import { configFlags, type GitClient } from '../services/GitClient';
 
 /**
@@ -94,11 +95,7 @@ export async function changedPaths(
     '--ignored',
     '--no-renames',
   ]);
-  const paths = out
-    .split('\0')
-    .filter((e) => e.length > 3)
-    .map((e) => e.slice(3));
-  return [...new Set(paths)].sort();
+  return [...new Set(statusPaths(out))].sort();
 }
 
 /** `changes.diff` is cut to at most this many bytes. */

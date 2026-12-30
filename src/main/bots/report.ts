@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { REPORT_LIMITS } from '../../shared/botComment';
 import type { BotReport } from '../../shared/bots';
+import { asRecord } from '../../shared/guards';
 
 /** A report whose every line points at something the run could really read; `dropped` counts the lines that did not. */
 export type CheckedReport = BotReport & { dropped: number };
@@ -17,10 +18,7 @@ export type ReportWorld = {
 };
 
 /** An object with keys, not a list; else null. */
-export const obj = (v: unknown): Record<string, unknown> | null =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : null;
+export const obj = asRecord;
 /** Text with something in it, trimmed; else null. */
 export const text = (v: unknown): string | null =>
   typeof v === 'string' && v.trim() !== '' ? v.trim() : null;
@@ -31,6 +29,21 @@ const rows = (v: unknown): Record<string, unknown>[] =>
         return o ? [o] : [];
       })
     : [];
+
+/** The first and last line an agent named, when a file of `count` lines has them. */
+export const linesIn = (
+  v: unknown,
+  count: number,
+): [number, number] | undefined =>
+  Array.isArray(v) &&
+  v.length === 2 &&
+  Number.isInteger(v[0]) &&
+  Number.isInteger(v[1]) &&
+  v[0] >= 1 &&
+  v[0] <= v[1] &&
+  v[1] <= count
+    ? [v[0], v[1]]
+    : undefined;
 
 /**
  * Checks what the agent handed back, line by line, and never trusts it as a whole: a model that was talked into
@@ -79,17 +92,7 @@ export function checkReport(
     if (!repo || !file || !says) return null;
     const count = world.fileLines(repo, file);
     if (count === null) return null;
-    const l = c.lines;
-    const lines =
-      Array.isArray(l) &&
-      l.length === 2 &&
-      Number.isInteger(l[0]) &&
-      Number.isInteger(l[1]) &&
-      l[0] >= 1 &&
-      l[0] <= l[1] &&
-      l[1] <= count
-        ? ([l[0], l[1]] as [number, number])
-        : undefined;
+    const lines = linesIn(c.lines, count);
     return lines ? { repo, file, lines, says } : { repo, file, says };
   });
   const seen = new Set<number>();

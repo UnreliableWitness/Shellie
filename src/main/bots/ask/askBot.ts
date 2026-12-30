@@ -1,4 +1,6 @@
 import fs from 'node:fs/promises';
+import { oneLine } from '../../../shared/text';
+import { errorMessage } from '../../../shared/errors';
 import path from 'node:path';
 import {
   checkAskReply,
@@ -72,12 +74,7 @@ export async function askBot(
       return { ok: false, reason: 'stopped', stopped: true };
     return {
       ok: false,
-      reason:
-        e instanceof BotCallFailed
-          ? e.reason
-          : e instanceof Error
-            ? e.message
-            : String(e),
+      reason: e instanceof BotCallFailed ? e.reason : errorMessage(e),
     };
   }
   // As for a run: what another model wrote is not what the person chose to trust.
@@ -85,7 +82,7 @@ export async function askBot(
     return { ok: false, reason: WRONG_MODEL };
   const reply = checkAskReply((await readReport(out)) ?? said, o.now, o.id);
   // A name typed before a brief stays as it was typed (checked before the ask), whatever the agent named the bot.
-  const typed = o.brief ? o.now.name.replace(/\s+/g, ' ').trim() : '';
+  const typed = o.brief ? oneLine(o.now.name) : '';
   return typed && reply.ok && reply.kind === 'changed'
     ? { ...reply, text: { ...reply.text, name: typed } }
     : reply;

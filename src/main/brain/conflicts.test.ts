@@ -12,8 +12,9 @@ import {
 import {
   EMPTY_CONFLICTS,
   listConflicts,
-  raiseConflicts,
+  raised,
   readConflicts,
+  saveConflicts,
   updateConflicts,
   type ConflictsFile,
 } from './conflicts';
@@ -367,7 +368,7 @@ describe('raised conflicts', () => {
   });
 });
 
-describe('raiseConflicts', () => {
+describe('saveConflicts with raised', () => {
   let dir: string;
   beforeEach(async () => {
     dir = await mkdtemp(path.join(tmpdir(), 'brain-raise-'));
@@ -384,10 +385,10 @@ describe('raiseConflicts', () => {
       },
     } as unknown as GitClient;
     const f = finding({ conflict: conflict('r1') });
-    await raiseConflicts(
+    await saveConflicts(
       git,
       dir,
-      [f, finding({ kind: 'stale' })],
+      raised([f, finding({ kind: 'stale' })], new Date().toISOString()),
       'Brain: dream: x',
     );
     const file = await readConflicts(dir);

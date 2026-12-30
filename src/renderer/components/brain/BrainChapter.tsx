@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BrainBook, BrainPageRow } from '../../../shared/brain';
 import { errorMessage } from '../../../shared/errors';
 import { api } from '../../api';

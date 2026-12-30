@@ -9,8 +9,9 @@ import {
   unattendedConfig,
 } from '../../dreams/dreamGit';
 import type { BotBuild } from '../../../shared/botTracker';
+import { oneLine } from '../../../shared/text';
 import type { GitClient } from '../../services/GitClient';
-import { FetchFailed, NOT_FETCHED } from '../pr/prepare';
+import { FetchFailed, fetchBranches, NOT_FETCHED } from '../pr/prepare';
 import { NO_BRAIN_FILES, placeBrain, type BrainFiles } from '../brainFolder';
 import { cfg, placeRepo, sha } from '../prepare';
 
@@ -41,7 +42,7 @@ export type FixFolder = {
 
 type Git = Pick<GitClient, 'run' | 'fetch'>;
 /** What the commit helpers of dreams ask of git. */
-export type FixGit = Pick<
+type FixGit = Pick<
   GitClient,
   'run' | 'branchExists' | 'worktreeRemove' | 'worktreePrune'
 >;
@@ -90,16 +91,7 @@ export async function prepareFix(
   await fsp.mkdir(out, { recursive: true });
   await fsp.mkdir(hooks, { recursive: true });
 
-  let fetchFailed: string | null = null;
-  // A branch may be named like an option of git; such a name is never handed to it.
-  if (!o.build.branch.startsWith('-'))
-    await d.git
-      .fetch(o.repoPath, `origin/${o.build.branch}`, { unattended: true })
-      .catch((e: unknown) => {
-        const why = e instanceof Error ? e.message : String(e);
-        if (!/has no branch|couldn't find remote ref/i.test(why))
-          fetchFailed = why;
-      });
+  const fetchFailed = await fetchBranches(d.git, o.repoPath, [o.build.branch]);
   if (o.signal?.aborted) throw new Error('stopped');
   const head = await sha(d.git, o.repoPath, o.build.commit);
   if (!head) {
@@ -147,11 +139,10 @@ export async function prepareFix(
     await fsp.writeFile(path.join(dir, name), `${text}\n`);
     logs.push(name);
   }
-  const one = (s: string) => s.replace(/\s+/g, ' ').trim();
-  const buildText = `# Build ${one(o.build.number)} of ${one(o.build.pipeline)} failed
+  const buildText = `# Build ${oneLine(o.build.number)} of ${oneLine(o.build.pipeline)} failed
 
-Repository: ${one(o.build.repo)}
-Branch: \`${one(o.build.branch)}\`${
+Repository: ${oneLine(o.build.repo)}
+Branch: \`${oneLine(o.build.branch)}\`${
     o.build.prId === null
       ? ''
       : `\nIt validated pull request ${o.build.prId}: the build ran on this branch merged into the pull request’s target, so the log is the merge’s. The code here is the branch itself.`
@@ -162,7 +153,7 @@ Branch: \`${one(o.build.branch)}\`${
 ${o.steps
   .map(
     (s, i) =>
-      `- ${one(s.name)}: \`${BUILD_DIR}/${logs[i]}\`${s.issues.length > 0 ? `\n${s.issues.map((x) => `  - ${one(x)}`).join('\n')}` : ''}`,
+      `- ${oneLine(s.name)}: \`${BUILD_DIR}/${logs[i]}\`${s.issues.length > 0 ? `\n${s.issues.map((x) => `  - ${oneLine(x)}`).join('\n')}` : ''}`,
   )
   .join('\n')}
 `;

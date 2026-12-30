@@ -291,6 +291,11 @@ export class SessionLogReader {
     return !!st && st.offset < st.size;
   }
 
+  /** Whether a file of `size` bytes has nothing that `readNew` did not give yet, so it need not be opened. */
+  hasRead(file: string, size: number): boolean {
+    return this.state.get(file)?.offset === size;
+  }
+
   async readNew(file: string): Promise<string[]> {
     const fresh = { offset: 0, partial: '', size: 0, dropFirst: false };
     let st = this.state.get(file) ?? fresh;

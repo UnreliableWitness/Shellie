@@ -3,7 +3,6 @@ import { startAdoServer, type AdoServer } from '../test-helpers/adoServer';
 import {
   AdoClient,
   AdoError,
-  buildWiql,
   CODE_READ_DENIED,
   CODE_WRITE_DENIED,
   WRITE_DENIED,
@@ -23,50 +22,6 @@ afterEach(() => server.close());
 const authFor = (pat: string) =>
   `Basic ${Buffer.from(`:${pat}`).toString('base64')}`;
 const BOM = String.fromCharCode(0xfeff);
-
-describe('buildWiql', () => {
-  it('scopes to the sprint and excludes closed states', () => {
-    const q = buildWiql({
-      scope: 'sprint',
-      text: '',
-      iterationPath: 'Shellie\\Sprint 1',
-    });
-    expect(q).toContain("[System.IterationPath] = 'Shellie\\Sprint 1'");
-    expect(q).toContain(
-      "[System.State] NOT IN ('Closed', 'Removed', 'Done', 'Resolved')",
-    );
-    expect(q).toContain('ORDER BY [System.ChangedDate] DESC');
-    expect(q).not.toContain('@Me');
-  });
-  it('scopes to me', () => {
-    expect(
-      buildWiql({ scope: 'mine', text: '', iterationPath: null }),
-    ).toContain('[System.AssignedTo] = @Me');
-  });
-  it('matches an all-digit text as id or title', () => {
-    const q = buildWiql({ scope: 'mine', text: '48231', iterationPath: null });
-    expect(q).toContain(
-      "([System.Id] = 48231 OR [System.Title] CONTAINS '48231')",
-    );
-  });
-  it('doubles single quotes in the text', () => {
-    expect(
-      buildWiql({ scope: 'mine', text: "O'Brien", iterationPath: null }),
-    ).toContain("[System.Title] CONTAINS 'O''Brien'");
-  });
-});
-
-describe('buildWiql id guard', () => {
-  it('searches title only for digits beyond int32', () => {
-    const q = buildWiql({
-      scope: 'mine',
-      text: '123456789012345678901',
-      iterationPath: null,
-    });
-    expect(q).toContain("[System.Title] CONTAINS '123456789012345678901'");
-    expect(q).not.toContain('[System.Id] =');
-  });
-});
 
 describe('AdoClient.verify', () => {
   it('returns the user and sends basic auth with the pat', async () => {
@@ -1771,17 +1726,14 @@ describe('Home calls', () => {
         body: {
           path: '/',
           gitItemPath: '/',
-          isParentPage: true,
           subPages: [
             {
               path: '/Customers',
               gitItemPath: '/Customers.md',
-              isParentPage: true,
               subPages: [
                 {
                   path: '/Customers/Acme',
                   gitItemPath: '/Customers/Acme.md',
-                  isParentPage: true,
                   subPages: [
                     {
                       path: '/Customers/Acme/Second brain',
@@ -1796,18 +1748,16 @@ describe('Home calls', () => {
         },
       });
       expect(await client.wikiPages('P', 'w1')).toEqual([
-        { path: '/Customers', gitItemPath: '/Customers.md', isParent: true },
+        { path: '/Customers', gitItemPath: '/Customers.md' },
         {
           path: '/Customers/Acme',
           gitItemPath: '/Customers/Acme.md',
-          isParent: true,
         },
         {
           path: '/Customers/Acme/Second brain',
           gitItemPath: '/Customers/Acme/Second-brain.md',
-          isParent: false,
         },
-        { path: '/Home', gitItemPath: '/Home.md', isParent: false },
+        { path: '/Home', gitItemPath: '/Home.md' },
       ]);
       expect(server.requests.at(-1)!.path).toBe(
         '/unreliablewitness/P/_apis/wiki/wikis/w1/pages?path=/&recursionLevel=full&api-version=7.1',

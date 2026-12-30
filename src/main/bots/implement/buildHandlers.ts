@@ -56,7 +56,7 @@ import { errorMessage } from '../../../shared/errors';
 import type { Handlers } from '../../../shared/ipc';
 import type { Connection, Repo, Task } from '../../../shared/types';
 import { activeWorkspaces } from '../../../shared/workspaces';
-import { serial } from '../../async';
+import { serialByKey } from '../../async';
 import { callingWindow } from '../../ipc/callingWindow';
 import type { TaskServices } from '../../tasks/taskServices';
 import { buildLogId } from './buildAgent';
@@ -147,7 +147,7 @@ export function createBuildHandlers(d: Deps) {
   };
   /** What a person asked of who has a build and is not done, so that a double press does it once. */
   const pressed = new Map<string, Promise<unknown>>();
-  const turns = new Map<string, ReturnType<typeof serial>>();
+  const turns = serialByKey();
   /**
    * Taking over, handing back and keeping of one build wait for each other: a tab that opens while the build is handed
    * back would be a second agent in the bot's conversation.
@@ -162,9 +162,7 @@ export function createBuildHandlers(d: Deps) {
     const key = `${act} ${build}`;
     const going = pressed.get(key) as Promise<T> | undefined;
     if (going) return going;
-    const turn = turns.get(build) ?? serial();
-    turns.set(build, turn);
-    const did = turn(run).finally(() => pressed.delete(key));
+    const did = turns(build, run).finally(() => pressed.delete(key));
     pressed.set(key, did);
     return did;
   };

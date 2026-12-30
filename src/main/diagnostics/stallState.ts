@@ -1,5 +1,5 @@
 /** The parts of a BrowserWindow that say whether the user could see it. */
-export interface StallWindow {
+interface StallWindow {
   isDestroyed(): boolean;
   isFocused(): boolean;
   isMinimized(): boolean;
@@ -7,7 +7,7 @@ export interface StallWindow {
 }
 
 /** The part of Electron's powerMonitor read at a stall. */
-export interface StallPower {
+interface StallPower {
   isOnBatteryPower(): boolean;
 }
 
@@ -45,7 +45,7 @@ export class PowerTimes {
   }
 }
 
-export interface StallState {
+interface StallState {
   props: {
     windowState?: 'focused' | 'visible' | 'minimized' | 'hidden';
     screenLocked: boolean;

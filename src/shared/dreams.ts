@@ -2,7 +2,8 @@ import { z } from 'zod';
 import type { DayLimit } from './dayLimit';
 import { BOT_AGENT_LABELS, botAgentOf, botModelName } from './agentModel';
 import { ConflictClaimSchema } from './brain';
-import { oneLine, plural } from './text';
+import { isRecord } from './guards';
+import { oneLine, plural, spacedNumber } from './text';
 
 /** The title every dream session carries, so the job and its sessions can be told apart from normal work. */
 export const DREAM_JOB_TITLE = 'Shellie dream';
@@ -67,7 +68,7 @@ export const DreamRepoSchema = z.object({
    */
   brainId: z.string().nullable().optional(),
 });
-export type DreamRepo = z.infer<typeof DreamRepoSchema>;
+type DreamRepo = z.infer<typeof DreamRepoSchema>;
 
 /** Whether the repo's brain tick holds for the project's brain of now (`brainId`; null when it has none). */
 export function brainTicked(
@@ -110,9 +111,7 @@ export const defaultDreaming = (): DreamingSettings => ({
  */
 export const DreamingAllSchema = z.preprocess(
   (raw) => {
-    if (raw === null || typeof raw !== 'object' || Array.isArray(raw))
-      return raw;
-    if ('projects' in raw) return raw;
+    if (!isRecord(raw) || 'projects' in raw) return raw;
     // The old shape: one block for the whole app. One that does not parse is dreaming off.
     const old = DreamingSettingsSchema.safeParse(raw);
     return { projects: {}, legacy: old.success ? old.data : null };
@@ -198,10 +197,6 @@ export function canSwitchOn(d: DreamingSettings): null | 'repos' {
   return null;
 }
 
-/** 5000000 as "5 000 000". */
-export const spacedNumber = (n: number): string =>
-  String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
-
 /**
  * What `next` adds to `prev`, one line each: a repo switched on, a folder a dream may now also change, a brain it may
  * update. Empty when `next` sends no more. `nameOf` names a repo
@@ -257,7 +252,7 @@ export function widens(
 }
 
 /** "Claude Code with Sonnet", "OpenCode with zai/glm-5". */
-export const agentAndModel = (model: string | null): string =>
+const agentAndModel = (model: string | null): string =>
   model === null
     ? BOT_AGENT_LABELS.opencode
     : `${BOT_AGENT_LABELS[botAgentOf(model)]} with ${botModelName(model)}`;
@@ -296,7 +291,7 @@ export const DREAM_PROPOSAL_KINDS = [
 export type DreamProposalKind = (typeof DREAM_PROPOSAL_KINDS)[number];
 
 /** The kinds that propose a change to the brain rather than to the repo. */
-export const BRAIN_PROPOSAL_KINDS = [
+const BRAIN_PROPOSAL_KINDS = [
   'new-page',
   'changed-page',
   'fix-page',
@@ -452,7 +447,7 @@ export const askEndedBadly = (a: DreamAdjustment): boolean =>
   a.outcome === 'stopped' || a.outcome === 'failed';
 
 /** A conflict a dream found between two claims in the brain: the owner settles it, no page is written. */
-export const DreamConflictSchema = z.object({
+const DreamConflictSchema = z.object({
   page: z.string(),
   question: z.string(),
   claims: z.object({ a: ConflictClaimSchema, b: ConflictClaimSchema }),
@@ -567,6 +562,15 @@ const DreamResultSchema = z.object({
     .optional(),
 });
 export type DreamResult = z.infer<typeof DreamResultSchema>;
+
+/** Whether a proposal was taken already: its repo side was sent, opened as a task or closed, or the brain has it. */
+export const isTaken = (
+  r: Pick<DreamResult, 'repoDone' | 'brain'>,
+  p: Pick<DreamProposal, 'target' | 'skipped'>,
+): boolean =>
+  p.target === 'brain'
+    ? p.skipped === false || Boolean(r.brain?.done)
+    : r.repoDone !== null;
 
 /** The proposals of one side of a result that were not dropped. */
 export const keptOn = (

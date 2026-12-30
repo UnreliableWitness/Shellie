@@ -11,6 +11,7 @@ import {
   type SourcePictures,
 } from '../../shared/brain';
 import { isRecord } from '../../shared/guards';
+import { capital, plural } from '../../shared/text';
 import { readJson, readTextIfExists, writeJsonAtomic } from '../fsRetry';
 import { PENDING } from './bookPass';
 import type { GitClient } from '../services/GitClient';
@@ -184,8 +185,6 @@ function altTexts(source: string, sourceText: string): Map<string, string> {
   return out;
 }
 
-const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-
 /**
  * Each picture of a source with its status: described when a wiki page links the file (a `#slide-N` anchor on the
  * source does not count), skipped when Claude marked it, missing otherwise; then the drops, accepted or not.
@@ -220,7 +219,7 @@ export function coverage(input: {
   for (const d of entry?.dropped ?? [])
     rows.push({
       path: null,
-      label: capitalise(d.where),
+      label: capital(d.where),
       alt: null,
       status: d.accepted ? 'accepted' : 'dropped',
       pages: [],
@@ -609,9 +608,6 @@ export function createPictureHooks(d: {
   };
 }
 
-const plural = (n: number, one: string, many: string) =>
-  `${n} ${n === 1 ? one : many}`;
-
 /** One `picture` finding per source with pictures not interpreted or drops not accepted. */
 export function pictureFindings(
   all: SourcePictures[],
@@ -621,9 +617,7 @@ export function pictureFindings(
   for (const { source, counts } of all) {
     const parts: string[] = [];
     if (counts.missing)
-      parts.push(
-        `${plural(counts.missing, 'picture', 'pictures')} not interpreted`,
-      );
+      parts.push(`${plural(counts.missing, 'picture')} not interpreted`);
     if (counts.dropped) parts.push(`${counts.dropped} never reached the agent`);
     if (parts.length)
       out.push({

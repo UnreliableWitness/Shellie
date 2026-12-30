@@ -4,7 +4,7 @@ import {
   type AskProgress,
   type AskStep,
 } from '../../shared/askProgress';
-import { claudeResultWithSession } from '../services/prSummary';
+import { claudeResultWithSession } from '../agents/run';
 import { clip, oneLine } from '../../shared/text';
 
 /** The longest search pattern a step shows. */

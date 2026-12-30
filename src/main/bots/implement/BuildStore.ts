@@ -190,7 +190,6 @@ function trimmed(builds: unknown[], saved: Build): unknown[] {
 /** The Implementer's builds on this computer (`<dataDir>/bots/builds.json`). Nothing here leaves the computer. */
 export class BuildStore {
   private readonly store: JsonFileStore<BuildFile>;
-  private readonly listeners = new Set<() => void>();
   /** Told of every change that was kept, with the build as it was. */
   onSaved: ((was: Build | null, now: Build) => void) | null = null;
   private read: { from: unknown[]; builds: Build[] } | null = null;
@@ -214,13 +213,7 @@ export class BuildStore {
     return this.store.load();
   }
 
-  onChange(fn: () => void): () => void {
-    this.listeners.add(fn);
-    return () => this.listeners.delete(fn);
-  }
-
-  /** Every build this Shellie can read, newest first. */
-  /** Every build that is kept, of all projects. */
+  /** Every build this Shellie can read, of all projects, newest first. */
   ofAllProjects(): Build[] {
     return this.builds();
   }
@@ -355,7 +348,6 @@ export class BuildStore {
     await this.store.update((f) => {
       f.builds = f.builds.filter((raw) => fieldsOf(raw).id !== id);
     });
-    for (const fn of this.listeners) fn();
   }
 
   /** Writes what `make` makes of the build, counts what it used more, and throws when it was refused. */
@@ -398,7 +390,6 @@ export class BuildStore {
       f.builds = isOpenBuild(next) ? builds : trimmed(builds, next);
     });
     const made = box.made as NonNullable<typeof box.made>;
-    for (const fn of this.listeners) fn();
     if (made.refused) throw new Error(made.refused);
     this.onSaved?.(box.was ?? null, made.next);
     return made.next;

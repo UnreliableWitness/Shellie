@@ -7,7 +7,7 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { sessionTurns } from '../brain/sessionDigest';
+import { sessionTurns } from './sessionDigest';
 import { brokenRead } from '../test-helpers/brokenRead';
 import {
   LINE_MAX,

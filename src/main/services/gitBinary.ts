@@ -1,15 +1,6 @@
-import { statSync } from 'node:fs';
 import path from 'node:path';
 import { GIT_MISSING_START } from '../../shared/setup';
-import { which } from '../platform/which';
-
-const isFile = (p: string): boolean => {
-  try {
-    return statSync(p).isFile();
-  } catch {
-    return false;
-  }
-};
+import { isFile, which } from '../platform/which';
 
 /** Said when git cannot be started at all (`spawn git ENOENT`), in words that say what to do. */
 export const GIT_MISSING =

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { Channels } from '../../../shared/ipc';
 import type { Connection, GithubBoard } from '../../../shared/types';
-import { installFakeApi } from '../../test-helpers/fakeApi';
+import { callsOf, installFakeApi } from '../../test-helpers/fakeApi';
 import { GithubConnect } from './GithubConnect';
 
 const BOARD: GithubBoard = {
@@ -50,11 +50,6 @@ const conn: Connection = {
   },
   github: { owner: 'acme', ownerKind: 'organization', board: BOARD },
 };
-
-const callsOf = (
-  calls: { channel: string; args: unknown[] }[],
-  channel: string,
-) => calls.filter((c) => c.channel === channel).map((c) => c.args);
 
 function fake(over: Parameters<typeof installFakeApi>[0] = {}) {
   return installFakeApi({

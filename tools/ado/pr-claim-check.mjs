@@ -10,54 +10,13 @@
 //   G4 what a push does: a new iteration, and the earlier iteration's statuses stay as they were
 //   G5 whether a comment thread can be put on a line of the diff of an iteration, and how it reads back
 // Exits 0 only when G1 had one winner in every round, seen by all.
-import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { connect, json } from './client.mjs';
 
-const [orgUrl, project, service, repoName] = process.argv.slice(2);
-if (!orgUrl || !project || !service) {
-  console.error(
-    'Usage: node tools/ado/pr-claim-check.mjs <organizationUrl> <project> <keychain-service> [repository]',
-  );
-  process.exit(64);
-}
-const pat = execFileSync(
-  'security',
-  ['find-generic-password', '-a', 'shellie', '-s', service, '-w'],
-  { encoding: 'utf8' },
-).trim();
-const auth = `Basic ${Buffer.from(`:${pat}`).toString('base64')}`;
-const p = encodeURIComponent(project);
+const { call, ok, p, rest } = connect(' [repository]');
+const [repoName] = rest;
 const API = 'api-version=7.1';
 
-const call = async (path, init = {}) => {
-  const res = await fetch(`${orgUrl}${path}`, {
-    ...init,
-    headers: {
-      authorization: auth,
-      accept: 'application/json',
-      ...(init.body ? { 'content-type': 'application/json' } : {}),
-      ...init.headers,
-    },
-  });
-  let text = await res.text();
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  let body = null;
-  try {
-    body = text === '' ? null : JSON.parse(text);
-  } catch {
-    body = { unreadable: text.slice(0, 200) };
-  }
-  return { status: res.status, body };
-};
-const ok = async (path, init) => {
-  const r = await call(path, init);
-  if (r.status >= 300)
-    throw new Error(
-      `${r.status} ${path.split('?')[0]}: ${JSON.stringify(r.body).slice(0, 300)}`,
-    );
-  return r.body;
-};
-const json = (method, body) => ({ method, body: JSON.stringify(body) });
 const say = (id, text) => console.log(`${id}  ${text}`);
 
 const repos = (await ok(`/${p}/_apis/git/repositories?${API}`)).value;

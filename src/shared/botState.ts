@@ -1,4 +1,4 @@
-import type { BotKind } from './bots';
+import { goesOffWithOthers, type BotKind } from './bots';
 import type { BotCard, BotHold, BotsView } from './botView';
 
 /** The one state a bot has on this computer, as every screen says it. */
@@ -22,12 +22,9 @@ const NEEDS_PERSON: readonly BotHold[] = [
 export const needsPerson = (hold: BotCard['hold']): boolean =>
   hold !== null && NEEDS_PERSON.includes(hold.why);
 
-/**
- * Whether Shellie switched this bot off here, with the project's others. Not the Security auditor: what the others fail
- * on, as a refused token, it does without.
- */
+/** Whether Shellie switched this bot off here, with the project's others. */
 export const switchedOff = (v: BotsView, card: BotCard): boolean =>
-  v.off !== null && card.bot.kind !== 'auditor';
+  v.off !== null && goesOffWithOthers(card.bot);
 
 /**
  * The first that is true, in the order of `BotState`. A page this Shellie cannot run has no card, only its line in

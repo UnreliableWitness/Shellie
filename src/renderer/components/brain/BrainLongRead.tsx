@@ -20,6 +20,7 @@ import {
   writeJob,
   type ReadMarks,
 } from './longReads';
+import { titleOf } from './pageBody';
 import { shortDay } from './recent';
 import { useBrainFile } from './useBrainFile';
 import { ReadBar, type ReadControls } from './ReadBar';
@@ -167,7 +168,6 @@ export function BrainLongRead({
     />
   );
 
-  const titleOf = (p: string) => rows.find((r) => r.path === p)?.title ?? p;
   const title = row?.title ?? path.split('/').pop() ?? path;
   const about = letterRow
     ? reads.reads.find((r) => r.path === letterRow.read)
@@ -265,7 +265,7 @@ export function BrainLongRead({
                       className="link"
                       onClick={() => onOpen(p)}
                     >
-                      {titleOf(p)}
+                      {titleOf(rows, p)}
                     </button>
                   </span>
                 ))}

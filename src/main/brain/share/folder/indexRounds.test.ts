@@ -4,11 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { BrainSchema, type BrainJob } from '../../../../shared/brain';
-import {
-  commitJobOutput,
-  OUTSIDE_EDIT_MESSAGE,
-  refreshIndex,
-} from '../../brainHandlers';
+import { commitJobOutput, refreshIndex } from '../../jobOutput';
+import { OUTSIDE_EDIT_MESSAGE } from '../../brainCommits';
 import { BrainStore } from '../../BrainStore';
 import type { FolderBrain } from './changeFiles';
 import { FolderSync } from './FolderSync';

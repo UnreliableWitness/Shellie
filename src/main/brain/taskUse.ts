@@ -24,7 +24,7 @@ type Line = {
 };
 
 /** The count while transcripts are read: the files seen, and the calls whose results are still to come. */
-export type UseCount = {
+type UseCount = {
   use: BrainUse;
   seen: Set<string>;
   waiting: Set<string>;

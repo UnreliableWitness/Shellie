@@ -1,3 +1,4 @@
+import { isRecord } from '../../../shared/guards';
 import type { Ontology, OntologyRelation } from '../../../shared/brainOntology';
 import type { WikiPage } from '../pages';
 import { typeOfPage } from './modules';
@@ -74,9 +75,6 @@ type RecordList = {
   /** Items that are records (mappings), with their position in the list. */
   items: { index: number; item: Record<string, unknown> }[];
 };
-
-const isMapping = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v);
 
 const has = (obj: object, key: string): boolean => Object.hasOwn(obj, key);
 
@@ -205,7 +203,7 @@ export function validateOntology(
         continue;
       }
       raw.forEach((item, index) => {
-        if (!isMapping(item)) {
+        if (!isRecord(item)) {
           issue(
             inst,
             page.path,

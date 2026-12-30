@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { BrainJob, BrainPageRow } from '../../../shared/brain';
+import type { BrainJob } from '../../../shared/brain';
 import {
   folderOf,
   isAfter,
@@ -9,22 +9,9 @@ import {
   shortDay,
   sourceLabel,
 } from './recent';
+import { pageRow } from '../../test-helpers/brainFixture';
 
-const row = (path: string, title: string): BrainPageRow => ({
-  path,
-  title,
-  summary: '',
-  type: 'other',
-  lastUpdated: null,
-  confidence: null,
-  verified: null,
-  changedSinceVerified: false,
-  sources: [],
-  linkedFrom: [],
-  pictures: [],
-  repositories: [],
-  repository: null,
-});
+const row = (path: string, title: string) => pageRow({ path, title });
 const rows = [
   row('wiki/account.md', 'Acme'),
   row('wiki/decision-2026-11-03-db.md', 'Database choice'),

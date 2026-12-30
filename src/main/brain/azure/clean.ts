@@ -1,4 +1,5 @@
-import { findSecrets } from '../secrets';
+import { isRecord } from '../../../shared/guards';
+import { findSecrets } from '../../secrets/findSecrets';
 
 /**
  * Cleaning what was read from Azure before it is written into the brain, a git folder shared with colleagues:
@@ -62,9 +63,6 @@ const secretName = (name: string) => {
   return SECRET_KEY.test(n) || SECRET_END.test(n) || n === 'authorization';
 };
 
-const isObject = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v);
-
 /**
  * Deep copy without the volatile keys, keys sorted so the output order is stable. Inside `tags` nothing is dropped:
  * a person's tag named `createdAt` is a fact.
@@ -72,13 +70,13 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 export function stripVolatile<T>(value: T, inTags = false): T {
   if (Array.isArray(value))
     return value.map((v) => stripVolatile(v, inTags)) as T;
-  if (!isObject(value)) return value;
+  if (!isRecord(value)) return value;
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(value).sort()) {
     if (!inTags && VOLATILE_LOWER.has(key.toLowerCase())) continue;
     out[key] = stripVolatile(
       value[key],
-      inTags || (key.toLowerCase() === 'tags' && isObject(value[key])),
+      inTags || (key.toLowerCase() === 'tags' && isRecord(value[key])),
     );
   }
   return out as T;
@@ -171,7 +169,7 @@ function walk(value: unknown, underSecret: boolean, key?: string): unknown {
       ? SECRET_NOTE
       : value;
   if (Array.isArray(value)) return value.map((v) => walk(v, underSecret));
-  if (!isObject(value)) return value;
+  if (!isRecord(value)) return value;
   const pairKey = pairNameKey(value);
   const pairSecret =
     pairKey !== undefined && secretName(value[pairKey] as string);

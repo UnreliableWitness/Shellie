@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { parse } from 'yaml';
+import { isRecord } from '../../shared/guards';
 import { compareNames } from '../../shared/text';
 import { dayKey } from '../../shared/time';
 import { fileCache, mapAtOnce } from './fileCache';
@@ -51,11 +52,7 @@ export function splitFrontmatter(text: string): {
   if (!m) return { data: null, body: text };
   try {
     const data: unknown = parse(m[1]);
-    if (data && typeof data === 'object' && !Array.isArray(data))
-      return {
-        data: data as Record<string, unknown>,
-        body: text.slice(m[0].length),
-      };
+    if (isRecord(data)) return { data, body: text.slice(m[0].length) };
   } catch {
     /* not YAML */
   }

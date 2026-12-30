@@ -16,7 +16,13 @@ import rehypeSlug from 'rehype-slug';
 import type { Element, Root } from 'hast';
 import remarkGfm from 'remark-gfm';
 import { visit } from 'unist-util-visit';
-import { openWeb, resolveRelative } from '../../docs/linkify';
+import {
+  decodeAnchor,
+  hasScheme,
+  isWeb,
+  resolveRelative,
+} from '../../../shared/docLinks';
+import { openWeb } from '../../docs/linkify';
 import { rehypeLines } from '../../docs/rehypeLines';
 import { remarkFigures } from '../../docs/remarkFigures';
 import { MermaidBlock } from './MermaidBlock';
@@ -38,16 +44,6 @@ const schema = {
     ],
   },
 };
-const isWeb = (href: string) => /^https?:\/\//i.test(href);
-const hasScheme = (href: string) => /^[a-z][a-z0-9+.-]*:/i.test(href);
-
-function decodeAnchor(a: string): string {
-  try {
-    return decodeURIComponent(a);
-  } catch {
-    return a;
-  }
-}
 
 function textOf(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node);

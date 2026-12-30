@@ -25,7 +25,8 @@ import {
 } from './buildWords';
 import { Rail } from './ImplementResult';
 import { Steered } from './PersonHasIt';
-import { useBuildActs, useNow } from './useBuild';
+import { useNow } from '../../hooks/useClock';
+import { useBuildActs } from './useBuild';
 
 function Used({ b }: { b: BuildView }) {
   const { used } = b;

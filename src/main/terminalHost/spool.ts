@@ -10,7 +10,12 @@ import { writeAtomic } from '../fsRetry';
 import { tokenIn } from '../tokens';
 // Type only: zod (in UsageReceiver) stays out of the host's bundle.
 import type { SpooledRequest } from '../usage/UsageReceiver';
-import { header, listenWithRetry, USAGE_BODY_LIMIT } from '../usage/wire';
+import {
+  header,
+  listenWithRetry,
+  readBody,
+  USAGE_BODY_LIMIT,
+} from '../usage/wire';
 
 const SPOOLED = new Set(['/v1/logs', '/v1/metrics', '/v1/attention']);
 const RESTARTING = 'Shellie is restarting; try again in a moment.';
@@ -78,21 +83,8 @@ export function startSpool(o: {
       req.resume();
       return reply(403);
     }
-    const chunks: Buffer[] = [];
-    let size = 0;
-    let tooBig = false;
-    req.on('data', (c: Buffer) => {
-      size += c.length;
-      if (size > USAGE_BODY_LIMIT) {
-        tooBig = true;
-        reply(413);
-        req.destroy();
-        return;
-      }
-      chunks.push(c);
-    });
-    req.on('end', () => {
-      if (tooBig) return;
+    const tooLarge = () => reply(413);
+    readBody(req, USAGE_BODY_LIMIT, tooLarge, (body) => {
       const contentType = header(req.headers['content-type']);
       const contentEncoding = header(req.headers['content-encoding']);
       const w = folder
@@ -101,7 +93,7 @@ export function startSpool(o: {
             path: p,
             ...(contentType ? { contentType } : {}),
             ...(contentEncoding ? { contentEncoding } : {}),
-            body: Buffer.concat(chunks).toString('base64'),
+            body: body.toString('base64'),
             at: Date.now(),
           }),
         )

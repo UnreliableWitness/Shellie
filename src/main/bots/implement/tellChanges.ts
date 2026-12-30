@@ -20,9 +20,9 @@ const withoutUse = (b: Build): unknown => ({
 
 /**
  * Tells the windows, which then ask for everything again, that a build changed: at once, but what it used only every
- * `TELL_USE_MS`. The last tokens are told too, at the end of that time or with the next other change.
+ * `everyMs`. The last tokens are told too, at the end of that time or with the next other change.
  */
-export function tellChanges(changed: () => void) {
+export function tellChanges(changed: () => void, everyMs = TELL_USE_MS) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let isBehind = false;
   let isOver = false;
@@ -35,7 +35,7 @@ export function tellChanges(changed: () => void) {
       : setTimeout(() => {
           timer = undefined;
           if (isBehind) now();
-        }, TELL_USE_MS);
+        }, everyMs);
     timer?.unref();
     changed();
   };

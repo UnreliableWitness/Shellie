@@ -314,7 +314,6 @@ describe('GitClient', () => {
     writeFileSync(path.join(repo, 'new.txt'), 'new');
     const s = await client.summary(repo, 'origin/main');
     expect(s.branch).toBe('main');
-    expect(s.hasUpstream).toBe(true);
     expect(s.ahead).toBe(2);
     expect(s.behind).toBe(0);
     expect(s.files).toEqual([
@@ -336,7 +335,6 @@ describe('GitClient', () => {
     commitFile(wt, 'z.txt', 'z');
     const s = await client.summary(wt, 'main');
     expect(s.branch).toBe('feature/z');
-    expect(s.hasUpstream).toBe(false);
     expect(s.ahead).toBe(1);
     expect(s.files).toEqual([]);
   });
@@ -352,7 +350,6 @@ describe('GitClient', () => {
     git(wt, 'checkout', '-q', '--detach');
     const s = await client.summary(wt, 'main');
     expect(s.branch).toBe('HEAD');
-    expect(s.hasUpstream).toBe(false);
   });
 
   it('reports the branch name in a repo with no commits', async () => {

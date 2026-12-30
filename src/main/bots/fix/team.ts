@@ -6,15 +6,12 @@ export const MEMBERS_FRESH_MS = 60 * 60_000;
  * the try list. A read that fails is not kept: the next look asks again (and meanwhile acts on no pull request's
  * build). Two asks at once share one read.
  */
-export function memberCache(
-  now: () => number,
-  freshMs: number = MEMBERS_FRESH_MS,
-) {
+export function memberCache(now: () => number) {
   const kept = new Map<string, { at: number; ids: Set<string> }>();
   const going = new Map<string, Promise<Set<string>>>();
   return (key: string, read: () => Promise<string[]>): Promise<Set<string>> => {
     const k = kept.get(key);
-    if (k && now() - k.at < freshMs) return Promise.resolve(k.ids);
+    if (k && now() - k.at < MEMBERS_FRESH_MS) return Promise.resolve(k.ids);
     const busy = going.get(key);
     if (busy) return busy;
     const p = read()

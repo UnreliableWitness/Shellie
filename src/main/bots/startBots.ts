@@ -1,4 +1,5 @@
 import { lookKey } from '../../shared/botLook';
+import { sameName } from '../../shared/text';
 import { azRunner } from '../brain/azure/az';
 import { readAzureConfig } from '../brain/azure/config';
 import { kindOf, kindRecords, opensNow } from '../../shared/botRecord';
@@ -38,9 +39,10 @@ import type { OpencodeModelList } from '../dreams/models';
 import type { BotRuns } from '../ledger/attribute';
 import type { Platform } from '../platform/Platform';
 import { gitRemoteUrl, type RemoteReader } from '../projects/remotes';
-import { parseAzureReposRemote, targetBranch } from '../services/azureRepos';
+import { parseAzureReposRemote } from '../services/azureRepos';
+import { targetOf } from '../services/effectiveConfig';
 import type { GitClient } from '../services/GitClient';
-import type { runWithInput } from '../services/prSummary';
+import type { runWithInput } from '../agents/run';
 import { parseGithubRemote } from '../trackers/github/remote';
 import type { Tracker } from '../trackers/Tracker';
 import { createOutbound, guarded } from './outbound';
@@ -56,7 +58,8 @@ import {
   tryCustom,
   type CustomDeps,
 } from './custom/custom';
-import { auditItem, lookAudit, whyNoLook, type AuditDeps } from './audit/audit';
+import { auditItem, type AuditDeps } from './audit/audit';
+import { lookAudit, whyNoLook } from './audit/look';
 import { createAuditStore } from './audit/AuditStore';
 import { prepareAudit } from './audit/prepare';
 import { projectCalls } from './projectCalls';
@@ -187,7 +190,7 @@ export function botRunsFor(store: BotStore, userData: string): BotRuns {
   };
 }
 
-export type StartBotsDeps = {
+type StartBotsDeps = {
   userData: string;
   /** This computer, as its commits in a brain name it. */
   installId: string;
@@ -309,11 +312,7 @@ export async function startBots(d: StartBotsDeps): Promise<
       return null;
     }
   };
-  const baseBranch = async (repo: { path: string }) =>
-    targetBranch(
-      await d.configBase(repo.path),
-      await d.git.remotes(repo.path).catch(() => []),
-    );
+  const baseBranch = targetOf(d);
   let n = 0;
   /** `apart`: for the Security auditor's runs (`projectCalls`). */
   const triageDeps = (
@@ -428,7 +427,7 @@ export async function startBots(d: StartBotsDeps): Promise<
       const name = remoteRepoName(
         (await d.git.remoteUrl(r.path, 'origin').catch(() => null)) ?? '',
       );
-      if (name && name.toLowerCase() === repo.toLowerCase()) return r.path;
+      if (name && sameName(name, repo)) return r.path;
     }
     return null;
   };

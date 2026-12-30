@@ -57,7 +57,7 @@ type StreamEnd = {
 
 export type ProgramEnd = ExecEnd | StreamEnd;
 
-export type ProgramHooks = {
+type ProgramHooks = {
   signal?: AbortSignal;
   /** A promise holds back the rest of the output until it settles. */
   onStdout?: (text: string) => void | Promise<void>;

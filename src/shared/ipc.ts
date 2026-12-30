@@ -210,7 +210,6 @@ import type {
 
 export type RestartOptions = { withoutProjectConfig?: boolean };
 
-/** Request/response channels. `args` is the tuple the renderer passes; `result` is what main resolves. */
 /**
  * How the join screen signs in for a brain's tracker: as `SignInForProject`, or with the connect screens' GitHub
  * sign-in (`github:connect:*`), whose token main uses and never sends.
@@ -241,6 +240,7 @@ export type PageState =
   | { state: 'settings'; base: string | null }
   | { state: 'unreadable'; reason: string };
 
+/** Request/response channels. `args` is the tuple the renderer passes; `result` is what main resolves. */
 export type Channels = {
   'repos:list': { args: []; result: Repo[] };
   /** What Shellie finds in a folder and the `.shellie.yml` it would write; throws when it is not a git repository. */
@@ -365,7 +365,6 @@ export type Channels = {
     args: [repoId: string];
     result: {
       config: ShellieConfig;
-      worktreeRoot: string;
       sources: Record<OverrideKey, ConfigSource>;
       file: Partial<RepoOverrides>;
       /** Why `.shellie.yml` or the project's page could not be read; null when it was fine or there is none. */
@@ -392,8 +391,10 @@ export type Channels = {
   'secrets:delete': { args: [id: string]; result: void };
   /** The plain value of one environment, for a held reveal; main logs the reveal (never the value). */
   'secrets:reveal': { args: [id: string, env: Environment]; result: string };
-  /** Looks in the repo's known places and .NET user secrets. Masks only; main keeps the values by key for the import. */
-  /** Discovers again and compares with what the repo has stored: masks and keys only, the values stay in main. */
+  /**
+   * Looks in the repo's known places and .NET user secrets and compares with what the repo has stored: masks and keys
+   * only; main keeps the values by key for the import.
+   */
   'secrets:importPlan': { args: [repoId: string]; result: ImportPlan };
   /** Saves the picked keys' values (resolved in main), then the chosen file rewrites; forgets the held values. */
   'secrets:import': { args: [request: ImportRequest]; result: ImportResult };
@@ -940,8 +941,7 @@ export type Channels = {
   /** The reading list's data: every brain with a long read or a letter, the reader's marks and the work links. */
   'reading:get': { args: []; result: ReadingBrain[] };
   'usage:task': { args: [taskId: string]; result: TaskUsage };
-  /** Billable EUR per task id; tasks without usage are absent. */
-  /** Billable EUR per task (the ledger), in a range (ISO, `to` exclusive) when given. */
+  /** Billable EUR per task id (the ledger), in a range (ISO, `to` exclusive) when given; tasks without usage are absent. */
   'usage:costs': {
     args: [taskIds: string[], range?: { from: string; to: string }];
     result: Record<string, number>;
@@ -1050,7 +1050,6 @@ export type Channels = {
   'attention:get': { args: []; result: AttentionSnapshot };
   /** Terminal ids whose agent last said it is working. */
   'activity:working': { args: []; result: string[] };
-  /** Brains: one local git folder per Azure DevOps project (see docs/changes, the brain notes). */
   /** The company's organization and project shared brains live in (no token); null until set. */
   'brainHome:get': { args: []; result: BrainHome | null };
   /** Checks the token and the project, then stores both (the token encrypted). */
@@ -1328,8 +1327,8 @@ export type Channels = {
     args: [brainId: string, id: string, text: string];
     result: { path: string };
   };
-  /** Mirrors the wiki; queues a sync when `syncAfterRefresh` is on and pages changed. */
   /**
+   * Mirrors the wiki; queues a sync when `syncAfterRefresh` is on and pages changed.
    * `background`: the scheduler or a task being set up, not the Refresh button (the run log tells them apart).
    * `acceptLost`: the person agreed that this many pages Confluence no longer shows are removed.
    */
@@ -1347,7 +1346,6 @@ export type Channels = {
   };
   /** What the Ontology tab draws: the modules, the validator's result, a waiting proposal, the back-fill, Take back. */
   'brain:ontology:map': { args: [brainId: string]; result: OntologyMap };
-  /** The ontology's state without reading pages: a waiting proposal, Take back, the back-fill's unsure pages. */
   /** The ontology as text: the brain's own module as sentences, the others to read, and the own file as it is. */
   'brain:ontology:text': { args: [brainId: string]; result: OntologyText };
   /** A draft of the own text judged against the pages, nothing written: its problems, or the tab's data for it. */
@@ -1370,6 +1368,7 @@ export type Channels = {
     args: [brainId: string, which: 'unfit' | 'all'];
     result: void;
   };
+  /** The ontology's state without reading pages: a waiting proposal, Take back, the back-fill's unsure pages. */
   'brain:ontology:status': { args: [brainId: string]; result: OntologyStatus };
   /**
    * Accepts the waiting proposal (the one made at `at`) with a choice per candidate: Shellie writes or extends the brain's own module, removes
@@ -1672,8 +1671,6 @@ export type Channels = {
     args: [connectionId: string];
     result: ProjectRepository[];
   };
-  /** The environment folders of `sources/azure/` that hold an overview, by slug. Files only: never runs `az`. */
-  'brain:azure:overviews': { args: [brainId: string]; result: string[] };
   /**
    * The services that run, with the repository a person said each comes from and the one Shellie would say. Files only:
    * never runs `az`.
@@ -1902,11 +1899,6 @@ export type Channels = {
   'brain:sources': { args: [brainId: string]; result: BrainSourceRow[] };
   /** How many wiki pages and sources a brain has, without the health check's git and lint work. */
   'brain:counts': { args: [brainId: string]; result: BrainCounts };
-  /** Markdown files of the brain: under wiki/ or sources/, or root: index.md, log.md, SCHEMA.md. */
-  'brain:files': {
-    args: [brainId: string, dir: 'wiki' | 'sources' | 'root'];
-    result: DocFile[];
-  };
   'brain:read': {
     args: [brainId: string, rel: string];
     result: { text: string };
@@ -1959,8 +1951,7 @@ export type Channels = {
    * (a bounded number of requests, kept for five minutes); fails when none of it can be read.
    */
   'bot:teamWeek': { args: [connectionId: string]; result: BotTeamWeek };
-  /** Adds a bot of a kind (Triage when left out) to the project's brain with Shellie's job text. */
-  /** Adds a ready-made bot (`READY_BOTS`) to the project's brain, by its id. */
+  /** Adds a ready-made bot (`READY_BOTS`) to the project's brain, by its id (Triage when left out). */
   'bot:add': { args: [connectionId: string, ready?: string]; result: void };
   /**
    * Takes a bot out of the project for the whole team: its page leaves the brain, and this computer drops its draft,
@@ -2286,13 +2277,6 @@ export type Channels = {
   'bot:pastStop': { args: [connectionId: string]; result: void };
   /** What the Implementer does in the tasks of this computer, over all projects; later changes come as `bot:work`. */
   'bot:work': { args: []; result: BotWork };
-  /**
-   * What a person does with a build. Each is refused in plain words when the build is not in a state for it, by the
-   * rule its `can…` in the view comes from. None throws for that.
-   *
-   * Opens the pull requests, or links those that are there. Pressed again after one failed, it opens the others.
-   * `leak`: a push was refused for a stored secret in it, or because that could not be checked.
-   */
   /** A person's word on a kind of work: whether the bot opens its pull requests by itself. On only when its record is ready. */
   'bot:opensOf': {
     args: [connectionId: string, botId: string, kind: string, on: boolean];
@@ -2313,6 +2297,13 @@ export type Channels = {
     args: [connectionId: string, buildId: string];
     result: BuildActed;
   };
+  /**
+   * What a person does with a build. Each is refused in plain words when the build is not in a state for it, by the
+   * rule its `can…` in the view comes from. None throws for that.
+   *
+   * Opens the pull requests, or links those that are there. Pressed again after one failed, it opens the others.
+   * `leak`: a push was refused for a stored secret in it, or because that could not be checked.
+   */
   'build:openPulls': {
     args: [connectionId: string, buildId: string];
     result:

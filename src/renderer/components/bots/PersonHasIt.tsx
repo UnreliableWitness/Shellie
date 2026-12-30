@@ -18,7 +18,8 @@ import {
 } from './buildWords';
 import { keepBuildNote, useBuildNote } from './buildNotes';
 import { rereadBots } from './useBots';
-import { useNow, type BuildActs } from './useBuild';
+import { useNow } from '../../hooks/useClock';
+import type { BuildActs } from './useBuild';
 
 /** " · 6 min": how long a person has the build. It counts on, and is not read out each time. */
 export function HadFor({ b }: { b: Pick<BuildView, 'has'> }) {

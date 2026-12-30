@@ -109,7 +109,7 @@ export type OpenedPull = {
 };
 
 /** Asked right before a workspace is pushed; it rejects with why it may not be. Finish has none. */
-export type MayPush = (w: WorkspaceView) => Promise<void>;
+type MayPush = (w: WorkspaceView) => Promise<void>;
 
 /** One workspace `openAll` pushes, and for `pr` opens a pull request of. */
 export type PullAsk = {
@@ -122,7 +122,7 @@ export type PullAsk = {
 };
 
 /** What `openAll` did with one workspace. */
-export type PullRow = {
+type PullRow = {
   result: FinishRowResult;
   /** The summary as it is after the push; as it was given when the row failed. */
   summary: TaskSummary | null;

@@ -1,6 +1,6 @@
 import { usedOf, type DayLimit, type Used } from '../../../shared/dayLimit';
 import { eur } from '../../format';
-import { spacedNumber } from '../dreams/folders';
+import { spacedNumber } from '../../../shared/text';
 
 /** An amount in a limit's unit: "€1.50", "500 000 tokens". */
 export const amount = (kind: DayLimit['kind'], n: number): string =>

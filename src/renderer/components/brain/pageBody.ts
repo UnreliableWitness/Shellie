@@ -1,3 +1,9 @@
+/** The title of the page at `path`, or the path when no page has it. */
+export const titleOf = (
+  rows: readonly { path: string; title: string }[],
+  path: string,
+): string => rows.find((r) => r.path === path)?.title ?? path;
+
 /** Words as compared: no case, one space between them, no final full stop. */
 const plain = (s: string): string =>
   s.trim().replace(/\s+/g, ' ').replace(/\.$/, '').toLowerCase();

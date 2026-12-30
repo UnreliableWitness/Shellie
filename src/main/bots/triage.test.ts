@@ -1,11 +1,12 @@
 import fs from 'node:fs';
+import { releaseOwnClaims } from './run/itemLock';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BOT_KINDS, type BotPage } from '../../shared/bots';
 import { AdoClient } from '../services/AdoClient';
 import { GitClient } from '../services/GitClient';
-import { runWithInput } from '../services/prSummary';
+import { runWithInput } from '../agents/run';
 import { adoItems, type AdoItems } from '../test-helpers/adoItems';
 import { startAdoServer, type AdoServer } from '../test-helpers/adoServer';
 import { fakeOpencode, type FakeRun } from '../test-helpers/fakeOpencode';
@@ -19,13 +20,7 @@ import { AzureDevOpsTracker } from '../trackers/AzureDevOpsTracker';
 import { BotStore } from './BotStore';
 import { botCall } from './opencodeBot';
 import { prepareRun } from './prepare';
-import {
-  postTry,
-  releaseOwnClaims,
-  triageItem,
-  tryItem,
-  type TriageDeps,
-} from './triage';
+import { postTry, triageItem, tryItem, type TriageDeps } from './triage';
 
 const MODEL = 'opencode/glm-5.3';
 const bot: BotPage = {

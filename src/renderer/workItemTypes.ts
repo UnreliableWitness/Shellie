@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { create } from 'zustand';
 import type { WorkItemStateMeta, WorkItemTypeMeta } from '../shared/types';
 import { api } from './api';
-import { local } from './localStorage';
+import { local, readText, writeStored } from './localStorage';
 import { useStore } from './store';
 
 /** After a failed load, wait this long before asking main again (while the token is rejected: until `forget`). */
@@ -46,9 +46,9 @@ function readKept(
   connectionId: string,
   place: string | null,
 ): Map<string, WorkItemTypeMeta> | null {
+  const text = readText(KEPT + connectionId);
+  if (!text || place === null) return null;
   try {
-    const text = local()?.getItem(KEPT + connectionId);
-    if (!text || place === null) return null;
     const kept = JSON.parse(text) as {
       place: string;
       types: WorkItemTypeMeta[];
@@ -79,14 +79,11 @@ function keep(
   place: string | null,
   types: WorkItemTypeMeta[],
 ): void {
-  try {
-    const text = JSON.stringify({ place, types });
-    if (place === null || text.length > MAX_KEPT_CHARS)
-      local()?.removeItem(KEPT + connectionId);
-    else local()?.setItem(KEPT + connectionId, text);
-  } catch {
-    // Storage that is full or blocked: the next launch waits for the types, as the first one did.
-  }
+  const text = JSON.stringify({ place, types });
+  writeStored(
+    KEPT + connectionId,
+    place === null || text.length > MAX_KEPT_CHARS ? null : text,
+  );
 }
 
 type TypesStore = {

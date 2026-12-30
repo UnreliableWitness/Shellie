@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BOT_KINDS, readyBot, type BotPage } from '../../../shared/bots';
 import { AdoClient } from '../../services/AdoClient';
 import { GitClient } from '../../services/GitClient';
-import { runWithInput } from '../../services/prSummary';
+import { runWithInput } from '../../agents/run';
 import { adoItems, type AdoItems } from '../../test-helpers/adoItems';
 import { startAdoServer, type AdoServer } from '../../test-helpers/adoServer';
 import { fakeOpencode, type FakeRun } from '../../test-helpers/fakeOpencode';
@@ -19,7 +19,8 @@ import { AzureDevOpsTracker } from '../../trackers/AzureDevOpsTracker';
 import { BotStore } from '../BotStore';
 import { botCall } from '../opencodeBot';
 import { prepareRun } from '../prepare';
-import { releaseOwnClaims, triageItem, type TriageDeps } from '../triage';
+import { releaseOwnClaims } from '../run/itemLock';
+import { triageItem, type TriageDeps } from '../triage';
 import {
   customItem,
   postCustomTry,

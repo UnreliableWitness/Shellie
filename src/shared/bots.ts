@@ -1,4 +1,5 @@
 import { OpensSchema } from './botRecord';
+import { oneLine } from './text';
 import { z } from 'zod';
 import { botAgentOf, isOpencodeBot } from './agentModel';
 import { dayLimit, type DayLimit } from './dayLimit';
@@ -212,12 +213,12 @@ export const BOT_KINDS: Record<
  */
 export const SHADOW_PER_DAY = 5;
 /** How a page says its bot is in shadow: this as its `kind`, its real kind under `SHADOW_OF`. */
-export const SHADOW_KIND = 'shadow';
-export const SHADOW_OF = 'shadow-of';
+const SHADOW_KIND = 'shadow';
+const SHADOW_OF = 'shadow-of';
 
 export const BOT_ID = /^[a-z][a-z0-9-]{0,39}$/;
 /** A custom bot's id is in its lock tags (`<id>-checking`), so it stays short enough to read there. */
-export const CUSTOM_ID_MAX = 20;
+const CUSTOM_ID_MAX = 20;
 export const BOT_TAGS_MAX = 12;
 const BOT_TAG = /^[a-z0-9][a-z0-9-]{0,29}$/;
 /**
@@ -322,6 +323,12 @@ export const runsOn = (
   b: Pick<BotPage, 'kind' | 'runner'>,
   installId: string,
 ): boolean => b.kind !== 'auditor' || b.runner?.installId === installId;
+/**
+ * Whether the bot goes off with the others when Shellie switches a project's bots off here. Not the Security auditor:
+ * what the others fail on, as a refused token, it does without.
+ */
+export const goesOffWithOthers = (b: Pick<BotPage, 'kind'>): boolean =>
+  b.kind !== 'auditor';
 /** Why a person can do nothing with it here, of a bot this computer does not run (`runsOn`). */
 export const notHere = (b: Pick<BotPage, 'runner'>): string =>
   b.runner
@@ -611,7 +618,6 @@ export function checkBlocks(
 }
 
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
-const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 
 export function parseBotPage(id: string, markdown: string): BotPageRead {
   const bad: BotPageRead = { ok: false, id, reason: 'unreadable' };
@@ -837,7 +843,7 @@ export function botDoes(bot: Pick<BotPage, 'id' | 'kind' | 'job'>): string {
   );
   if (ready) return ready.does;
   const first = /^[\s\S]*?[.!?](?=\s|$)/.exec(bot.job.trim())?.[0] ?? bot.job;
-  const line = first.replace(/\s+/g, ' ').trim();
+  const line = oneLine(first);
   return line.length > 160 ? `${line.slice(0, 159)}…` : line;
 }
 
@@ -907,7 +913,7 @@ export type BotLimit = DreamLimit;
  * What the builds of one bot may use a day on this computer. A build counts only here: not against the bot's own
  * limit, nor the project's or the computer's, which are for the short runs.
  */
-export const BUILD_LIMIT_DEFAULT = 20_000_000;
+const BUILD_LIMIT_DEFAULT = 20_000_000;
 /** What a person can set it to: with less no build would come to its end, and more is no limit. */
 export const BUILD_LIMIT_MIN = 1_000_000;
 export const BUILD_LIMIT_MAX = 200_000_000;
@@ -960,7 +966,7 @@ export function withLimit(
  * The daily token limit of this computer over every project's bots, on top of each project's own (owner,
  * 2026-12-07): when it is reached every bot here stops for the day, in every project.
  */
-export const COMPUTER_LIMIT_DEFAULT = 1_000_000;
+const COMPUTER_LIMIT_DEFAULT = 1_000_000;
 
 export const BotsAllSchema = z
   .object({

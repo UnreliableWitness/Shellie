@@ -111,7 +111,7 @@ const SaveSchema = z.object({
 });
 
 /** What a save did, for its caller: the pages it changed, which of them are new, and the roles saved. */
-export type SaveResult = {
+type SaveResult = {
   saved: string[];
   /** One sentence for the person when the save left something undone (the index not brought up to date); else null. */
   note: string | null;
@@ -250,16 +250,10 @@ function mergeFacts<F extends object>(
 const withoutSettings = ({ settings: _s, ...rest }: RepositoryFacts) => rest;
 
 /** One value merged three ways: the person's where only they changed it, the page's where only a colleague did. */
-function merge3<T>(
-  base: T,
-  now: T,
-  next: T,
-  clash: () => never,
-  same: (a: T, b: T) => boolean = sameExact,
-): T {
-  if (same(now, base)) return next;
-  if (same(next, base)) return now;
-  if (same(next, now)) return next;
+function merge3<T>(base: T, now: T, next: T, clash: () => never): T {
+  if (sameExact(now, base)) return next;
+  if (sameExact(next, base)) return now;
+  if (sameExact(next, now)) return next;
   return clash();
 }
 

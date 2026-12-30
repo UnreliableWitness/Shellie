@@ -118,8 +118,6 @@ export type PageLinksView = {
     repositories: number;
     /** About how many tokens it takes, worked out from the pages' real length. */
     tokens: number;
-    /** About how many euros at Haiku's price from Shellie's price table; null without a price. */
-    euros: number | null;
   } | null;
   /** The pass running on this computer now, in pages looked at of the pass's pages; null when none runs here. */
   running: { done: number; total: number } | null;

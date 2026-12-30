@@ -12,12 +12,6 @@ export function tabNames(tabs: { kind: string; label: string }[]): string[] {
   return tabs.some((t) => t.kind === 'shell') ? [...runs, 'your shell'] : runs;
 }
 
-/** "a", "a and b", "a, b and c". */
-export function joinAnd(names: string[]): string {
-  if (names.length <= 1) return names.join('');
-  return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-}
-
 /** "51077" for a work item, else the task name. */
 export const taskShortName = (t: {
   workItem: { id: string } | null;

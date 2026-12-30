@@ -1,3 +1,4 @@
+import { sameName } from '../../../../shared/text';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import {
   trackerSignIn,
@@ -19,7 +20,7 @@ function accountProblem(name: string, listed: string[]): string | null {
   // The page's own rule (`signIns` in projectPages): a name, never a token.
   if (looksLikeToken(n))
     return "That looks like a token. Write the account's name only.";
-  if (listed.some((s) => s.toLowerCase() === n.toLowerCase()))
+  if (listed.some((s) => sameName(s, n)))
     return 'That account is listed already.';
   return null;
 }

@@ -15,7 +15,7 @@ import {
 import { installFakeApi } from '../test-helpers/fakeApi';
 import { activateProject, PROJECT_ID } from '../test-helpers/project';
 import { botSentence } from '../components/bots/BotSentence';
-import { AZURE_WORDS, GITHUB_WORDS } from '../components/bots/botWords';
+import { AZURE_WORDS, GITHUB_WORDS } from '../../shared/trackers';
 import { BotEditScreen } from './BotEditScreen';
 import { BotTryScreen } from './BotTryScreen';
 

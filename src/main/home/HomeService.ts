@@ -6,6 +6,7 @@ import {
   type HomeSnapshot,
   type HomeSprint,
 } from '../../shared/home';
+import { trackerName } from '../../shared/trackers';
 import type { Connection, SprintIteration } from '../../shared/types';
 import { TokenUnavailableError } from '../services/ConnectionStore';
 import { JsonFileStore } from '../usage/JsonFileStore';
@@ -169,10 +170,7 @@ export class HomeService {
     }
     return (
       fetched ??
-      fail(
-        'timeout',
-        `${c.provider === 'github' ? 'GitHub' : 'Azure DevOps'} did not answer within ${ms / 1000} s`,
-      )
+      fail('timeout', `${trackerName(c)} did not answer within ${ms / 1000} s`)
     );
   }
 

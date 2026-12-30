@@ -371,7 +371,7 @@ export const changedPaths = async (
     await git.run(worktree, [...DIFF, '--name-status', from, '--']),
   ).map((f) => f.path);
 
-export type ChangeCount = { files: number; added: number; removed: number };
+type ChangeCount = { files: number; added: number; removed: number };
 
 /**
  * The files `listFiles` lists for the range and their added and removed lines, summed, without its hashes

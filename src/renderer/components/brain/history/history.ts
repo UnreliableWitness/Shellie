@@ -1,5 +1,6 @@
 import type { BrainActivityEntry } from '../../../../shared/brainShare';
 import { plural } from '../../../../shared/text';
+import { dayKey, dayStart } from '../../../../shared/time';
 
 /** How many commits a brain remembers as seen: more than one list holds. */
 const SEEN_KEPT = 600;
@@ -88,17 +89,13 @@ export function perPerson(
     );
 }
 
-const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-
 /** The entries under their day: "Today", "Yesterday", else a date such as "Mon 23 Nov". */
 export function byDay(
   entries: BrainActivityEntry[],
   now = new Date(),
 ): { day: string; entries: BrainActivityEntry[] }[] {
   const today = dayKey(now);
-  const yesterday = dayKey(
-    new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1),
-  );
+  const yesterday = dayKey(dayStart(now, -1));
   const days: { key: string; day: string; entries: BrainActivityEntry[] }[] =
     [];
   for (const e of entries) {

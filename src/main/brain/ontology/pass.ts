@@ -178,7 +178,7 @@ export async function pagesChangedByJobs(
           isJobCommit(c.subject) &&
           (!Number.isFinite(from) || c.committedSecs >= from),
       );
-      return jobs.some((c) => mayRename(c, 'wiki'))
+      return jobs.some((c) => mayRename(c))
         ? undefined
         : new Set([
             ...had,

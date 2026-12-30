@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { AGENT_IDS, AGENT_PICK_ORDER, AGENTS, type AgentId } from './agents';
 import type { DefaultTerminals } from './terminals';
+import { capital } from './text';
 
 /** It goes on a command line, so never anything that could be read as a flag or by a shell. */
 export const TaskModelSchema = z
@@ -34,9 +35,7 @@ export const taskModelName = (agent: AgentId, model: string): string =>
     ? model
     : model
         .split('-')
-        .map((w) =>
-          w === 'gpt' ? 'GPT' : w.charAt(0).toUpperCase() + w.slice(1),
-        )
+        .map((w) => (w === 'gpt' ? 'GPT' : capital(w)))
         .join('-');
 
 /** "Codex · GPT-6.3-Astra", or only the agent when it picks its model itself. */

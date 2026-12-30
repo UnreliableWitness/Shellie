@@ -130,16 +130,6 @@ describe('BuildStore', () => {
     expect(s.get('b1')).not.toBeNull();
   });
 
-  it('tells its listeners of a save, until they leave', async () => {
-    const s = await open();
-    const heard = vi.fn();
-    const leave = s.onChange(heard);
-    await s.save(aBuild());
-    leave();
-    await s.save(aBuild({ state: 'ready' }));
-    expect(heard).toHaveBeenCalledTimes(1);
-  });
-
   it('keeps every other build beside one it cannot read, and leaves that one as it is', async () => {
     const s = await open();
     await s.save(aBuild({ id: 'old', state: 'ready' }));

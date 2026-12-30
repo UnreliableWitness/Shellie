@@ -55,6 +55,7 @@ import {
 import { AttentionDot } from './AttentionDot';
 import { trackBrain } from './brain/brainActions';
 import { CommandsWaitLine } from './brain/project/CommandsReviewPanel';
+import { onTracker } from '../../shared/trackers';
 import { taskWaitSentence } from '../../shared/commandsReview';
 import { BrainTab } from './brain/BrainTab';
 import { DocsTab } from './docs/DocsTab';
@@ -481,8 +482,9 @@ export const TerminalTabs = memo(function TerminalTabs({
   const workItemName = task.workItem
     ? `${task.workItem.type} ${task.workItem.id}`
     : '';
-  const workItemSite =
-    useTaskProvider(task) === 'github' ? 'on GitHub' : 'in Azure DevOps';
+  const workItemSite = onTracker({
+    provider: useTaskProvider(task) ?? undefined,
+  });
   const commands = useMemo<Command[]>(() => {
     if (!offers) return [];
     const { id, terminals } = task;

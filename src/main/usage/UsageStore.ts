@@ -11,16 +11,12 @@ import {
   type UsageEvent,
   type UsageRecord,
 } from '../../shared/usage';
+import { round6 } from '../../shared/text';
 import { buildUsageTree } from '../../shared/usageViews';
-import { tick } from '../async';
+import { serial, tick } from '../async';
 import { monthFiles } from '../fsRetry';
 import { priceBook } from '../pricing/priceBook';
-import {
-  modelLabeler,
-  normalizeModel,
-  priceEvent,
-  round6,
-} from '../pricing/RateTable';
+import { modelLabeler, normalizeModel, priceEvent } from '../pricing/RateTable';
 import { JsonFileStore } from './JsonFileStore';
 import { shareValues } from './shareValues';
 
@@ -37,9 +33,8 @@ const monthOf = (iso: string): string => {
 export class UsageStore extends EventEmitter<{ changed: [taskId: string] }> {
   private readonly byId = new Map<string, UsageRecord>();
   private readonly byTask = new Map<string, UsageRecord[]>();
-  private readonly lastChange = new Map<string, string>();
   private notBillable = new Map<string, Set<string>>();
-  private queue: Promise<unknown> = Promise.resolve();
+  private readonly serial = serial();
   /** Task id to the session ids marked not billable; stored compact. */
   private readonly billable: JsonFileStore<Billable>;
 
@@ -113,7 +108,7 @@ export class UsageStore extends EventEmitter<{ changed: [taskId: string] }> {
    * batch from the receiver does not cost a write and a broadcast per request. Returns the records stored.
    */
   addMany(events: UsageEvent[]): Promise<UsageRecord[]> {
-    const run = async () => {
+    return this.serial(async () => {
       const recs: UsageRecord[] = [];
       const seen = new Set<string>();
       const byMonth = new Map<string, string>();
@@ -133,19 +128,14 @@ export class UsageStore extends EventEmitter<{ changed: [taskId: string] }> {
           text,
           'utf8',
         );
-      const at = new Date().toISOString();
       const tasks = new Set<string>();
       for (const rec of recs) {
         this.index(rec);
-        this.lastChange.set(rec.taskId, at);
         tasks.add(rec.taskId);
       }
       for (const taskId of tasks) this.emit('changed', taskId);
       return recs;
-    };
-    const result = this.queue.then(run, run);
-    this.queue = result.catch(() => undefined);
-    return result;
+    });
   }
 
   /** A task's records oldest first; the store's own list, not to be changed by the caller. */
@@ -173,7 +163,7 @@ export class UsageStore extends EventEmitter<{ changed: [taskId: string] }> {
     sessionId: string,
     billable: boolean,
   ): Promise<void> {
-    const run = async () => {
+    return this.serial(async () => {
       const next = new Map<string, Set<string>>();
       for (const [t, ids] of this.notBillable) next.set(t, new Set(ids));
       const set = next.get(taskId) ?? new Set<string>();
@@ -187,16 +177,8 @@ export class UsageStore extends EventEmitter<{ changed: [taskId: string] }> {
       );
       this.notBillable = next;
       this.billableChanges++;
-      this.lastChange.set(taskId, new Date().toISOString());
       this.emit('changed', taskId);
-    };
-    const result = this.queue.then(run, run);
-    this.queue = result.catch(() => undefined);
-    return result;
-  }
-
-  changedSince(iso: string): string[] {
-    return [...this.lastChange].filter(([, at]) => at > iso).map(([t]) => t);
+    });
   }
 
   summarize(taskId: string, now = Date.now()): TaskUsage {
@@ -326,10 +308,7 @@ export class UsageStore extends EventEmitter<{ changed: [taskId: string] }> {
       Object.assign(rec, p);
       tasks.add(rec.taskId);
     }
-    for (const taskId of tasks) {
-      this.lastChange.set(taskId, new Date().toISOString());
-      this.emit('changed', taskId);
-    }
+    for (const taskId of tasks) this.emit('changed', taskId);
   }
 
   private index(rec: UsageRecord): void {

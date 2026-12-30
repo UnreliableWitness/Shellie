@@ -66,7 +66,6 @@ import {
   fetchableAddress,
   NOT_FETCHABLE,
 } from '../../projects/fetchRepository';
-import { JOIN_MESSAGE } from '../brainCommits';
 import type { LeftOutStore } from '../project/leftOutStore';
 import { pageIdentities, readShelliePages } from '../project/pages';
 import { remotesOf, type RemoteUrl } from '../../projects/remotes';
@@ -74,7 +73,7 @@ import type { BrainStore } from '../BrainStore';
 import { withBrainGit } from '../gitMutex';
 import { isBrainFolder } from '../scaffold';
 import type { BrainHomeStore } from './BrainHomeStore';
-import { parseOrigin, readShared, upsertMember } from './files';
+import { parseOrigin, readShared } from './files';
 import {
   cantReach,
   findSignIn,
@@ -84,8 +83,9 @@ import {
   type FoundSignIn,
   type RepoSignInDeps,
 } from './repoSignIn';
-import { setCommitIdentity } from './keeper';
-import { githubOwner, matchProject, sameName, sameOrg } from './projectMatch';
+import { commitJoin } from './keeper';
+import { sameName } from '../../../shared/text';
+import { githubOwner, matchProject, sameOrg } from './projectMatch';
 import { joinGithubInfo, type GithubAccess } from './githubSignIn';
 import type { WaitingClones } from './joinWaiting';
 import type { JoinGithub } from '../../../shared/githubApp';
@@ -633,7 +633,6 @@ export async function previewJoin(
   if (!d.project || i.alreadyHave) return preview;
   const w = await waitingClone(d, d.project, link, i, o.joinKey);
   const projectPage = await previewProject(
-    d,
     d.project,
     w.dir,
     i,
@@ -685,7 +684,6 @@ function waitingClone(
 /** The brain's copy went away between the preview and the join (or while it was read). */
 const COPY_GONE =
   "Shellie's copy of the brain for this join is gone. Look again.";
-/** What the join would act on is not what the preview showed. */
 
 /**
  * The brain's clone for the join, owned by the join from here on (it moves or removes it): the preview's, taken out
@@ -715,10 +713,6 @@ async function joinClone(
 const REFRESH_TIMEOUT_MS = 30_000;
 
 /**
- * Brings the preview's clone up to the brain as it is now, with the same sign-in as its clone and a short limit. A
- * fetch that fails (the network, a slow server) changes nothing: the join goes on with what was shown.
- */
-/**
  * git's environment for a brain's repo: an Azure DevOps token in a header (never on the command line), else no
  * prompt and, for a repo of the keeper's own, the sign-in found for it (`own`).
  */
@@ -733,6 +727,10 @@ async function signInEnv(
     : { ...NO_PROMPT, ...own };
 }
 
+/**
+ * Brings the preview's clone up to the brain as it is now, with the same sign-in as its clone and a short limit. A
+ * fetch that fails (the network, a slow server) changes nothing: the join goes on with what was shown.
+ */
 async function refreshClone(
   git: GitClient,
   dir: string,
@@ -858,7 +856,6 @@ async function trackerSignIn(
 }
 
 async function previewProject(
-  d: JoinDeps,
   p: JoinProjectDeps,
   dir: string,
   i: Opened,
@@ -1145,14 +1142,7 @@ async function joinAs(
         },
       });
       await withBrainGit(dir, async () => {
-        await setCommitIdentity(d.git, dir, installId, person);
-        await upsertMember(dir, {
-          installId,
-          name: person,
-          joinedAt: now.toISOString(),
-        });
-        await d.git.run(dir, ['add', '--', 'brain/members.json']);
-        await d.git.run(dir, ['commit', '-q', '-m', JOIN_MESSAGE]);
+        await commitJoin(d.git, dir, installId, person, now);
         if (taken(d, connection, project))
           throw new Error('You already have a brain for this project');
         const typed = pat?.trim();

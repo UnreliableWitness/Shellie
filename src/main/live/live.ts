@@ -10,7 +10,7 @@ import {
   type LiveRepo,
   type LiveWho,
 } from '../../shared/liveView';
-import { plural } from '../../shared/text';
+import { plural, sameName } from '../../shared/text';
 import type { Repo, Task } from '../../shared/types';
 import { activeWorkspaces } from '../../shared/workspaces';
 import { mapLimit } from '../async';
@@ -76,7 +76,6 @@ type Kept = {
 };
 
 const seconds = (iso: string) => Math.round(Date.parse(iso) / 1000);
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 export function createLive(d: LiveDeps) {
   const code = new Map<string, Kept>();
@@ -249,7 +248,8 @@ export function createLive(d: LiveDeps) {
       isBotName(p.author) || p.description.includes(MADE_BY)
         ? 'bots'
         : p.author !== '' &&
-            (same(p.author, me.user) || same(p.author, me.uniqueName ?? ''))
+            (sameName(p.author, me.user) ||
+              sameName(p.author, me.uniqueName ?? ''))
           ? 'you'
           : 'colleagues';
     const read: Tracked = {
@@ -286,7 +286,7 @@ export function createLive(d: LiveDeps) {
       readTracked(place, now, fresh),
     ]);
     const pulls = t.pulls.flatMap(({ repo, commit: _commit, ...p }) => {
-      const at = own.repos.find((r) => same(own.names.get(r.id)!, repo));
+      const at = own.repos.find((r) => sameName(own.names.get(r.id)!, repo));
       return at ? [{ ...p, repoId: at.id }] : [];
     });
     const start = now - LIVE.days * DAY;
@@ -321,7 +321,7 @@ export function createLive(d: LiveDeps) {
         changes: r.changes.map((c) => {
           const pull = t.pulls.find(
             (p) =>
-              same(p.repo, own.names.get(r.id)!) &&
+              sameName(p.repo, own.names.get(r.id)!) &&
               (p.id === c.pull || p.commit?.startsWith(c.id) === true),
           );
           return pull ? { ...c, who: pull.who, pull: pull.id } : c;
@@ -472,4 +472,3 @@ export function createLive(d: LiveDeps) {
     },
   };
 }
-export type Live = ReturnType<typeof createLive>;

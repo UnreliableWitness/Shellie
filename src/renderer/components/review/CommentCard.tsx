@@ -109,14 +109,12 @@ export function CommentCard({
   onResolve,
   onReopen,
   onDelete,
-  onOpen,
 }: {
   comment: ReviewComment;
   onEdit: (text: string) => void;
   onResolve: () => void;
   onReopen: () => void;
   onDelete: () => void;
-  onOpen?: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   if (editing)
@@ -149,17 +147,7 @@ export function CommentCard({
         >
           {status}
         </span>
-        {onOpen ? (
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm mono"
-            onClick={onOpen}
-          >
-            {`${c.path}:${c.startLine}`}
-          </button>
-        ) : (
-          <span className="muted">{lines(c)}</span>
-        )}
+        <span className="muted">{lines(c)}</span>
       </div>
       {c.status === 'outdated' && (
         <pre className="review-snippet mono small">{c.snippet}</pre>

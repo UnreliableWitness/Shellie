@@ -174,7 +174,6 @@ export function NewTaskScreen({
   useEscape(back);
   const [config, setConfig] = useState<{
     config: ShellieConfig;
-    worktreeRoot: string;
     fileError: string | null;
     pageUnread?: true;
   } | null>(null);

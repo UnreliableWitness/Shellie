@@ -11,12 +11,8 @@ import type { BotCard, BotsView } from '../../../../shared/botView';
 import { api } from '../../../api';
 import { AgentPicker } from '../AgentPicker';
 import { Refused } from '../BotBits';
-import {
-  forTheTeam,
-  offHere,
-  startAgainWords,
-  trackerWords,
-} from '../botWords';
+import { forTheTeam, offHere, startAgainWords } from '../botWords';
+import { trackerWords } from '../../../../shared/trackers';
 import { useBotActions } from '../useBotActions';
 import { agentWords } from '../buildHere';
 import { BuildLimit } from './BuildLimit';

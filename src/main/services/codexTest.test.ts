@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { testCodexModel } from './codexTest';
-import { ExitError } from './prSummary';
+import { ExitError } from '../agents/run';
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'shellie-codex-'));
 afterEach(() => rmSync(root, { recursive: true, force: true }));

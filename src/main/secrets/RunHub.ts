@@ -55,7 +55,7 @@ type Filter = (
 ) => { text: string; carry: string };
 
 /** What an agent can run by name; `refusal` when the repository's commands wait for a person's yes (no names then). */
-export type RunNames = {
+type RunNames = {
   names: string[];
   refusal: string | null;
   /** The settings come from the repository's page in the project, not from `.shellie.yml`. */
@@ -110,7 +110,7 @@ export type RunBackend = {
   ): Promise<{ path: string; already: boolean; setupTab?: string }>;
 };
 
-export type StartOptions = {
+type StartOptions = {
   /** The folder the agent ran `shellie run` in (`$PWD`); picks the workspace. */
   workspace?: string;
   /** The agent tab that asked (`$SHELLIE_TERMINAL_ID`); leak notices go to it. */

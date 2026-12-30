@@ -225,6 +225,10 @@ const h = (over: Partial<BotHandlerDeps> = {}) => api(over).handlers;
 const set = (s: Partial<BotsSettings>) => {
   all = { projects: { [P]: { ...botsOf(all, P), ...s } } };
 };
+/** Shellie switches the bots off by itself after five failures in a row. */
+const switchedOff = async (reason: string) => {
+  for (let i = 0; i < 5; i += 1) await store.setupFailed(P, reason);
+};
 const tested = () => set({ model: MODEL, testedModel: MODEL });
 const page = (id: string) =>
   parseBotPage(id, git(brain!, 'show', `HEAD:bots/${id}.md`));
@@ -484,7 +488,7 @@ describe('switching on', () => {
     await h()['bot:add'](P);
     tested();
     set({ paused: true });
-    await store.switchOff(P, 'another model answered');
+    await switchedOff('another model answered');
     const s = await h()['bot:switchOn'](P, await seenAll());
     expect(s).toMatchObject({
       enabled: true,
@@ -644,7 +648,7 @@ describe('switching on', () => {
   });
   it('bots that switched themselves off are not said of a Security auditor that is alone', async () => {
     await h()['bot:add'](P, 'security-auditor');
-    await store.switchOff(P, 'The token is refused');
+    await switchedOff('The token is refused');
     expect((await h()['bot:get'](P)).off).toBeNull();
     await h()['bot:add'](P);
     expect((await h()['bot:get'](P)).off).toBe('The token is refused');
@@ -1042,7 +1046,7 @@ describe('this computer’s limit for all projects', () => {
 
 describe('the model test', () => {
   it('saves the model as chosen and tested, and switches that model on again, not the project', async () => {
-    await store.switchOff(P, 'Azure DevOps refused the token');
+    await switchedOff('Azure DevOps refused the token');
     await store.modelOff(P, MODEL, 'another model answered');
     await store.modelOff(P, OTHER, 'it kept failing');
     expect(await h()['bot:test'](P, MODEL)).toEqual({ ok: true });
@@ -1084,7 +1088,14 @@ describe('the model test', () => {
     await handlers['bot:add'](P);
     set({ enabled: true, accepted: { triage: botGrant('triage') } });
     // A bot that is on here and has no model yet.
-    expect((await handlers['bot:get'](P)).euroLimitOffered).toBe(false);
+    const euros = {
+      limit: { kind: 'eur' as const, perDay: 5 },
+      when: 'open' as const,
+      mainsOnly: false,
+    };
+    await expect(handlers['bot:save'](P, euros)).rejects.toThrow(
+      BOT_REFUSALS.euros,
+    );
     expect(await handlers['bot:test'](P, 'claude-code:sonnet')).toEqual({
       ok: true,
     });
@@ -1094,7 +1105,7 @@ describe('the model test', () => {
       testedModel: 'claude-code:sonnet',
       enabled: true,
     });
-    expect((await handlers['bot:get'](P)).euroLimitOffered).toBe(true);
+    expect((await handlers['bot:save'](P, euros)).limit.kind).toBe('eur');
   });
 });
 
@@ -1291,7 +1302,12 @@ describe('an agent per bot', () => {
       agents: { 'security-auditor': UNPRICED },
     });
     await h()['bot:switchOn'](P, await seenAll());
-    expect((await h()['bot:get'](P)).euroLimitOffered).toBe(true);
+    const saved = await h()['bot:save'](P, {
+      limit: { kind: 'eur', perDay: 5 },
+      when: 'open',
+      mainsOnly: false,
+    });
+    expect(saved.limit.kind).toBe('eur');
   });
   it('a limit in euros needs a priced model for every bot that is on here', async () => {
     await h()['bot:add'](P, 'scope-guard');
@@ -1306,12 +1322,10 @@ describe('an agent per bot', () => {
       agents: { 'scope-guard': UNPRICED },
     });
     await h()['bot:switchOn'](P, await seenAll());
-    expect((await h()['bot:get'](P)).euroLimitOffered).toBe(false);
     await expect(h()['bot:save'](P, euros)).rejects.toThrow(BOT_REFUSALS.euros);
     expect(botsOf(all, P).limit.kind).toBe('tokens');
     // Off here, it is not in the way.
     await h()['bot:botOff'](P, 'scope-guard', true);
-    expect((await h()['bot:get'](P)).euroLimitOffered).toBe(true);
     await h()['bot:save'](P, euros);
     // On again it waits by itself; the limit there is can still be lowered.
     await h()['bot:botOff'](P, 'scope-guard', false);

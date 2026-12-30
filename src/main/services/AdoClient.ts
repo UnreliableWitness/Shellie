@@ -21,6 +21,7 @@ import type {
 } from '../../shared/types';
 import { isAnyBotComment } from '../../shared/botImplement';
 import { errorMessage } from '../../shared/errors';
+import { sameName } from '../../shared/text';
 import { sleep } from '../async';
 import { prWebUrl } from './azureRepos';
 import {
@@ -32,6 +33,17 @@ import {
   type KindTags,
   parseTags,
 } from '../../shared/botTags';
+import {
+  buildBotLookWiql,
+  buildKeeperLookWiql,
+  buildStaleClaimWiql,
+  buildStaleKeeperClaimWiql,
+  buildTaggedWiql,
+  buildWiql,
+  strictTime,
+  wiqlString,
+  wiqlTime,
+} from '../trackers/azure/wiql';
 import { TrackerError, type TrackerErrorKind } from '../trackers/TrackerError';
 
 export class AdoError extends TrackerError {
@@ -51,7 +63,6 @@ const API = 'api-version=7.1';
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The most teams of a project whose members are read. */
 const TEAMS_READ = 20;
-const EXCLUDED_STATES = ['Closed', 'Removed', 'Done', 'Resolved'];
 const FIELDS = [
   'System.Id',
   'System.WorkItemType',
@@ -94,32 +105,6 @@ const hexColor = (c: unknown): string | null =>
     ? `#${c.replace('#', '').toLowerCase()}`
     : null;
 
-const wiqlString = (s: string) => `'${s.replaceAll("'", "''")}'`;
-
-export function buildWiql(opts: {
-  scope: 'sprint' | 'mine';
-  text: string;
-  iterationPath: string | null;
-}): string {
-  const where = [
-    '[System.TeamProject] = @project',
-    `[System.State] NOT IN (${EXCLUDED_STATES.map(wiqlString).join(', ')})`,
-  ];
-  if (opts.scope === 'mine') where.push('[System.AssignedTo] = @Me');
-  else if (opts.iterationPath)
-    where.push(`[System.IterationPath] = ${wiqlString(opts.iterationPath)}`);
-  const text = opts.text.trim();
-  if (text.length > 0) {
-    const title = `[System.Title] CONTAINS ${wiqlString(text)}`;
-    where.push(
-      /^\d+$/.test(text) && Number(text) >= 1 && Number(text) <= 2147483647
-        ? `([System.Id] = ${Number(text)} OR ${title})`
-        : title,
-    );
-  }
-  return `SELECT [System.Id] FROM WorkItems WHERE ${where.join(' AND ')} ORDER BY [System.ChangedDate] DESC`;
-}
-
 const BOT_FIELDS = [
   'System.TeamProject',
   'System.WorkItemType',
@@ -135,68 +120,6 @@ const BOT_FIELDS = [
 const BOT_LOOK = 20;
 /** How many items with given tags are read in one go. */
 const TAGGED_MAX = 100;
-const NOT_CLOSED = `[System.State] NOT IN (${EXCLUDED_STATES.map(wiqlString).join(', ')})`;
-
-/** `since` as WIQL takes it with `timePrecision`; throws on anything that is not a date. */
-function wiqlTime(iso: string): string {
-  return wiqlString(strictTime(iso).toISOString());
-}
-
-/** An ISO UTC time and nothing else; Date.parse alone takes far too much for something that goes into a query. */
-function strictTime(iso: string): Date {
-  const at = new Date(
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(iso) ? iso : NaN,
-  );
-  if (Number.isNaN(at.getTime())) throw new Error(`Not a date: ${iso}`);
-  return at;
-}
-
-const sameProject = (a: string, b: string) =>
-  a.toLowerCase() === b.toLowerCase();
-
-/**
- * New, open work items no bot has touched, oldest first. Tags match whole tags, whatever their case.
- * `excludeIds` are items the asking computer is leaving alone for now, so they cannot fill the look and hide newer ones.
- */
-export function buildBotLookWiql(
-  sinceIso: string,
-  excludeIds: number[] = [],
-  tags: KindTags = BOT_TAGS,
-): string {
-  if (!excludeIds.every((id) => Number.isSafeInteger(id) && id > 0))
-    throw new Error('Not work item ids');
-  const skipped =
-    excludeIds.length > 0
-      ? ` AND [System.Id] NOT IN (${excludeIds.join(', ')})`
-      : '';
-  const untouched = [tags.done, tags.claim, tags.failed]
-    .map((t) => `NOT [System.Tags] CONTAINS ${wiqlString(t)}`)
-    .join(' AND ');
-  return `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND ${NOT_CLOSED} AND [System.CreatedDate] >= ${wiqlTime(sinceIso)} AND ${untouched}${skipped} ORDER BY [System.CreatedDate] ASC`;
-}
-
-/** Open work items that carry every tag of `all` and none of `none`, oldest first. */
-function buildTaggedWiql(
-  o: { all: string[]; none: string[]; createdSince: string },
-  excludeIds: number[],
-): string {
-  const tags = [
-    ...o.all.map((t) => `[System.Tags] CONTAINS ${wiqlString(t)}`),
-    ...o.none.map((t) => `NOT [System.Tags] CONTAINS ${wiqlString(t)}`),
-  ]
-    .map((t) => ` AND ${t}`)
-    .join('');
-  return `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND ${NOT_CLOSED} AND [System.CreatedDate] >= ${wiqlTime(o.createdSince)}${tags}${idsLeftOut(excludeIds)} ORDER BY [System.CreatedDate] ASC`;
-}
-
-/** Open work items a computer is working on, the longest untouched first. */
-export function buildStaleClaimWiql(
-  sinceIso: string,
-  tags: KindTags = BOT_TAGS,
-): string {
-  return `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND ${NOT_CLOSED} AND [System.CreatedDate] >= ${wiqlTime(sinceIso)} AND [System.Tags] CONTAINS ${wiqlString(tags.claim)} ORDER BY [System.ChangedDate] ASC`;
-}
-
 function botItem(w: {
   id?: unknown;
   rev?: unknown;
@@ -223,39 +146,6 @@ function botItem(w: {
         ? f['Microsoft.VSTS.Common.ClosedDate']
         : null,
   };
-}
-
-const CLOSED_DATE = '[Microsoft.VSTS.Common.ClosedDate]';
-const idsLeftOut = (excludeIds: number[]): string => {
-  if (!excludeIds.every((id) => Number.isSafeInteger(id) && id > 0))
-    throw new Error('Not work item ids');
-  return excludeIds.length > 0
-    ? ` AND [System.Id] NOT IN (${excludeIds.join(', ')})`
-    : '';
-};
-
-/**
- * Work items closed since `sinceIso` that the Brain keeper has not touched, oldest closed first. "Closed" is what
- * has a closing time: the state's name differs by process (Basic says Done), the field does not (seen 2026-12-06,
- * `tools/ado/keeper-facts-check.mjs`).
- */
-export function buildKeeperLookWiql(
-  sinceIso: string,
-  excludeIds: number[] = [],
-  tags: KindTags = KEEPER_TAGS,
-): string {
-  const untouched = [tags.done, tags.claim, tags.failed]
-    .map((t) => `NOT [System.Tags] CONTAINS ${wiqlString(t)}`)
-    .join(' AND ');
-  return `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND ${CLOSED_DATE} >= ${wiqlTime(sinceIso)} AND ${untouched}${idsLeftOut(excludeIds)} ORDER BY ${CLOSED_DATE} ASC`;
-}
-
-/** Closed work items a computer's keeper is working on, the longest untouched first. */
-export function buildStaleKeeperClaimWiql(
-  sinceIso: string,
-  tags: KindTags = KEEPER_TAGS,
-): string {
-  return `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND ${CLOSED_DATE} >= ${wiqlTime(sinceIso)} AND [System.Tags] CONTAINS ${wiqlString(tags.claim)} ORDER BY [System.ChangedDate] ASC`;
 }
 
 /** `vstfs:///Git/PullRequestId/<project id>%2f<repo id>%2f<id>`, as a work item's relation names a pull request. */
@@ -290,7 +180,6 @@ export type { AdoWiki, AdoWikiPage };
 type RawWikiPage = {
   path: string;
   gitItemPath: string;
-  isParentPage?: boolean;
   subPages?: RawWikiPage[];
 };
 
@@ -386,7 +275,7 @@ type AdoStateMeta = {
   category: string | null;
 };
 /** A work item type as Azure DevOps words it. */
-export type AdoTypeMeta = Omit<WorkItemTypeMeta, 'icon' | 'states'> & {
+type AdoTypeMeta = Omit<WorkItemTypeMeta, 'icon' | 'states'> & {
   iconUrl: string | null;
   states: AdoStateMeta[];
 };
@@ -971,7 +860,7 @@ export class AdoClient {
           `/_apis/wit/workitems/${id}?fields=${BOT_FIELDS.join(',')}&${API}`,
         ),
       );
-      return item && sameProject(item.project, project) ? item : null;
+      return item && sameName(item.project, project) ? item : null;
     } catch (e) {
       if (e instanceof AdoError && e.kind === 'not-found') return null;
       throw e;
@@ -1030,8 +919,47 @@ export class AdoClient {
     }[];
     return raw.flatMap((w) => {
       const item = botItem(w);
-      return item && sameProject(item.project, project) ? [item] : [];
+      return item && sameName(item.project, project) ? [item] : [];
     });
+  }
+
+  /** The items of a look, those that carry one of the bot's tags left out. */
+  private async untouched(
+    project: string,
+    wiql: string,
+    tags: KindTags,
+  ): Promise<BotItem[]> {
+    const ids = await this.wiqlIds(project, wiql, {
+      timePrecision: true,
+      top: BOT_LOOK,
+    });
+    const items = await this.botItems(project, ids.slice(0, BOT_LOOK));
+    // The query and the read are two moments; a tag may have landed in between.
+    return items.filter(
+      (i) =>
+        !hasTag(i.tags, tags.done) &&
+        !hasTag(i.tags, tags.claim) &&
+        !hasTag(i.tags, tags.failed),
+    );
+  }
+
+  /** The items of a query for claims that still carry the claim and did not change since `olderThanIso`. */
+  private async staleClaims(
+    project: string,
+    wiql: string,
+    olderThanIso: string,
+    tags: KindTags,
+  ): Promise<BotItem[]> {
+    const mark = strictTime(olderThanIso).getTime();
+    const ids = await this.wiqlIds(project, wiql, {
+      timePrecision: true,
+      top: BOT_LOOK,
+    });
+    const items = await this.botItems(project, ids.slice(0, BOT_LOOK));
+    return items.filter(
+      (i) =>
+        hasTag(i.tags, tags.claim) && new Date(i.changedDate).getTime() < mark,
+    );
   }
 
   /** New, open items of the project created since `sinceIso` that no bot has touched: oldest first, at most 20. */
@@ -1042,18 +970,10 @@ export class AdoClient {
     /** The bot's three tags; BOT_TAGS's when left out. */
     tags: KindTags = BOT_TAGS,
   ): Promise<BotItem[]> {
-    const ids = await this.wiqlIds(
+    return this.untouched(
       project,
       buildBotLookWiql(sinceIso, excludeIds, tags),
-      { timePrecision: true, top: BOT_LOOK },
-    );
-    const items = await this.botItems(project, ids.slice(0, BOT_LOOK));
-    // The query and the read are two moments; a tag may have landed in between.
-    return items.filter(
-      (i) =>
-        !hasTag(i.tags, tags.done) &&
-        !hasTag(i.tags, tags.claim) &&
-        !hasTag(i.tags, tags.failed),
+      tags,
     );
   }
 
@@ -1079,19 +999,11 @@ export class AdoClient {
     olderThanIso: string,
     tags: KindTags = BOT_TAGS,
   ): Promise<BotItem[]> {
-    const mark = strictTime(olderThanIso).getTime();
-    const ids = await this.wiqlIds(
+    return this.staleClaims(
       project,
       buildStaleClaimWiql(sinceIso, tags),
-      {
-        timePrecision: true,
-        top: BOT_LOOK,
-      },
-    );
-    const items = await this.botItems(project, ids.slice(0, BOT_LOOK));
-    return items.filter(
-      (i) =>
-        hasTag(i.tags, tags.claim) && new Date(i.changedDate).getTime() < mark,
+      olderThanIso,
+      tags,
     );
   }
 
@@ -1103,20 +1015,12 @@ export class AdoClient {
     /** The bot's three tags; KEEPER_TAGS's when left out. */
     tags: KindTags = KEEPER_TAGS,
   ): Promise<BotItem[]> {
-    const ids = await this.wiqlIds(
+    const items = await this.untouched(
       project,
       buildKeeperLookWiql(sinceIso, excludeIds, tags),
-      { timePrecision: true, top: BOT_LOOK },
+      tags,
     );
-    const items = await this.botItems(project, ids.slice(0, BOT_LOOK));
-    // The query and the read are two moments; a tag may have landed in between.
-    return items.filter(
-      (i) =>
-        i.closedDate !== null &&
-        !hasTag(i.tags, tags.done) &&
-        !hasTag(i.tags, tags.claim) &&
-        !hasTag(i.tags, tags.failed),
-    );
+    return items.filter((i) => i.closedDate !== null);
   }
 
   /** Closed items a computer's keeper claimed and has not touched since `olderThanIso`; at most 20. */
@@ -1126,16 +1030,11 @@ export class AdoClient {
     olderThanIso: string,
     tags: KindTags = KEEPER_TAGS,
   ): Promise<BotItem[]> {
-    const mark = strictTime(olderThanIso).getTime();
-    const ids = await this.wiqlIds(
+    return this.staleClaims(
       project,
       buildStaleKeeperClaimWiql(sinceIso, tags),
-      { timePrecision: true, top: BOT_LOOK },
-    );
-    const items = await this.botItems(project, ids.slice(0, BOT_LOOK));
-    return items.filter(
-      (i) =>
-        hasTag(i.tags, tags.claim) && new Date(i.changedDate).getTime() < mark,
+      olderThanIso,
+      tags,
     );
   }
 
@@ -1159,9 +1058,7 @@ export class AdoClient {
       if (e instanceof AdoError && e.kind === 'not-found') return [];
       throw e;
     }
-    if (
-      !sameProject(String(item.fields?.['System.TeamProject'] ?? ''), project)
-    )
+    if (!sameName(String(item.fields?.['System.TeamProject'] ?? ''), project))
       return [];
     const seen = new Set<string>();
     const out: ItemPullRequest[] = [];
@@ -1646,7 +1543,6 @@ export class AdoClient {
         out.push({
           path: p.path,
           gitItemPath: p.gitItemPath,
-          isParent: p.isParentPage === true,
         });
         walk(p.subPages);
       }

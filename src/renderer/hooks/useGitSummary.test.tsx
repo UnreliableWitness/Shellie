@@ -14,7 +14,6 @@ function start(missing: boolean) {
       branch: 'b',
       ahead: 0,
       behind: 0,
-      hasUpstream: false,
       files: [],
     }),
   });
@@ -43,7 +42,6 @@ describe('useGitSummary', () => {
       branch: 'b',
       ahead: 0,
       behind: 0,
-      hasUpstream: false,
       files: [{ status: 'M', path: 'a.txt' }],
     });
     let draws = 0;

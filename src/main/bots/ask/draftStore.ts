@@ -7,6 +7,7 @@ import {
   noDraft,
   type BotDraft,
 } from '../../../shared/botAsk';
+import { serialByKey } from '../../async';
 import { writeJsonAtomic } from '../../fsRetry';
 
 const FileSchema = z.object({
@@ -33,7 +34,7 @@ export function createDraftStore(botsDir: string) {
     }
   };
   // One writer at a time per project, so two changes never read the same file and lose one.
-  const queues = new Map<string, Promise<unknown>>();
+  const inTurn = serialByKey();
   return {
     async all(project: string): Promise<Record<string, BotDraft>> {
       return (await read(project)).drafts;
@@ -47,22 +48,18 @@ export function createDraftStore(botsDir: string) {
       botId: string,
       fn: (d: BotDraft) => BotDraft | null,
     ): Promise<BotDraft | null> {
-      const run = (queues.get(project) ?? Promise.resolve())
-        .catch(() => undefined)
-        .then(async () => {
-          const file = await read(project);
-          const made = fn(file.drafts[botId] ?? noDraft());
-          const next = made && {
-            ...made,
-            asks: made.asks.slice(-BOT_ASKS_KEPT),
-          };
-          if (next) file.drafts[botId] = next;
-          else delete file.drafts[botId];
-          await writeJsonAtomic(fileOf(project), file);
-          return next;
-        });
-      queues.set(project, run);
-      return run;
+      return inTurn(project, async () => {
+        const file = await read(project);
+        const made = fn(file.drafts[botId] ?? noDraft());
+        const next = made && {
+          ...made,
+          asks: made.asks.slice(-BOT_ASKS_KEPT),
+        };
+        if (next) file.drafts[botId] = next;
+        else delete file.drafts[botId];
+        await writeJsonAtomic(fileOf(project), file);
+        return next;
+      });
     },
   };
 }

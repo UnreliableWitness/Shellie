@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { findSecrets } from '../../../brain/secrets';
+import { findSecrets } from '../../../secrets/findSecrets';
 import { git } from '../../../test-helpers/gitRepo';
 import { FINE, makeShop, PLANTED, sortOut } from './shop';
 

@@ -4,6 +4,7 @@
  * is not one of this brain's (the project page included), a quote that is not on the page, or a pair a person removed
  * is dropped; the rest is kept.
  */
+import { asRecord } from '../../../shared/guards';
 import { HIDDEN_CHARS } from '../../../shared/projectRelations';
 import { MAX_LINK_TEXT } from '../../../shared/pageLinks';
 
@@ -14,7 +15,7 @@ type KeptLink = {
   quote: string;
 };
 type KeptUnsure = { page: string; repository: string; reason: string };
-export type LinkAnswer = {
+type LinkAnswer = {
   links: KeptLink[];
   unsure: KeptUnsure[];
   /** Entries left out: counted for telemetry, never named. */
@@ -41,10 +42,6 @@ export const plainLine = (v: unknown): string =>
 const folded = (s: string) =>
   s.replace(hidden, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
 
-const obj = (v: unknown): Record<string, unknown> | null =>
-  v && typeof v === 'object' && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : null;
 const str = (v: unknown): string | null =>
   typeof v === 'string' ? v.trim() : null;
 
@@ -61,7 +58,7 @@ export function linkAnswer(
     removed: Readonly<Record<string, readonly string[]>>;
   },
 ): LinkAnswer | null {
-  const top = obj(raw);
+  const top = asRecord(raw);
   if (!top) return null;
   if (!Array.isArray(top.links) && !Array.isArray(top.unsure)) return null;
   const texts = new Map<string, string>();
@@ -93,7 +90,7 @@ export function linkAnswer(
     0,
     MAX_ENTRIES,
   )) {
-    const e = obj(raw);
+    const e = asRecord(raw);
     const p = e && pair(e);
     const reason = e ? plainLine(e.reason) : '';
     const quote = e ? plainLine(e.quote) : '';
@@ -115,7 +112,7 @@ export function linkAnswer(
     0,
     MAX_ENTRIES,
   )) {
-    const e = obj(raw);
+    const e = asRecord(raw);
     const p = e && pair(e);
     const reason = e ? plainLine(e.reason) : '';
     if (!p || seen.has(p.key) || !reason) {

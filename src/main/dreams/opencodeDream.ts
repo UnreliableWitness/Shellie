@@ -63,12 +63,9 @@ const DISABLED = new Set<string>(['general', 'explore', 'title']);
  * The global config folder as OpenCode 1.19.3 computes it on every platform (`xdg-basedir`): `$XDG_CONFIG_HOME`, or
  * `~/.config` when that is unset or empty, joined with `opencode`.
  */
-function opencodeConfigDir(
-  env: NodeJS.ProcessEnv = process.env,
-  home = os.homedir(),
-): string {
+function opencodeConfigDir(env: NodeJS.ProcessEnv): string {
   return path.join(
-    env.XDG_CONFIG_HOME || path.join(home, '.config'),
+    env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'),
     'opencode',
   );
 }

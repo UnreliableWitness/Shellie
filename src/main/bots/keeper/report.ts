@@ -1,6 +1,7 @@
 import { occurrences, type KeeperEvidence } from '../../../shared/botKeeper';
 import { isShellieTarget, isWayTarget } from '../../brain/projectGuard';
-import { obj } from '../report';
+import { linesIn, obj } from '../report';
+import { oneLine } from '../../../shared/text';
 
 /** How long the parts of a proposal may be. A keeper changes a passage, not a page. */
 export const KEEPER_LIMITS = {
@@ -12,7 +13,7 @@ export const KEEPER_LIMITS = {
 } as const;
 
 /** What a keeper run found, after every line of it was checked against what the run could really read. */
-export type CheckedKeeperReport =
+type CheckedKeeperReport =
   | { result: 'nothing' }
   | {
       result: 'proposal';
@@ -41,7 +42,7 @@ export type KeeperWorld = {
 };
 
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
-const squash = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+const squash = (s: string) => oneLine(s).toLowerCase();
 
 /** A page of the brain's wiki and nothing else: no way out of the folder, no other kind of file. */
 const PAGE = /^wiki\/[\w][\w .-]*(\/[\w][\w .-]*)*\.md$/;
@@ -70,17 +71,7 @@ function evidenceOf(raw: unknown, world: KeeperWorld): KeeperEvidence | null {
     const file = str(e.file).trim();
     const count = repo && file ? world.fileLines(repo, file) : null;
     if (count === null) return null;
-    const l = e.lines;
-    const lines =
-      Array.isArray(l) &&
-      l.length === 2 &&
-      Number.isInteger(l[0]) &&
-      Number.isInteger(l[1]) &&
-      l[0] >= 1 &&
-      l[0] <= l[1] &&
-      l[1] <= count
-        ? ([l[0], l[1]] as [number, number])
-        : undefined;
+    const lines = linesIn(e.lines, count);
     return lines
       ? { kind: 'file', repo, file, lines }
       : { kind: 'file', repo, file };
@@ -109,7 +100,7 @@ export function checkKeeperReport(
   if (!r) return { failed: 'no report' };
   if (r.result === 'nothing') return { result: 'nothing' };
   if (r.result === 'question') {
-    const question = str(r.question).replace(/\s+/g, ' ').trim();
+    const question = oneLine(str(r.question));
     return question && question.length <= KEEPER_LIMITS.question
       ? { result: 'question', question }
       : { failed: 'no readable question' };
@@ -120,7 +111,7 @@ export function checkKeeperReport(
   if (!isWikiPage(page)) return { failed: 'a page that is not in the wiki' };
   const before = str(r.before);
   const after = str(r.after);
-  const why = str(r.why).replace(/\s+/g, ' ').trim();
+  const why = oneLine(str(r.why));
   if (after.trim() === '' || after === before)
     return { failed: 'a proposal that changes nothing' };
   // A long `before` would be a page replaced as a whole: a keeper changes a passage.

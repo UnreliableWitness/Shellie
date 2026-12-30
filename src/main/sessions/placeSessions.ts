@@ -11,7 +11,7 @@ import { isInside, pathKey } from '../paths';
 import type { FoundSession } from './allSessions';
 import { realFolders } from './realFolders';
 
-export type Placed = {
+type Placed = {
   session: FoundSession;
   /** Empty for a session placed by hand, which is in a brain but in no repository Shellie knows. */
   repoId: string;

@@ -7,8 +7,6 @@ import { sqlReader } from './sql';
 import { storageReader } from './storage';
 import type { DeepReader } from './types';
 
-export type { DeepReader } from './types';
-
 const READERS: readonly DeepReader[] = [
   containerAppReader,
   siteReader,

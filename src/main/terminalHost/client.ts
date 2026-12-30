@@ -15,7 +15,7 @@ import {
 
 type HostFiles = ReturnType<typeof hostFiles>;
 
-export type PtyOptions = {
+type PtyOptions = {
   file: string;
   args: string[];
   cols: number;

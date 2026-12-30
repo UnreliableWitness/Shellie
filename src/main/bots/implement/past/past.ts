@@ -80,7 +80,7 @@ const isJudged = (r: Record<string, unknown>): boolean =>
   'verdict' in r && 'why' in r;
 
 /** What the second agent said; null when it is no answer. */
-export function readJudged(raw: unknown): Judged | null {
+function readJudged(raw: unknown): Judged | null {
   const r = obj(raw);
   const verdict = text(r?.verdict);
   const why = text(r?.why);

@@ -9,13 +9,7 @@ import {
   makeRepo,
 } from '../test-helpers/gitRepo';
 import { unattendedConfig } from './dreamGit';
-import {
-  CODE_TASK_MAX,
-  mergedCode,
-  mergeOf,
-  readCode,
-  renderCode,
-} from './taskCode';
+import { CODE_TASK_MAX, mergeOf, readCode, renderCode } from './taskCode';
 
 const gc = new GitClient();
 afterEach(cleanupTempRepos);
@@ -28,6 +22,15 @@ const o = (repo: string, extra: object = {}) => ({
   config: unattendedConfig(path.join(path.dirname(repo), 'nohooks')),
   ...extra,
 });
+/** The merged code of the task, or null when it is not merged into `targetRef`. */
+async function mergedCode(
+  git: Parameters<typeof mergeOf>[0],
+  repoPath: string,
+  o: Parameters<typeof mergeOf>[2],
+) {
+  const merge = await mergeOf(git, repoPath, o);
+  return merge && readCode(git, repoPath, o.config, merge);
+}
 const head = (repo: string, ref = 'HEAD') => git(repo, 'rev-parse', ref).trim();
 
 /** A branch task/1 with two commits off main. Returns the base sha. */

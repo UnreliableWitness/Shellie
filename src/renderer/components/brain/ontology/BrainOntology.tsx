@@ -7,7 +7,7 @@ import type {
 } from '../../../../shared/brainOntologyMap';
 import { errorMessage } from '../../../../shared/errors';
 import type { SentenceProblem } from '../../../../shared/ontologySentences';
-import { plural } from '../../../../shared/text';
+import { escapeRegExp, plural } from '../../../../shared/text';
 import { api } from '../../../api';
 import { HelpTip } from '../../ui';
 import { Failed, Loading, Stale } from '../../ui/LoadState';
@@ -60,7 +60,7 @@ function lineOf(text: string, sentences: string): number {
 function ownLineOf(text: string, k: OntologyKind): number {
   const block = lineOf(text, k.sentences);
   if (block > 0 || !k.extended) return block;
-  const words = kindWords(k.name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const words = escapeRegExp(kindWords(k.name));
   const about = new RegExp(
     `^(an? ${words} (must|may|is|has|\\w+s) |at least one thing .+ an? ${words}\\.$)`,
     'i',
@@ -91,7 +91,6 @@ export function BrainOntology({
   onChanged,
   onOpenPage,
   onUpdateSkills,
-  kind,
   page,
 }: {
   brainId: string;
@@ -107,8 +106,6 @@ export function BrainOntology({
   onOpenPage: (path: string) => void;
   /** Where the brain's skills are updated. */
   onUpdateSkills: () => void;
-  /** The kind to open on. */
-  kind?: string;
   /** A page to open on: the kind it does not fit. */
   page?: string;
 }) {
@@ -125,7 +122,7 @@ export function BrainOntology({
   useEffect(() => {
     if (saved) setMapAt(new Date());
   }, [saved]);
-  const [selected, setSelected] = useState<string | null>(kind ?? null);
+  const [selected, setSelected] = useState<string | null>(null);
   const [tab, setTab] = useState<'own' | 'builtIn'>('own');
   const [showFile, setShowFile] = useState(false);
   const [question, setQuestion] = useState<number | null>(null);
@@ -182,9 +179,6 @@ export function BrainOntology({
       ) ?? saved.kinds.find((x) => x.inside.some((p) => p.page === page));
     if (k) setSelected(k.name);
   }, [saved, page]);
-  useEffect(() => {
-    if (kind) setSelected(kind);
-  }, [kind]);
 
   // Opened on a kind (from Health): its text is shown once there is text to show.
   useEffect(() => {

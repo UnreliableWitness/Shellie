@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findSecrets, secretMessage, secretValues } from './secrets';
+import { findSecrets, secretMessage, secretValues } from './findSecrets';
 
 describe('findSecrets', () => {
   it('finds the common credential shapes, once per kind, with the first line', () => {

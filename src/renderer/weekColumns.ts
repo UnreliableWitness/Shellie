@@ -1,7 +1,7 @@
 import type { WeekRow } from '../shared/time';
 
 /** A block in a day's column: one task, and the seconds worked on it before the next task took over. */
-export type DayBlock = {
+type DayBlock = {
   taskId: string;
   seconds: number;
   /** Time booked by hand at Finish for a task with no measured time in the week; drawn lighter. */

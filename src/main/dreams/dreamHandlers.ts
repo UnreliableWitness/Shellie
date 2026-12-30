@@ -16,6 +16,7 @@ import {
   type AskStep,
 } from '../../shared/askProgress';
 import { claudeEvent, opencodeStep, progressLog } from '../ask/steps';
+import { serial as makeSerial } from '../async';
 import { isOpencodeModel } from '../../shared/brain';
 import {
   canSwitchOn,
@@ -36,6 +37,7 @@ import {
   pruneDreaming,
   type DreamingAll,
   dreamBriefing,
+  isTaken,
   askEndedBadly,
   redoAt,
   undoAt,
@@ -47,16 +49,12 @@ import type { BrainStore } from '../brain/BrainStore';
 import type { Handlers } from '../../shared/ipc';
 import type { AppSettings } from '../../shared/usage';
 import { recordRun, type RunRecorder } from '../brain/runRecorder';
-import { findSecrets } from '../brain/secrets';
+import { findSecrets } from '../secrets/findSecrets';
 import { pathExists, removeTree } from '../fsRetry';
 import type { Platform } from '../platform/Platform';
 import { samePath } from '../paths';
 import { configFlags, type GitClient } from '../services/GitClient';
-import {
-  programMissing,
-  timedOut,
-  type runWithInput,
-} from '../services/prSummary';
+import { programMissing, timedOut, type runWithInput } from '../agents/run';
 import type { DreamStore } from './DreamStore';
 import { DREAM_READ_TIMEOUT_MS, proposalDiff, proposalFile } from './dreamDiff';
 import {
@@ -79,10 +77,9 @@ import {
   type DreamCallDeps,
   DreamFailed,
   DreamStopped,
-  RUN_GRACE_MS,
   sessionOf,
-  settledWithin,
 } from './dreamRun';
+import { RUN_GRACE_MS, settledWithin } from '../agents/endRun';
 import {
   enabledProps,
   resultProps,
@@ -179,8 +176,8 @@ async function phrased<T>(message: string, fn: () => Promise<T>): Promise<T> {
 }
 
 /**
- * The dream calls answered here. `dream:pr` and `dream:prTarget` are answered beside the tasks' own push and pull
- * request code (`src/main/ipc/handlers.ts`), through `DreamApi.publish`.
+ * The dream calls answered here. `dream:pr` and `dream:prTarget` are answered in `sendDream.ts`, through
+ * `DreamApi.publish`.
  */
 type DreamChannel = Exclude<
   Extract<keyof Handlers, `dream:${string}`>,
@@ -378,12 +375,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
   const now = d.now ?? Date.now;
   const event: DreamEvent = (name, props) => sendSafely(d.event, name, props);
   // Drop, discard and open as task change the open result: one after another.
-  let chain: Promise<unknown> = Promise.resolve();
-  const serial = <T>(fn: () => Promise<T>): Promise<T> => {
-    const p = chain.then(fn);
-    chain = p.catch(() => undefined);
-    return p;
-  };
+  const serial = makeSerial();
 
   /** The scheduler, for a call that writes the dream store: it is loaded once the scheduler started. */
   const started = () => {
@@ -424,7 +416,6 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     return { before: seen.before ?? after, after };
   };
 
-  /** A narrowing that leaves no limit or no repo to dream about switches dreaming off with it. */
   /**
    * Each ticked brain marked as confirmed for the project's brain of now: called only where the owner confirmed what
    * the settings send (a save that widens nothing or was confirmed, and switching on).
@@ -441,6 +432,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     ),
   });
 
+  /** A narrowing that leaves no limit or no repo to dream about switches dreaming off with it. */
   const narrowed = (s: DreamingSettings): DreamingSettings => ({
     ...s,
     enabled: s.enabled && canSwitchOn(s) === null,
@@ -1391,12 +1383,6 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     }
   };
 
-  /** Sent, opened as a task, added to the brain, or its side closed: done with it. */
-  const done = (r: DreamResult, p: DreamProposal) =>
-    p.target === 'brain'
-      ? p.skipped === false || Boolean(r.brain?.done)
-      : r.repoDone !== null;
-
   /**
    * Undo puts a proposal back to its newest kept adjustment's `before` and marks that row undone (Redo can put
    * the change back); redo puts the newest undone row's `after` back and refuses a dropped proposal.
@@ -1415,7 +1401,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
         const p = r.proposals.find((x) => x.id === proposalId);
         if (!p) throw refuse('This dream has no such proposal');
         if (!undo && p.dropped) throw refuse(ASK.dropped);
-        if (done(r, p)) throw refuse(NOT_CHANGEABLE);
+        if (isTaken(r, p)) throw refuse(NOT_CHANGEABLE);
         if (asks.has(repoId)) throw refuse(ASK.busy);
         const list = p.adjustments ?? [];
         const at = undo ? undoAt(list) : redoAt(list);
@@ -1614,7 +1600,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           const r = openResult(repoId);
           const p = r.proposals.find((x) => x.id === proposalId);
           if (!p) throw refuse('This dream has no such proposal');
-          if (done(r, p)) throw refuse(NOT_CHANGEABLE);
+          if (isTaken(r, p)) throw refuse(NOT_CHANGEABLE);
           await d.store.setDropped(repoId, proposalId, dropped === true);
           d.broadcast();
         }),
@@ -1639,7 +1625,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           // A conflict has no page to change: the owner settles it in the brain.
           if (brain && p.kind === 'conflict') throw refuse(ASK.conflict);
           if (p.dropped) throw refuse(ASK.dropped);
-          if (done(r, p)) throw refuse(NOT_CHANGEABLE);
+          if (isTaken(r, p)) throw refuse(NOT_CHANGEABLE);
           if (asks.has(repoId)) throw refuse(ASK.running);
           const repo = repoOf(repoId);
           if (!repo) throw refuse(ASK.start);

@@ -25,8 +25,10 @@ import { ontologyMapFrom, type MapState } from './map';
 import {
   buildOntology,
   loadOntology,
+  newProblem,
   ontologyFiles,
   readModule,
+  refuseEdited,
   type OntologyProblem,
 } from './modules';
 import { moduleYaml, readProposal, readRecord } from './proposal';
@@ -187,17 +189,7 @@ function writeModule(
     const name = ownModuleName(brainName);
     const file = fileOf(name);
     const abs = absPath(dir, file);
-    const edited = await git.run(dir, [
-      '--literal-pathspecs',
-      'status',
-      '--porcelain',
-      '--',
-      file,
-    ]);
-    if (edited.trim())
-      throw new Error(
-        `${file} has a change that is not committed; keep or undo it first.`,
-      );
+    await refuseEdited(git, dir, file);
     const was = await readOrNull(abs);
     let existing: OntologyModule | null = null;
     if (was !== null) {
@@ -219,11 +211,7 @@ function writeModule(
 
     const before = await loadOntology(dir);
     await putBytes(abs, Buffer.from(moduleYaml(module), 'utf8'));
-    const key = (p: OntologyProblem) => `${p.file}\n${p.detail}`;
-    const known = new Set(before.problems.map(key));
-    const fresh = (await loadOntology(dir)).problems.find(
-      (p) => !known.has(key(p)),
-    );
+    const fresh = await newProblem(before.problems, dir);
     if (fresh) {
       await putBytes(abs, was);
       throw new Error(`The ontology could not be saved: ${fresh.detail}`);

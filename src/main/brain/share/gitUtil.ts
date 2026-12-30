@@ -19,6 +19,13 @@ export const lines = (text: string): string[] =>
     .map((l) => l.trim())
     .filter(Boolean);
 
+/** The paths of `git status --porcelain -z --no-renames`: with renames, one is two records and this reads them wrong. */
+export const statusPaths = (text: string): string[] =>
+  text
+    .split('\0')
+    .filter((e) => e.length > 3)
+    .map((e) => e.slice(3));
+
 /** For reading the history the same way everywhere: no replaced objects, no signature lines, UTF-8 out. */
 export const READ_FLAGS = [
   '--no-replace-objects',
@@ -38,6 +45,18 @@ export const succeeds = (
     () => true,
     () => false,
   );
+
+/** Commits one staged file alone; nothing staged (the same text written again) is no commit. */
+export async function commitIfStaged(
+  git: GitRun,
+  dir: string,
+  file: string,
+  message: string,
+): Promise<void> {
+  if (await succeeds(git, dir, ['diff', '--cached', '--quiet', '--', file]))
+    return;
+  await git.run(dir, ['commit', '-q', '-m', message, '--', file]);
+}
 
 export const headOf = async (git: GitRun, dir: string): Promise<string> =>
   (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
@@ -130,8 +149,6 @@ export async function withPrivateIndex(
     await fs.rm(index, { force: true });
   }
 }
-
-export { isRecord };
 
 /** The JSON value of `text`; null when it is not JSON. */
 export function parseJsonOrNull(text: string): unknown {

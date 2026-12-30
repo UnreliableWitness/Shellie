@@ -1,7 +1,7 @@
 import { Dismiss16Regular } from '@fluentui/react-icons';
 import { useId } from 'react';
 import { dateTime } from '../../../format';
-import type { DraftFile, DraftMailAttachment } from './draft';
+import type { DraftFile, DraftMailAttachment } from './draftStorage';
 import { formatBytes } from './FileChip';
 
 /** When the mail was sent, written as dates are everywhere in the app; null when the mail does not say. */

@@ -1,9 +1,8 @@
 import type { AgentTool, Interval } from '../../shared/time';
-import { itemKey } from '../../shared/itemKey';
 import type { TrackerProvider } from '../../shared/trackers';
 import type { Task } from '../../shared/types';
 import { periodTime } from '../time/periodTime';
-import { baselineKey } from '../time/timeHandlers';
+import { baselineKeyOf } from '../time/timeHandlers';
 import { ledgerItem } from './attribute';
 import type { WorkItemTask } from './workItemsCsv';
 
@@ -38,6 +37,7 @@ export function workItemTasks(tasks: Task[], d: Deps): WorkItemTask[] {
     if (!conn) return [];
     const work = ledgerItem(conn, t, d.repoName(t));
     const item = work.workItemId === null ? null : t.workItem;
+    const key = item && baselineKeyOf(t, conn.id, conn.provider);
     const bookedAt = t.time ? Date.parse(t.time.bookedAt) : NaN;
     return [
       {
@@ -57,14 +57,7 @@ export function workItemTasks(tasks: Task[], d: Deps): WorkItemTask[] {
           t.time && bookedAt >= d.fromMs && bookedAt < d.toMs
             ? t.time.bookedSeconds
             : null,
-        estimateHours: item
-          ? d.baseline(
-              baselineKey(
-                conn.id,
-                itemKey(conn.provider, item.project, item.id),
-              ),
-            )
-          : null,
+        estimateHours: key === null ? null : d.baseline(key),
       },
     ];
   });

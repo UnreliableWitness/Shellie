@@ -81,10 +81,7 @@ const DOTNET_SUMMARY =
 const numberOf = (text: string, what: RegExp): number =>
   Number(what.exec(text)?.[1] ?? 0);
 
-export type TestCounts = Pick<
-  TestOutcome,
-  'passed' | 'failed' | 'failing' | 'breaks'
->;
+type TestCounts = Pick<TestOutcome, 'passed' | 'failed' | 'failing' | 'breaks'>;
 
 export function testReader(): {
   /** One line, without colour codes. */

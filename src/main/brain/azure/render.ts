@@ -5,6 +5,7 @@ import {
   type AzureProblem,
   type AzureEnvironmentResult,
 } from '../../../shared/brainAzure';
+import { asRecord } from '../../../shared/guards';
 import type { AzResource } from './az';
 import { lastSegment } from './readers/common';
 import type { SummaryLine } from './readers/types';
@@ -31,22 +32,18 @@ export function slug(text: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
+/**
+ * '<short type>-<name>', lowercase, [a-z0-9-]; the short type is the ARM type's last segment. A name over 80
+ * characters is cut and ends in '-' and the first 8 hex characters of a hash of the resource id.
+ */
 function baseName(res: AzResource): string {
   const shortType = slug(res.type.split('/').pop() ?? '') || 'resource';
   const name = slug(res.name) || 'unnamed';
   const full = `${shortType}-${name}`;
   if (full.length <= 80) return full;
-  // Long names are cut and tagged with a hash of the id, so the file does not depend on the other resources.
+  // A hash of the id, so the file does not depend on the other resources.
   const hash = createHash('sha256').update(res.id.toLowerCase()).digest('hex');
   return `${full.slice(0, 71).replace(/-+$/, '')}-${hash.slice(0, 8)}`;
-}
-
-/**
- * '<short type>-<name>.md', lowercase, [a-z0-9-]; the short type is the ARM type's last segment. A name over 80
- * characters is cut and ends in '-' and the first 8 hex characters of a hash of the resource id.
- */
-export function resourceFileName(res: AzResource): string {
-  return `${baseName(res)}.md`;
 }
 
 function byId(a: AzResource, b: AzResource): number {
@@ -218,10 +215,7 @@ export function parseResourceFile(text: string): {
   if (!id) return null;
   const body = all.slice(end + 1);
   const heading = body.find((l) => l.startsWith('# '));
-  const tags =
-    front.tags && typeof front.tags === 'object' && !Array.isArray(front.tags)
-      ? (front.tags as Record<string, string>)
-      : {};
+  const tags = (asRecord(front.tags) ?? {}) as Record<string, string>;
   const lines: SummaryLine[] = [];
   const kept: { label: string; text: string; readOn: string }[] = [];
   const deepLines: string[] = [];
@@ -271,10 +265,7 @@ export function parseJsonBlock(
   const close = lines.indexOf(fence, open + 1);
   if (close < 0) return null;
   try {
-    const v = JSON.parse(lines.slice(open + 1, close).join('\n')) as unknown;
-    return v && typeof v === 'object' && !Array.isArray(v)
-      ? (v as Record<string, unknown>)
-      : null;
+    return asRecord(JSON.parse(lines.slice(open + 1, close).join('\n')));
   } catch {
     return null;
   }

@@ -1,5 +1,5 @@
 import { PR_REQUEST_PREFIX } from '../../shared/prDraft';
-import type { Turn } from '../brain/sessionDigest';
+import type { Turn } from '../sessions/sessionDigest';
 import { PR_SHAPE } from '../services/prSummary';
 
 /**

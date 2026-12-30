@@ -7,7 +7,7 @@ import {
   type PastVerdict,
 } from '../../../../shared/botPast';
 import type { BotsView } from '../../../../shared/botView';
-import { compact, eur, plural } from '../../../format';
+import { compact, eur, plural, shortDate } from '../../../format';
 import { api } from '../../../api';
 import { HelpTip } from '../../ui';
 import { Refused } from '../BotBits';
@@ -23,8 +23,6 @@ const VERDICT: Record<PastVerdict, { says: string; tone: string }> = {
   failed: { says: 'No answer', tone: 'none' },
 };
 
-const day = (iso: string) =>
-  new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 const score = (t: PastTest): string => {
   const { good, of } = pastScore(t);
   return `${good} of ${of}`;
@@ -145,11 +143,11 @@ export function PastTests({
               have worked
             </p>
             <p className="muted small">
-              {day(shown.at)} · {botModelLabel(shown.model)} ·{' '}
+              {shortDate(shown.at)} · {botModelLabel(shown.model)} ·{' '}
               {compact(shown.tokens)} tokens
               {shown.eur !== null && ` · ${eur(shown.eur)}`}
               {before &&
-                ` · the same items on ${day(before.at)}: ${score(before)}`}
+                ` · the same items on ${shortDate(before.at)}: ${score(before)}`}
             </p>
             <ul className="bot-past-items">
               {shown.items.map((i) => (

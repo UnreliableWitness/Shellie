@@ -6,10 +6,8 @@ import {
   botsOff,
   botsView,
   botTeam,
-  fixerCard,
   keeperCard,
   MODEL,
-  reviewerCard,
 } from '../../test-helpers/botFixtures';
 import {
   COMPUTER_LIMIT_LINE,
@@ -20,23 +18,21 @@ import {
   hereLines,
   outcomeWords,
   placeLine,
-  shellieOf,
+  goneWords,
   startAgainWords,
   theTeam,
   weekTotal,
   doesWords,
-  tryLabel,
   usageWords,
   waitingForYou,
   weekOf,
-  AZURE_WORDS,
-  GITHUB_WORDS,
   chipOf,
   holdWords,
   inWords,
   nowOf,
   pauseLines,
 } from './botWords';
+import { AZURE_WORDS, GITHUB_WORDS } from '../../../shared/trackers';
 import {
   botGrant,
   GRANT_BEFORE_BUILDS,
@@ -121,7 +117,6 @@ describe('how the bots are doing now, in the words of the boards', () => {
       text: 'Anna’s computer is triaging #418',
       sub: 'since 09:41 · nothing for you to do',
     });
-    expect(shellieOf(null)).toBe('A colleague’s Shellie');
   });
   it('no computer is taking work', () => {
     const v = botsOff({ runners: [] });
@@ -483,11 +478,14 @@ describe('the Bots line in the left bar', () => {
   });
 });
 
-describe('words a pull request or a build bot needs', () => {
-  it('the try’s button says what the bot starts on', () => {
-    expect(tryLabel(botCard().bot)).toBe('Try it on an item');
-    expect(tryLabel(reviewerCard().bot)).toBe('Try it on a pull request');
-    expect(tryLabel(fixerCard().bot)).toBe('Try it on a failed build');
+describe('goneWords', () => {
+  it('says why a bot is not there', () => {
+    expect(goneWords({ brain: null, brainOutdated: false })).toBe(
+      'The project has no brain any more, so it has no bots.',
+    );
+    expect(goneWords({ brain: null, brainOutdated: true })).toMatch(
+      /needs a newer Shellie/,
+    );
   });
 });
 

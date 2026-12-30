@@ -31,7 +31,7 @@ export function json(
   };
 }
 
-export type Refusal =
+type Refusal =
   | 'bad_request'
   | 'unauthorized'
   | 'forbidden'

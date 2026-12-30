@@ -55,22 +55,13 @@ export async function readMailDecisions(
   return mailDecisionsOf(await readJson(absPath(dir, MAIL_DECISIONS_FILE)));
 }
 
-/**
- * The capture's `{"decisions": [...]}` line: the last line of the result that parses as a JSON object with a
- * `decisions` list (a line wrapped in backticks counts). Entries without a text `page` and `by` are dropped. Null when
- * there is no such line.
- */
-export function decisionsLine(
-  result: string | null | undefined,
-): { page: string; by: string }[] | null {
-  return splitDecisionsLine(result).decisions;
-}
-
 type Named = { page: string; by: string };
 
 /**
- * The result split into the capture's decisions line (as `decisionsLine` reads it) and the rest: the text a person
- * is shown, without the line. `rest` is the result as it was when there is no such line.
+ * The result split into the capture's `{"decisions": [...]}` line and the rest: the text a person is shown, without
+ * the line. That line is the last one that parses as a JSON object with a `decisions` list (a line wrapped in
+ * backticks counts); entries without a text `page` and `by` are dropped. Without such a line `decisions` is null and
+ * `rest` the result as it was.
  */
 export function splitDecisionsLine(result: string | null | undefined): {
   decisions: Named[] | null;

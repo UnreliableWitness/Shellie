@@ -91,7 +91,7 @@ describe('BrainsForConnection', () => {
     const { calls, tracked } = installFakeApi({
       'brain:wikis': () => [wiki],
       'brain:wikiPages': () => [
-        { path: '/Customers', gitItemPath: '/Customers.md', isParent: true },
+        { path: '/Customers', gitItemPath: '/Customers.md' },
       ],
       'brain:create': () => brain,
     });

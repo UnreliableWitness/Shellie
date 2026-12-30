@@ -25,7 +25,7 @@ import {
   progressLog,
 } from '../ask/steps';
 import { parseJsonc } from '../jsonc';
-import { programMissing } from '../services/prSummary';
+import { programMissing } from '../agents/run';
 import { askGiven } from './askGiven';
 import { opencodeFailure, type BrainJobDeps } from './jobs';
 import { opencodeResultWithSession } from './opencodeResult';

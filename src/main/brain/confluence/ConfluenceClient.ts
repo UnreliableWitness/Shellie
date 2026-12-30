@@ -59,7 +59,7 @@ const SpaceSchema = z.object({
   key: z.string(),
   name: z.string(),
 });
-export type Space = z.infer<typeof SpaceSchema>;
+type Space = z.infer<typeof SpaceSchema>;
 
 const ContainerSchema = z.object({
   id: z.string(),

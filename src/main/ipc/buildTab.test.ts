@@ -3,7 +3,7 @@ import { createReadStream, mkdtempSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import type { Turn } from '../brain/sessionDigest';
+import type { Turn } from '../sessions/sessionDigest';
 import { TabActivity } from '../attention/TabActivity';
 import type { TaskServices } from '../tasks/taskServices';
 import { brokenRead } from '../test-helpers/brokenRead';

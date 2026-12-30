@@ -7,7 +7,7 @@ import { reposPath } from './repos';
 export const BRAIN_TOPIC = 'shellie-brain';
 
 /** Why this person cannot have the repository made here; another name would not help. */
-export type CannotCreate = 'notAllowed' | 'otherOwner' | 'privateRefused';
+type CannotCreate = 'notAllowed' | 'otherOwner' | 'privateRefused';
 
 export class CannotCreateRepo extends Error {
   constructor(

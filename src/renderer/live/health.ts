@@ -14,7 +14,7 @@ import { plural } from '../../shared/text';
  * figures of now, or from what is usual while those are not known. Pure.
  */
 
-export type Finding = {
+type Finding = {
   /** Of a service its key, of a call `partKey` of both. */
   key: string;
   /** Where to look: the service, or both ends of the call. */
@@ -36,7 +36,7 @@ export type Health = {
 };
 
 /** A call that takes this long is slow, whatever is usual. */
-export const SLOW_MS = 500;
+const SLOW_MS = 500;
 /** The slowest is told of from here on, also when it is not slow. */
 const WORTH_MS = 200;
 /** So many requests are to be expected in the minutes of now before none at all is worth a word. */
@@ -44,7 +44,7 @@ const EXPECTED = 20;
 const MOST = 6;
 
 /** Clearly slower than usual: twice, and by more than somebody would call noise. */
-export const isSlower = (n: Now, usual: Usual | null): boolean =>
+const isSlower = (n: Now, usual: Usual | null): boolean =>
   n.times >= 5 &&
   n.ms !== null &&
   usual !== null &&

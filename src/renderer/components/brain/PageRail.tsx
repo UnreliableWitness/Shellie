@@ -6,6 +6,37 @@ import { sourceLabel } from './recent';
 /** A heading of the page body, as the outline lists it. */
 export type RailHeading = { id: string; text: string; level: 2 | 3 };
 
+/** A section of the rail with links to pages or sources; nothing without any. */
+function RailPages({
+  label,
+  paths,
+  nameOf,
+  onOpen,
+}: {
+  label: string;
+  paths: string[];
+  nameOf: (path: string) => string;
+  onOpen: (path: string) => void;
+}) {
+  if (paths.length === 0) return null;
+  return (
+    <section className="brain-rail-section" aria-label={label}>
+      <h3 className="brain-rail-label">{label}</h3>
+      {paths.map((p) => (
+        <button
+          key={p}
+          type="button"
+          className="brain-rail-link"
+          title={p}
+          onClick={() => onOpen(p)}
+        >
+          {nameOf(p)}
+        </button>
+      ))}
+    </section>
+  );
+}
+
 /**
  * Details, beside a page in the Read view: its outline (h2/h3, a click scrolls there), the pages that link to it, the sources
  * it cites, then its labels (confidence, verified, updated) and Mark verified. A section with nothing in it is left out.
@@ -53,38 +84,18 @@ export function PageRail({
           ))}
         </section>
       )}
-      {row.linkedFrom.length > 0 && (
-        <section className="brain-rail-section" aria-label="Linked from">
-          <h3 className="brain-rail-label">Linked from</h3>
-          {row.linkedFrom.map((p) => (
-            <button
-              key={p}
-              type="button"
-              className="brain-rail-link"
-              title={p}
-              onClick={() => onOpen(p)}
-            >
-              {titleOf(p)}
-            </button>
-          ))}
-        </section>
-      )}
-      {row.sources.length > 0 && (
-        <section className="brain-rail-section" aria-label="Sources">
-          <h3 className="brain-rail-label">Sources</h3>
-          {row.sources.map((s) => (
-            <button
-              key={s}
-              type="button"
-              className="brain-rail-link"
-              title={s}
-              onClick={() => onOpen(s)}
-            >
-              {sourceLabel(s)}
-            </button>
-          ))}
-        </section>
-      )}
+      <RailPages
+        label="Linked from"
+        paths={row.linkedFrom}
+        nameOf={titleOf}
+        onOpen={onOpen}
+      />
+      <RailPages
+        label="Sources"
+        paths={row.sources}
+        nameOf={sourceLabel}
+        onOpen={onOpen}
+      />
       <section className="brain-rail-section" aria-label="Checked">
         <h3 className="brain-rail-label">Checked</h3>
         <PageTags row={row} />

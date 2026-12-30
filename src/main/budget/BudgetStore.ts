@@ -8,7 +8,8 @@ import type {
   BudgetTokens,
 } from '../../shared/budget';
 import { priceBook } from '../pricing/priceBook';
-import { normalizeModel, round6 } from '../pricing/RateTable';
+import { normalizeModel } from '../pricing/RateTable';
+import { round6 } from '../../shared/text';
 import {
   budgetMonth,
   dayKey,

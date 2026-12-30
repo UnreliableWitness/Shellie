@@ -127,7 +127,6 @@ const deps = (person = 'Ada', over: Partial<MergedDeps> = {}): MergedDeps => {
           [...pages.keys()].map((p) => ({
             path: p,
             gitItemPath: `${p}.md`,
-            isParent: false,
           })),
         wikiPage: async (_p, _w, p) => {
           const page = pages.get(p);

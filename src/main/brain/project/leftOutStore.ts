@@ -7,6 +7,7 @@
 import fs from 'node:fs/promises';
 import { z } from 'zod';
 import { errorMessage } from '../../../shared/errors';
+import { serial } from '../../async';
 import { writeJsonAtomic } from '../../fsRetry';
 
 export const LEFT_OUT_FILE = 'project-left-out.json';
@@ -20,7 +21,7 @@ const sorted = (ids: Iterable<string>) => [...new Set(ids)].sort();
 export class LeftOutStore {
   private brains: Record<string, string[]> | null = null;
   /** Reads and writes one at a time, in the order asked. */
-  private lock: Promise<unknown> = Promise.resolve();
+  private readonly serial = serial();
 
   constructor(private readonly file: string) {}
 
@@ -95,8 +96,6 @@ export class LeftOutStore {
   private locked<T>(
     f: (brains: Record<string, string[]>) => Promise<T>,
   ): Promise<T> {
-    const run = this.lock.then(async () => f(await this.load()));
-    this.lock = run.catch(() => undefined);
-    return run;
+    return this.serial(async () => f(await this.load()));
   }
 }

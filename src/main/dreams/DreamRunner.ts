@@ -20,11 +20,11 @@ import type {
 } from '../../shared/dreams';
 import { isBrainKind } from '../../shared/dreams';
 import { slugify } from '../../shared/naming';
-import { findSecrets } from '../brain/secrets';
+import { findSecrets } from '../secrets/findSecrets';
 import type { Platform } from '../platform/Platform';
 import { PageSettingsUnread } from '../services/effectiveConfig';
 import { GitError, type GitClient } from '../services/GitClient';
-import type { runWithInput } from '../services/prSummary';
+import type { runWithInput } from '../agents/run';
 import type { DreamStore } from './DreamStore';
 import {
   addBrainWorktree,

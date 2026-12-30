@@ -11,17 +11,13 @@ import {
   type Understanding,
   type ReviewReport,
 } from '../../../shared/botBuild';
-import { clip, clipWords, oneLine } from '../../../shared/text';
+import { clip, clipWords, oneLine, sameName } from '../../../shared/text';
 import { obj, text } from '../report';
+import { list, short } from './report';
 
 /** Why a report was not taken, in plain words. */
-export type Unread = { failed: string };
+type Unread = { failed: string };
 
-const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
-const short = (v: unknown, max: number): string | null => {
-  const t = text(v);
-  return t === null ? null : clip(oneLine(t), max);
-};
 const shorts = (v: unknown, max: number, most: number): string[] =>
   list(v)
     .flatMap((x) => short(x, max) ?? [])
@@ -346,9 +342,6 @@ type Place = { repo: string; file: string; line: number | null };
 type Reading = { file: string; line: number | null };
 type InRepo = { repo: string; file: string };
 
-const same = (a: string, b: string): boolean =>
-  a.toLowerCase() === b.toLowerCase();
-
 const isWhole = (p: string): boolean => /^(\/|[a-z]:\/)/i.test(p);
 
 /** A line after a file's name: `x.ts (line 12)`, and `x.ts:12,15`, `x.ts#L12C3`, `x.ts(12,3)`. */
@@ -388,7 +381,7 @@ function inWorktree(
   if (!isWhole(file)) return null;
   for (const [repo, dir] of Object.entries(worktrees)) {
     const root = rootOf(dir);
-    if (same(file.slice(0, root.length), root))
+    if (sameName(file.slice(0, root.length), root))
       return { repo, file: file.slice(root.length) };
   }
   return null;
@@ -401,10 +394,10 @@ function changedFile(
   changed: ChangedFiles,
 ): string | null {
   for (const before of ['', 'b/', 'a/', `${repo}/`, `repos/${repo}/`]) {
-    if (!same(file.slice(0, before.length), before)) continue;
+    if (!sameName(file.slice(0, before.length), before)) continue;
     const inside = file.slice(before.length);
     if (changed[repo].includes(inside)) return inside;
-    const alike = changed[repo].filter((c) => same(c, inside));
+    const alike = changed[repo].filter((c) => sameName(c, inside));
     if (alike.length === 1) return alike[0];
   }
   return null;
@@ -414,7 +407,7 @@ function changedFile(
 function reposOf(said: unknown, at: InRepo | null, changed: ChangedFiles) {
   const names = Object.keys(changed);
   const name = at?.repo ?? text(said);
-  return name === null ? names : names.filter((n) => same(n, name));
+  return name === null ? names : names.filter((n) => sameName(n, name));
 }
 
 /** The changed files a finding names in so many words. */
@@ -461,7 +454,7 @@ function isUnchanged(named: string, said: unknown, world: ReviewWorld) {
     const inside = at?.file ?? file;
     const name = at?.repo ?? text(said);
     const own = names.filter(
-      (n) => name !== null && same(n, name) && has(n, inside),
+      (n) => name !== null && sameName(n, name) && has(n, inside),
     );
     const having =
       own.length > 0 || at ? own : names.filter((n) => has(n, inside));

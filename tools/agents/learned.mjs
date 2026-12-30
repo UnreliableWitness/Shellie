@@ -2,6 +2,7 @@
 // (`agent`: how that agent works) or in .claude/rules/learned.md (`repository`: what holds for the code, read by every
 // agent and by people's own Claude Code sessions). The look back (lookback.mjs) proposes them; only this file writes
 // them, and it can touch nothing but the section, so no rule can take away or reword what the owner wrote above it.
+import { str } from './state.mjs';
 
 /** The agents a rule can be for. `repository` is everyone who works on the code. */
 export const LEARNERS = /** @type {const} */ ([
@@ -71,8 +72,6 @@ export function parseLearned(text) {
       text: m[4],
     }));
 }
-
-const str = (v) => typeof v === 'string' && v.trim().length > 0;
 
 /**
  * One proposed change, checked in code: the look back's answer is not trusted, and neither is the file it travels in.

@@ -3,14 +3,7 @@ import type { BudgetView } from '../../shared/budgetView';
 import { api } from '../api';
 import { useLiveQuery } from './useLiveQuery';
 
-export function useBudget(
-  vendor: Vendor,
-  monthOffset: number,
-): BudgetView | null {
-  return useBudgetQuery(vendor, monthOffset).value;
-}
-
-/** `useBudget` with whether the read failed and a way to read again. */
+/** A vendor's budget in a month (0: this one), read again when it changes. */
 export function useBudgetQuery(vendor: Vendor, monthOffset: number) {
   return useLiveQuery<BudgetView>(
     () => api().invoke('budget:get', vendor, monthOffset),

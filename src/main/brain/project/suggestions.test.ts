@@ -11,8 +11,8 @@ import {
   MERGE_MESSAGE,
   RELATIONS_DISMISSED_MESSAGE,
   RELATIONS_SUGGESTED_MESSAGE,
+  OUTSIDE_EDIT_MESSAGE,
 } from '../brainCommits';
-import { OUTSIDE_EDIT_MESSAGE } from '../brainHandlers';
 import { scaffoldBrain } from '../scaffold';
 import {
   dismissSuggestions,

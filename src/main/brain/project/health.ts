@@ -39,7 +39,7 @@ export type ProjectCheckFacts = {
 };
 
 /** A page the check reads: its parsed front matter and its text as on disk. */
-export type ProjectCheckPage = Pick<WikiPage, 'path' | 'type' | 'data'> & {
+type ProjectCheckPage = Pick<WikiPage, 'path' | 'type' | 'data'> & {
   text: string;
 };
 

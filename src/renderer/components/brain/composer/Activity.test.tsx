@@ -14,7 +14,11 @@ import type {
   BrainView,
 } from '../../../../shared/brain';
 import { useStore } from '../../../store';
-import { brainJob, brainView } from '../../../test-helpers/brainFixture';
+import {
+  brainJob,
+  brainView,
+  pageRow,
+} from '../../../test-helpers/brainFixture';
 import { installFakeApi } from '../../../test-helpers/fakeApi';
 import { Activity } from './Activity';
 
@@ -28,21 +32,7 @@ const source = (path: string): BrainSourceRow => ({
   contents: null,
   note: null,
 });
-const page = (path: string, title: string): BrainPageRow => ({
-  path,
-  title,
-  summary: '',
-  type: 'other',
-  lastUpdated: null,
-  confidence: null,
-  verified: null,
-  changedSinceVerified: false,
-  sources: [],
-  linkedFrom: [],
-  pictures: [],
-  repositories: [],
-  repository: null,
-});
+const page = (path: string, title: string) => pageRow({ path, title });
 
 function show(
   brain: BrainView,

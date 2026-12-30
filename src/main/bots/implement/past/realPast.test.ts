@@ -8,7 +8,7 @@ import type { BotItem, ItemPullRequest } from '../../../../shared/botTracker';
 import { OpenCodeReader, openCodeDbPath } from '../../../budget/openCode';
 import { createPlatform } from '../../../platform';
 import { GitClient } from '../../../services/GitClient';
-import { runWithInput } from '../../../services/prSummary';
+import { runWithInput } from '../../../agents/run';
 import { cleanupTempRepos, makeRepo } from '../../../test-helpers/gitRepo';
 import { agentCall } from '../../agentCall';
 import { createPast } from './past';

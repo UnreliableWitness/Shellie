@@ -2,40 +2,10 @@
 // node tools/ado/seed-test-items.mjs <organizationUrl> <project> <keychain-service>
 // Creates three Issues, one Task and one child Task (under the first Issue, with remaining work) in the
 // project's current sprint. Idempotent: skips titles that already exist.
-import { execFileSync } from 'node:child_process';
+import { connect } from './client.mjs';
 
-const [orgUrl, project, service] = process.argv.slice(2);
-if (!orgUrl || !project || !service) {
-  console.error(
-    'Usage: node tools/ado/seed-test-items.mjs <organizationUrl> <project> <keychain-service>',
-  );
-  process.exit(64);
-}
-const pat = execFileSync(
-  'security',
-  ['find-generic-password', '-a', 'shellie', '-s', service, '-w'],
-  { encoding: 'utf8' },
-).trim();
-const auth = `Basic ${Buffer.from(`:${pat}`).toString('base64')}`;
-const api = async (path, init = {}) => {
-  const res = await fetch(`${orgUrl}${path}`, {
-    ...init,
-    headers: {
-      authorization: auth,
-      accept: 'application/json',
-      ...init.headers,
-    },
-  });
-  let text = await res.text();
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  if (!res.ok)
-    throw new Error(
-      `${res.status} ${path.split('?')[0]}: ${text.slice(0, 200)}`,
-    );
-  return JSON.parse(text);
-};
-const p = encodeURIComponent(project);
-const iterations = await api(
+const { ok, orgUrl, p } = connect();
+const iterations = await ok(
   `/${p}/_apis/work/teamsettings/iterations?$timeframe=current&api-version=7.1`,
 );
 const sprint = iterations.value?.[0]?.path ?? null;
@@ -52,7 +22,7 @@ const wanted = [
     3,
   ],
 ];
-const existing = await api(`/${p}/_apis/wit/wiql?api-version=7.1`, {
+const existing = await ok(`/${p}/_apis/wit/wiql?api-version=7.1`, {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({
@@ -63,7 +33,7 @@ const existing = await api(`/${p}/_apis/wit/wiql?api-version=7.1`, {
 const ids = (existing.workItems ?? []).map((w) => w.id);
 const titles = new Map();
 if (ids.length) {
-  const got = await api(
+  const got = await ok(
     `/_apis/wit/workitems?ids=${ids.slice(0, 200).join(',')}&fields=System.Title&api-version=7.1`,
   );
   for (const w of got.value ?? []) titles.set(w.fields['System.Title'], w);
@@ -96,7 +66,7 @@ for (const [type, title, parentTitle, remaining] of wanted) {
       path: '/fields/Microsoft.VSTS.Scheduling.RemainingWork',
       value: remaining,
     });
-  const created = await api(
+  const created = await ok(
     `/${p}/_apis/wit/workitems/$${encodeURIComponent(type)}?api-version=7.1`,
     {
       method: 'POST',

@@ -8,6 +8,8 @@ import {
   tokensOf,
   vendorOf,
 } from './budget';
+import { round6 } from './text';
+import { weekStart } from './time';
 
 type ModelTotal = {
   model: string;
@@ -28,13 +30,11 @@ type BudgetDay = {
   }[];
 };
 export type BudgetView = {
-  monthOffset: number;
   startDay: string;
   /** Last day of the budget month, inclusive. */
   endDay: string;
   budgetEur: number | null;
   spentEur: number;
-  daysElapsed: number;
   daysInMonth: number;
   /** Null when hidden: not the current month, or three days or fewer elapsed. */
   forecastEur: number | null;
@@ -60,8 +60,6 @@ export type BudgetView = {
   alertsDue: AlertKind[];
 };
 
-const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
-
 export function budgetView(input: {
   days: Record<string, BudgetRow[]>;
   /** The budget to show: only its rows are counted. */
@@ -81,9 +79,7 @@ export function budgetView(input: {
   const month = budgetMonth(now, settings.monthStartDay, monthOffset);
   const today = dayKey(now);
   const current = monthOffset === 0;
-  const weekStart = new Date(now);
-  weekStart.setDate(now.getDate() - ((now.getDay() + 6) % 7));
-  const weekFrom = dayKey(weekStart);
+  const weekFrom = dayKey(weekStart(now));
 
   const models = new Map<string, ModelTotal>();
   const unpriced = new Map<
@@ -196,12 +192,10 @@ export function budgetView(input: {
           Math.max(0, budget - (sumDays(month.days[0]) - todayEur)) / daysLeft,
         );
   return {
-    monthOffset,
     startDay: month.days[0],
     endDay: month.days.at(-1)!,
     budgetEur: budget,
     spentEur: round6(spent),
-    daysElapsed,
     daysInMonth,
     forecastEur,
     status,

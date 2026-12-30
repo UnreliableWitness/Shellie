@@ -1,6 +1,21 @@
 // src/renderer/components/ui/PopupMenu.tsx
-import { type KeyboardEvent, type ReactNode, useEffect, useRef } from 'react';
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
+
+/** What a button with a `PopupMenu` keeps: put `setAnchor` on the button as its ref. `close` stays the same function. */
+export function usePopup<T extends HTMLElement = HTMLButtonElement>() {
+  const [anchor, setAnchor] = useState<T | null>(null);
+  const [open, setOpen] = useState(false);
+  const close = useCallback(() => setOpen(false), []);
+  return { anchor, setAnchor, open, setOpen, close };
+}
 
 /** A menu under an anchor button: outside click and Escape close it, arrows move between items. */
 export function PopupMenu({

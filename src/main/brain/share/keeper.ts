@@ -7,19 +7,22 @@ import { readFileSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import { errorMessage } from '../../../shared/errors';
 import path from 'node:path';
-import type { Brain, WikiChoice } from '../../../shared/brain';
+import type { Brain, BrainKeeper, WikiChoice } from '../../../shared/brain';
 import { wikiFields } from '../../../shared/brainWiki';
 import {
   isKeeper,
   NEWER_SHELLIE,
   NEWER_SHELLIE_HERE,
   SHARED_FIELDS,
-  type BrainKeeper,
   type SharedFacts,
 } from '../../../shared/brainShare';
 import type { OneDriveState } from '../../platform/Platform';
 import { GitAuthError, type GitClient } from '../../services/GitClient';
-import { KEEPER_MESSAGE, SHARED_FACTS_MESSAGE } from '../brainCommits';
+import {
+  JOIN_MESSAGE,
+  KEEPER_MESSAGE,
+  SHARED_FACTS_MESSAGE,
+} from '../brainCommits';
 import type { BrainStore } from '../BrainStore';
 import { withBrainGit } from '../gitMutex';
 import { TEMPLATES_VERSION } from '../templates';
@@ -33,6 +36,7 @@ import {
   parseOrigin,
   readMembers,
   readOrigin,
+  upsertMember,
   writeOrigin,
   writeShared,
 } from './files';
@@ -76,6 +80,24 @@ export async function setCommitIdentity(
 ): Promise<void> {
   await git.run(dir, ['config', 'user.email', installEmail(installId)]);
   await git.run(dir, ['config', 'user.name', person]);
+}
+
+/** The commit that adds this computer to a brain it joined. The caller holds the brain's git. */
+export async function commitJoin(
+  git: GitClient,
+  dir: string,
+  installId: string,
+  person: string,
+  now: Date,
+): Promise<void> {
+  await setCommitIdentity(git, dir, installId, person);
+  await upsertMember(dir, {
+    installId,
+    name: person,
+    joinedAt: now.toISOString(),
+  });
+  await git.run(dir, ['add', '--', 'brain/members.json']);
+  await git.run(dir, ['commit', '-q', '-m', JOIN_MESSAGE]);
 }
 
 /**

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Repo } from '../../../shared/types';
 import { githubRepoName } from './repoNames';
-import { createGithubReposOf, createReposOf } from './reposOf';
+import { createGithubReposOf } from './reposOf';
 
 const repo = (id: string, connectionId: string | null): Repo =>
   ({ id, name: id, path: `/p/${id}`, connectionId }) as Repo;
@@ -12,7 +12,7 @@ const setup = (remotes: Record<string, string | Error | null>) => {
     if (r instanceof Error) throw r;
     return r ?? null;
   });
-  const reposOf = createReposOf({
+  const reposWithIds = createGithubReposOf({
     repos: () => [
       repo('a', 'g1'),
       repo('b', 'g1'),
@@ -25,10 +25,12 @@ const setup = (remotes: Record<string, string | Error | null>) => {
         : undefined,
     remoteUrl,
   });
+  const reposOf = async (id: string) =>
+    (await reposWithIds(id)).map((r) => r.name);
   return { reposOf, remoteUrl };
 };
 
-describe('createReposOf', () => {
+describe('createGithubReposOf', () => {
   it('names the linked repositories whose remote is of the owner, any casing', async () => {
     const { reposOf } = setup({
       '/p/a': 'git@github.com:acme/web.git',

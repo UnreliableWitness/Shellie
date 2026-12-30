@@ -12,7 +12,6 @@ function ItemInput({
   value,
   label,
   placeholder,
-  mono,
   autoFocus,
   onCommit,
   onCancel,
@@ -20,7 +19,6 @@ function ItemInput({
   value: string;
   label: string;
   placeholder?: string;
-  mono?: boolean;
   autoFocus?: boolean;
   onCommit: (v: string) => void;
   onCancel?: () => void;
@@ -49,7 +47,7 @@ function ItemInput({
   };
   return (
     <input
-      className={`input${mono ? ' mono' : ''}`}
+      className="input mono"
       aria-label={label}
       placeholder={placeholder}
       value={draft}
@@ -70,13 +68,11 @@ export function ListEditor({
   items,
   onChange,
   placeholder,
-  mono,
 }: {
   label: string;
   items: string[];
   onChange: (next: string[]) => void;
   placeholder?: string;
-  mono?: boolean;
 }) {
   const [adding, setAdding] = useState(false);
   const move = (i: number, by: number) => {
@@ -93,7 +89,6 @@ export function ListEditor({
             value={item}
             label={`${label} item ${i + 1}`}
             placeholder={placeholder}
-            mono={mono}
             onCommit={(v) => {
               if (v === item) return;
               onChange(
@@ -131,7 +126,6 @@ export function ListEditor({
             value=""
             label={`New ${label} item`}
             placeholder={placeholder}
-            mono={mono}
             autoFocus
             onCommit={(v) => {
               setAdding(false);

@@ -2,13 +2,7 @@
 // `performance` (what gets slower over weeks), `product` (what is used and what is not), `gardener` (flaky tests and
 // written-down gaps) end in issues like the nightly ones; `safety` ends in private code scanning alerts.
 import { execFile as execFileCb } from 'node:child_process';
-import {
-  appendFileSync,
-  existsSync,
-  readdirSync,
-  readFileSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -16,7 +10,6 @@ import { retriedTests } from '../ci/retried.mjs';
 import { canRunAgent, recordPause, recordRun } from './activity.mjs';
 import { budgetFor, loadActivity, saveActivity } from './activityStore.mjs';
 import { runClaude } from './claude.mjs';
-import { parseConfig } from './config.mjs';
 import { createGitHub, readTokenFile, setOutputs } from './github.mjs';
 import { issuePass } from './issue-pass.mjs';
 import { missingLabels } from './labels.mjs';
@@ -38,6 +31,7 @@ import {
   toSarif,
   validateSafety,
 } from './safety-io.mjs';
+import { REPOSITORY, loadConfig, summary } from './start.mjs';
 
 const execFile = promisify(execFileCb);
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -272,23 +266,15 @@ function readReports(dir) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const repo = process.env.GITHUB_REPOSITORY ?? 'UnreliableWitness/Shellie';
   const [source, dryFlag] = process.argv.slice(2);
   if (!PASSES.includes(source)) {
     console.error(`usage: weekly.mjs ${PASSES.join(' | ')} [--dry-run]`);
     process.exit(2);
   }
   const dry = dryFlag === '--dry-run';
-  const config = parseConfig(
-    readFileSync(join(ROOT, '.github/agents/config.yml'), 'utf8'),
-  );
-  const out = process.env.GITHUB_STEP_SUMMARY;
-  const summary = (line) => {
-    console.log(line);
-    if (out) appendFileSync(out, `- ${line}\n`);
-  };
+  const config = loadConfig();
   const real = createGitHub(
-    repo,
+    REPOSITORY,
     dry ? undefined : readTokenFile(process.env.AGENTS_GH_TOKEN_FILE),
   );
   const gh = dry
@@ -328,7 +314,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const now = new Date();
   if (source === 'safety') {
     const alertsGh = createGitHub(
-      repo,
+      REPOSITORY,
       dry ? undefined : readTokenFile(process.env.ALERTS_GH_TOKEN_FILE),
     );
     const sarif = await runSafety({

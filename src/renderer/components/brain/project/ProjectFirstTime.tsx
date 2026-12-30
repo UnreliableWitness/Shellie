@@ -7,7 +7,7 @@ import type {
   ProjectView,
   ProjectViewRepository,
 } from '../../../../shared/projectView';
-import { lastPart } from '../guide/TeamsParts';
+import { NotProposed } from './NotProposed';
 import { isLeftOut } from './leftOut';
 import { ROLE_PHRASE } from './partWords';
 import { SaveRefused } from './SaveRefused';
@@ -214,22 +214,7 @@ export function ProjectFirstTime({
         </button>
       </p>
       {error && <SaveRefused text={`${error} Nothing was saved.`} />}
-      {view.notProposed.length > 0 && (
-        <section className="brain-project-card" aria-label="Not proposed">
-          <h3>Not proposed</h3>
-          <p className="muted small">
-            These folders of the project could not be proposed.
-          </p>
-          <ul className="brain-project-not small">
-            {view.notProposed.map((n) => (
-              <li key={n.folder}>
-                <span>{lastPart(n.folder)}</span>
-                <span className="muted">{n.reason}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <NotProposed items={view.notProposed} />
     </section>
   );
 }

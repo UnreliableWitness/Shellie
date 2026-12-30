@@ -19,7 +19,6 @@ import {
   isLetter,
   isLongRead,
   SourceTypeSchema,
-  DOCUMENT_SOURCE_TYPES,
 } from './brain';
 
 describe('brain shared types', () => {
@@ -28,10 +27,8 @@ describe('brain shared types', () => {
     expect(ontologyReady({ templatesVersion: 18 })).toBe(true);
   });
 
-  it("'dream' parses as a source type and is no document", () => {
+  it("'dream' parses as a source type", () => {
     expect(SourceTypeSchema.parse('dream')).toBe('dream');
-    expect(DOCUMENT_SOURCE_TYPES.has('dream')).toBe(false);
-    expect(DOCUMENT_SOURCE_TYPES.has('sow')).toBe(true);
   });
   it('a long read or a letter is one file name deep, with forward slashes only', () => {
     expect(isLongRead('reads/order-to-invoice.md')).toBe(true);

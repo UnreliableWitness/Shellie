@@ -1,4 +1,4 @@
-import type { BrainJob, BrainView } from '../../shared/brain';
+import type { BrainJob, BrainPageRow, BrainView } from '../../shared/brain';
 
 export const brainView = (over: Partial<BrainView> = {}): BrainView => ({
   id: 'b1',
@@ -108,6 +108,25 @@ export const brainView = (over: Partial<BrainView> = {}): BrainView => ({
 /** A brain as `brain:list` and `brain:forTask` answer: without health (only `brain:get` has it). */
 export const listedBrain = (over: Partial<BrainView> = {}): BrainView =>
   brainView({ health: null, ...over });
+
+/** A page's row with only what is named: its title is its path, and nothing links to it. */
+export const pageRow = (
+  over: Partial<BrainPageRow> & { path: string },
+): BrainPageRow => ({
+  title: over.path,
+  summary: '',
+  type: 'other',
+  lastUpdated: null,
+  confidence: null,
+  verified: null,
+  changedSinceVerified: false,
+  sources: [],
+  linkedFrom: [],
+  pictures: [],
+  repositories: [],
+  repository: null,
+  ...over,
+});
 
 export const brainJob = (over: Partial<BrainJob> = {}): BrainJob => ({
   id: 'j1',

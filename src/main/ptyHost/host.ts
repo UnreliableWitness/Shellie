@@ -1,5 +1,5 @@
 import { errorMessage } from '../../shared/errors';
-import { ExitError, runWithInput } from '../services/prSummary';
+import { ExitError, runWithInput } from '../agents/run';
 import type { FromHost, ToHost } from './protocol';
 
 /** How often a run's lines are sent to main. */

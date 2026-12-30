@@ -26,7 +26,7 @@ export const DEFAULT_LIMITS: Limits = {
   failuresPerMinute: 20,
 };
 
-export type ReaderServerOptions = {
+type ReaderServerOptions = {
   dataDir: string;
   publicDir: string;
   /** The invitation code; empty means nobody can sign up. */

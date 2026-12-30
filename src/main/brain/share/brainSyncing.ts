@@ -5,7 +5,7 @@ import { BrainSync, type BrainSyncDeps } from './BrainSync';
 import { FolderSync, type FolderSyncDeps } from './folder/FolderSync';
 import { createSyncRouter, type SyncRouter } from './SyncRouter';
 
-export type BrainSyncing = {
+type BrainSyncing = {
   sync: SyncRouter;
   /** The runner's `beforeJob`, once the outside edits are committed: the job runs on the latest. */
   beforeJob(brainId: string): Promise<void>;

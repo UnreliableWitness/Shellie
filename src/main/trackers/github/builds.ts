@@ -2,6 +2,7 @@ import type { BotBuild, BotBuildStep } from '../../../shared/botTracker';
 import type { BuildsPart } from '../Tracker';
 import { TrackerError } from '../TrackerError';
 import type { GitHubClient } from './GitHubClient';
+import { repoPath } from './refs';
 import type { GitHubScope } from './items';
 
 type RestRun = {
@@ -49,13 +50,9 @@ const ANNOTATIONS_MAX = 20;
 const PR_EVENTS = new Set(['pull_request']);
 const BRANCH_EVENTS = new Set(['push', 'workflow_dispatch', 'merge_group']);
 
-const repoPath = (owner: string, repo: string) =>
-  `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
-
 /** What a run is known by after it was read once: where it is, and what it ran. */
 type Known = {
   repo: string;
-  workflowId: number;
   branch: string;
   event: string;
   prId: number | null;
@@ -81,7 +78,6 @@ export function githubBuilds(
     known.delete(run.id);
     known.set(run.id, {
       repo: run.repository.name,
-      workflowId: run.workflow_id,
       branch: run.head_branch ?? '',
       event: run.event,
       prId,

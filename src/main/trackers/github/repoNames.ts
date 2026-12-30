@@ -1,5 +1,5 @@
 /**
- * Repository path → the repository's name on GitHub, from its `origin` remote, filled as `createReposOf` reads the
+ * Repository path → the repository's name on GitHub, from its `origin` remote, filled as `createGithubReposOf` reads the
  * remotes. A sync lookup for the ledger, which names a GitHub record's project by it; a path whose remote was never
  * read has none.
  */

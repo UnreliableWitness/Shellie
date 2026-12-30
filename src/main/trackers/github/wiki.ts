@@ -477,7 +477,6 @@ export function githubWiki(
       return [...pages.values()].map((p) => ({
         path: p.path,
         gitItemPath: `/${p.file}`,
-        isParent: false,
       }));
     },
 

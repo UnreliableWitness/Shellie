@@ -9,7 +9,7 @@ import { shimSafePrompt } from '../../platform/windows';
 import type { Repo } from '../../../shared/types';
 import { endMarked } from '../../platform';
 import { claudeSettingsFile } from '../../services/claudeTheme';
-import { runWithInput } from '../../services/prSummary';
+import { runWithInput } from '../../agents/run';
 import { createAgentLaunch } from '../../tasks/agentLaunch';
 import { isWindows, testPlatform } from '../../test-helpers/shell';
 import { testTask } from '../../test-helpers/task';
@@ -20,12 +20,12 @@ import {
   buildAgent,
   buildLogId,
   BUILD_TIMES,
-  BUILDER_DENY,
   CALL_MARK,
-  pushNowhere,
   type BuildAgentCall,
   type BuildAgentDeps,
 } from './buildAgent';
+import { pushNowhere } from './buildCli';
+import { BUILDER_DENY } from './claudeCli';
 import type { AgentEnd } from './pipeline';
 
 /** What the stand-in for Claude Code does, one after the other. */

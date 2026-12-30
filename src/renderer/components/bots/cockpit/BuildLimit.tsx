@@ -7,7 +7,8 @@ import {
 } from '../../../../shared/bots';
 import { BUILD_REFUSALS } from '../../../../shared/buildView';
 import { api } from '../../../api';
-import { parseEuros, parseTokens, spacedNumber } from '../../dreams/folders';
+import { parseEuros, parseTokens } from '../../dreams/folders';
+import { spacedNumber } from '../../../../shared/text';
 import { HelpTip } from '../../ui';
 import { Refused } from '../BotBits';
 import { useBotActions } from '../useBotActions';

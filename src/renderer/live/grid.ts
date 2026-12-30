@@ -28,7 +28,7 @@ export type GridIn = {
   right: string[];
   below: [w: number, h: number];
 };
-export type Grid = {
+type Grid = {
   /** Every service, system, block of code and card. */
   at: Map<string, Rect>;
   below: Rect;

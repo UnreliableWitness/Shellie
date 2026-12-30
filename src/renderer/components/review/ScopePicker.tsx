@@ -1,7 +1,6 @@
 import { ChevronDown16Regular } from '@fluentui/react-icons';
-import { useCallback, useState } from 'react';
 import type { ReviewRepo, ReviewScope } from '../../../shared/review';
-import { PopupMenu } from '../ui';
+import { PopupMenu, usePopup } from '../ui';
 
 const short = (sha: string) => sha.slice(0, 7);
 
@@ -15,9 +14,7 @@ export function ScopePicker({
   repos: ReviewRepo[];
   onChange: (s: ReviewScope) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
-  const close = useCallback(() => setOpen(false), []);
+  const { anchor, setAnchor, open, setOpen, close } = usePopup();
   const withCommits = repos.filter((r) => r.commits.length > 0);
   const pick = (r: ReviewRepo, index: number, range: boolean) => {
     const sha = r.commits[index].sha;

@@ -65,8 +65,6 @@ import { AskThreadStore } from './main/brain/askThreads';
 import {
   agentReady,
   brainTaskId,
-  findingsReady,
-  rulesReady,
   projectReady,
   type Brain,
   lessonsReady,
@@ -92,7 +90,7 @@ import { saveConflicts } from './main/brain/conflicts';
 import { createSettleHooks } from './main/brain/settleHooks';
 import { createTidyHooks } from './main/brain/tidyHooks';
 import { createOntologyHooks } from './main/brain/ontology/hooks';
-import { neededLocalFiles } from './main/projects/localFiles';
+import { createReportReads } from './main/projects/reportReads';
 import { gitRemoteUrl, RemoteCache } from './main/projects/remotes';
 import {
   KnownRemotes,
@@ -103,10 +101,7 @@ import {
 import { connectionTracker } from './main/projects/projectTracker';
 import { botsHere } from './main/projects/botsHere';
 import { pageIdentityOf } from './main/projects/repoint';
-import {
-  readShelliePages,
-  type ShelliePages,
-} from './main/brain/project/pages';
+import { readShelliePages } from './main/brain/project/pages';
 import {
   createProjectReports,
   reportsHear,
@@ -133,8 +128,8 @@ import { repoIdsOf, titleOf } from './main/brain/ways/taskWork';
 import { LessonStore } from './main/brain/lessons/LessonStore';
 import { lessonsAsk } from './main/brain/lessons/lessonPages';
 import { readWayPages } from './main/brain/ways/store';
-import { findingsOf } from './main/brain/ways/findings';
-import { rulesOfAll } from './main/brain/ways/ruleFiles';
+import { createOwnRuns } from './main/brain/ways/ownRuns';
+import { createWaysReads } from './main/brain/ways/waysReads';
 import { createWaysHooks } from './main/brain/ways/waysHooks';
 import { WaysQueue } from './main/brain/ways/WaysQueue';
 import { taskFileOf } from './main/docs/worktreeFiles';
@@ -172,7 +167,6 @@ import { createBuildLookBack } from './main/bots/implement/lookBack';
 import { sessionsOf } from './main/bots/implement/steps';
 import {
   listClaudeSessions,
-  ownRunsOf,
   type SessionCache,
 } from './main/sessions/allSessions';
 import type { TaskServices } from './main/tasks/taskServices';
@@ -216,11 +210,8 @@ import { limitChecks } from './main/dreams/limit';
 import { pinnedWays } from './main/dreams/ruleWays';
 import type { DreamsWith } from './shared/dreams';
 import { opencodeModelList } from './main/dreams/models';
-import {
-  commitJobOutput,
-  discardJobOutput,
-  OUTSIDE_EDIT_MESSAGE,
-} from './main/brain/brainHandlers';
+import { commitJobOutput, discardJobOutput } from './main/brain/jobOutput';
+import { OUTSIDE_EDIT_MESSAGE } from './main/brain/brainCommits';
 import { telemetryEnv } from './main/usage/telemetryEnv';
 import { colorFgBg } from './main/services/claudeTheme';
 import {
@@ -235,18 +226,11 @@ import {
 } from './main/ipc/handlers';
 import { AttentionHub } from './main/attention/AttentionHub';
 import { TabActivity } from './main/attention/TabActivity';
-import {
-  lostConfig,
-  OPENCODE_PLUGIN_SOURCE,
-  opencodeConfigContent,
-} from './main/attention/opencodePlugin';
-import {
-  opencodeAgents,
-  projectConfigDisabled,
-} from './main/attention/opencodeAgents';
+import { OPENCODE_PLUGIN_SOURCE } from './main/attention/opencodePlugin';
+import { createTerminalEnv } from './main/tasks/terminalEnv';
 import { LeakMatcher } from './main/secrets/LeakMatcher';
 import { RunHub } from './main/secrets/RunHub';
-import { agentRunEnv, writeShims } from './main/secrets/shim';
+import { writeShims } from './main/secrets/shim';
 import { DocsWatcher } from './main/docs/DocsWatcher';
 import { GitDirWatcher } from './main/review/GitDirWatcher';
 import { registerIpc } from './main/ipc/register';
@@ -1249,7 +1233,7 @@ async function boot(): Promise<void> {
         }
       }
       await migrateTaskFolders(pending, (repoPath) =>
-        ensureExcluded(git, repoPath, '.shellie/'),
+        ensureExcluded(git, repoPath),
       );
     })().catch(() => {});
     await pruneDanglingConnectionLinks(repos, connections);
@@ -1388,7 +1372,7 @@ async function boot(): Promise<void> {
             return { taskId: t.id };
         return null;
       },
-      onInterval: (taskId, iv) => keep(time.addAgent(taskId, 'opencode', iv)),
+      onInterval: (taskId, iv) => keep(time.addAgent(taskId, 'opencode', [iv])),
     });
     // Codex says itself when it works, waits and is done.
     const codexTimer = new AgentStateTimer({
@@ -1399,7 +1383,7 @@ async function boot(): Promise<void> {
         );
         return t && terminals.isRunning(terminalId) ? { taskId: t.id } : null;
       },
-      onInterval: (taskId, iv) => keep(time.addAgent(taskId, 'codex', iv)),
+      onInterval: (taskId, iv) => keep(time.addAgent(taskId, 'codex', [iv])),
     });
     time.on('changed', (taskId) => broadcast('time:changed', { taskId }));
     /** Brings the main window to the front for a notification click; false when there is no window to show. */
@@ -1476,9 +1460,7 @@ async function boot(): Promise<void> {
     });
     const receiver = new UsageReceiver(
       ingest,
-      (points) => {
-        for (const p of points) keep(time.addClaudeActive(p));
-      },
+      (points) => keep(time.addClaudeActive(points)),
       {
         // Agents in terminals adopted after a restart still hold an earlier launch's token.
         tokens: () =>
@@ -1490,9 +1472,7 @@ async function boot(): Promise<void> {
     const copilot = new CopilotFileTailer(
       path.join(usageDir, 'copilot'),
       ingest,
-      (taskId, ivs) => {
-        for (const iv of ivs) keep(time.addAgent(taskId, 'copilot-cli', iv));
-      },
+      (taskId, ivs) => keep(time.addAgent(taskId, 'copilot-cli', ivs)),
     );
     const budgetStore = new BudgetStore(
       path.join(usageDir, 'budget.json'),
@@ -1599,7 +1579,7 @@ async function boot(): Promise<void> {
     // One reader of the GitHub remotes for the app (each read once a run): the trackers, the handlers, the ledger.
     const githubReposOf = createGithubReposOf({
       repos: () => store.state.repos,
-      connection: (id) => connections.list().find((c) => c.id === id),
+      connection: (id) => connections.find(id) ?? undefined,
       remoteUrl: (p) => git.remoteUrl(p, 'origin'),
     });
     // A task's record is attributed once, when it is written: the ledger's first pass waits for the GitHub names,
@@ -1630,8 +1610,7 @@ async function boot(): Promise<void> {
           brains.list().map((b) => ({
             id: b.id,
             organization:
-              connections.list().find((c) => c.id === b.connectionId)
-                ?.organizationUrl ?? '',
+              connections.find(b.connectionId)?.organizationUrl ?? '',
             project: b.project,
             path: b.path,
           })),
@@ -1678,12 +1657,14 @@ async function boot(): Promise<void> {
       {},
       openCodeSessions,
     );
-    /** The project's brain on this computer that a dream may use; an archived or newer one is none. */
-    const projectBrain = (connectionId: string | null) => {
-      const b = taskBrainOf(brains, connectionId, null, (id) =>
+    /** The project's brain on this computer, also one a newer Shellie wrote; an archived brain is no project's. */
+    const brainOfConnection = (connectionId: string | null) =>
+      taskBrainOf(brains, connectionId, null, (id) =>
         connectionProject(connections, id),
       );
-      // An archived brain is no project's; a newer shared brain waits for an update of Shellie.
+    /** The same, for what works in it: a newer shared brain waits for an update of Shellie. */
+    const projectBrain = (connectionId: string | null) => {
+      const b = brainOfConnection(connectionId);
       return b && !shellieOutdated(b) ? b : null;
     };
     /** What a project dreams with: its brain's agent, model and daily limit. */
@@ -1916,6 +1897,11 @@ async function boot(): Promise<void> {
         console.error('[brain] ways did not go in', errorMessage(e)),
       );
     };
+    /** Whether a brain is here and `ready` holds for it. */
+    const brainIs = (ready: (b: Brain) => boolean) => (id: string) => {
+      const b = brains.get(id);
+      return !!b && ready(b);
+    };
     const waysHooks = createWaysHooks({
       git,
       brainDir: (id) => brainOf(id).path,
@@ -1933,70 +1919,20 @@ async function boot(): Promise<void> {
         return itemPartOf(brief) || null;
       },
       matcher: matcherOf,
-      usesReady: (id) => {
-        const b = brains.get(id);
-        return !!b && usesReady(b);
-      },
+      usesReady: brainIs(usesReady),
       signalsReady: wayEnds.isSignals,
-      ownReady: (id) => {
-        const b = brains.get(id);
-        return !!b && ownReady(b);
-      },
-      momentsReady: (id) => {
-        const b = brains.get(id);
-        return !!b && momentsReady(b);
-      },
-      findings: (id) => {
-        const b = brains.get(id);
-        if (!b || !findingsReady(b)) return { findings: [], repoIds: [] };
-        const isIts = (connectionId: string) =>
-          projectBrain(connectionId)?.id === id;
-        return {
-          findings: findingsOf(
-            buildStore?.ofAllProjects() ?? [],
-            (build) => {
-              if (!isIts(build.project)) return null;
-              const task =
-                build.taskId === null ? undefined : taskOf(build.taskId);
-              if (task) return workKey(task);
-              const { repo, itemId, type, title, url } = build.item;
-              return workKey({
-                workItem: {
-                  id: String(itemId),
-                  type,
-                  title,
-                  url,
-                  project:
-                    repo ?? connectionProject(connections, build.project),
-                },
-                branch: '',
-                slug: '',
-              });
-            },
-            new Date(),
-          ),
-          repoIds: repos
-            .list()
-            .flatMap((r) =>
-              r.connectionId && isIts(r.connectionId) ? r.id : [],
-            ),
-        };
-      },
-      rules: async (id, repoIds) => {
-        const b = brains.get(id);
-        if (!b || !rulesReady(b)) return [];
-        return rulesOfAll(
-          git,
-          repos
-            .list()
-            .filter((r) =>
-              repoIds
-                ? repoIds.includes(r.id)
-                : r.connectionId && projectBrain(r.connectionId)?.id === id,
-            ),
-          (r) => configBase(r.path),
-        );
-      },
+      ownReady: brainIs(ownReady),
+      momentsReady: brainIs(momentsReady),
+      ...createWaysReads({
+        git,
+        brains,
+        connections,
+        repos: () => repos.list(),
+        taskOf,
+        builds: () => buildStore?.ofAllProjects() ?? [],
+        projectBrain,
+        configBase: (p) => configBase(p),
+      }),
       lessons: {
         store: lessonStore,
         ask: async (w) => {
@@ -2037,10 +1973,7 @@ async function boot(): Promise<void> {
         settleWays(brainId);
       },
       byItself: (id) => brains.get(id)?.options.waysByItself ?? false,
-      canRun: (id) => {
-        const b = brains.get(id);
-        return !!b && !b.archived && waysReady(b);
-      },
+      canRun: brainIs((b) => !b.archived && waysReady(b)),
     });
     // What changed about the ways this week, in the weekly digest.
     const waysDigestHook = createWaysDigestHook({
@@ -2057,10 +1990,7 @@ async function boot(): Promise<void> {
       brains,
       runner: () => brainRunner,
       git,
-      automatic: (id) => {
-        const b = brains.get(id);
-        return !!b && isAutomatic(b, installIdHere);
-      },
+      automatic: brainIs((b) => isAutomatic(b, installIdHere)),
     });
     /** Commits what a job or a person changed; in a Teams folder the index goes with changed pages only. */
     const commitOutput = async (id: string, message: string) => {
@@ -2091,8 +2021,8 @@ async function boot(): Promise<void> {
       workDir: brainWorkDir,
       // The name a share or join gave its commits.
       personName: (id) =>
-        connections.list().find((c) => c.id === brains.get(id)?.connectionId)
-          ?.user ?? 'Shellie',
+        connections.find(brains.get(id)?.connectionId ?? null)?.user ??
+        'Shellie',
     });
     // What a job and a question from a task share: how the brain's agent is run, and when it may not be.
     const brainRunDeps = {
@@ -2283,7 +2213,6 @@ async function boot(): Promise<void> {
       brainSyncing.stop();
       brainRunner.stop();
     };
-    /** The settings file Claude Code tabs start with (the theme, and a tab's deny rules); null when it could not be written. */
     /**
      * Whether the installed Claude Code knows `--plugin-dir` (the brain agent of a task's tab), read from its own
      * help once, a few seconds after the start and in the helper process. Until it says yes, tabs start without it.
@@ -2301,6 +2230,7 @@ async function boot(): Promise<void> {
         })
         .catch(() => undefined);
     }, 5_000);
+    /** The settings file Claude Code tabs start with (the theme, and a tab's deny rules); null when it could not be written. */
     const claudeSettings = (
       o: Omit<Parameters<typeof claudeSettingsFile>[1], 'theme'> = {},
     ): string | null => {
@@ -2435,9 +2365,7 @@ async function boot(): Promise<void> {
     });
     // The brain a repo's dream may update, for the runner and the setup screen alike.
     const dreamBrainOf = (repoId: string) => {
-      const connectionId =
-        repos.list().find((r) => r.id === repoId)?.connectionId ?? null;
-      const b = projectBrain(connectionId);
+      const b = projectBrain(repos.find(repoId)?.connectionId ?? null);
       return b && { id: b.id, dir: b.path, name: b.name };
     };
     // Dreams' IPC: reads answer at once; changes to the dream store wait for the scheduler (the store loads with it).
@@ -2488,7 +2416,7 @@ async function boot(): Promise<void> {
     const botMemberCache = memberCache(Date.now);
     const botTeamMembers = (connectionId: string) =>
       botMemberCache(connectionId, async () => {
-        const conn = connections.list().find((c) => c.id === connectionId);
+        const conn = connections.find(connectionId);
         if (!conn) throw new Error('The project is not in Shellie any more');
         return botTrackers.tracker(connectionId).repos.memberIds(conn.project);
       });
@@ -2569,7 +2497,7 @@ async function boot(): Promise<void> {
       botsDir: botsDirOf(userData),
       git,
       installId: installIdHere,
-      connection: (id) => connections.list().find((c) => c.id === id) ?? null,
+      connection: (id) => connections.find(id),
       tracker: (id) => {
         try {
           return botTrackers.tracker(id);
@@ -2578,17 +2506,13 @@ async function boot(): Promise<void> {
         }
       },
       brainOf: (connectionId) => {
-        const b = taskBrainOf(brains, connectionId, null, (id) =>
-          connectionProject(connections, id),
-        );
-        return b && !shellieOutdated(b)
+        const b = projectBrain(connectionId);
+        return b
           ? { id: b.id, name: b.name, dir: b.path, shared: b.sharing !== null }
           : null;
       },
       brainOutdated: (connectionId) => {
-        const b = taskBrainOf(brains, connectionId, null, (id) =>
-          connectionProject(connections, id),
-        );
+        const b = brainOfConnection(connectionId);
         return !!b && shellieOutdated(b);
       },
       usage: botUsage,
@@ -2650,8 +2574,7 @@ async function boot(): Promise<void> {
       repos: () => repos.list(),
       remoteUrl: gitRemoteUrl(git),
       registeredRemoteUrl,
-      projectName: (id) =>
-        connections.list().find((c) => c.id === id)?.project ?? null,
+      projectName: (id) => connections.find(id)?.project ?? null,
       changed: (connectionId) =>
         broadcast('project:fetchChanged', {
           connectionId,
@@ -2668,10 +2591,6 @@ async function boot(): Promise<void> {
       },
       leftOut: async (_brainId: string): Promise<readonly string[]> => [],
     };
-    const brainOfConnection = (connectionId: string) =>
-      taskBrainOf(brains, connectionId, null, (id) =>
-        connectionProject(connections, id),
-      );
     const knownRemotes = new KnownRemotes();
     const settingsFrom = (pages: ReadPages = shownPages.read) =>
       pageSettingsOf({
@@ -2728,50 +2647,24 @@ async function boot(): Promise<void> {
     /** A person's yes or a page's settings, stored; every screen that shows or runs the commands reads them again. */
     const settingsChanged = () =>
       broadcast('repos:changed', repos.list(), { remotesKept: true });
-    /**
-     * A repository's effective config as one report build reads it (lenient, from the pages it read), loaded once for
-     * its commands line and its local files.
-     */
-    const reportConfigs = new WeakMap<
-      ShelliePages,
-      Map<string, Promise<EffectiveConfig>>
-    >();
-    const reportConfig = (repo: Repo, pages: ShelliePages) => {
-      let byRepo = reportConfigs.get(pages);
-      if (!byRepo) {
-        byRepo = new Map();
-        reportConfigs.set(pages, byRepo);
-      }
-      let config = byRepo.get(repo.id);
-      if (!config) {
-        config = loadEffectiveConfig(
-          repo.path,
-          { ...configDeps, pageSettings: settingsFrom(async () => pages) },
-          { lenient: true },
-        );
-        byRepo.set(repo.id, config);
-      }
-      return config;
-    };
-    /** A brain a report is built for: one that is not archived, of a connection that is still here. */
-    const reportBrain = (brainId: string) => {
-      const b = brains.get(brainId);
-      if (
-        !b ||
-        b.archived ||
-        connectionProject(connections, b.connectionId) === null
-      )
-        return null;
-      return { id: b.id, path: b.path, connectionId: b.connectionId };
-    };
+    const reportReads = createReportReads({
+      brains,
+      connections,
+      brainOfConnection,
+      configDeps: (pages) => ({
+        ...configDeps,
+        pageSettings: settingsFrom(pages),
+      }),
+      gatedCommands,
+    });
     reportBrainOf = (connectionId, brainId) =>
       brainId
-        ? reportBrain(brainId)?.connectionId === connectionId
+        ? reportReads.brain(brainId)?.connectionId === connectionId
           ? brainId
           : null
         : (brainOfConnection(connectionId)?.id ?? null);
     projectReports = createProjectReports({
-      brain: reportBrain,
+      ...reportReads,
       signInName: (connectionId) => {
         try {
           return (
@@ -2809,31 +2702,6 @@ async function boot(): Promise<void> {
           },
         ),
       recheckSetup: (id) => reportSources.recheck(id),
-      repoSettings: async (repo, brainId, pages) => {
-        // The settings are read from the connection's own brain; another brain's report says nothing of them.
-        if (
-          !repo.connectionId ||
-          brainOfConnection(repo.connectionId)?.id !== brainId
-        )
-          return { wait: null, localFiles: [] };
-        // One config load for both: the gate's config keeps the copy list as loaded.
-        const { config, gate } = await gatedCommands(
-          repo,
-          async () => pages,
-          () => reportConfig(repo, pages),
-        );
-        const { state } = gate;
-        const kept = repo.managed && !repo.removing;
-        return {
-          wait: state === 'waiting' || state === 'never' ? state : null,
-          // The gate loads leniently: a file or page that could not be read leaves the local files unknown.
-          localFiles: !kept
-            ? []
-            : config.fileError === null
-              ? await neededLocalFiles(repo, config.copy)
-              : null,
-        };
-      },
       // The setup check's runner: one function for the whole run, so the tools' ten-minute keep holds.
       tools: {
         run: runProbe,
@@ -2870,8 +2738,6 @@ async function boot(): Promise<void> {
     const repoBusy = (repo: Repo): string | null => repoBusyFor(bots, repo);
     // The training's: every agent session on this computer, and which of them Shellie ran itself.
     const claudeSessionsSeen: SessionCache = new Map();
-    const sessionIdsIn = (xs: readonly { sessionId?: string | null }[]) =>
-      xs.flatMap((x) => x.sessionId ?? []);
     const waysTraining: WaysDeps = {
       queue: waysQueue,
       hooks: waysHooks,
@@ -2886,42 +2752,17 @@ async function boot(): Promise<void> {
             return [];
           })),
       ],
-      ownRuns: async () => {
-        const all = brains.list();
-        const logged = await Promise.all(all.map((b) => runLog.read(b.id)));
-        const builds = [
-          ...store.state.tasks.flatMap((t) => buildStore?.ofTask(t.id) ?? []),
-          // Also those whose task was discarded.
-          ...connections.list().flatMap((c) => buildStore?.all(c.id) ?? []),
-        ];
-        const asked = () => {
-          try {
-            return askThreads.list();
-          } catch {
-            // Safe to go on: a question runs in its brain's folder. No session there is ever read, and the folder of a
-            // brain Shellie no longer has cannot be given by hand.
-            console.error(
-              '[brain] the kept questions were left out of the runs',
-            );
-            return [];
-          }
-        };
-        return ownRunsOf(
-          [botsDirOf(userData), buildsDirOf(userData), dreamsDir],
-          [
-            store.state.tasks.flatMap((t) => t.botSessions ?? []),
-            builds.flatMap(sessionsOf),
-            sessionIdsIn(botStore.allRuns()),
-            sessionIdsIn(logged.flat()),
-            // Those that run now are not in the log yet.
-            sessionIdsIn(all.flatMap((b) => brainRunner.jobs(b.id))),
-            all.flatMap((b) => capturedSessionIds(b.path)),
-            sessionIdsIn(
-              asked().flatMap((t) => t.exchanges.map((e) => e.answer ?? {})),
-            ),
-          ],
-        );
-      },
+      ownRuns: createOwnRuns({
+        folders: [botsDirOf(userData), buildsDirOf(userData), dreamsDir],
+        brains,
+        runLog,
+        jobs: (id) => brainRunner.jobs(id),
+        askThreads,
+        tasks: () => store.state.tasks,
+        connections,
+        bots: botStore,
+        builds: buildStore,
+      }),
       tasks: () => store.state.tasks,
       repos: () => store.state.repos,
       topOf: gitTopOf(git),
@@ -3041,10 +2882,7 @@ async function boot(): Promise<void> {
       }),
       projectGone: (connectionId, why) => {
         const brainLeft =
-          why === 'brain' &&
-          taskBrainOf(brains, connectionId, null, (id) =>
-            connectionProject(connections, id),
-          ) !== null;
+          why === 'brain' && brainOfConnection(connectionId) !== null;
         if (!brainLeft) fetchQueue?.forget(connectionId);
       },
       opencodeModelsRead: (m) => dreamModels.seen(m),
@@ -3313,7 +3151,6 @@ async function boot(): Promise<void> {
         setTimeout(run, 20_000).unref();
         setInterval(run, CLEANUP_RETRY_EVERY_MS).unref();
       },
-      finishFlushMs: 2500,
       connections,
       secrets,
       trackers,
@@ -3384,57 +3221,16 @@ async function boot(): Promise<void> {
       working: () => tabActivity.working(),
       runs,
       stopRuns: (taskId, reason) => runs.stopForTask(taskId, reason),
-      terminalEnv: (def, ctx) => {
-        const port = settings.get().receiverPort;
-        const env: Record<string, string> = {
-          ...attentionEnv(),
-          // Agent tabs only: their task's `shellie run` link and the shim on PATH.
-          ...(shimsReady
-            ? agentRunEnv(def.kind, {
-                url: `http://127.0.0.1:${port}/v1/run`,
-                // Down only once a bind failed: before the first start the receiver is about to listen.
-                listening:
-                  receiver.status.listening || receiver.status.error === null,
-                token: runs.tokenFor(ctx.taskId),
-                shimDir,
-                env: process.env,
-              })
-            : {}),
-        };
-        if (def.kind === 'opencode') {
-          // The deny entries do not depend on the plugin loading.
-          const content = opencodeConfigContent(
-            process.env.OPENCODE_CONFIG_CONTENT,
-            opencodePluginReady ? opencodePlugin : null,
-            ctx.context
-              ? opencodeTaskInstructions(ctx.taskId, ctx.context)
-              : undefined,
-            ctx.denyPaths,
-            ctx.brainDir,
-            ctx.worktrees,
-            ctx.brainAgent,
-            ctx.folders,
-            // OpenCode does not read the project's own agents then: an entry for one would make it.
-            opencodeAgents(
-              ctx.withoutProjectConfig || projectConfigDisabled()
-                ? []
-                : (ctx.worktrees ?? []),
-            ),
-          );
-          if (content) env.OPENCODE_CONFIG_CONTENT = content;
-          else if (
-            process.env.OPENCODE_CONFIG_CONTENT &&
-            (ctx.denyPaths?.length ||
-              ctx.brainDir ||
-              ctx.folders ||
-              opencodePluginReady)
-          )
-            console.warn(
-              `[terminals] OPENCODE_CONFIG_CONTENT is not a JSON object; OpenCode starts without Shellie's config (${lostConfig(ctx.denyPaths?.length ?? 0, Boolean(ctx.brainDir), Boolean(ctx.folders))})`,
-            );
-        }
-        return env;
-      },
+      terminalEnv: createTerminalEnv({
+        receiverPort: () => settings.get().receiverPort,
+        receiver,
+        attentionEnv,
+        runs,
+        shimDir,
+        shimsReady: () => shimsReady,
+        opencodePlugin: () => (opencodePluginReady ? opencodePlugin : null),
+        opencodeTaskInstructions,
+      }),
       broadcast: (event, payload) => {
         if (event === 'tasks:changed') {
           const alive = new Set(terminals.ids());
@@ -3796,10 +3592,8 @@ async function boot(): Promise<void> {
         connections: () => connections.list(),
         repos: () => repos.list(),
         brainOf: (connectionId) => {
-          const b = taskBrainOf(brains, connectionId, null, (id) =>
-            connectionProject(connections, id),
-          );
-          return b && !shellieOutdated(b) ? { dir: b.path } : null;
+          const b = projectBrain(connectionId);
+          return b && { dir: b.path };
         },
         configBase,
         models: dreamModels,

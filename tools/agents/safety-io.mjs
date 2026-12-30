@@ -2,6 +2,7 @@
 // run summary, a log or an artifact: findings become code scanning alerts (Security › Code scanning), which only
 // people with write access can read.
 import { data } from './nightly-io.mjs';
+import { str } from './state.mjs';
 
 export const TOOL = 'Shellie safety';
 /** One part of the app is read whole each week, besides what was merged, so old code gets its turn too. */
@@ -26,7 +27,6 @@ const LEVEL = {
   low: 'note',
 };
 const SCORE = { critical: '9.5', high: '8.0', medium: '5.5', low: '2.0' };
-const str = (v) => typeof v === 'string' && v.trim().length > 0;
 
 export function buildSafetyPrompt({ base, head, files, area, alerts, max }) {
   return [

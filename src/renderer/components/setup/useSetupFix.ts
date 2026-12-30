@@ -22,7 +22,7 @@ export type FixRun = {
 };
 
 /** The two lists that run fixes; Settings shows both at once, and only one of them shows a run. */
-export type FixPlace = 'computer' | 'agents';
+type FixPlace = 'computer' | 'agents';
 let startedIn: FixPlace = 'computer';
 /** When the last run started from the agents' list ended; Infinity while it goes. */
 let addingUntil = 0;

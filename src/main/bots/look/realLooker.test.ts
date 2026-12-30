@@ -7,7 +7,7 @@ import { discoverSecrets } from '../../secrets/discover';
 import { claudeSessionExists } from '../../services/claudeSessions';
 import { claudeSettingsFile } from '../../services/claudeTheme';
 import { GitClient } from '../../services/GitClient';
-import { runWithInput } from '../../services/prSummary';
+import { runWithInput } from '../../agents/run';
 import { createAgentLaunch } from '../../tasks/agentLaunch';
 import {
   cleanupTempRepos,

@@ -63,12 +63,3 @@ export function createGithubReposOf(
     return found.filter((f) => f !== null);
   };
 }
-
-/** The names on GitHub of the repositories added to Shellie for a GitHub connection (see `createGithubReposOf`). */
-export function createReposOf(
-  deps: Deps,
-): (connectionId: string) => Promise<string[]> {
-  const reposOf = createGithubReposOf(deps);
-  return async (connectionId) =>
-    (await reposOf(connectionId)).map((r) => r.name);
-}

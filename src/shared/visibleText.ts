@@ -15,7 +15,7 @@ const isHidden = (c: string) => c !== ' ' && c !== '\n' && HIDDEN.test(c);
 const numberOf = (c: string) =>
   `<U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}>`;
 
-export type VisiblePart = { text: string; mark: boolean };
+type VisiblePart = { text: string; mark: boolean };
 
 /** `text` in parts: as written, or (`mark`) what Shellie shows for a hidden character and at the end of a line. */
 export function visibleParts(text: string): VisiblePart[] {

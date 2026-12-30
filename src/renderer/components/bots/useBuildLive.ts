@@ -7,7 +7,7 @@ import {
 import { FOLLOW_MS } from '../../../shared/buildView';
 import type { ReviewCount } from '../../../shared/review';
 import { api } from '../../api';
-import { local } from '../../localStorage';
+import { readJson, writeStored } from '../../localStorage';
 import { botError } from './useBotActions';
 
 /** Before the changed files are counted again while the bot works; each count runs git. */
@@ -67,7 +67,7 @@ export function useBuildLive(
   return { live, error };
 }
 
-export type ChangedSoFar = { files: number; added: number; removed: number };
+type ChangedSoFar = { files: number; added: number; removed: number };
 
 /**
  * The files and lines the task changed in each worktree that could be counted; null until that is known. Counted
@@ -131,13 +131,9 @@ export function useChangedSoFar(
 
 const SHUT = 'shellie.buildLogShut';
 const SHUT_KEPT = 20;
-const shutLogs = (storage = local()): string[] => {
-  try {
-    const ids: unknown = JSON.parse(storage?.getItem(SHUT) ?? '[]');
-    return Array.isArray(ids) ? ids.filter((x) => typeof x === 'string') : [];
-  } catch {
-    return [];
-  }
+const shutLogs = (): string[] => {
+  const ids = readJson(SHUT);
+  return Array.isArray(ids) ? ids.filter((x) => typeof x === 'string') : [];
 };
 
 /** Whether the log is open: while the build goes on it is, until the person closes it, which is kept for that build. */
@@ -159,16 +155,10 @@ export function useLogOpen(
     (open) => {
       setSaid({ id: buildId, open });
       const others = shutLogs().filter((id) => id !== buildId);
-      try {
-        local()?.setItem(
-          SHUT,
-          JSON.stringify(
-            open ? others : [...others, buildId].slice(-SHUT_KEPT),
-          ),
-        );
-      } catch {
-        /* best effort */
-      }
+      writeStored(
+        SHUT,
+        JSON.stringify(open ? others : [...others, buildId].slice(-SHUT_KEPT)),
+      );
     },
   ];
 }

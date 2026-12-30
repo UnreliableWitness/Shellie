@@ -1,11 +1,10 @@
 // The reviewer's input and output (spec 5.3): a fresh-context review of an agent PR against triage's spec.
 // The App cannot approve its own PR, so the review is a COMMENT review and the verdict lives in the PR's status block.
-import { defang } from './state.mjs';
+import { dataWith, defang, str } from './state.mjs';
 
 const TAGS = /<(\/?)(issue|spec|pull-request|files)\b/gi;
-const data = (text) => String(text ?? '').replace(TAGS, '&lt;$1$2');
+const data = dataWith(TAGS);
 export const SEVERITIES = ['critical', 'important', 'minor'];
-const str = (v) => typeof v === 'string' && v.trim().length > 0;
 
 /**
  * @param {any[]} findings

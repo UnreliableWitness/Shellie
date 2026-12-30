@@ -4,10 +4,7 @@ import { api } from '../api';
 import { useStore } from '../store';
 import { errorMessage } from '../../shared/errors';
 
-const cache = new Map<
-  string,
-  { config: ShellieConfig; worktreeRoot: string }
->();
+const cache = new Map<string, { config: ShellieConfig }>();
 
 /**
  * The effective .shellie.yml of a repo, cached per session and fetched again after `repos:changed` (a Settings
@@ -56,7 +53,4 @@ export function useRepoConfig(repoId: string | null) {
   return value;
 }
 
-export function invalidateRepoConfig(repoId?: string) {
-  if (repoId) cache.delete(repoId);
-  else cache.clear();
-}
+export const invalidateRepoConfig = (): void => cache.clear();

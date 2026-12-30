@@ -302,7 +302,6 @@ describe('handlers: the commands gate', () => {
     ]);
     expect(await hx.h['repos:config'](hx.added.id)).toEqual({
       config,
-      worktreeRoot: expect.any(String),
       sources,
       file,
       fileError,

@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BudgetStop } from '../../shared/unattended';
 import type { Command } from '../platform/Platform';
 import { brainOpencodePermission } from './templates';
-import { ExitError } from '../services/prSummary';
+import { ExitError } from '../agents/run';
 import {
   BrainJobRunner,
   brainJobEnv,

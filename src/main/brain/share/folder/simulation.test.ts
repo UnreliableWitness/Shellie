@@ -18,7 +18,7 @@ import { GitClient } from '../../../services/GitClient';
 import { templateFiles } from '../../templates';
 import type { GitRun } from '../gitUtil';
 import type { FolderBrain } from './changeFiles';
-import { joinFolder, startFolder, syncFolder } from './exchange';
+import { joinFolder, startFolderHeld, syncFolder } from './exchange';
 import { CHANGES_DIR, MARKER, parseChangeFileName } from './layout';
 import { commitRedone, openLosses } from './losses';
 import { readRecord } from './record';
@@ -480,7 +480,7 @@ async function runSeed(seed: number): Promise<string[]> {
       '-m',
       'Brain created',
     ]);
-    const marker = await startFolder(
+    const marker = await startFolderHeld(
       {
         git: k.git,
         dir: k.dir,

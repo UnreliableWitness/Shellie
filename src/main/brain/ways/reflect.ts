@@ -231,7 +231,7 @@ export function reflectPrompt(
 }
 
 /** What a look proposes. `steps`: always null, only the `when` changes. */
-export type Reflected = {
+type Reflected = {
   merges: { keep: string; drop: string[] }[];
   sharper: { page: string; when: string; steps: WayStep[] | null }[];
   /** The moment of ways that say none. All of them are one question to a person, so they count for no limit. */
@@ -245,7 +245,7 @@ export type Reflected = {
 };
 
 /** The rules a look was shown, and which of them are not asked about with a page. */
-export type RulesBeside = {
+type RulesBeside = {
   byId: ReadonlyMap<string, ShownRule>;
   isSettled: (page: string, rule: Against) => boolean;
 };

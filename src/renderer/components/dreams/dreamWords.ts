@@ -1,17 +1,19 @@
 import { budgetName } from '../cost/unattendedWords';
 import { shareOf, usedOfLimit } from '../cost/limitWords';
-import type {
-  DreamJournalEntry,
-  DreamProposal,
-  DreamProposalKind,
-  DreamResult,
-  DreamView,
-  DreamWait,
+import {
+  isTaken,
+  type DreamJournalEntry,
+  type DreamProposal,
+  type DreamProposalKind,
+  type DreamResult,
+  type DreamView,
+  type DreamWait,
 } from '../../../shared/dreams';
 import { botModelLabel } from '../../../shared/agentModel';
 import { taskSlug } from '../../../shared/naming';
+import { dayStart } from '../../../shared/time';
 import { hhmm, plural, shortDate } from '../../format';
-import { spacedNumber } from './folders';
+import { spacedNumber } from '../../../shared/text';
 
 type ViewRepo = DreamView['repos'][number];
 
@@ -32,14 +34,13 @@ const MONTHS = [
 ];
 const DAY_MS = 86_400_000;
 
-const startOfDay = (d: Date): number =>
-  new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-
 /** The day in words: today, yesterday, a weekday within the last 6 days, else "12 Nov". */
 function dayWords(iso: string, now: number): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  const days = Math.round((startOfDay(new Date(now)) - startOfDay(d)) / DAY_MS);
+  const days = Math.round(
+    (dayStart(new Date(now)).getTime() - dayStart(d).getTime()) / DAY_MS,
+  );
   if (days === 0) return 'today';
   if (days === 1) return 'yesterday';
   if (days > 1 && days <= 6) return WEEKDAYS[d.getDay()];
@@ -54,8 +55,6 @@ export function whenWords(iso: string, now: number): string {
   if (Number.isNaN(d.getTime())) return iso;
   return `${day} ${hhmm(d)}`;
 }
-
-export { shortDate };
 
 export const minutesSince = (startedAt: number, now: number): number =>
   Math.max(0, Math.floor((now - startedAt) / 60_000));
@@ -309,18 +308,9 @@ export function proposalLine(
   ].join(' · ');
 }
 
-/** Whether a proposal was taken already: its repo side was sent, or it was added to the brain. Main's `done`. */
-export const taken = (
-  r: Pick<DreamResult, 'repoDone' | 'brain'>,
-  p: Pick<DreamProposal, 'target' | 'skipped'>,
-): boolean =>
-  p.target === 'brain'
-    ? p.skipped === false || Boolean(r.brain?.done)
-    : r.repoDone !== null;
-
 /** The proposals of a result that still wait for the owner, in its order (dropped ones too). */
 export const untaken = (r: DreamResult): DreamProposal[] =>
-  r.proposals.filter((p) => !taken(r, p));
+  r.proposals.filter((p) => !isTaken(r, p));
 
 /** The line under the proposals when the dream's own check removed ideas; null when it removed none. */
 export function checkLine(removedByCheck: number): string | null {

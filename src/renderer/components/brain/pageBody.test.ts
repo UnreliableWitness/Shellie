@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { bodyWithoutLead, writtenSummary } from './pageBody';
+import { bodyWithoutLead, titleOf, writtenSummary } from './pageBody';
+
+it('names a page by its title, or by its path when it is not there', () => {
+  const rows = [{ path: 'wiki/cart.md', title: 'Cart' }];
+  expect(titleOf(rows, 'wiki/cart.md')).toBe('Cart');
+  expect(titleOf(rows, 'wiki/gone.md')).toBe('wiki/gone.md');
+});
 
 const row = { title: 'Cart', summary: 'The cart holds the items.' };
 

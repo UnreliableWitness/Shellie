@@ -141,7 +141,7 @@ function editsAfter(
   const edits = (sync < 0 ? commits : commits.slice(0, sync)).filter(
     (c) => !isBrainCommit(c.subject),
   );
-  if (edits.some((c) => mayRename(c, 'wiki'))) return undefined;
+  if (edits.some((c) => mayRename(c))) return undefined;
   const found = new Set(sync < 0 ? had : []);
   for (const c of edits)
     for (const { path: file } of c.files)
@@ -223,17 +223,16 @@ async function ontologyCheck(
 }
 
 /** Shellie's own findings of the brain, computed now: what the tidy pass and the tidy job go by (no git, no pictures). */
-export async function ownFindings(
-  brainDir: string,
-  now: Date = new Date(),
-): Promise<BrainFinding[]> {
+export async function ownFindings(brainDir: string): Promise<BrainFinding[]> {
   const { state } = await readState(brainDir);
   const [sources, pages, indexMd] = await Promise.all([
     listSources(brainDir, state).catch(() => []),
     readPages(brainDir).catch(() => []),
     fs.readFile(path.join(brainDir, 'index.md'), 'utf8').catch(() => null),
   ]);
-  return checkBrain({ brainDir, pages, sources, indexMd }, now).catch(() => []);
+  return checkBrain({ brainDir, pages, sources, indexMd }, new Date()).catch(
+    () => [],
+  );
 }
 
 export async function brainHealth(

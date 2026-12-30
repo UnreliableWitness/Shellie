@@ -13,7 +13,7 @@ import {
 import { OpenCodeReader, openCodeDbPath } from '../../budget/openCode';
 import { createPlatform } from '../../platform';
 import { GitClient } from '../../services/GitClient';
-import { runWithInput } from '../../services/prSummary';
+import { runWithInput } from '../../agents/run';
 import { git } from '../../test-helpers/gitRepo';
 import { dropAgentEnv, FREE } from '../../test-helpers/realBot';
 import { BotStore } from '../BotStore';
@@ -21,7 +21,8 @@ import { botLimit } from '../limit';
 import { projectCalls } from '../projectCalls';
 import { obj } from '../report';
 import { createRunLogs } from '../runLog';
-import { auditItem, lookAudit, type AuditDeps } from './audit';
+import { auditItem, type AuditDeps } from './audit';
+import { lookAudit } from './look';
 import { createAuditStore } from './AuditStore';
 import { isAbout, makeShop, PLANTED, sortOut } from './past/shop';
 import { prepareAudit } from './prepare';

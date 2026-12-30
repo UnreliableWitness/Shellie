@@ -16,7 +16,7 @@ export type LineStage = (typeof LINE_STAGES)[number];
 export const LINE_DAYS = { merged: 30, items: 90 } as const;
 
 /** What a part of the work took on this computer: the person's tasks, or one bot's runs. */
-export type LinePart = {
+type LinePart = {
   label: string;
   costEur: number;
   /** Agents' own hours, added; null when not measured. */

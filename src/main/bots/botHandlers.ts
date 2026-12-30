@@ -1,4 +1,7 @@
 import { lookEnvironments } from '../../shared/botLook';
+import { comparedName } from '../../shared/botMenu';
+import { oneLine } from '../../shared/text';
+import { errorMessage } from '../../shared/errors';
 import { readAzureConfig } from '../brain/azure/config';
 import { kindRecords } from '../../shared/botRecord';
 import { readUses } from '../brain/ways/store';
@@ -6,30 +9,19 @@ import { NO_PAST } from '../../shared/botPast';
 import { beforeReview, TIDY_WORDS } from '../brain/ways/beforeReview';
 import { readDayLimit, type DayLimit, type Used } from '../../shared/dayLimit';
 import type { BotWork } from '../../shared/buildView';
-import {
-  buildKey,
-  buildMark,
-  buildMarks,
-  FIX_LIMITS,
-  isBuildKey,
-  type FixResult,
-} from '../../shared/botFix';
-import { ITEM_FAILURES, STALE_CLAIM_MS } from './run/itemLock';
-import { isPrKey, PR_FAILURES, prKey, prState } from '../../shared/botPr';
+import { isBuildKey, type FixResult } from '../../shared/botFix';
+import { ITEM_FAILURES } from './run/itemLock';
+import { isPrKey } from '../../shared/botPr';
 import { NEWER_CHECKED, NEWER_GOING, newerRun } from '../../shared/botRetry';
-import { mergedMark, mergedMarks, WIKI_LIMITS } from '../../shared/botWiki';
 import { trackerName } from '../../shared/trackers';
 import { forgivePr } from './pr/pr';
 import { forgiveMerged } from './merged/merged';
 import type { BuildTeller } from './implement/buildLive';
 import { heldHere, postedHere } from './implement/clear';
 import { lastBotChanges, type LastChange } from './committed';
-import { MEMBERS_UNREAD, membersNote, notTheTeams } from './fix/fix';
-import { marksIn } from './marks';
 import { botFigures, botJudged, isTry } from '../../shared/botFigures';
 import {
   allowedHere,
-  auditLimitOf,
   blocksOf,
   BOT_ID,
   botGrant,
@@ -51,7 +43,6 @@ import {
   readyBot,
   runsOn,
   BotsSettingsSchema,
-  waitingForTick,
   withoutBot,
   type BotBlocks,
   type BotPage,
@@ -94,8 +85,6 @@ import {
 import {
   BOT_REFUSALS,
   type BotCard,
-  type BotCardState,
-  type BotPick,
   type BotRunDetail,
   type BotRunRow,
   type BotsView,
@@ -114,12 +103,7 @@ import type { Connection } from '../../shared/types';
 import path from 'node:path';
 import { expectedBots } from '../brain/project/pages';
 import { recordRun, type RunRecorder } from '../brain/runRecorder';
-import {
-  jobKey,
-  botItemKey,
-  withRepo,
-  type BotItem,
-} from '../../shared/botTracker';
+import { jobKey, botItemKey, withRepo } from '../../shared/botTracker';
 import type { GitClient } from '../services/GitClient';
 import type {
   BuildsPart,
@@ -152,6 +136,7 @@ import {
 } from './keeper/store';
 import { askBot, type AskEnd } from './ask/askBot';
 import type { DraftStore } from './ask/draftStore';
+import { createItemPicks, RECENT } from './itemPicks';
 import {
   changeBot,
   goneBots,
@@ -181,6 +166,7 @@ import {
   type StartHandlers,
 } from './startHandlers';
 import type { BotOnItem } from '../../shared/botStart';
+import { allPriced, lacksPrice, pricedIn, stateOf } from './botSettings';
 
 type BotChannel = Extract<keyof Handlers, `bot:${string}`>;
 /**
@@ -201,8 +187,6 @@ const TEAM_DAYS_MS = 14 * 24 * 60 * 60_000;
 /** A new item that no computer has taken for this long counts as waiting. */
 const WAITING_AFTER_MS = 30 * 60_000;
 const RUNS_SHOWN = 50;
-const RECENT = 100;
-const JOB_MAX = BOT_JOB_MAX;
 /** How many of a bot's runs an ask is told about. */
 const ASK_RUNS = 5;
 
@@ -285,7 +269,7 @@ export type BotHandlerDeps = BuildHandlerNeeds & {
   now: () => number;
 };
 
-export type BotApi = {
+type BotApi = {
   handlers: BotHandlers;
   /** A line of the running run's output (the engine's `onLine`). */
   line: (project: string, runId: string, line: string) => void;
@@ -356,49 +340,6 @@ const detailOf = (
   wikiChange: r.wiki?.change ?? null,
 });
 
-/** A bot's card state on this computer; the project report counts its bots by it too. */
-export const stateOf = (
-  s: BotsSettings,
-  b: BotPage,
-  installId: string,
-): BotCardState =>
-  !runsOn(b, installId)
-    ? 'elsewhere'
-    : !s.enabled
-      ? 'not-on'
-      : s.off.includes(b.id)
-        ? 'off-here'
-        : waitingForTick(s, [b]).length > 0
-          ? 'needs-tick'
-          : 'on';
-
-/** Whether the limit that counts for the bot is in euros and this model has no price; without a bot, the project's. */
-const lacksPrice = (
-  s: BotsSettings,
-  bot: Pick<BotPage, 'id' | 'kind'> | null,
-  model: string,
-): boolean =>
-  (bot?.kind === 'auditor' ? auditLimitOf(s, bot.id) : s.limit).kind ===
-    'eur' && !botModelPriced(model);
-
-/** Whether every bot that is on here has a model with a price, so its euros can be counted. */
-const pricedIn = (s: BotsSettings, botId: string): boolean => {
-  const model = botModelOf(s, botId);
-  return model !== null && botModelPriced(model);
-};
-const allPriced = (
-  s: BotsSettings,
-  bots: BotPage[],
-  installId: string,
-): boolean =>
-  bots
-    // The project's limit does not hold the Security auditor.
-    .filter((b) => b.kind !== 'auditor' && stateOf(s, b, installId) === 'on')
-    .every((b) => {
-      const model = botModelOf(s, b.id);
-      return model !== null && botModelPriced(model);
-    });
-
 /** Runs a model's average is told from: fewer say too little. */
 const MODEL_COST_RUNS = 3;
 
@@ -430,6 +371,31 @@ const looksOf = async (
     ids.map((id) => [id, lookEnvironments(environments, on[id] ?? [])]),
   );
 };
+
+/** Whether the project has this ready-made bot: under its own id, and one that is no custom bot also by its kind. */
+const hasReady = (
+  ready: (typeof READY_BOTS)[number],
+  bots: BotPage[],
+  broken: { id: string }[],
+): boolean =>
+  bots.some(
+    (b) =>
+      b.id === ready.id || (ready.kind !== 'custom' && b.kind === ready.kind),
+  ) || broken.some((b) => b.id === ready.id);
+
+/** A bot's name and job as they are saved; throws when one is missing or the job is too long. */
+const checkedText = (text: Pick<BotText, 'name' | 'job'>) => {
+  const name = oneLine(text.name);
+  const job = text.job.trim();
+  if (name === '' || job === '') throw new Error(BOT_REFUSALS.emptyJob);
+  if (job.length > BOT_JOB_MAX) throw new Error('The job is too long');
+  return { name, job };
+};
+
+const notAModel = (model: unknown) => ({
+  ok: false as const,
+  message: `${String(model)} is not a model a bot can run with`,
+});
 
 export function createBotHandlers(d: BotHandlerDeps): BotApi {
   const settingsOf = (project: string) =>
@@ -514,8 +480,11 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     name: string,
     then = 'Ask for another name first.',
   ): void => {
-    const plain = (n: string) => n.replace(/\s+/g, ' ').trim().toLowerCase();
-    if (bots.some((b) => b.id !== id && plain(b.name) === plain(name)))
+    if (
+      bots.some(
+        (b) => b.id !== id && comparedName(b.name) === comparedName(name),
+      )
+    )
       throw new Error(`The project already has a bot called ${name}. ${then}`);
   };
   /** A bot of the project by id, or the one being made here. */
@@ -689,6 +658,17 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       await d.drafts.update(project, botId, fn);
       d.changed();
     });
+  };
+  /** Why the bot cannot get this model: it has no price for a limit in euros, or it does not answer. */
+  const refusalOf = async (
+    project: string,
+    bot: BotPage | null,
+    model: string,
+  ): Promise<{ ok: false; message: string } | null> => {
+    if (lacksPrice(settingsOf(project), bot, model))
+      return { ok: false, message: NO_PRICE };
+    const failure = await d.testModel(model, project);
+    return failure && { ok: false, message: failure.message };
   };
   const standing = (a: BotAskRow) =>
     a.outcome === 'changed' && !a.undone && !a.saved;
@@ -990,7 +970,6 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           ? // The setting of before, until the next build moves it into the brain.
             [TIDY_WORDS.when]
           : reviewWays.map((w) => w.when),
-      euroLimitOffered: allPriced(s, bots, d.installId),
       wait:
         d.bots()?.status(project).wait ?? (s.enabled ? 'nothing-new' : 'off'),
       lastLook: d.store.lastLook(project),
@@ -1041,15 +1020,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       ),
       signedInAs: c.user,
       making,
-      // A ready-made bot is offered until the project has it: by its id, and for the two kinds by their kind.
+      // A ready-made bot is offered until the project has it.
       addable: brain
-        ? READY_BOTS.filter(
-            (r) =>
-              !bots.some(
-                (b) =>
-                  b.id === r.id || (r.kind !== 'custom' && b.kind === r.kind),
-              ) && !broken.some((b) => b.id === r.id),
-          ).map((r) => r.id)
+        ? READY_BOTS.filter((r) => !hasReady(r, bots, broken)).map((r) => r.id)
         : [],
       fixes: d.store
         .runs(project)
@@ -1082,24 +1055,6 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     };
   };
 
-  const pickOf = (i: BotItem, tags: KindTags = BOT_TAGS): BotPick => ({
-    id: i.id,
-    ...withRepo(i.repo),
-    title: i.title,
-    type: i.type,
-    state: hasTag(i.tags, tags.claim)
-      ? 'claimed'
-      : hasTag(i.tags, tags.done)
-        ? 'triaged'
-        : hasTag(i.tags, tags.failed)
-          ? 'left'
-          : 'new',
-    changedAt: i.changedDate,
-    by: i.changedBy,
-    size: sizeOf(i.tags),
-    risk: riskOf(i.tags),
-  });
-
   /** The bot (also one that is being made here) and where it starts; null when there is no such bot. */
   const startOf = async (
     project: string,
@@ -1112,161 +1067,6 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         ? await madeBot(project, bots, broken)
         : bots.find((b) => b.id === botId);
     return bot ? { bot, starts: blocksOf(bot).starts } : null;
-  };
-
-  /** Whether a pick matches the search: its number, in `numbered`'s form, or every word of it in the title. */
-  const searchOf = (query: unknown, numbered: RegExp) => {
-    const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
-    const number = numbered.exec(q);
-    const words = q.split(/\s+/).filter(Boolean);
-    return (id: number, title: string): boolean =>
-      number
-        ? id === Number(number[1])
-        : words.every((w) => title.toLowerCase().includes(w));
-  };
-  const BUILD_NUMBER = /^(?:#|build ?)?(\d{1,9})$/;
-  const PR_NUMBER = /^(?:#|!|pr ?|pull request ?)?(\d{1,9})$/;
-  /** A picks list shows a mark it could not read as no mark. */
-  const marksOrNone = (t: ReturnType<typeof trackerOf>) => ({
-    refsUnder: (place: string, repoId: string, prefix: string) =>
-      t.marks.refsUnder(place, repoId, prefix).catch((): string[] => []),
-  });
-
-  /** The newest failed builds a failed-build bot can be tried on, each under its `buildKey`. */
-  const buildPicks = async (
-    c: Connection,
-    t: ReturnType<typeof trackerOf>,
-    bot: BotPage,
-    query: unknown,
-  ): Promise<BotPick[]> => {
-    const matches = searchOf(query, BUILD_NUMBER);
-    // A try is for seeing what the bot does: builds from before it was added count too.
-    const since = new Date(
-      d.now() - FIX_LIMITS.tryDays * 24 * 3_600_000,
-    ).toISOString();
-    const failed = (await t.builds.failedBuilds(c.project, since)).filter((b) =>
-      matches(b.id, `${b.pipeline} ${b.number} ${b.branch}`),
-    );
-    const marks = marksIn(marksOrNone(t), c.project, buildMarks(bot.id));
-    const out: BotPick[] = [];
-    const shown = failed.slice(0, 20);
-    // A try works on any build; the list says which a real run would leave alone.
-    let unread: unknown = null;
-    const team = shown.some((b) => b.prId !== null)
-      ? await (d.teamMembers?.(c.id) ?? Promise.reject(new Error())).catch(
-          (e: unknown) => {
-            unread = e;
-            return null;
-          },
-        )
-      : null;
-    // The tracker's own reason the team could not be read (GitHub without push access); the usual words otherwise.
-    const why = team === null && unread !== null ? membersNote(unread) : null;
-    const teamWhy = why !== null && why !== MEMBERS_UNREAD ? why : null;
-    for (const b of shown) {
-      out.push({
-        id: buildKey(b.id),
-        title: `${b.pipeline} ${b.number} on ${b.branch}`,
-        type: b.repo,
-        state: (await marks.has(b.repoId, buildMark(bot.id, b.id)))
-          ? 'triaged'
-          : 'new',
-        changedAt: b.finishedAt,
-        by: null,
-        size: null,
-        risk: null,
-        ...(notTheTeams(b, team)
-          ? { notTeam: true, ...(teamWhy ? { notTeamWhy: teamWhy } : {}) }
-          : {}),
-      });
-    }
-    return out;
-  };
-
-  /** The open pull requests a pull request bot can be tried on, each under its `prKey`. */
-  const prPicks = async (
-    c: Connection,
-    t: ReturnType<typeof trackerOf>,
-    bot: BotPage,
-    query: unknown,
-  ): Promise<BotPick[]> => {
-    const matches = searchOf(query, PR_NUMBER);
-    const open = (await t.pulls.open(c.project))
-      .filter((p) => matches(p.id, p.title))
-      .slice(0, 20);
-    const staleBefore = new Date(d.now() - STALE_CLAIM_MS).toISOString();
-    return Promise.all(
-      open.map(async (p) => {
-        const versions = await t.pulls
-          .versions(c.project, p.repoId, p.id)
-          .catch(() => []);
-        const version = Math.max(0, ...versions.map((v) => v.id));
-        const state = prState(
-          await t.marks
-            .prMarks(c.project, p.repoId, p.id, bot.id)
-            .catch(() => []),
-          { botId: bot.id, version },
-          staleBefore,
-        );
-        return {
-          id: prKey(p.id),
-          ...withRepo(p.keyRepo),
-          title: p.title,
-          type: p.repo,
-          state: state.done
-            ? ('triaged' as const)
-            : state.claim
-              ? ('claimed' as const)
-              : state.failures >= PR_FAILURES
-                ? ('left' as const)
-                : ('new' as const),
-          changedAt:
-            versions.find((v) => v.id === version)?.createdAt ?? p.createdAt,
-          by: p.author,
-          size: null,
-          risk: null,
-        };
-      }),
-    );
-  };
-
-  /** The newest merged pull requests a wiki bot can be tried on, each under its `prKey`. */
-  const mergedPicks = async (
-    c: Connection,
-    t: ReturnType<typeof trackerOf>,
-    bot: BotPage,
-    query: unknown,
-  ): Promise<BotPick[]> => {
-    const matches = searchOf(query, PR_NUMBER);
-    const since = new Date(
-      d.now() - WIKI_LIMITS.tryDays * 24 * 60 * 60_000,
-    ).toISOString();
-    const merged = (await t.pulls.closed(c.project, since))
-      .filter((p) => p.merged?.commit && matches(p.id, p.title))
-      .slice(0, 20);
-    const marks = marksIn(marksOrNone(t), c.project, mergedMarks(bot.id));
-    return Promise.all(
-      merged.map(async (p) => ({
-        id: prKey(p.id),
-        ...withRepo(p.keyRepo),
-        title: p.title,
-        type: p.repo,
-        state: (await marks.has(p.repoId, mergedMark(bot.id, p.id)))
-          ? ('triaged' as const)
-          : ('new' as const),
-        changedAt: p.closedAt ?? p.createdAt,
-        by: p.author,
-        size: null,
-        risk: null,
-      })),
-    );
-  };
-
-  /** What a bot can be tried on, by where it starts; one that starts on a work item picks from work items. */
-  const picksByStart: Partial<Record<BotBlocks['starts'], typeof prPicks>> = {
-    'pull-request': prPicks,
-    'merged-pull-request': mergedPicks,
-    'failed-build': buildPicks,
   };
 
   /** The three tags of a bot of the project: its own for a bot made of blocks, Triage's otherwise. */
@@ -1285,6 +1085,14 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     if (bot.kind === 'auditor') throw new Error(BOT_REFUSALS.noItem);
     return kindTags(bot);
   };
+
+  const pickItems = createItemPicks({
+    ...d,
+    connectionOf,
+    trackerOf,
+    startOf,
+    tagsOfBot,
+  });
 
   /** Try-agains under way, by project, bot and target. */
   const retrying = new Set<string>();
@@ -1362,13 +1170,13 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     });
   };
 
-  /** Runs as rows, a failed one with whether a newer run has its target: a list does not hold every run. */
   /** The keeper's record in the project's brain; null without a brain, or when this Shellie cannot read it. */
   const keeperFileOf = async (project: string): Promise<KeeperFile | null> => {
     const brain = d.brainOf(project);
     return brain ? readKeeper(brain.dir).catch(() => null) : null;
   };
 
+  /** Runs as rows, a failed one with whether a newer run has its target: a list does not hold every run. */
   const rowsOf = (
     project: string,
     runs: BotRun[],
@@ -1568,16 +1376,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       if (!ready) throw new Error(BOT_REFUSALS.kind);
       const { brain, bots, broken } = await pagesOf(project);
       if (!brain) throw new Error(BOT_REFUSALS.brain);
-      // One of each: under its own id, and for Triage and the Brain keeper one per kind.
-      if (
-        bots.some(
-          (b) =>
-            b.id === ready.id ||
-            (ready.kind !== 'custom' && b.kind === ready.kind),
-        ) ||
-        broken.some((b) => b.id === ready.id)
-      )
-        throw new Error(BOT_REFUSALS.exists);
+      if (hasReady(ready, bots, broken)) throw new Error(BOT_REFUSALS.exists);
       // Nothing kept for an earlier bot with this id is the new one's, its OK least of all: gone before the page is there.
       await update(project, (s) => withoutBot(s, ready.id));
       const by = writer(c);
@@ -1698,7 +1497,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       await botHere(project, botId, false);
       const text = typeof job === 'string' ? job.trim() : '';
       if (text === '') throw new Error(BOT_REFUSALS.emptyJob);
-      if (text.length > JOB_MAX) throw new Error('The job is too long');
+      if (text.length > BOT_JOB_MAX) throw new Error('The job is too long');
       await change(project, botId, (bot) => {
         if (bot.job.trim() !== String(from).trim())
           throw new Error(BOT_REFUSALS.newerJob);
@@ -1716,17 +1515,12 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
     'bot:test': async (project, model, botId) => {
       connectionOf(project);
       if (typeof model !== 'string' || !isBotModel(model))
-        return {
-          ok: false,
-          message: `${String(model)} is not a model a bot can run with`,
-        };
+        return notAModel(model);
       const n = (choiceN += 1);
       const bot =
         botId === undefined ? null : await botHere(project, botId, true);
-      if (lacksPrice(settingsOf(project), bot, model))
-        return { ok: false, message: NO_PRICE };
-      const failure = await d.testModel(model, project);
-      if (failure) return { ok: false, message: failure.message };
+      const refused = await refusalOf(project, bot, model);
+      if (refused) return refused;
       // It answers: whatever switched this model off here is over, for every bot that uses it.
       await d.store.clearModel(project, model);
       const key = choiceKey(project, botId);
@@ -1757,14 +1551,9 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         if (bot.kind === 'implementer')
           return { ok: false, message: 'This bot builds with one model' };
         if (typeof model !== 'string' || !isBotModel(model))
-          return {
-            ok: false,
-            message: `${String(model)} is not a model a bot can run with`,
-          };
-        if (lacksPrice(settingsOf(project), bot, model))
-          return { ok: false, message: NO_PRICE };
-        const failure = await d.testModel(model, project);
-        if (failure) return { ok: false, message: failure.message };
+          return notAModel(model);
+        const refused = await refusalOf(project, bot, model);
+        if (refused) return refused;
         await d.store.clearModel(project, model);
       }
       const key = `${choiceKey(project, botId)} second`;
@@ -2019,53 +1808,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
       return next;
     },
 
-    'bot:items': async (project, query, botId) => {
-      const c = connectionOf(project);
-      const t = trackerOf(project);
-      // A bot that starts on something other than a work item picks from its own list; the others from work items.
-      const start = await startOf(project, botId);
-      const picks = start && picksByStart[start.starts];
-      if (start && picks) return picks(c, t, start.bot, query);
-      const tags = await tagsOfBot(project, botId);
-      const pick = (i: BotItem) => pickOf(i, tags);
-      const q = (typeof query === 'string' ? query : '').trim().toLowerCase();
-      const recent = await t.items.recent(c.project, RECENT);
-      // `12`, `#12`, and on GitHub `repo#12`: an issue's number counts in its repository.
-      const number = /^(?:([\w.-]+)#|#)?(\d{1,9})$/.exec(q);
-      if (number) {
-        const id = Number(number[2]);
-        const repo = number[1] ?? null;
-        const same = recent.filter(
-          (i) =>
-            i.id === id &&
-            (repo === null || i.repo?.toLowerCase() === repo.toLowerCase()),
-        );
-        if (same.length > 0) return same.map(pick);
-        const read = (r: string | null) =>
-          t.items.forBot(c.project, id, r).catch(() => null);
-        // Not among the recent ones: Azure DevOps reads it by its number, GitHub in each repository of the project.
-        const found =
-          c.provider === 'github'
-            ? await Promise.all(
-                (repo !== null
-                  ? [repo]
-                  : (await t.repos.list(c.project).catch(() => [])).map(
-                      (r) => r.name,
-                    )
-                ).map(read),
-              )
-            : [await read(null)];
-        return found.flatMap((i) => (i ? [pick(i)] : []));
-      }
-      const words = q.split(/\s+/).filter(Boolean);
-      return recent
-        .filter((i) => {
-          const title = i.title.toLowerCase();
-          return words.every((w) => title.includes(w));
-        })
-        .slice(0, 30)
-        .map(pick);
-    },
+    'bot:items': pickItems,
 
     'bot:ask': async (project, botId, askText, quoteText, briefed) => {
       const c = connectionOf(project);
@@ -2105,7 +1848,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           : (draft.text ?? page);
         if (brief) {
           // The agent keeps a typed name as it is, so it must pass the rules a name the agent gives passes.
-          const typed = now.name.replace(/\s+/g, ' ').trim();
+          const typed = oneLine(now.name);
           if (typed.length > BOT_NAME_MAX)
             throw new Error('The name is too long. Make it shorter first.');
           if (typed !== '')
@@ -2199,7 +1942,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           .catch((e: unknown) =>
             state.end({
               ok: false,
-              reason: e instanceof Error ? e.message : String(e),
+              reason: errorMessage(e),
             }),
           );
       });
@@ -2332,10 +2075,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           if (!text) throw new Error(BOT_REFUSALS.noDraft);
           // Each part as a colleague made it, unless the draft changed it: what the page marked is what is written.
           const saved = savedText(base, text, textOf(bot));
-          const name = saved.name.replace(/\s+/g, ' ').trim();
-          const job = saved.job.trim();
-          if (name === '' || job === '') throw new Error(BOT_REFUSALS.emptyJob);
-          if (job.length > JOB_MAX) throw new Error('The job is too long');
+          const { name, job } = checkedText(saved);
           nameFree(bots, bot.id, name);
           let blocks = bot.blocks;
           if (bot.kind === 'custom' && saved.blocks) {
@@ -2373,10 +2113,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
         if (!brain) throw new Error(BOT_REFUSALS.brain);
         const bot = await madeBot(project, bots, broken);
         if (!bot) throw new Error(BOT_REFUSALS.noDraft);
-        const name = bot.name.replace(/\s+/g, ' ').trim();
-        const job = bot.job.trim();
-        if (name === '' || job === '') throw new Error(BOT_REFUSALS.emptyJob);
-        if (job.length > JOB_MAX) throw new Error('The job is too long');
+        const { name, job } = checkedText(bot);
         // A bot's comments are known by its name: two bots with one name would take each other's for their own.
         nameFree(bots, bot.id, name);
         // The face was picked when the first ask was made: the crew may have taken it since.
@@ -2477,7 +2214,7 @@ export function createBotHandlers(d: BotHandlerDeps): BotApi {
           }),
           (e: unknown) => ({
             runId: null,
-            reason: e instanceof Error ? e.message : String(e),
+            reason: errorMessage(e),
           }),
         )
         .then((end) => {

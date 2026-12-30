@@ -33,7 +33,7 @@ fragment boards on ProjectV2Connection { nodes { number id title closed fields(f
   ... on ProjectV2SingleSelectField { id name }
   ... on ProjectV2IterationField { id name } } } } }`;
 
-export type ConnectProbe = {
+type ConnectProbe = {
   /** A client for the token, to check it before a save. */
   client: GitHubClient;
   owners(): Promise<{

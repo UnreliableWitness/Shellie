@@ -11,7 +11,7 @@ import { BRAIN_JOB_TITLE } from '../../shared/brain';
 import { DREAM_JOB_TITLE } from '../../shared/dreams';
 import { PR_JOB_TITLE } from '../../shared/prDraft';
 import { tick } from '../async';
-import { lineTurn, type Turn } from '../brain/sessionDigest';
+import { lineTurn, type Turn } from './sessionDigest';
 import { listProjectTranscripts } from '../budget/claudeTranscripts';
 import { isInside } from '../paths';
 import { withoutPrRequests } from '../prDraft/protocol';

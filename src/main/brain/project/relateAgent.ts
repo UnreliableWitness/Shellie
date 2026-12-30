@@ -6,7 +6,7 @@
 import { z } from 'zod';
 import type { BrainJob } from '../../../shared/brain';
 import { slashes } from '../../attention/opencodePlugin';
-import { rulePaths } from '../../bots/claudeBot';
+import { rulePaths } from '../../agents/claudeOutput';
 import { askOpencodePermission } from '../ask';
 
 /** A repository the pass is told about: its identity, its folder on this computer (null: not here), its role now. */

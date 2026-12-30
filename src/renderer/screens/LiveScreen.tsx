@@ -9,6 +9,7 @@ import { errorMessage } from '../../shared/errors';
 import { LIVE } from '../../shared/liveView';
 import { plural } from '../../shared/text';
 import { api } from '../api';
+import { reducedMotion } from '../colorScheme';
 import { HelpTip } from '../components/ui';
 import type { LiveEngine, LiveTold } from '../live/engine';
 import { healthOf } from '../live/health';
@@ -143,7 +144,7 @@ function LiveProject({ id, name }: { id: string; name: string }) {
             },
           },
           {
-            calm: matchMedia('(prefers-reduced-motion: reduce)').matches,
+            calm: reducedMotion(),
             font: style.getPropertyValue('--font-ui').trim() || 'sans-serif',
             codeFont:
               style.getPropertyValue('--font-code').trim() || 'monospace',

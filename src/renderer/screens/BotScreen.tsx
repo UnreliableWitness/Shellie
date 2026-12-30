@@ -9,10 +9,11 @@ import { BotStateLine, Refused } from '../components/bots/BotBits';
 import { BotBack, BotsLoading } from '../components/bots/BotsLoading';
 import {
   doesWords,
+  goneWords,
   pauseLines,
   runsHere,
-  trackerWords,
 } from '../components/bots/botWords';
+import { trackerWords } from '../../shared/trackers';
 import { asksToBuild } from '../components/bots/buildHere';
 import { AllowCard } from '../components/bots/cockpit/AllowCard';
 import { AnswersComments } from '../components/bots/cockpit/AnswersComments';
@@ -127,13 +128,7 @@ export function NoBot({
             />
           </section>
         ) : (
-          <p>
-            {view.brain
-              ? 'This bot is not in the project’s brain any more.'
-              : view.brainOutdated
-                ? 'The project’s brain needs a newer Shellie, so its bots cannot be shown here.'
-                : 'The project has no brain any more, so it has no bots.'}
-          </p>
+          <p>{goneWords(view)}</p>
         )}
         {kept !== null && <Kept text={kept} />}
       </div>

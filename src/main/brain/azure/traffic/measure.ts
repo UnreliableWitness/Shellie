@@ -1,3 +1,4 @@
+import { sameName } from '../../../../shared/text';
 import { cleanLine } from '../../../bots/look/cleanLine';
 import type { Answers } from './ask';
 import type {
@@ -13,7 +14,7 @@ import { runsCode, systemKind, type KnownResource } from './resources';
 import { cleanRoute, foldRoutes, ID, isOneCase } from './routes';
 
 /** How often, and on how many days, before something is named that could be one person's or a scanner's. */
-export const NAMED = { times: 20, days: 3 };
+const NAMED = { times: 20, days: 3 };
 
 const often = (c: Pick<Counted, 'times' | 'days'>) =>
   c.times >= NAMED.times && c.days.size >= NAMED.days;
@@ -132,8 +133,6 @@ const daysOld = (day: string, at: string) =>
 const only = <T>(list: readonly T[]): T | null =>
   list.length === 1 ? list[0] : null;
 
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-
 const kindOf = (r: KnownResource) => systemKind(r, '', '');
 /**
  * What a resource is called: as short as it can be while no other of its kind here has that name. `had` is what each
@@ -161,7 +160,7 @@ export function nameOfResource(
   const way = ways.find(
     (w) =>
       !taken.has(w(r).toLowerCase()) &&
-      alike.filter((x) => same(w(x), w(r))).length === 1,
+      alike.filter((x) => sameName(w(x), w(r))).length === 1,
   );
   return way ? way(r) : r.file.replace(/\.md$/, '');
 }
@@ -205,9 +204,9 @@ export function measure(o: {
    */
   const named = (logged: string): string => {
     const free = (name: string) =>
-      same(name, logged) ||
+      sameName(name, logged) ||
       (!all.has(name.toLowerCase()) &&
-        !o.known.some((k) => k.logged !== logged && same(k.service, name)));
+        !o.known.some((k) => k.logged !== logged && sameName(k.service, name)));
     const known = o.known.find((k) => k.logged === logged)?.service;
     if (known && free(known)) return known;
     const short = plainName(logged, o.environment);
@@ -242,7 +241,7 @@ export function measure(o: {
     for (const h of r.hosts)
       byHost.set(h, byHost.has(h) && byHost.get(h) !== r ? null : r);
   const byShortName = (host: string) =>
-    only(o.resources.filter((r) => runsCode(r.type) && same(r.name, host)));
+    only(o.resources.filter((r) => runsCode(r.type) && sameName(r.name, host)));
   const resourceAt = (host: string) =>
     host.includes('.') ? (byHost.get(host) ?? null) : byShortName(host);
 
@@ -342,7 +341,7 @@ export function measure(o: {
   for (const s of services.values()) {
     const was = o.known.find((k) => k.logged === s.logged)?.file;
     s.file =
-      only(code.filter((r) => same(r.name, s.logged)))?.file ??
+      only(code.filter((r) => sameName(r.name, s.logged)))?.file ??
       only(
         code.filter((r) =>
           r.hosts.some((h) => byHost.get(h) && answerer(h) === s),
@@ -374,7 +373,7 @@ export function measure(o: {
       (server && database
         ? only(
             o.resources.filter((x) =>
-              same(x.name, `${server.name}/${database}`),
+              sameName(x.name, `${server.name}/${database}`),
             ),
           )
         : null) ?? server;

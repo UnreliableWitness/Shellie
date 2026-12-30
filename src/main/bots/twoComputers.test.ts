@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { releaseOwnClaims } from './run/itemLock';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -15,13 +16,7 @@ import { AzureDevOpsTracker } from '../trackers/AzureDevOpsTracker';
 import { BotStore } from './BotStore';
 import type { RunFolder } from './prepare';
 import { LOOK_MS, startBotScheduler } from './scheduler';
-import {
-  releaseOwnClaims,
-  triageItem,
-  tryItem,
-  type TriageDeps,
-  type TriageJob,
-} from './triage';
+import { triageItem, tryItem, type TriageDeps, type TriageJob } from './triage';
 
 /**
  * Two colleagues' computers share nothing but Azure DevOps. Here two of them, each with its own store and its own

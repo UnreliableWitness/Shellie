@@ -12,30 +12,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   BrainConflictRow,
   BrainConflicts,
-  BrainPageRow,
   BrainView,
 } from '../../../../shared/brain';
 import { useStore } from '../../../store';
-import { brainView } from '../../../test-helpers/brainFixture';
+import { brainView, pageRow } from '../../../test-helpers/brainFixture';
 import { installFakeApi } from '../../../test-helpers/fakeApi';
 import { askedWho, setAskedWho } from './askStore';
 import { SettleView } from './SettleView';
 
-const page = (path: string, title: string): BrainPageRow => ({
-  path,
-  title,
-  summary: '',
-  type: 'other',
-  lastUpdated: null,
-  confidence: null,
-  verified: null,
-  changedSinceVerified: false,
-  sources: [],
-  linkedFrom: [],
-  pictures: [],
-  repositories: [],
-  repository: null,
-});
+const page = (path: string, title: string) => pageRow({ path, title });
 const ROWS = [
   page('wiki/plan.md', 'Plan and milestones'),
   page('wiki/meeting-steerco.md', 'Steerco 5 Nov'),

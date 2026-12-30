@@ -20,7 +20,7 @@ export const siteHost = (siteUrl: string): string => new URL(siteUrl).hostname;
 export const siteName = (siteUrl: string): string =>
   siteHost(siteUrl).split('.')[0];
 
-export type WikiLabel = {
+type WikiLabel = {
   source: 'Azure DevOps wiki' | 'Confluence';
   name: string;
   /** The page it starts at; null: all of it. */

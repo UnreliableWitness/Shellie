@@ -3,8 +3,9 @@ import { isBuildKey } from '../../../shared/botFix';
 import { isPrKey, prOfKey, type PrFinding } from '../../../shared/botPr';
 import type { BotRisk, BotSize } from '../../../shared/botTags';
 import { wikiSaid, type WikiChange } from '../../../shared/botWiki';
+import { DiffWords } from './DiffWords';
 import { wordDiff } from './wordDiff';
-import type { BotAction, BotLine } from './botWords';
+import type { BotAction, BotLine } from './botLine';
 
 /** The size and risk tags as the board shows them; a high risk is the only one in red. */
 export function RiskTags({
@@ -72,12 +73,11 @@ export function BotStateLine({
   );
 }
 
-/** A work item's number, or a pull request's, in the code font, muted. */
 /**
  * A work item's or a pull request's number before its title. A build's own id is Azure DevOps' internal one: people
- * know a build by its pipeline and number, which its title has, so only the word shows.
+ * know a build by its pipeline and number, which its title has, so only the word shows. On GitHub with the repository
+ * it counts in (`web#3`, `PR web#3`).
  */
-/** An item's number; on GitHub with the repository it counts in (`web#3`, `PR web#3`). */
 export const ItemId = ({ id, repo }: { id: number; repo?: string | null }) => {
   // A part of an audit has a name and no number a person knows.
   if (isAuditKey(id)) return null;
@@ -151,15 +151,7 @@ export function WikiChangeCard({
       </span>
       <div className="keeper-diff" aria-label="What would change">
         {change.kind === 'replace' ? (
-          wordDiff(change.find ?? '', change.text).map((part, i) =>
-            part.kind === 'same' ? (
-              <span key={i}>{part.text}</span>
-            ) : part.kind === 'gone' ? (
-              <del key={i}>{part.text}</del>
-            ) : (
-              <ins key={i}>{part.text}</ins>
-            ),
-          )
+          <DiffWords parts={wordDiff(change.find ?? '', change.text)} />
         ) : (
           <ins>{change.text}</ins>
         )}

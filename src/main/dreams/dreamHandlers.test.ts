@@ -32,7 +32,7 @@ import type { AskProgress } from '../../shared/askProgress';
 import type { RunInput } from '../brain/runRecorder';
 import type { Brain } from '../../shared/brain';
 import { GitClient } from '../services/GitClient';
-import { ExitError } from '../services/prSummary';
+import { ExitError } from '../agents/run';
 import { SettingsStore } from '../usage/SettingsStore';
 import {
   cleanupTempRepos,

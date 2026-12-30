@@ -4,6 +4,7 @@ import type {
   OntologyRelation,
   OntologyType,
 } from './brainOntology';
+import { andList, capital, orList } from './text';
 
 /**
  * A module of the ontology as plain sentences, and back. The YAML file stays the source: the sentences are a way to
@@ -41,7 +42,7 @@ export const wordsName = (words: string): string =>
   words
     .trim()
     .split(/\s+/)
-    .map((w, i) => (i === 0 ? w : w.charAt(0).toUpperCase() + w.slice(1)))
+    .map((w, i) => (i === 0 ? w : capital(w)))
     .join('');
 
 export function plural(words: string): string {
@@ -67,16 +68,6 @@ const phraseName = (phrase: string): string =>
   wordsName(phrase.replace(/^(is|are) /, '').replace(/^has as /, ''));
 
 const article = (words: string) => (/^[aeiou]/.test(words) ? 'an' : 'a');
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-
-const orList = (items: string[]): string =>
-  items.length <= 1
-    ? items.join('')
-    : `${items.slice(0, -1).join(', ')} or ${items[items.length - 1]}`;
-const andList = (items: string[]): string =>
-  items.length <= 1
-    ? items.join('')
-    : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 
 const COUNTS: { words: string; card: Card; required: boolean }[] = [
   { words: 'exactly one', card: 'one', required: true },
@@ -194,7 +185,7 @@ function fieldSentences(t: Rules, subject: string, have: string): string[] {
 function extendSentences(kind: string, m: OntologyModule, o: Ontology) {
   const e = m.extend?.[kind] ?? {};
   const words = nameWords(kind);
-  const subject = `${cap(article(words))} ${words}`;
+  const subject = `${capital(article(words))} ${words}`;
   const out = fieldSentences(e, subject, 'also have');
   for (const n of e.required ?? []) {
     if (Object.hasOwn(e.fields ?? {}, n)) continue;
@@ -218,11 +209,11 @@ export function kindSentences(t: OntologyType, o: Ontology): string {
   const lines: string[] = [];
   if (t.kind === 'page')
     lines.push(
-      `${cap(article(words))} ${words} is a page${t.file === undefined ? '' : `, in files named ${t.file}`}.`,
+      `${capital(article(words))} ${words} is a page${t.file === undefined ? '' : `, in files named ${t.file}`}.`,
     );
   else
     lines.push(
-      `${cap(article(words))} ${words} is a fact inside ${
+      `${capital(article(words))} ${words} is a fact inside ${
         t.in === undefined ? 'any page' : `${orList(t.in.map(nameWords))} pages`
       }, in its ${t.list ?? ''} list.`,
     );
@@ -269,7 +260,7 @@ function standaloneSentences(r: OntologyRelation, m: OntologyModule): string[] {
     .filter((k) => !Object.hasOwn(m.types, k))
     .map((k) =>
       relationSentence(
-        `${cap(article(nameWords(k)))} ${nameWords(k)}`,
+        `${capital(article(nameWords(k)))} ${nameWords(k)}`,
         r.name,
         cardOf(r),
         (m.extend?.[k]?.required ?? []).includes(r.name),
@@ -278,7 +269,7 @@ function standaloneSentences(r: OntologyRelation, m: OntologyModule): string[] {
     );
 }
 
-export function questionSentence(q: {
+function questionSentence(q: {
   text: string;
   rule: { type: string; missing: string } | { type: string; incoming: string };
 }): string {
@@ -295,7 +286,7 @@ export function relationLine(r: OntologyRelation): string {
     ? r.from === 'any'
       ? 'Anything'
       : `Any ${WORD_ENDS[r.from]}`
-    : cap(
+    : capital(
         orList(r.from.map((k) => `${article(nameWords(k))} ${nameWords(k)}`)),
       );
   return relationSentence(subject, r.name, cardOf(r), false, to);
@@ -668,7 +659,7 @@ export function fromSentences(
       if (has !== undefined) {
         bad(
           l,
-          `${cap(article(words))} ${words} already has ${named(has)}; what it has cannot be changed here, only added to.`,
+          `${capital(article(words))} ${words} already has ${named(has)}; what it has cannot be changed here, only added to.`,
         );
         continue;
       }

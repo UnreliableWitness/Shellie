@@ -21,7 +21,8 @@ import { clock } from '../../format';
 import { useContributeCommands } from '../../commands/registry';
 import type { Command } from '../../commands/types';
 import { useStore } from '../../store';
-import { joinAnd, tabNames, taskShortName } from './environment';
+import { andList } from '../../../shared/text';
+import { tabNames, taskShortName } from './environment';
 
 type Guarded = 'uat' | 'production';
 
@@ -315,7 +316,7 @@ export function EnvironmentMenu({
           {info && (
             <div className="env-menu-note small muted">
               {names.length > 0
-                ? `Restarts ${joinAnd(names)}; agent tabs keep running`
+                ? `Restarts ${andList(names)}; agent tabs keep running`
                 : 'Tabs you open get the new values; agent tabs never do'}
             </div>
           )}

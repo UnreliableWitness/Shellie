@@ -12,7 +12,7 @@ type Probe = Channels['github:connect:probe']['result'];
 type Boards = Channels['github:connect:boards']['result'];
 
 /** A new project; a new token for one (Update token); another board for one (Change board, its token kept). */
-export type GithubConnectMode =
+type GithubConnectMode =
   | { kind: 'new' }
   | { kind: 'token'; connection: Connection }
   | { kind: 'board'; connection: Connection };

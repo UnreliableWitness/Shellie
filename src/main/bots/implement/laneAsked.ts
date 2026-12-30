@@ -20,7 +20,7 @@ import { openPulls } from './openPulls';
 
 const MINUTE = 60_000;
 /** Between two looks at the comments of one build's pull requests. */
-export const ASKED_EVERY_MS = 10 * MINUTE;
+const ASKED_EVERY_MS = 10 * MINUTE;
 /** So long nobody wrote: a review is often more than one comment, and all of it is one round. */
 export const ASKED_QUIET_MS = 10 * MINUTE;
 /** A pull request that is open for longer is not looked at any more. */

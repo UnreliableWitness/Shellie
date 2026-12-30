@@ -1,5 +1,5 @@
 import type { UsageRecord } from '../../shared/usage';
-import { round6 } from '../pricing/RateTable';
+import { round6 } from '../../shared/text';
 import { csvField } from '../../shared/csv';
 
 export function usageCsv(
