@@ -86,6 +86,9 @@ const setup = (over: FakeHandlers = {}) =>
     ...over,
   });
 const tree = () => screen.getByRole('navigation', { name: 'Brain pages' });
+/** Brings the tree back beside the open page. */
+const openContents = async () =>
+  userEvent.click(await screen.findByRole('button', { name: 'Contents' }));
 const reading = () => screen.getByRole('region', { name: 'Reading' });
 
 /** BrainRead, shown, with its pages loaded the way the Brain screen loads them. */
@@ -135,6 +138,7 @@ describe('BrainRead', () => {
         name: 'Database',
       }),
     ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }));
     const rail = within(reading()).getByRole('complementary', {
       name: 'About this page',
     });
@@ -250,6 +254,7 @@ describe('BrainRead', () => {
         name: 'Hosting',
       }),
     ).toBeInTheDocument();
+    await openContents();
     expect(
       within(decisions).getByRole('button', { name: 'Hosting' }),
     ).toHaveAttribute('aria-current', 'page');
@@ -288,6 +293,7 @@ describe('BrainRead', () => {
     await userEvent.click(
       await within(tree()).findByRole('button', { name: 'Hosting' }),
     );
+    await openContents();
     const toggle = within(tree()).getByRole('button', { name: 'Decisions 2' });
     await userEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -403,6 +409,7 @@ describe('BrainRead', () => {
     expect(
       await within(reading()).findByText('The CFO owns the budget.'),
     ).toBeInTheDocument();
+    await openContents();
     await userEvent.click(screen.getByLabelText('Search the brain'));
     await userEvent.keyboard('{Escape}');
     expect(
@@ -420,6 +427,98 @@ describe('BrainRead', () => {
     item.focus();
     await userEvent.keyboard('{Control>}k{/Control}');
     expect(screen.getByLabelText('Search the brain')).toHaveFocus();
+  });
+
+  it('an open page folds the contents away; Contents brings them back, until another page opens', async () => {
+    setup();
+    render(<BrainRead brainId="b1" since={null} />);
+    const shown = () =>
+      screen.queryByRole('navigation', { name: 'Brain pages' });
+    await userEvent.click(
+      await within(tree()).findByRole('button', { name: 'Hosting' }),
+    );
+    await within(reading()).findByRole('heading', { name: 'Hosting' });
+    expect(shown()).toBeNull();
+    // The keyboard goes on in the page, not on a button that is no longer there.
+    expect(reading()).toHaveFocus();
+    await openContents();
+    expect(shown()).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Contents' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    await userEvent.click(
+      within(tree()).getByRole('button', { name: 'Database' }),
+    );
+    await within(reading()).findByRole('heading', {
+      level: 2,
+      name: 'Database',
+    });
+    expect(shown()).toBeNull();
+    // Out of the page, the contents are what there is to choose from.
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(shown()).toBeInTheDocument();
+  });
+
+  it('Ctrl+K while reading brings the contents back with the search', async () => {
+    setup();
+    render(<BrainRead brainId="b1" since={null} />);
+    await userEvent.click(
+      await within(tree()).findByRole('button', { name: 'Hosting' }),
+    );
+    await screen.findByRole('button', { name: 'Contents' });
+    await userEvent.keyboard('{Control>}k{/Control}');
+    expect(tree()).toBeInTheDocument();
+    expect(screen.getByLabelText('Search the brain')).toHaveFocus();
+  });
+
+  it('Details is closed at first and stays as the reader left it on the next page', async () => {
+    setup();
+    render(<BrainRead brainId="b1" since={null} />);
+    await userEvent.click(
+      await within(tree()).findByRole('button', { name: 'Hosting' }),
+    );
+    const details = await screen.findByRole('button', { name: 'Details' });
+    expect(screen.queryByRole('complementary')).toBeNull();
+    await userEvent.click(details);
+    expect(
+      within(screen.getByRole('complementary')).getByText('not verified'),
+    ).toBeInTheDocument();
+    await openContents();
+    await userEvent.click(
+      within(tree()).getByRole('button', { name: 'Database' }),
+    );
+    expect(
+      await within(await screen.findByRole('complementary')).findByRole(
+        'button',
+        { name: 'kickoff' },
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Details' }));
+    expect(screen.queryByRole('complementary')).toBeNull();
+  });
+
+  it('Aa sets the text size and remembers it', async () => {
+    setup();
+    const { unmount } = render(<BrainRead brainId="b1" since={null} />);
+    const size = () => reading().style.getPropertyValue('--text-size');
+    await userEvent.click(
+      await within(tree()).findByRole('button', { name: 'Hosting' }),
+    );
+    expect(size()).toBe('18px');
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Text size' }),
+    );
+    expect(
+      screen.getByRole('menuitemradio', { name: 'Normal' }),
+    ).toHaveAttribute('aria-checked', 'true');
+    await userEvent.click(screen.getByRole('menuitemradio', { name: 'Large' }));
+    expect(size()).toBe('21px');
+    expect(screen.queryByRole('menu')).toBeNull();
+    unmount();
+    render(<BrainRead brainId="b2" since={null} />);
+    expect(size()).toBe('21px');
   });
 
   it('says nothing about an empty brain before the pages have answered', async () => {
@@ -543,6 +642,7 @@ describe('BrainRead', () => {
       expect(
         await within(reading()).findByText('About the project.'),
       ).toBeInTheDocument();
+      await openContents();
       const pagesList = await within(tree()).findByRole('list', {
         name: 'The project',
       });
@@ -564,6 +664,7 @@ describe('BrainRead', () => {
         }),
       ).toBeInTheDocument();
       expect(within(reading()).queryByText('Chapter 1')).toBeNull();
+      await openContents();
       await userEvent.click(
         within(tree()).getByRole('button', { name: 'Orphan' }),
       );
@@ -714,6 +815,7 @@ describe('BrainRead', () => {
           name: 'What the project is for',
         });
         // The tree keeps Long reads as where the reader is.
+        await openContents();
         expect(
           within(tree()).getByRole('button', { name: /^Long reads/ }),
         ).toHaveAttribute('aria-current', 'page');

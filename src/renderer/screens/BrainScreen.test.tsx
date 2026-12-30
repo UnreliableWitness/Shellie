@@ -981,6 +981,7 @@ describe('BrainScreen', () => {
     );
     expect(await screen.findByText('Body of A.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Back' })).toBeEnabled();
+    await userEvent.click(screen.getByRole('button', { name: 'Contents' }));
     await userEvent.click(screen.getByRole('button', { name: 'Log' }));
     expect(await screen.findByText('did a thing')).toBeInTheDocument();
     expect(a.calls).toContainEqual({

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { BrainPageRow, BrainSourceRow } from '../../../shared/brain';
 import { installFakeApi } from '../../test-helpers/fakeApi';
 import { BrainPage } from './BrainPage';
+import type { ReadControls } from './ReadBar';
 
 const row = (over: Partial<BrainPageRow> & { path: string }): BrainPageRow => ({
   title: over.path,
@@ -58,6 +59,17 @@ const fake = () =>
     'brain:removeSource': () => undefined,
   });
 
+/** The Read view's bar as given, Details open unless said otherwise. */
+const controls = (over: Partial<ReadControls> = {}): ReadControls => ({
+  contents: false,
+  onContents: () => undefined,
+  details: true,
+  onDetails: () => undefined,
+  size: 18,
+  onSize: () => undefined,
+  ...over,
+});
+
 const page = (
   path: string,
   extra: Partial<React.ComponentProps<typeof BrainPage>> = {},
@@ -89,7 +101,7 @@ describe('BrainPage', () => {
       render(page('wiki/decision-eu.md', { anchor: 'move-invoicing' }));
       await screen.findByText('The API moves.');
       await waitFor(() => expect(scrolled.length).toBe(1));
-      expect(scrolled[0].querySelector('h2, h3, p')).toBeNull();
+      expect(scrolled[0]).toHaveClass('brain-page');
     } finally {
       Element.prototype.scrollIntoView = before;
     }
@@ -116,7 +128,13 @@ describe('BrainPage', () => {
   it('with the rail: outline, backlinks, sources and Mark verified beside the body, no chips in the header', async () => {
     fake();
     const onOpen = vi.fn();
-    render(page('wiki/decision-eu.md', { layout: 'rail', onOpen }));
+    render(
+      page('wiki/decision-eu.md', {
+        layout: 'rail',
+        onOpen,
+        readControls: controls(),
+      }),
+    );
     const outline = await screen.findByRole('region', {
       name: 'On this page',
     });
@@ -150,7 +168,7 @@ describe('BrainPage', () => {
 
   it('with the rail: a page without headings has no outline', async () => {
     fake();
-    render(page('wiki/plain.md', { layout: 'rail' }));
+    render(page('wiki/plain.md', { layout: 'rail', readControls: controls() }));
     expect(await screen.findByText('Just a paragraph.')).toBeInTheDocument();
     expect(
       screen.queryByRole('region', { name: 'On this page' }),

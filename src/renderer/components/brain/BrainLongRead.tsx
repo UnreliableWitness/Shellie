@@ -22,6 +22,7 @@ import {
 } from './longReads';
 import { shortDay } from './recent';
 import { useBrainFile } from './useBrainFile';
+import { ReadBar, type ReadControls } from './ReadBar';
 import { usePageMedia } from './usePageMedia';
 import { jobReasonWords } from '../../../shared/brainJobReason';
 import { JobFixes } from './JobFailure';
@@ -99,6 +100,7 @@ export function BrainLongRead({
   onBack,
   onForward,
   onList,
+  readControls,
 }: {
   brainId: string;
   path: string;
@@ -118,6 +120,8 @@ export function BrainLongRead({
   onForward: () => void;
   /** Back to the list of long reads. */
   onList: () => void;
+  /** The Read view's bar: Contents, text size, Details. */
+  readControls?: ReadControls;
 }) {
   const notify = useStore((s) => s.notify);
   const { asset, openFile, onBodyClick, lightbox } = usePageMedia(brainId);
@@ -178,35 +182,21 @@ export function BrainLongRead({
   };
 
   return (
-    <div className="brain-page brain-longread">
-      <div className="brain-page-bar" ref={top}>
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          aria-label="Back"
-          disabled={!canBack}
-          onClick={onBack}
-        >
-          ‹ Back
+    <div className="brain-page brain-longread" ref={top}>
+      <ReadBar
+        canBack={canBack}
+        canForward={canForward}
+        onBack={onBack}
+        onForward={onForward}
+        read={readControls}
+      >
+        <button type="button" className="link" onClick={onList}>
+          Long reads
         </button>
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          aria-label="Forward"
-          disabled={!canForward}
-          onClick={onForward}
-        >
-          Forward ›
-        </button>
-        <span className="brain-crumbs muted small" aria-label="Location">
-          <button type="button" className="link" onClick={onList}>
-            Long reads
-          </button>
-          {' › '}
-          {letter && 'Letters › '}
-          <span>{title}</span>
-        </span>
-      </div>
+        {' › '}
+        {letter && 'Letters › '}
+        <span>{title}</span>
+      </ReadBar>
       {error && <p className="brain-error small">{error}</p>}
       {text === null && !error && <p className="muted small">Loading</p>}
       {text !== null && (

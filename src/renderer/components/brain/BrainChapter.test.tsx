@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrainBook, BrainPageRow } from '../../../shared/brain';
 import { installFakeApi } from '../../test-helpers/fakeApi';
 import { BrainChapter } from './BrainChapter';
+import type { ReadControls } from './ReadBar';
 
 const row = (over: Partial<BrainPageRow> & { path: string }): BrainPageRow => ({
   title: over.path,
@@ -71,6 +72,17 @@ const fake = (over: Parameters<typeof installFakeApi>[0] = {}) =>
     'brain:verify': () => ({ verified: '2026-11-08' }),
     ...over,
   });
+
+/** The Read view's bar as given, Details open unless said otherwise. */
+const controls = (over: Partial<ReadControls> = {}): ReadControls => ({
+  contents: false,
+  onContents: () => undefined,
+  details: true,
+  onDetails: () => undefined,
+  size: 18,
+  onSize: () => undefined,
+  ...over,
+});
 
 const chapter = (
   extra: Partial<React.ComponentProps<typeof BrainChapter>> = {},
@@ -161,13 +173,15 @@ describe('BrainChapter', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  it('puts the tags in the section', async () => {
+  it('keeps the labels out of the text: they are in Details', async () => {
     fake();
-    const { container } = render(chapter());
+    const { container } = render(chapter({ readControls: controls() }));
     await screen.findByText('Partners.');
     const first = container.querySelector('section[data-path="wiki/one.md"]')!;
-    expect(within(first as HTMLElement).getByText('high')).toBeTruthy();
-    expect(within(first as HTMLElement).getByText(/verified/)).toBeTruthy();
+    expect(within(first as HTMLElement).queryByText('high')).toBeNull();
+    const rail = screen.getByRole('complementary');
+    expect(within(rail).getByText('high')).toBeTruthy();
+    expect(within(rail).getByText(/^verified/)).toBeTruthy();
   });
 
   it('scrolls to the section of path, to its heading with an anchor, to the top for the first page', async () => {
@@ -177,7 +191,7 @@ describe('BrainChapter', () => {
     await waitFor(() => expect(scrolled).toHaveBeenCalled());
     expect(scrolled.mock.calls.at(-1)![0]).toHaveProperty(
       'className',
-      expect.stringContaining('brain-page-bar'),
+      expect.stringContaining('brain-chapter'),
     );
     first.unmount();
 
@@ -251,7 +265,7 @@ describe('BrainChapter', () => {
   it("lists the sections in the rail, with the reading section's sources, linked from and Mark verified", async () => {
     fake();
     const onOpen = vi.fn();
-    render(chapter({ onOpen, path: 'wiki/two.md' }));
+    render(chapter({ onOpen, path: 'wiki/two.md', readControls: controls() }));
     await screen.findByText('Partners.');
     const rail = screen.getByRole('complementary');
     const outline = within(rail).getByRole('region', {
@@ -272,7 +286,7 @@ describe('BrainChapter', () => {
 
   it('marks the section verified with its raw text and refetches', async () => {
     const { calls } = fake();
-    render(chapter({ path: 'wiki/two.md' }));
+    render(chapter({ path: 'wiki/two.md', readControls: controls() }));
     await screen.findByText('Partners.');
     await userEvent.click(
       screen.getByRole('button', { name: 'Mark verified' }),
@@ -303,7 +317,9 @@ describe('BrainChapter', () => {
     fake();
     const onReading = vi.fn();
     const { container } = render(
-      <div className="brain-read-main">{chapter({ onReading })}</div>,
+      <div className="brain-read-main">
+        {chapter({ onReading, readControls: controls() })}
+      </div>,
     );
     await screen.findByText('Partners.');
     const main = container.querySelector('.brain-read-main')!;

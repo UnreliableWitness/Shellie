@@ -22,11 +22,14 @@ export function VerifiedBar({
   brainId,
   path,
   onChanged,
+  buttonOnly = false,
 }: {
   text: string;
   brainId: string;
   path: string;
   onChanged: () => void;
+  /** Where the page's labels already say it (Details in the Read view): the button alone. */
+  buttonOnly?: boolean;
 }) {
   const notify = useStore((s) => s.notify);
   const verified = field(text, 'verified');
@@ -43,6 +46,12 @@ export function VerifiedBar({
         },
         (e: unknown) => notify('error', errorMessage(e)),
       );
+  const button = (
+    <button type="button" className="btn btn-sm" onClick={() => void verify()}>
+      {verified ? 'Verify again' : 'Mark verified'}
+    </button>
+  );
+  if (buttonOnly) return button;
   return (
     <div className="brain-verified small" role="status">
       <span className="muted">
@@ -53,13 +62,7 @@ export function VerifiedBar({
           : 'Not verified by anyone yet'}
         {confidence ? ` · confidence ${confidence}` : ''}
       </span>
-      <button
-        type="button"
-        className="btn btn-sm"
-        onClick={() => void verify()}
-      >
-        {verified ? 'Verify again' : 'Mark verified'}
-      </button>
+      {button}
     </div>
   );
 }
