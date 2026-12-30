@@ -394,6 +394,29 @@ describe('how OpenCode is started', () => {
     expect(x.said).toEqual(['mark mark-1', 'session s1']);
   });
 
+  it('gives the builder the skills and helpers of the repository, and the reviewer none', async () => {
+    const put = (rel: string, text: string) => {
+      const file = path.join(wt, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text);
+    };
+    put('.agents/skills/style/SKILL.md', 'x');
+    put('.opencode/agents/look.md', '---\ntools:\n  edit: false\n---\nLook.\n');
+    const x = make({ lines: good });
+    await x.call();
+    const { config, guard } = x.started();
+    expect(config.skills.paths).toEqual([path.join(wt, '.agents/skills')]);
+    const { look, ...others } = guard.agents;
+    expect(others['shellie-builder']).toMatchObject({
+      skill: 'allow',
+      task: { look: 'allow' },
+    });
+    expect(look).toEqual({ ...others['shellie-helper'], edit: 'deny' });
+    await x.call({ kind: 'review' });
+    expect(x.started().config).not.toHaveProperty('skills');
+    expect(Object.keys(x.started().guard.agents)).toEqual(['shellie-reviewer']);
+  });
+
   it('gives the builder a helper that only reads the brain', async () => {
     const brain = path.join(root, 'brain');
     const brainAgent = { description: 'Answers', prompt: 'You answer' };

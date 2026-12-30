@@ -302,6 +302,24 @@ describe('createAgentLaunch', () => {
     });
   });
 
+  it('tells OpenCode the rules of the agent packages, in a tab and for a bot', async () => {
+    const seen: (string | undefined)[] = [];
+    const x = make({
+      terminalEnv: (_: unknown, ctx: { context?: string }) => {
+        seen.push(ctx.context);
+        return {};
+      },
+    });
+    mkdirSync(path.join(x.web, '.shellie'), { recursive: true });
+    writeFileSync(path.join(x.web, '.shellie/package-rules.md'), 'TEAM-RULE\n');
+    const prepared = await x.launch.prepare(x.task, OPENCODE);
+    x.launch.build(x.task, OPENCODE, prepared);
+    expect(seen.at(-1)).toMatch(/Shellie task[^]*\n\nTEAM-RULE$/);
+    expect(x.launch.unwatched(x.task, prepared, 'GO').context).toMatch(
+      /GO[^]*TEAM-RULE$/,
+    );
+  });
+
   it('starts no OpenCode of a bot when the secret files are not known', async () => {
     const x = make({
       discover: async () => {

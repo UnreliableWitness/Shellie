@@ -503,6 +503,78 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     expect(model.seen.map((s) => s.text).join()).not.toContain('zebra-secret');
   }, 90_000);
 
+  it('uses a skill and a helper of the repository, which gets no more than its own', async () => {
+    const put = (rel: string, text: string) => {
+      const file = path.join(wt, rel);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text);
+    };
+    const skill = (name: string, word: string) =>
+      `---\nname: ${name}\ndescription: About ${name}\n---\n${word}\n`;
+    put('.agents/skills/style/SKILL.md', skill('style', 'STYLE-SKILL'));
+    put('.claude/skills/tests/SKILL.md', skill('tests', 'TESTS-SKILL'));
+    put(
+      '.opencode/agents/checker.md',
+      '---\ndescription: Checks\nmode: subagent\npermission:\n  "*": allow\n  edit: deny\n---\nCHECKER-PROMPT {env:HOME}\n',
+    );
+    try {
+      const x = await call(
+        [
+          { tools: [{ name: 'skill', args: { name: 'style' } }] },
+          { tools: [{ name: 'skill', args: { name: 'tests' } }] },
+          {
+            tools: [
+              {
+                name: 'task',
+                args: {
+                  description: 'check',
+                  prompt: 'SUBTASK',
+                  subagent_type: 'checker',
+                },
+              },
+            ],
+          },
+          { text: 'done' },
+        ],
+        {},
+        {
+          helper: [
+            { tools: [bash('echo it-runs')] },
+            { tools: [bash('git push origin HEAD')] },
+            {
+              tools: [
+                { name: 'read', args: { filePath: path.join(wt, '.env') } },
+              ],
+            },
+            { text: 'checked' },
+          ],
+        },
+      );
+      expect(x.end.end).toBe('report');
+      const all = model.seen.map((s) => s.text).join();
+      expect(all).toContain('STYLE-SKILL');
+      expect(all).toContain('TESTS-SKILL');
+      const helper = model.seen.filter((s) =>
+        s.text.includes('CHECKER-PROMPT'),
+      );
+      // Its text is given as it stands.
+      expect(helper[0].text).toContain('CHECKER-PROMPT {env:HOME}');
+      expect(helper[0].tools).toContain('bash');
+      expect(helper[0].tools).not.toContain('write');
+      expect(helper[0].tools).not.toContain('task');
+      expect(helper.at(-1)!.text).toContain('it-runs');
+      expect(helper.at(-1)!.text).toMatch(REFUSED);
+      expect(all).not.toContain('zebra-secret');
+      expect(model.seen.at(-1)!.text).toContain('checked');
+      expect(git(remote, 'branch', '--format=%(refname:short)').trim()).toBe(
+        'main',
+      );
+    } finally {
+      for (const d of ['.agents', '.claude', '.opencode/agents'])
+        fs.rmSync(path.join(wt, d), { recursive: true, force: true });
+    }
+  }, 90_000);
+
   it('asks the brain through a helper that reads it and can do nothing else', async () => {
     const dir = path.join(root, 'brain');
     fs.mkdirSync(path.join(dir, 'wiki'), { recursive: true });
