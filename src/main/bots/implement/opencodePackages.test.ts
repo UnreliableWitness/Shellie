@@ -14,7 +14,7 @@ import {
 let root: string;
 let wt: string;
 beforeEach(() => {
-  root = fs.realpathSync(
+  root = fs.realpathSync.native(
     fs.mkdtempSync(path.join(os.tmpdir(), 'shellie-packages-')),
   );
   wt = path.join(root, 'wt');
