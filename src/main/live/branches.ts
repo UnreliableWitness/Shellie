@@ -137,6 +137,13 @@ export async function readBranch(
         NO_LOCKS,
       ),
     ]);
+    // Each file once per look: a new one is read for its length, its marks and its page.
+    const read = new Map<string, Promise<string[] | null>>();
+    const linesAt = (p: string) => {
+      let lines = read.get(p);
+      if (!lines) read.set(p, (lines = readLines(path.join(o.worktree, p))));
+      return lines;
+    };
     const ranges = rangesOf(patch);
     const told = names.split('\0');
     const files: Changed[] = [];
@@ -147,7 +154,7 @@ export async function readBranch(
         ranges: told[i] === 'D' ? [] : (ranges[i / 2] ?? []),
       });
     for (const p of untracked.split('\0').filter(Boolean).slice(0, NEW_FILES)) {
-      const lines = await readLines(path.join(o.worktree, p));
+      const lines = await linesAt(p);
       if (lines)
         files.push({ path: p, isNew: true, ranges: [[0, lines.length]] });
     }
@@ -156,7 +163,7 @@ export async function readBranch(
         files.map(async (f, i) => {
           const lines =
             i < LIVE.lifted && f.ranges.length > 0
-              ? await readLines(path.join(o.worktree, f.path))
+              ? await linesAt(f.path)
               : null;
           return {
             path: f.path,
@@ -165,7 +172,7 @@ export async function readBranch(
           };
         }),
       ),
-      pages: o.pages ? await newest(o.worktree, files, o.pages) : [],
+      pages: o.pages ? await newest(o.worktree, files, o.pages, linesAt) : [],
     };
   } catch {
     return null;
@@ -177,6 +184,7 @@ async function newest(
   worktree: string,
   files: Changed[],
   before: Seen,
+  linesAt: (file: string) => Promise<string[] | null>,
 ): Promise<LivePage[]> {
   const seen = await Promise.all(
     files
@@ -192,7 +200,7 @@ async function newest(
   const pages: LivePage[] = [];
   for (const { f } of seen.toSorted((a, b) => b.at - a.at)) {
     if (pages.length === LIVE.pages) break;
-    const lines = await readLines(path.join(worktree, f.path));
+    const lines = await linesAt(f.path);
     if (!lines?.length) continue;
     const was = before.get(f.path);
     const at = (was && lastEdit(was.lines, lines)) ?? was?.at ?? null;
