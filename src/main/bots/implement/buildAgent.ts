@@ -286,7 +286,8 @@ export function buildAgent(d: BuildAgentDeps) {
           helpers.add(id);
           tell(async () => o.heard.helper?.(id));
         }
-      const used = agent.used();
+      const peak = agent.peak();
+      const used = { ...agent.used(), ...(peak > 0 ? { peak } : {}) };
       if (used.tokens === 0 || JSON.stringify(used) === told) return;
       told = JSON.stringify(used);
       tell(() => o.heard.used(used));

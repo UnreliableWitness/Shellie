@@ -17,6 +17,7 @@ import {
   type Build,
   type BuildIdea,
   type BuildRound,
+  type PeakPart,
   type BuildState,
   type CheckOutcome,
   type Evidence,
@@ -361,6 +362,8 @@ export type BuildView = {
     /** How long the agents worked, without the call that is going, which began at `since`. */
     workedMs: number;
     since: string | null;
+    /** The largest context an agent had in each part, over all rounds; a part is absent when it is not known. */
+    peaks: NonNullable<BuildRound['peaks']>;
   };
   /** Its task, when that is still on this computer. */
   taskId: string | null;
@@ -850,6 +853,18 @@ const sum = (xs: number[]): number => xs.reduce((n, x) => n + x, 0);
 const sumEur = (xs: (number | null)[]): number | null =>
   xs.some((x) => x === null) ? null : sum(xs as number[]);
 
+const PEAK_PARTS: PeakPart[] = ['understand', 'build', 'tidy', 'review'];
+
+/** The largest context of each part over the rounds. */
+function peaksOf(rounds: BuildRound[]): NonNullable<BuildRound['peaks']> {
+  const peaks: NonNullable<BuildRound['peaks']> = {};
+  for (const part of PEAK_PARTS) {
+    const most = Math.max(0, ...rounds.map((r) => r.peaks?.[part] ?? 0));
+    if (most > 0) peaks[part] = most;
+  }
+  return peaks;
+}
+
 /** The tags the build has on its item, as far as Shellie set them. */
 function tagsOf(b: Build): string[] {
   if (b.practising || b.state === 'let-go' || b.state === 'failed') return [];
@@ -1205,6 +1220,7 @@ export function buildView(b: Build, f: BuildFacts): BuildView {
           b.rounds.map((r) => (r.understandMs ?? 0) + r.workedMs + r.reviewMs),
         ) + (b.tidy?.workedMs ?? 0),
       since: f.going ? (last?.callAt ?? null) : null,
+      peaks: peaksOf(b.rounds),
     },
     taskId: f.task?.id ?? null,
     taskAfter:

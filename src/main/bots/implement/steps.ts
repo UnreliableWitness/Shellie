@@ -335,7 +335,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
       texts: [b.item.title, ...details.texts.map((t) => t.text)],
       prefix,
     });
-    // The builder's task.md has the ways already, and the reviewer judges the result only.
+    // The reviewer judges the result only.
     return { prefix, files: { sources, ontology, related, ways: false } };
   };
 
@@ -476,15 +476,9 @@ export function createSteps(d: StepsDeps): PipelineSteps {
       agentCame,
     );
 
-  /** Only what the project lets the agents of its tasks read. */
-  const builderBrain = async (b: Build, task: Task) =>
-    launch.brainToRead(task)
-      ? brainFor(
-          b,
-          path.join(buildDir(d.root, b.id), 'build', 'brain'),
-          await detailsOf(b),
-        )
-      : null;
+  /** Only when the project lets the agents of its tasks read it. */
+  const readsBrain = (task: Task): boolean =>
+    launch.brainToRead(task) !== undefined;
 
   /** The times a person steered it, without secrets: with those that are asked about, whatever they did then. */
   const steersTold = async (b: Build): Promise<Steer[]> => {
@@ -520,7 +514,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
       job: await d.jobOf(b.project, b.bot),
       out,
       itemFile: taskFileOf(task),
-      brain: await builderBrain(b, task),
+      brain: readsBrain(task),
       criteria: b.criteria,
       approach: b.approach,
       ideas: b.ideas ?? [],
@@ -903,7 +897,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
             ask.resume === null
               ? {
                   itemFile: taskFileOf(task),
-                  brain: await builderBrain(b, task),
+                  brain: readsBrain(task),
                 }
               : null,
           cutOff: ask.cutOff,

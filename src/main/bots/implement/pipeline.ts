@@ -18,6 +18,7 @@ import {
   type Build,
   type BuildIdea,
   type BuildRound,
+  type PeakPart,
   type CheckOutcome,
   type ReviewReport,
   type Steer,
@@ -64,7 +65,12 @@ export type Heard = {
   /** What its processes have in their environment (`BuildRound.mark`); before the first of them is there. */
   mark: (mark: string) => Promise<void>;
   /** The running total of this call, not of the round. The last one comes before the call ends. */
-  used: (total: { tokens: number; eur: number | null }) => Promise<void>;
+  used: (total: {
+    tokens: number;
+    eur: number | null;
+    /** The largest context of this call so far; absent when it is not known. */
+    peak?: number;
+  }) => Promise<void>;
 };
 
 /** What the builder is asked before it builds: `understandOnPrompt` when it goes on in a session, else `understandPrompt`. */
@@ -613,7 +619,7 @@ async function lookAround(run: Run): Promise<void> {
   let end: AgentEnd;
   end = await callAgent(
     run,
-    'build',
+    'look',
     // The builder does not go on in its session: it would have the log then.
     () => ({}),
     (heard, signal) =>
@@ -778,7 +784,7 @@ async function callToUnderstand(
   const clock = clockOf(run, ask.timeLeftMs);
   const end = await callAgent(
     run,
-    'build',
+    'understand',
     (session) =>
       resume === null ? { session, failedResumes: 0 } : { session },
     (heard, signal) =>
@@ -889,7 +895,7 @@ async function callToDirect(
   const clock = clockOf(run, ask.timeLeftMs);
   const end = await callAgent(
     run,
-    'build',
+    'understand',
     (session) =>
       resume === null ? { session, failedResumes: 0 } : { session },
     (heard, signal) =>
@@ -1216,7 +1222,7 @@ async function callTidier(
   const clock = clockOf(run, ask.timeLeftMs);
   const end = await callAgent(
     run,
-    'build',
+    'tidy',
     (session) => ({ session }),
     (heard, signal) =>
       run.steps.tidy.run(run.build, ask, clock.listen(heard), signal),
@@ -1421,14 +1427,15 @@ function stretchesOf(run: Run): () => Pick<BuildRound, 'stretches'> {
  */
 async function callAgent(
   run: Run,
-  who: 'build' | 'review',
+  /** The part of the round it does. The look at the log is another agent, whose context is not measured. */
+  part: PeakPart | 'look',
   /** Where the round keeps the session. */
   sessionIn: (id: string) => Partial<BuildRound>,
   begin: (heard: Heard, signal: AbortSignal) => Promise<AgentEnd>,
 ): Promise<AgentEnd> {
   stillGoing(run);
   await saveRound(run, { callAt: nowOf(run) });
-  const { tokens, eur, reviewTokens, reviewEur } = lastRound(run);
+  const { tokens, eur, reviewTokens, reviewEur, peaks } = lastRound(run);
   const plus = (was: number | null, more: number | null) =>
     was === null || more === null ? null : was + more;
   const stop = new AbortController();
@@ -1458,7 +1465,15 @@ async function callAgent(
         ...worked(),
         tokens: tokens + u.tokens,
         eur: plus(eur, u.eur),
-        ...(who === 'review'
+        ...(u.peak && part !== 'look'
+          ? {
+              peaks: {
+                ...peaks,
+                [part]: Math.max(peaks?.[part] ?? 0, u.peak),
+              },
+            }
+          : {}),
+        ...(part === 'review'
           ? {
               reviewTokens: reviewTokens + u.tokens,
               reviewEur: plus(reviewEur, u.eur),

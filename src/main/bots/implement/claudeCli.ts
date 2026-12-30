@@ -10,6 +10,7 @@ import type { Task } from '../../../shared/types';
 import { activeWorkspaces } from '../../../shared/workspaces';
 import { OUT_OF_USAGE } from '../../brain/jobReason';
 import type { Platform } from '../../platform/Platform';
+import { sizeOf } from '../../pricing/requests';
 import { claudeConfigDir } from '../../services/claudeSessions';
 import {
   terminalWorkspace,
@@ -162,6 +163,7 @@ function listener(kind: ReportKind, resumed: boolean): Listener {
   /** What the results say was used. */
   let told: ByModel = {};
   let model = '';
+  let peak = 0;
   /** The tool calls without an answer yet. */
   const open = new Set<unknown>();
   let background = 0;
@@ -215,6 +217,7 @@ function listener(kind: ReportKind, resumed: boolean): Listener {
     leftRunning: () =>
       turnDue || (heard.result?.failed === null && background > 0),
     used: () => usedOf(meter.requests(), told),
+    peak: () => peak,
     take(line: string): void {
       const e = claudeLineOf(line);
       if (!e) return;
@@ -234,6 +237,8 @@ function listener(kind: ReportKind, resumed: boolean): Listener {
       if (e.type === 'assistant') {
         const real = e.message?.model !== SYNTHETIC;
         meter.add(e);
+        if (main && real && e.message?.usage)
+          peak = Math.max(peak, sizeOf(tokensFrom(e.message.usage)));
         // The agent only goes on when every tool it called has answered.
         if (main && e.message?.id !== message) {
           message = e.message?.id;

@@ -934,6 +934,27 @@ export function leftOpenLines(b: BuildView): string[] {
 
 const tokensWords = (n: number): string =>
   n < 50_000 ? `${n.toLocaleString('en-US')} tokens` : `${millions(n)} tokens`;
+/** A context is told to the thousand: "142K tokens". */
+const contextSize = (n: number): string =>
+  n < 1000 ? `${n} tokens` : `${Math.round(n / 1000)}K tokens`;
+/** The parts whose context is known, in the order they come, as "Building: 142K tokens". */
+export const contextWords = (b: Pick<BuildView, 'used'>): string[] =>
+  (
+    [
+      ['understand', 'Finding the cause'],
+      ['build', 'Building'],
+      ['tidy', 'Tidying up'],
+      ['review', 'Reviewing'],
+    ] as const
+  ).flatMap(([part, name]) => {
+    const n = b.used.peaks[part];
+    return n ? [`${name}: ${contextSize(n)}`] : [];
+  });
+/** "largest context 142K tokens"; null when none is known. */
+export function largestContext(b: Pick<BuildView, 'used'>): string | null {
+  const most = Math.max(0, ...Object.values(b.used.peaks));
+  return most > 0 ? `largest context ${contextSize(most)}` : null;
+}
 /** "1.9M tokens · €1.40". */
 export const usedWords = (u: { tokens: number; eur: number | null }): string =>
   [tokensWords(u.tokens), u.eur === null ? null : eur(u.eur)]

@@ -84,6 +84,22 @@ describe('what OpenCode says as it goes', () => {
     expect(l.used()).toEqual({ tokens: 2 * 156, eur: null });
   });
 
+  it('tells the largest context of its own session, not of a helper', () => {
+    const of = (messageID: string, read: number) =>
+      step({
+        messageID,
+        tokens: { input: 10, output: 5, cache: { read, write: 1 } },
+      });
+    const { l } = listen(of('m1', 900), of('m2', 100), {
+      type: 'shellie',
+      says: 'used',
+      message: 'h1',
+      model: 'opencode/big-pickle',
+      tokens: { input: 5000, output: 1, cache: { read: 0, write: 0 } },
+    });
+    expect(l.peak()).toBe(911);
+  });
+
   it('prices every request by its own size', () => {
     const of = (messageID: string, read: number) => ({
       type: 'shellie',
@@ -216,6 +232,7 @@ function make(
   over: Partial<BuildAgentDeps> = {},
   sessionFolder = (id: string): string | null =>
     id === 'old' ? wt : id === 'far' ? root : null,
+  given: Record<string, unknown> = {},
 ) {
   fs.writeFileSync(path.join(root, 'opencode.cjs'), SCRIPT);
   fs.writeFileSync(path.join(root, 'acts.json'), JSON.stringify(acts));
@@ -234,10 +251,12 @@ function make(
       cwd: wt,
       worktrees: [{ name: 'shop', path: wt }],
       brain: null,
+      brainAgent: null,
       secrets: [path.join(wt, '.env'), `${path.join(wt, 'secrets')}/**`],
       copies: { under: [], entries: [] },
       context: 'THE CONTEXT',
       env: { FROM_MAIN: '1' },
+      ...given,
     }),
   } as unknown as NonNullable<BuildAgentDeps['opencode']>['launch'];
   const said: string[] = [];
@@ -373,6 +392,33 @@ describe('how OpenCode is started', () => {
     expect(fs.existsSync(home)).toBe(false);
     expect(fs.existsSync(path.join(dir, 'opencode-context.md'))).toBe(false);
     expect(x.said).toEqual(['mark mark-1', 'session s1']);
+  });
+
+  it('gives the builder a helper that only reads the brain', async () => {
+    const brain = path.join(root, 'brain');
+    const brainAgent = { description: 'Answers', prompt: 'You answer' };
+    const x = make({ lines: good }, {}, undefined, { brain, brainAgent });
+    await x.call();
+    const { config, guard } = x.started();
+    expect(config.agent.brain).toMatchObject({
+      mode: 'subagent',
+      model: 'lab/m1',
+      ...brainAgent,
+      permission: { '*': 'deny' },
+    });
+    expect(guard.agents['shellie-builder'].task.brain).toBe('allow');
+    const rules = guard.agents.brain;
+    expect(rules).toMatchObject({ '*': 'deny', grep: 'allow' });
+    expect(rules.external_directory[`${brain}/**`]).toBe('allow');
+    expect(rules).not.toHaveProperty('edit');
+    expect(rules).not.toHaveProperty('bash');
+    // Without a brain there is none.
+    const y = make({ lines: good });
+    await y.call();
+    expect(y.started().config.agent).not.toHaveProperty('brain');
+    expect(y.started().guard.agents['shellie-builder'].task).not.toHaveProperty(
+      'brain',
+    );
   });
 
   it('clears what a Shellie that is gone left behind, never what another one uses', async () => {

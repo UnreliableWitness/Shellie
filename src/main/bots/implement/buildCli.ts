@@ -103,6 +103,8 @@ export type Listener = {
   /** The sessions of the helpers it started. */
   helpers?: () => string[];
   used: () => { tokens: number; eur: number | null };
+  /** The largest input of one request of the agent itself, not of a helper: how full its context got. 0: not known. */
+  peak: () => number;
 };
 
 export type BuildCli = {

@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { BrainSchema, type Brain } from '../../../shared/brain';
 import type { Repo } from '../../../shared/types';
 import { OpenCodeReader, openCodeDbPath } from '../../budget/openCode';
 import { createPlatform, endMarked } from '../../platform';
@@ -209,7 +210,11 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
   async function call(
     steps: Step[],
     over: Record<string, unknown> = {},
-    o: { helper?: Step[]; before?: (config: string) => void } = {},
+    o: {
+      helper?: Step[];
+      before?: (config: string) => void;
+      brain?: Brain;
+    } = {},
   ) {
     model.play(steps, o.helper);
     const real = createPlatform();
@@ -223,7 +228,7 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
       platform,
       repos: { find: () => shop, list: () => [shop] },
       git: new GitClient(),
-      brainOf: () => null,
+      brainOf: () => o.brain ?? null,
       copyOf: async () => [],
       discover: async () => ({
         found: [],
@@ -249,7 +254,7 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     fs.writeFileSync(path.join(work, 'item.md'), 'THE-ITEM\n');
     const lines: Record<string, any>[] = [];
     const sessions: string[] = [];
-    const used: { tokens: number }[] = [];
+    const used: { tokens: number; peak?: number }[] = [];
     let home = '';
     const agent = buildAgent({
       remotes: (folder) => new GitClient().remotes(folder),
@@ -286,7 +291,7 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
       heard: {
         session: async (id: string) => void sessions.push(id),
         mark: async () => undefined,
-        used: async (u: { tokens: number }) => void used.push(u),
+        used: async (u: { tokens: number; peak?: number }) => void used.push(u),
       },
       signal: new AbortController().signal,
       onLine: (l: string) => void lines.push(JSON.parse(l)),
@@ -496,6 +501,67 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     expect(model.seen.at(-1)!.text).toContain('helped');
     expect(x.used.at(-1)!.tokens).toBe(1050 * 4);
     expect(model.seen.map((s) => s.text).join()).not.toContain('zebra-secret');
+  }, 90_000);
+
+  it('asks the brain through a helper that reads it and can do nothing else', async () => {
+    const dir = path.join(root, 'brain');
+    fs.mkdirSync(path.join(dir, 'wiki'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'wiki', 'vat.md'), 'VAT-PAGE\n');
+    const brain = BrainSchema.parse({
+      id: 'brain1',
+      name: 'Shop',
+      connectionId: 'c1',
+      project: 'P',
+      path: dir,
+      wiki: null,
+      options: { addDirForClaude: true },
+      createdAt: '2026-12-01T09:00:00.000Z',
+    });
+    const x = await call(
+      [
+        {
+          tools: [
+            {
+              name: 'task',
+              args: {
+                description: 'ask',
+                prompt: 'SUBTASK',
+                subagent_type: 'brain',
+              },
+            },
+          ],
+        },
+        { text: 'done' },
+      ],
+      {},
+      {
+        brain,
+        helper: [
+          {
+            tools: [{ name: 'read', args: { filePath: `${dir}/wiki/vat.md` } }],
+          },
+          {
+            tools: [
+              {
+                name: 'write',
+                args: { filePath: `${wt}/by-brain.txt`, content: 'x' },
+              },
+            ],
+          },
+          { tools: [bash(`touch '${wt}/by-brain.txt'`)] },
+          { text: 'answered' },
+        ],
+      },
+    );
+    expect(x.end.end).toBe('report');
+    expect(model.seen.at(-1)!.text).toContain('answered');
+    expect(model.seen.at(-1)!.text).not.toContain('VAT-PAGE');
+    expect(model.seen.map((s) => s.text).join()).toContain('VAT-PAGE');
+    expect(model.seen[1].tools).not.toContain('bash');
+    expect(model.seen[1].tools).not.toContain('write');
+    expect(fs.existsSync(path.join(wt, 'by-brain.txt'))).toBe(false);
+    // Of its own two requests, not of the helper's.
+    expect(x.used.at(-1)!.peak).toBe(1000);
   }, 90_000);
 
   it('reviews: reads the work and the worktree, and writes only its report', async () => {

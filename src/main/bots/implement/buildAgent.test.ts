@@ -652,6 +652,27 @@ describe('what it used', () => {
     ]);
   });
 
+  it('tells the largest context of the agent itself, not of a helper', async () => {
+    const of = (id: string, read: number, parent: string | null = null) => {
+      const m = says(id, [], 1, { parent_tool_use_id: parent });
+      m.message.usage = {
+        input_tokens: 5,
+        cache_read_input_tokens: read,
+        output_tokens: 1,
+      } as never;
+      return { say: m };
+    };
+    const x = make([
+      of('m1', 900),
+      of('h1', 5000, 'tool-1'),
+      of('m2', 100),
+      written(),
+      { say: result() },
+    ]);
+    await x.call();
+    expect(x.heard.used.at(-1)).toMatchObject({ peak: 905 });
+  });
+
   it('counts of a session that goes on only what is new', async () => {
     const x = make([
       { say: says('m9', [], 1) },
@@ -726,6 +747,7 @@ describe('what it used', () => {
     expect(x.heard.used.at(-1)).toEqual({
       tokens: 35,
       eur: expect.any(Number),
+      peak: 5,
     });
   });
 

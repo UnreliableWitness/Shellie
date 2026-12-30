@@ -349,6 +349,15 @@ const testList = (tests: TestOutcome[]): string =>
     ]),
   );
 
+/**
+ * The builder reads the brain itself, not a copy: `task.md` names its folder and the closest pages, so a second place
+ * would only be read twice.
+ */
+const builderBrainLine = (hasBrain: boolean): string =>
+  hasBrain
+    ? "\n- The project's brain, what the team knows and decided: `task.md` says where it is and lists the pages closest to this work. Open only a page that the work touches. When you have a brain agent, ask it any wider question: it reads for you and gives back a short answer."
+    : '';
+
 export type BuildPromptInput = {
   /** The job as the team wrote it in the brain. */
   job: string;
@@ -356,7 +365,8 @@ export type BuildPromptInput = {
   out: string;
   /** The file with the work item and its comments (the task's `task.md`). */
   itemFile: string;
-  brain: Brain | null;
+  /** Whether it may read the project's brain. */
+  brain: boolean;
   criteria: Build['criteria'];
   approach: string | null;
   /** The ways its `task.md` has. */
@@ -451,7 +461,7 @@ ${o.repositories.map((r) => (r.path === null ? `- \`${r.name}\`: not here yet. R
 
 What to read:
 
-- \`${o.itemFile}\`: the work item with its comments.${brainLine(o.brain)}
+- \`${o.itemFile}\`: the work item with its comments.${builderBrainLine(o.brain)}
 ${ideasNamed(o.ideas ?? [])}${
     o.baseline.length > 0
       ? `
@@ -511,7 +521,7 @@ export function buildPrompt(o: BuildPromptInput): string {
   return `${beginning(o)}${foundBefore(o.understood)}
 ## How you work
 
-- First read the brain pages about this and the code around the change.
+- First read the code around the change, and what the brain says of it.
 ${HOW_TO_BUILD}
 
 ${theRules(o.steers)}
@@ -524,7 +534,7 @@ const LOOK_FIRST = `## First, understand
 
 Do not build yet. Find out what is going on, so that the change puts right the cause and not what shows of it:
 
-- Read the brain pages about this, the ways of working in \`task.md\` when it has them, the file it names for finding the cause, and the code around it.
+- Read the code around this, what the brain says of it, the ways of working in \`task.md\` when it has them, and the file it names for finding the cause.
 - ${FOUND_WHAT}
 - See it for yourself: run the code or its tests, reproduce the bug, follow the data. Say what you ran and saw, not what you suppose.
 - Then make a plan: the parts of the change and how you will prove that it works.
@@ -783,7 +793,7 @@ export function tidyPrompt(o: {
   /** The task's repositories, each with the commit its change began at. */
   repositories: { name: string; path: string; from: string }[];
   /** For a new session: the builder's is gone. */
-  fresh: { itemFile: string; brain: Brain | null } | null;
+  fresh: { itemFile: string; brain: boolean } | null;
   /** The agent was stopped in the middle of it. */
   cutOff: boolean;
   /** How long it has. */
@@ -800,7 +810,7 @@ export function tidyPrompt(o: {
 
 What to read:
 
-- \`${o.fresh.itemFile}\`: the work item with its comments.${brainLine(o.fresh.brain)}`
+- \`${o.fresh.itemFile}\`: the work item with its comments.${builderBrainLine(o.fresh.brain)}`
       : "The change passed Shellie's own check."
   }${steered ? `\n\n${steered}` : ''}
 

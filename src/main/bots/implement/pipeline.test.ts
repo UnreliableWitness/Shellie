@@ -1317,6 +1317,31 @@ it('counts whole limits only when they come one after the other', async () => {
   expect((await v.go()).state).toBe('stuck');
 });
 
+it('keeps the largest context of each part of a round', async () => {
+  let calls = 0;
+  const w = world({
+    over: {
+      build: async (_b, _a, heard) => {
+        calls += 1;
+        // Asked once more in the same round, with less before it.
+        if (calls === 2) {
+          await heard.used({ tokens: 10, eur: 1, peak: 30 });
+          return done();
+        }
+        await heard.used({ tokens: 100, eur: 1, peak: 70 });
+        await heard.used({ tokens: 200, eur: 1, peak: 90 });
+        return NO_REPORT;
+      },
+      review: async (_b, _w, heard) => {
+        await heard.used({ tokens: 50, eur: 1, peak: 40 });
+        return reviewed();
+      },
+    },
+  });
+  expect((await w.go()).rounds[0].peaks).toEqual({ build: 90, review: 40 });
+  expect(calls).toBe(2);
+});
+
 it('does not count what a call says after it ended', async () => {
   let late: Heard | undefined;
   const w = world({

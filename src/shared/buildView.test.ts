@@ -894,9 +894,23 @@ it('adds up what was used, by builder and reviewer', () => {
     reviewer: { tokens: 30, eur: 0.25 },
     workedMs: 7,
     since: '2026-12-23T10:00:00.000Z',
+    peaks: {},
   });
   expect(view({ rounds }).used.since).toBeNull();
   expect(view({ rounds: [aRound({ eur: null })] }).used.eur).toBeNull();
+});
+
+it('has the largest context of each part over all rounds', () => {
+  const rounds = [
+    aRound({ peaks: { understand: 40, build: 90, review: 20 } }),
+    aRound({ peaks: { build: 70, review: 30 } }),
+    aRound(),
+  ];
+  expect(view({ rounds }).used.peaks).toEqual({
+    understand: 40,
+    build: 90,
+    review: 30,
+  });
 });
 
 it('tells pull requests that were opened from those that were linked', () => {

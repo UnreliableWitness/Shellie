@@ -128,6 +128,8 @@ export type Unwatched = {
   worktrees: { name: string; path: string }[];
   /** The brain it may read. */
   brain: string | null;
+  /** The helper that answers from that brain, which `context` names as `BRAIN_AGENT`. */
+  brainAgent: { description: string; prompt: string } | null;
   /** What it may neither read nor change: files, and a folder as `dir/**`. */
   secrets: string[];
   /** Files that hold a secret in every folder inside one of `under`. */
@@ -888,6 +890,12 @@ export function createAgentLaunch(deps: AgentLaunchDeps) {
           path: w.worktreePath,
         })),
       brain: b?.path ?? null,
+      brainAgent: b
+        ? {
+            description: brainAgentDescription(b.name),
+            prompt: brainAgentPrompt(b.path),
+          }
+        : null,
       secrets: [
         ...(prepared.denyPaths ?? []).map((p) => inWorktree(cwd, p)),
         ...(taskFolderAccess(task, prepared)?.denyRead ?? []).map(
@@ -900,7 +908,7 @@ export function createAgentLaunch(deps: AgentLaunchDeps) {
       context: claudeContext(
         task,
         runNames,
-        b && { name: b.name, path: b.path },
+        b && { name: b.name, path: b.path, agent: BRAIN_AGENT },
         start,
       ),
       env: {

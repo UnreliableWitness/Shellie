@@ -19,6 +19,7 @@ import {
   type Unwatched,
 } from '../../tasks/agentLaunch';
 import { processAlive } from '../../terminalHost/pidFile';
+import { BRAIN_AGENT } from '../../../shared/brainAgent';
 import { usedOf } from '../claudeBot';
 import { obj } from '../report';
 import {
@@ -126,9 +127,24 @@ function builderRules(o: Folders, servers: Rules): Rules {
     },
     // A command may stand elsewhere (`cd ..`), as for Claude Code; the tools for files are held by `edit`.
     external_directory: 'allow',
-    task: { '*': 'deny', [HELPER]: 'allow' },
+    task: {
+      '*': 'deny',
+      [HELPER]: 'allow',
+      ...(o.brain ? { [BRAIN_AGENT]: 'allow' } : {}),
+    },
   };
 }
+
+/** The one that answers from the brain only reads. */
+const brainRules = (o: Folders): Rules => ({
+  '*': 'deny',
+  ...LOOKS,
+  read: { '*': 'allow', ...each(bothWays(o.cwd, o.secrets), 'deny') },
+  external_directory: {
+    '*': 'deny',
+    ...each(allIn(o.brain ? [o.brain] : []), 'allow'),
+  },
+});
 
 /** The servers of the person, each that is a program with the environment a command gets: it looks there for its settings. */
 const withEnvironment = (
@@ -201,6 +217,7 @@ export function opencodeListener(
   const done = new Set<unknown>();
   const requests = new Map<string, Sized>();
   const helpers = new Set<string>();
+  let peak = 0;
   let said: string[] = [];
   let checked = false;
   let over = false;
@@ -246,6 +263,7 @@ export function opencodeListener(
     over: () => over,
     helpers: () => [...helpers],
     used: () => usedOf([...requests.values()]),
+    peak: () => peak,
     take(line) {
       const e = read(line);
       if (!e || over) return;
@@ -281,6 +299,8 @@ export function opencodeListener(
         }
         case 'step_finish':
           count(text(part.messageID), model, part.tokens);
+          // OpenCode prints the steps of its own session only: those of a helper come from the guard.
+          peak = Math.max(peak, sizeOf(openCodeTokens(part.tokens)));
           // `tool-calls` as the last one: it was refused a question, and nothing was handed in.
           if (part.reason === 'stop') {
             open.clear();
@@ -465,6 +485,7 @@ export function opencodeCli(d: {
       ? {
           [BUILDER]: builderRules(folders, serverRules),
           [HELPER]: { ...builderRules(folders, serverRules), task: 'deny' },
+          ...(given.brainAgent ? { [BRAIN_AGENT]: brainRules(folders) } : {}),
         }
       : { [REVIEWER]: reviewerRules(folders, look !== undefined) };
     const guard: GuardOptions = {
@@ -539,6 +560,16 @@ export function opencodeCli(d: {
                 description: 'Does a part of the work and reports back',
                 permission: deny,
               },
+              ...(given.brainAgent
+                ? {
+                    [BRAIN_AGENT]: {
+                      mode: 'subagent',
+                      model,
+                      ...given.brainAgent,
+                      permission: deny,
+                    },
+                  }
+                : {}),
             }
           : { [REVIEWER]: { mode: 'primary', model, permission: deny } }),
         title: { disable: true },

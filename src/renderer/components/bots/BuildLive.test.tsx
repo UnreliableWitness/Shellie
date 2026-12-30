@@ -402,6 +402,28 @@ describe('what was done so far', () => {
     ).toBeVisible();
   });
 
+  it('has the largest context, with what it was in each part behind the ?', async () => {
+    installFakeApi({ 'review:counts': () => COUNTS });
+    const { b } = liveSamples().check;
+    const peaks = { understand: 61_200, build: 142_400 };
+    render(
+      <BuildSteps
+        project={P}
+        b={{ ...b, used: { ...b.used, peaks } }}
+        clear={null}
+      />,
+    );
+    expect(screen.getByText('So far').parentElement!).toHaveTextContent(
+      'largest context 142K tokens',
+    );
+    await userEvent.click(
+      screen.getByRole('button', { name: /largest context/i }),
+    );
+    expect(
+      screen.getByText('Finding the cause: 61K tokens. Building: 142K tokens.'),
+    ).toBeVisible();
+  });
+
   it('counts the files again after a while, and not out of sight', async () => {
     vi.useFakeTimers();
     const { calls } = await showSample('check');
