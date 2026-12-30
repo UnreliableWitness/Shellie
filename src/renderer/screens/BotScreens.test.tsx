@@ -144,7 +144,7 @@ describe('the Bots band on the project page', () => {
     ).toBeVisible();
   });
 
-  it('each bot shows its own description, not Triage’s', async () => {
+  it('names each bot, and leaves what it does to the bot pages', async () => {
     open(
       botsView({
         bots: [
@@ -170,13 +170,12 @@ describe('the Bots band on the project page', () => {
       }),
     );
     band();
-    // The same words as the Bots page: the ready-made bots' `does` line, a custom bot's first sentence.
-    expect(await screen.findByText(botDoes(botCard().bot))).toBeVisible();
-    expect(screen.getByText(botDoes(keeperCard().bot))).toBeVisible();
-    expect(
-      screen.getByText('Remind the owner of a work item that waits too long.'),
-    ).toBeVisible();
-    expect(screen.queryByText(/^Rate every new work item/)).toBeNull();
+    expect(await screen.findByText('Late reminder')).toBeVisible();
+    expect(screen.getByText('Triage')).toBeVisible();
+    // The cards stand beside each other and stay short: what a bot does is on the Bots page and on its own.
+    expect(screen.queryByText(botDoes(botCard().bot))).toBeNull();
+    expect(screen.queryByText(botDoes(keeperCard().bot))).toBeNull();
+    expect(screen.queryByText(/^Remind the owner/)).toBeNull();
   });
 
   it('the Security auditor has no try: it works on no item', async () => {
@@ -225,16 +224,6 @@ describe('the Bots band on the project page', () => {
     expect(went()).toEqual({ kind: 'bot', botId: 'triage' });
     await click('All bots');
     expect(went()).toEqual({ kind: 'bots' });
-  });
-
-  it('the Implementer says what it does', async () => {
-    open(botsView({ bots: [implementerCard()] }));
-    band();
-    expect(
-      await screen.findByText(
-        /^Takes each small.*You open the pull request\.$/,
-      ),
-    ).toBeVisible();
   });
 
   it('says what waits for an answer, with the way to it', async () => {

@@ -3,10 +3,8 @@ import { BotAvatar } from '../../components/bots/BotAvatar';
 import { BotStateLine } from '../../components/bots/BotBits';
 import {
   chipOf,
-  doesWords,
   nowLine,
   runsHere,
-  trackerWords,
   weekOf,
 } from '../../components/bots/botWords';
 import { useBotActions } from '../../components/bots/useBotActions';
@@ -74,9 +72,6 @@ export function BotsBand({ connection }: { connection: Connection }) {
                   <span className={`tag ${chipOf(view, b).tag}`}>
                     {chipOf(view, b).text}
                   </span>
-                </span>
-                <span className="muted small">
-                  {doesWords(b.bot, trackerWords(view))}
                 </span>
                 <span className="muted small">
                   Last 7 days here: {weekOf([b])}.{' '}

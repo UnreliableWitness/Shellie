@@ -87,21 +87,17 @@ export function ProjectScreen({ stage }: { stage?: LineStage }) {
       <div className="home-bands">
         <ProjectFacts connection={connection} />
         <LineBand key={id} connection={connection} stage={stage} />
-        {/* The work, wide; what the project knows and runs on, narrow. Under 1000 px one column. */}
+        {/* The short bands beside each other. The bots are many, so they have the full width. */}
         <div className="project-cols">
-          <div className="project-col">
-            {hasSprints(connection) ? (
-              <SprintBand connection={connection} home={home} />
-            ) : (
-              <IssuesBand connection={connection} home={home} />
-            )}
-          </div>
-          <div className="project-col">
-            <BrainsBand connection={connection} />
-            <BotsBand connection={connection} />
-            <ReposBand connection={connection} />
-          </div>
+          {hasSprints(connection) ? (
+            <SprintBand connection={connection} home={home} />
+          ) : (
+            <IssuesBand connection={connection} home={home} />
+          )}
+          <BrainsBand connection={connection} />
+          <ReposBand connection={connection} />
         </div>
+        <BotsBand connection={connection} />
       </div>
     </div>
   );
