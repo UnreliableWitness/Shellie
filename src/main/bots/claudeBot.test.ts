@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { runWithInput } from '../agents/run';
+import { ExitError, runWithInput } from '../agents/run';
 import { testPlatform } from '../test-helpers/shell';
 import { claudeBotCall, claudeBotFlags, claudeBotSettings } from './claudeBot';
 import { BotCallFailed } from './opencodeBot';
@@ -64,9 +64,10 @@ const call = (
   base: string,
   over: Record<string, unknown> = {},
   onUsed?: (used: unknown) => void,
+  run: typeof runWithInput = runWithInput,
 ) =>
   claudeBotCall(
-    { platform: testPlatform(), run: runWithInput, base, onUsed },
+    { platform: testPlatform(), run, base, onUsed },
     {
       model: 'haiku',
       work,
@@ -250,6 +251,18 @@ describe('a Claude Code bot call', () => {
       ),
     );
   });
+
+  it.each([
+    [Object.assign(new Error('spawn'), { code: 'ENOENT' }), 'was not found'],
+    [new ExitError('x', 1, ''), 'stopped'],
+  ])(
+    'a program that is missing or ends badly: the reason names Claude Code',
+    async (e, end) => {
+      await expect(
+        call('claude', {}, undefined, () => Promise.reject(e)),
+      ).rejects.toMatchObject({ reason: `Claude Code ${end}` });
+    },
+  );
 
   it('told to stop: stopped', async () => {
     const abort = new AbortController();

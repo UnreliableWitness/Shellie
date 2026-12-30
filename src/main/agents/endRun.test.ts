@@ -41,17 +41,21 @@ describe('runReason', () => {
     const enoent = Object.assign(new Error('spawn opencode ENOENT'), {
       code: 'ENOENT',
     });
-    expect(runReason(enoent, 1_800_000)).toBe(
+    expect(runReason(enoent, 1_800_000, 'OpenCode')).toBe(
       'OpenCode (opencode) was not found',
     );
-    expect(runReason(new ExitError('x', 127, ''), 1_800_000)).toBe(
+    expect(runReason(new ExitError('x', 127, ''), 1_800_000, 'OpenCode')).toBe(
       'OpenCode (opencode) was not found',
-    );
-    expect(runReason(new Error('timed out after 1800 s'), 1_800_000)).toBe(
-      'timed out after 30 min',
     );
     expect(
-      runReason(new ExitError('secret session text', 1, 'secret'), 1_800_000),
+      runReason(new Error('timed out after 1800 s'), 1_800_000, 'OpenCode'),
+    ).toBe('timed out after 30 min');
+    expect(
+      runReason(
+        new ExitError('secret session text', 1, 'secret'),
+        1_800_000,
+        'OpenCode',
+      ),
     ).toBe('OpenCode stopped');
   });
 });

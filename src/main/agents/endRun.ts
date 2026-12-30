@@ -32,7 +32,7 @@ export function settledWithin(p: Promise<unknown>, ms: number): Promise<void> {
 export function runReason(
   e: unknown,
   timeoutMs: number,
-  agent = 'OpenCode',
+  agent: string,
 ): string {
   if (programMissing(e))
     return agent === 'OpenCode'
