@@ -2,12 +2,10 @@ import type { BrainBook, BrainPageRow } from '../../../shared/brain';
 import { plural } from '../../../shared/text';
 import { trackBrain } from './brainActions';
 import { chapterOf } from './book';
-import { SkyPreview } from './sky/SkyPreview';
 
 /**
  * The front page of a brain with a book: its name and introduction (the summary of the first chapter's first page),
- * Continue reading when a page last read is still in the book, then the contents beside the brain's sky (a
- * window on Home). A chapter row opens the chapter's first page; a chapter with no pages says so and is no button. With
+ * Continue reading when a page last read is still in the book, then the contents. A chapter row opens the chapter's first page; a chapter with no pages says so and is no button. With
  * `longReads`, a line under the introduction leads to them.
  */
 export function BrainFront({
@@ -18,8 +16,6 @@ export function BrainFront({
   continueAt,
   onOpen,
   longReads,
-  active = true,
-  onHome,
 }: {
   brainName: string;
   book: BrainBook;
@@ -29,10 +25,6 @@ export function BrainFront({
   /** The page last read in this brain, if any. */
   continueAt: { path: string } | null;
   onOpen: (path: string) => void;
-  /** Whether the Read view is in front (the sky draws only then). */
-  active?: boolean;
-  /** Opens Home; absent: no sky beside the contents. */
-  onHome?: () => void;
   /** The line to the long reads: how many chapters have one, how many reads and letters are unread. Absent: no line. */
   longReads?: {
     written: number;
@@ -77,62 +69,47 @@ export function BrainFront({
           </b>
         </button>
       )}
-      <div className="brain-front-cols">
-        <div>
-          <h3 className="brain-front-heading">Contents</h3>
-          <ul className="brain-front-chapters" aria-label="Contents">
-            {book.chapters.map((c, n) => {
-              const first = c.pages[0];
-              const body = (
-                <>
-                  <span className="brain-front-num">{n + 1}</span>
-                  <span className="brain-front-text">
-                    <span className="brain-front-title">
-                      {c.title}
-                      {c.pages.some((p) => newPaths.has(p)) && (
-                        <span
-                          className="brain-dot"
-                          role="img"
-                          aria-label="new"
-                        />
-                      )}
-                    </span>
-                    <span className="brain-front-summary">
-                      {first ? c.summary : 'Nothing captured on this yet'}
-                    </span>
+      <div>
+        <h3 className="brain-front-heading">Contents</h3>
+        <ul className="brain-front-chapters" aria-label="Contents">
+          {book.chapters.map((c, n) => {
+            const first = c.pages[0];
+            const body = (
+              <>
+                <span className="brain-front-num">{n + 1}</span>
+                <span className="brain-front-text">
+                  <span className="brain-front-title">
+                    {c.title}
+                    {c.pages.some((p) => newPaths.has(p)) && (
+                      <span className="brain-dot" role="img" aria-label="new" />
+                    )}
                   </span>
-                  <span className="brain-front-count muted">
-                    {first && `${plural(c.pages.length, 'section')}`}
+                  <span className="brain-front-summary">
+                    {first ? c.summary : 'Nothing captured on this yet'}
                   </span>
-                </>
-              );
-              return (
-                <li key={n}>
-                  {first ? (
-                    <button
-                      type="button"
-                      className="brain-front-chapter"
-                      onClick={() => onOpen(first)}
-                    >
-                      {body}
-                    </button>
-                  ) : (
-                    <div className="brain-front-chapter is-empty">{body}</div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-        {onHome && (
-          <SkyPreview
-            rows={rows}
-            book={book}
-            newPaths={newPaths}
-            active={active}
-            onHome={onHome}
-          />
-        )}
+                </span>
+                <span className="brain-front-count muted">
+                  {first && `${plural(c.pages.length, 'section')}`}
+                </span>
+              </>
+            );
+            return (
+              <li key={n}>
+                {first ? (
+                  <button
+                    type="button"
+                    className="brain-front-chapter"
+                    onClick={() => onOpen(first)}
+                  >
+                    {body}
+                  </button>
+                ) : (
+                  <div className="brain-front-chapter is-empty">{body}</div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
       </div>
     </div>
   );

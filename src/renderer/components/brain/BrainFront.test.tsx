@@ -141,21 +141,4 @@ describe('BrainFront', () => {
       screen.getByRole('button', { name: /^Long reads/ }),
     ).toHaveTextContent(/3 of 3 chapters$/);
   });
-
-  it("shows the brain's sky as a way into Home, and no flat graph", async () => {
-    const onHome = vi.fn();
-    show({ onHome });
-    expect(screen.queryByLabelText('How pages link')).not.toBeInTheDocument();
-    await userEvent.click(
-      screen.getByRole('button', { name: 'See the brain on Home' }),
-    );
-    expect(onHome).toHaveBeenCalled();
-  });
-
-  it('shows no sky where Home cannot be opened', () => {
-    show();
-    expect(
-      screen.queryByRole('button', { name: 'See the brain on Home' }),
-    ).not.toBeInTheDocument();
-  });
 });

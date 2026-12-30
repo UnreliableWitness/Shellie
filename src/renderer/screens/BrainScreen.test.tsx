@@ -823,14 +823,13 @@ describe('BrainScreen', () => {
       expect(screen.getByText('Text of wiki/b.md')).toBeVisible();
     });
 
-    it("the sky on Read's front page opens Home", async () => {
+    it('Read has no sky: it is for reading, and Home has the sky', async () => {
       withPages();
       render(<BrainScreen brainId="b1" focus="wiki" />);
-      await userEvent.click(
-        await screen.findByRole('button', { name: 'See the brain on Home' }),
-      );
-      expect(selected()).toBe('Home');
-      expect(await sky()).toBeVisible();
+      await screen.findByRole('button', { name: /Page A/ });
+      expect(
+        screen.queryByRole('button', { name: 'See the brain on Home' }),
+      ).toBeNull();
     });
 
     it("Mod+L on another view opens Home's answers with the cursor in the box", async () => {
