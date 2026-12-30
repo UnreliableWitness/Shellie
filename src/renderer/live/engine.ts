@@ -1431,7 +1431,7 @@ export class LiveEngine {
           a: 0.6,
         });
       }
-    this.layBeams(scene, moment);
+    this.layBeams(scene);
     this.layCalls(scene, now, moment);
     const pieces = this.camera.d < 500 ? 14 : 7;
     for (const [k, p] of this.pulses.entries()) {
@@ -1475,7 +1475,7 @@ export class LiveEngine {
   }
 
   /** Light from a service down to its code. Where nobody said whose code it is, it ends in the air. */
-  private layBeams(scene: Scene, moment: Moment): void {
+  private layBeams(scene: Scene): void {
     const float = floatOf(this.camera.d);
     if (float <= 0.02) return;
     for (const s of scene.services) {
