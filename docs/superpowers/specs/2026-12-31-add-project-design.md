@@ -1,6 +1,6 @@
 # Add a project by picking its repository
 
-Status: waiting for the owner's approval (2026-12-31).
+Status: approved by the owner, 2026-12-31.
 
 ## Why
 
