@@ -277,8 +277,10 @@ describe('an audit, counted apart', () => {
     const triage = make(false);
     await triage.call({ runId: 'r2', model: CODEX });
     expect(await triage.usage()).toEqual(used);
-    // Once, and not again from the files Codex writes.
-    expect(await triage.limit.usage('c1')).toMatchObject({ tokens: 110 });
+    // Once, and not again from the files Codex writes. The count is written after the call ends.
+    await vi.waitFor(async () =>
+      expect(await triage.limit.usage('c1')).toMatchObject({ tokens: 110 }),
+    );
   });
 
   it('is held to its own limit, less what this run used before', async () => {
