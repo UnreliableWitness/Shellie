@@ -232,3 +232,110 @@ describe('connectProbe', () => {
     ).rejects.toThrow(/Could not reach GitHub/);
   });
 });
+
+describe('repositories', () => {
+  const repo = (name: string, over: Record<string, unknown> = {}) => ({
+    name,
+    owner: { login: 'acme', type: 'Organization' },
+    private: true,
+    clone_url: `https://github.com/acme/${name}.git`,
+    default_branch: 'main',
+    has_issues: true,
+    archived: false,
+    pushed_at: '2026-12-30T10:00:00Z',
+    ...over,
+  });
+  const LIST =
+    'GET /user/repos?affiliation=owner,collaborator,organization_member&sort=pushed&per_page=100';
+
+  it('lists what the sign-in reaches, without archived ones', async () => {
+    const gh = fakeGithub({
+      [LIST]: {
+        body: [
+          repo('kwito'),
+          repo('old', { archived: true }),
+          repo('new', {
+            has_issues: false,
+            private: false,
+            pushed_at: null,
+            owner: { login: 'anna-x', type: 'User' },
+          }),
+        ],
+      },
+    });
+    const r = await connectProbe('ghp_x', gh.fetch).repositories();
+    expect(r).toEqual({
+      more: false,
+      repositories: [
+        {
+          owner: 'acme',
+          ownerKind: 'organization',
+          name: 'kwito',
+          private: true,
+          address: 'https://github.com/acme/kwito.git',
+          defaultBranch: 'main',
+          issues: true,
+          pushedAt: '2026-12-30T10:00:00Z',
+        },
+        expect.objectContaining({
+          owner: 'anna-x',
+          ownerKind: 'user',
+          private: false,
+          issues: false,
+          pushedAt: null,
+        }),
+      ],
+    });
+  });
+
+  it('says when there are more than it shows', async () => {
+    let page = 0;
+    const gh = fakeGithub({}, undefined, () => ({
+      body: Array.from({ length: 100 }, (_, i) => repo(`r${page * 100 + i}`)),
+      headers: {
+        link: `<https://api.github.com/user/repos?page=${++page + 1}>; rel="next"`,
+      },
+    }));
+    const r = await connectProbe('ghp_x', gh.fetch).repositories();
+    expect(r.repositories).toHaveLength(1000);
+    expect(r.more).toBe(true);
+  });
+
+  it('gives one repository as GitHub names it now', async () => {
+    const gh = fakeGithub({
+      'GET /repos/acme/old-name': { body: repo('kwito') },
+    });
+    expect(
+      await connectProbe('ghp_x', gh.fetch).repository('acme', 'old-name'),
+    ).toMatchObject({ owner: 'acme', name: 'kwito' });
+  });
+
+  it('says that it is not there, or not to be seen', async () => {
+    const gh = fakeGithub({});
+    await expect(
+      connectProbe('ghp_x', gh.fetch).repository('acme', 'gone'),
+    ).rejects.toMatchObject({
+      kind: 'not-found',
+      message:
+        'GitHub has no repository acme/gone, or this sign-in cannot see it.',
+    });
+  });
+
+  it('keeps the page that authorises the token for single sign-on', async () => {
+    const gh = fakeGithub({
+      'GET /repos/acme/kwito': {
+        status: 403,
+        headers: {
+          'x-github-sso': 'required; url=https://github.com/orgs/acme/sso?x=1',
+        },
+        body: { message: 'Resource protected by organization SAML' },
+      },
+    });
+    await expect(
+      connectProbe('ghp_x', gh.fetch).repository('acme', 'kwito'),
+    ).rejects.toMatchObject({
+      hint: 'sso',
+      message: expect.stringContaining('https://github.com/orgs/acme/sso'),
+    });
+  });
+});

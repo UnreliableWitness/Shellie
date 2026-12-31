@@ -60,6 +60,7 @@ const ProjectFactsSchema = z.object({
       kind: z.literal('github'),
       owner: text,
       board: z.number().nullable(),
+      repository: text.optional(),
     }),
   ]),
   signIns: list,

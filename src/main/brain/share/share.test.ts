@@ -694,6 +694,30 @@ describe('shareBrain to a GitHub project', () => {
     expect(await boardOnServer()).toBe(3);
   });
 
+  it('writes the repository the project was made from', async () => {
+    await share(
+      onGithub({
+        connections: {
+          get: () => ({
+            organizationUrl: 'https://github.com/acme',
+            user: 'Dries',
+            provider: 'github',
+            github: {
+              owner: 'acme',
+              ownerKind: 'organization',
+              board: null,
+              repository: 'kwito',
+            },
+          }),
+          token: async () => 'gh-token',
+        },
+      }),
+    );
+    expect(
+      JSON.parse(await onServer(['show', 'main:brain/origin.json'])),
+    ).toMatchObject({ repository: 'kwito' });
+  });
+
   it("writes the project's board for a repo the person made too", async () => {
     await shareBrain(onGithub({ parseRepo: localRepo }), {
       brainId: 'a',

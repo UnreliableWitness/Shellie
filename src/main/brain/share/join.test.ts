@@ -1618,6 +1618,70 @@ describe('a brain of a GitHub project', () => {
       },
     );
 
+    describe('for a project made from a repository', () => {
+      const kwito = {
+        ...conn({ project: 'kwito', board: null }),
+        github: {
+          owner: 'acme',
+          ownerKind: 'organization' as const,
+          board: null,
+          repository: 'kwito',
+        },
+      };
+      /** An older brain, whose folder has these pages. */
+      const older = (pages: Record<string, string | Error>) => {
+        const client = {
+          rest: async (_method: string, at: string) => {
+            const file = decodeURIComponent(at.split('/contents/')[1]);
+            const found =
+              file === 'brain/origin.json'
+                ? text({ board: undefined, project: 'acme' })
+                : pages[file];
+            if (found instanceof Error) throw found;
+            if (!found) throw new TrackerError('not-found', 'Not Found', 404);
+            return { content: Buffer.from(found).toString('base64') };
+          },
+          restAll: async () => [
+            {
+              name: 'b',
+              clone_url: 'https://github.com/acme/b.git',
+              topics: ['shellie-brain'],
+            },
+          ],
+        } as unknown as ReturnType<
+          NonNullable<JoinDeps['githubProject']>
+        >['client'];
+        return () => ({
+          client,
+          scope: { owner: 'acme', ownerKind: 'organization' as const },
+        });
+      };
+      const page = (address: string) =>
+        `---\ntitle: k\nsummary: s\ntype: shellieRepository\naddress: ${address}\nrole: work\ndefaultBranch: main\nneeds: []\nsources: []\n---\n\nB\n`;
+      const PAGE = 'wiki/shellie-repo-acme-kwito.md';
+
+      it('offers an older brain only when it has a page for that repository', async () => {
+        expect(
+          await find(
+            older({ [PAGE]: page('git@github.com:acme/kwito.git') }),
+            kwito,
+          ),
+        ).toHaveLength(1);
+        expect(await find(older({}), kwito)).toEqual([]);
+        expect(
+          await find(
+            older({ [PAGE]: page('https://github.com/acme/other') }),
+            kwito,
+          ),
+        ).toEqual([]);
+      });
+
+      it('offers none whose page cannot be read', async () => {
+        const shut = new TrackerError('http', 'No', 403);
+        expect(await find(older({ [PAGE]: shut }), kwito)).toEqual([]);
+      });
+    });
+
     describe('with two projects of one owner', () => {
       const p1 = conn({});
       const p2 = conn({ id: 'g2', project: 'Backlog', board: null });

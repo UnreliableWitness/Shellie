@@ -264,21 +264,28 @@ async function gitHub(
     return refusal(errorMessage(e), token.pat);
   }
   const number = board?.number ?? null;
+  const { repository } = tracker;
   return finish(
     d,
     {
       input: {
         provider: 'github',
         organizationUrl: `https://github.com/${owner}`,
-        project: board?.title ?? owner,
+        project: repository ?? board?.title ?? owner,
         pat: token.pat,
-        github: { owner, ownerKind, board },
+        github: { owner, ownerKind, board, ...(repository && { repository }) },
       },
       // Without a board the comparison takes any board of the owner; the record saved has none, so look for that.
       again: lookUp(
         d,
-        { kind: 'github', owner, board: number },
-        (c) => number !== null || (c.github?.board ?? null) === null,
+        {
+          kind: 'github',
+          owner,
+          board: number,
+          ...(repository && { repository }),
+        },
+        (c) =>
+          !!repository || number !== null || (c.github?.board ?? null) === null,
       ),
       token,
       note,
