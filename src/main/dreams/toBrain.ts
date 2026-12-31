@@ -196,10 +196,7 @@ export async function addToBrain(
           onlyForPages: isFolderHome(brain.sharing),
         });
       } catch (e) {
-        console.error(
-          '[dreams] the brain’s own edits could not be committed',
-          e,
-        );
+        logFailed('[dreams] the brain’s own edits could not be committed', e);
         throw new ToBrainRefused(TO_BRAIN.failed);
       }
       return withBrainGit(dir, async () => {
@@ -218,7 +215,7 @@ export async function addToBrain(
           g = (args) => d.git.run(dir, [...c, ...args]);
           head = (await g(['rev-parse', 'HEAD'])).trim();
         } catch (e) {
-          console.error('[dreams] the brain could not be read', e);
+          logFailed('[dreams] the brain could not be read', e);
           throw new ToBrainRefused(TO_BRAIN.failed);
         }
         // A proposal that reaches one of Shellie's own pages (by path, or by the page's type in the brain or in the
@@ -368,10 +365,7 @@ export async function addToBrain(
           committed = true;
           return result;
         } catch (e) {
-          console.error(
-            '[dreams] the dream could not be added to the brain',
-            e,
-          );
+          logFailed('[dreams] the dream could not be added to the brain', e);
           await putBack(g, dir, head, [...touched]);
           throw new ToBrainRefused(TO_BRAIN.failed);
         } finally {
@@ -386,7 +380,7 @@ export async function addToBrain(
     try {
       d.afterCommit(part.brainId);
     } catch (e) {
-      console.error('[dreams] after the brain commit', e);
+      logFailed('[dreams] after the brain commit', e);
     }
   return out;
 }
@@ -428,7 +422,7 @@ async function putBack(
 ): Promise<void> {
   const step = (p: Promise<unknown>) =>
     p.catch((e: unknown) =>
-      console.error('[dreams] the brain could not be put back', e),
+      logFailed('[dreams] the brain could not be put back', e),
     );
   await step(g(['reset', '-q', head, '--', ...touched]));
   const tracked = new Set(

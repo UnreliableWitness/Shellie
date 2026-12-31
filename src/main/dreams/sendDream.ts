@@ -1,4 +1,5 @@
 import { dreamPrDescription, dreamPrTitle } from '../../shared/dreams';
+import { logFailed } from '../telemetry/logFailed';
 import type { Handlers } from '../../shared/ipc';
 import {
   type Environment,
@@ -72,7 +73,7 @@ export function createDreamPullHandlers(d: {
           }),
         );
     } catch (e) {
-      console.error('[dreams] the dream branch was not pushed', e);
+      logFailed('[dreams] the dream branch was not pushed', e);
       throw dreamRefusal('Could not push the branch');
     }
     const { connection, remotes, availability } = await d.prTargetOf(repoId);

@@ -1,4 +1,4 @@
-import { PrivateMessageError } from './privateMessage';
+import { withoutPrivate } from './privateMessage';
 import { scrubber } from './scrub';
 import type { TelemetryProps } from '../../shared/telemetry';
 
@@ -222,17 +222,8 @@ export class AppInsightsClient implements Telemetry {
       error instanceof Error
         ? error
         : new Error(typeof error === 'string' ? error : 'Non-error thrown');
-    // Here, and not where it is caught: Electron logs a failed call as well, and what is logged is reported too.
-    const said = e instanceof PrivateMessageError ? e.publicMessage : e.message;
     this.exceptionParts(
-      {
-        errorType: e.name || 'Error',
-        message: said,
-        stack:
-          said !== e.message && e.message !== ''
-            ? e.stack?.split(e.message).join(said)
-            : e.stack,
-      },
+      { errorType: e.name || 'Error', message: e.message, stack: e.stack },
       props,
       severity,
     );
@@ -386,8 +377,9 @@ export class AppInsightsClient implements Telemetry {
     });
   }
 
+  /** Every text that is sent comes through here, before it is cut: also the log's and the window's. */
   private clean(text: string): string {
-    return (this.cleaner ?? this.newCleaner())(text);
+    return (this.cleaner ?? this.newCleaner())(withoutPrivate(text));
   }
 
   /** Common context plus the caller's properties, every string scrubbed and capped. */

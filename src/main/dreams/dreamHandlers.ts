@@ -615,7 +615,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     // The commits an ask replaced were kept for the open dream only. Never fails the removal.
     const forget = (where: string) =>
       forgetCommits(d.git, where, r.id, config).catch((e: unknown) =>
-        console.error('[dreams] a dream’s kept commits were not forgotten', e),
+        logFailed('[dreams] a dream’s kept commits were not forgotten', e),
       );
     if (repo && (await pathExists(repo.path))) await forget(repo.path);
     const brain = brainMade(r);
@@ -636,7 +636,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     // Inside the folder as the runner makes it; removed on its own should a result say otherwise.
     const data = failure ? null : await tried(r.dataDir);
     if (failure || data) {
-      console.error('[dreams] a dream could not be removed', failure ?? data);
+      logFailed('[dreams] a dream could not be removed', failure ?? data);
       throw refuse(message);
     }
   };
@@ -823,7 +823,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       await d.git
         .run(wt, [...c, 'reset', '-q', '--hard', tip])
         .catch((e: unknown) =>
-          console.error('[dreams] the dream branch could not be put back', e),
+          logFailed('[dreams] the dream branch could not be put back', e),
         );
       throw refuse(failed);
     }
@@ -1155,10 +1155,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           .slice(0, STAT_MAX)
           .map((f) => ({ path: f.path, added: f.added, removed: f.removed }));
       } catch (e) {
-        console.error(
-          '[dreams] an ask’s changed lines could not be counted',
-          e,
-        );
+        logFailed('[dreams] an ask’s changed lines could not be counted', e);
       }
     // Before anything is stored: a change the branch cannot be built with is no change.
     await putBack(r, p, ASK.apply, made === 'same' ? p.commit : made.commit);
@@ -1249,7 +1246,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
             repoId: repo.id,
           })
           .catch((e: unknown) =>
-            console.error('[dreams] the switch-off could not be made', e),
+            logFailed('[dreams] the switch-off could not be made', e),
           );
       }
       if (failed === null)
@@ -1273,7 +1270,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
         if (p && (await workable(cur, p, dir, worktree)))
           await putBack(cur, p, ASK.finish);
       } catch (e) {
-        console.error('[dreams] the dream worktree was not put back', e);
+        logFailed('[dreams] the dream worktree was not put back', e);
       }
       await d.store.updateResult(repo.id, r.id, (x) =>
         endAsk(x, a, {
@@ -1287,7 +1284,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       );
     } catch (e) {
       // The store could not be written: `dream:adjustStop` clears what is left of the ask.
-      console.error('[dreams] an ask’s outcome could not be saved', e);
+      logFailed('[dreams] an ask’s outcome could not be saved', e);
     } finally {
       asks.delete(repo.id);
       if (outcome) event('dream.adjust', { outcome });
@@ -1306,7 +1303,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
             outcome: outcome === 'answered' ? 'answer' : outcome,
           });
         } catch (e) {
-          console.error('[dreams] an ask’s end could not be said', e);
+          logFailed('[dreams] an ask’s end could not be said', e);
         }
     }
   };
@@ -1318,7 +1315,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       try {
         d.progress?.(repo.id, p);
       } catch (e) {
-        console.error('[dreams] an ask’s progress could not be sent', e);
+        logFailed('[dreams] an ask’s progress could not be sent', e);
       }
     };
     // An empty one first: what an earlier ask of this dream left is not this run's.
@@ -1362,7 +1359,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       else if (e instanceof DreamFailed)
         end = { failed: e.reason, stopped: false };
       else {
-        console.error('[dreams] an ask could not be run', e);
+        logFailed('[dreams] an ask could not be run', e);
         end = { failed: ASK.finish, stopped: false };
       }
     }
@@ -1420,7 +1417,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       await fs.mkdir(d.dreamsDir, { recursive: true });
       root = await fs.mkdtemp(path.join(d.dreamsDir, DREAM_TEST_PREFIX));
     } catch (e) {
-      console.error('[dreams] the test folder could not be made', e);
+      logFailed('[dreams] the test folder could not be made', e);
       return { message: TEST_FAILED };
     }
     try {
@@ -1432,7 +1429,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
         await fs.mkdir(dataDir);
         cwd = await fs.realpath(worktree);
       } catch (e) {
-        console.error('[dreams] the test folder could not be made', e);
+        logFailed('[dreams] the test folder could not be made', e);
         return { message: TEST_FAILED };
       }
       const cmd = d.platform.opencodeCommand(
@@ -1471,7 +1468,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       return null;
     } finally {
       await removeTree(root).catch((e: unknown) =>
-        console.error('[dreams] the test folder could not be removed', e),
+        logFailed('[dreams] the test folder could not be removed', e),
       );
     }
   };
@@ -1480,7 +1477,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     try {
       return await d.usage(project);
     } catch (e) {
-      console.error('[dreams] today’s usage could not be read', e);
+      logFailed('[dreams] today’s usage could not be read', e);
       return { day: '', tokens: 0, eur: null };
     }
   };
@@ -1489,7 +1486,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     try {
       return d.scheduler()?.status(project) ?? null;
     } catch (e) {
-      console.error('[dreams] the scheduler status could not be read', e);
+      logFailed('[dreams] the scheduler status could not be read', e);
       return null;
     }
   };
@@ -2206,7 +2203,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       await s
         ?.stopDreamOf(repo.id, REMOVED_STOP_MS)
         .catch((e: unknown) =>
-          console.error('[dreams] the dream of a removed repo did not end', e),
+          logFailed('[dreams] the dream of a removed repo did not end', e),
         );
       // The store is loaded once the scheduler started; before, the next launch's sweep forgets the repo.
       if (s) {
@@ -2223,20 +2220,17 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
               ),
             )
             .catch((e: unknown) =>
-              console.error(
-                '[dreams] a removed repo’s dream was not removed',
-                e,
-              ),
+              logFailed('[dreams] a removed repo’s dream was not removed', e),
             );
           await closeDiscarded(repo.id, r).catch((e: unknown) =>
-            console.error('[dreams] journal', e),
+            logFailed('[dreams] journal', e),
           );
         }
         // `opened` goes with the state; its branch is the owner's and stays.
         await d.store
           .forgetRepo(repo.id)
           .catch((e: unknown) =>
-            console.error('[dreams] a removed repo was not forgotten', e),
+            logFailed('[dreams] a removed repo was not forgotten', e),
           );
       }
       // Every block that names the repo loses it (its own project's; an older one's when it moved meanwhile).
@@ -2248,10 +2242,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           const { [repo.id]: _gone, ...repos } = cur.repos;
           return narrowed({ ...cur, repos });
         }).catch((e: unknown) => {
-          console.error(
-            '[dreams] a removed repo stays in the dream settings',
-            e,
-          );
+          logFailed('[dreams] a removed repo stays in the dream settings', e);
           return null;
         });
         if (saved?.before.enabled && !saved.after.enabled) {
@@ -2340,7 +2331,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
         .then(
           (x) => x.dreaming,
           (e: unknown) => {
-            console.error('[dreams] the dream settings were not pruned', e);
+            logFailed('[dreams] the dream settings were not pruned', e);
             return null;
           },
         );
@@ -2365,7 +2356,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
             await d.store
               .setSwitchedOff(p, null)
               .catch((e: unknown) =>
-                console.error('[dreams] a removed project’s notice stays', e),
+                logFailed('[dreams] a removed project’s notice stays', e),
               );
       d.broadcast();
     });

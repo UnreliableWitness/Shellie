@@ -158,6 +158,45 @@ describe('trackHandlerFailures', () => {
     }
   });
 
+  it('sends the fixed sentence too for what the window says of it, in a notice or as an error', async () => {
+    const said =
+      'Steering committee could not be shared: its folder is open in the team of Robin';
+    const t = sentTelemetry();
+    const notice = (message: string) =>
+      forwardRendererTelemetry(
+        { type: 'event', name: 'notice', props: { level: 'error', message } },
+        t.client,
+      );
+    try {
+      await t.call('brain:teams:inspect', async () => {
+        throw new PrivateMessageError(said, 'A Teams folder call failed.');
+      });
+      notice(said);
+      notice(`The folder was not opened. ${said}. Try again.`);
+      // Longer than a property may be: what is cut off may not hide what it is.
+      notice(`${'x'.repeat(190)} ${said}`);
+      notice(said.slice(0, 60));
+      forwardRendererTelemetry(
+        {
+          type: 'exception',
+          errorType: 'Error',
+          message: said,
+          stack: `Error: ${said}\n    at share (app.js:1:2)`,
+        },
+        t.client,
+      );
+      console.error(`[teams] ${said}`);
+      notice('Another failure');
+      const { text } = await t.sent();
+      expect(text).not.toMatch(/steering|robin/i);
+      expect(text).toContain('The folder was not opened. A Teams folder call');
+      expect(text).toContain('at share (app.js:1:2)');
+      expect(text).toContain('Another failure');
+    } finally {
+      t.undo();
+    }
+  });
+
   it('adds why a stored token could not be read', async () => {
     const { t, calls } = recorder();
     const wrapped = trackHandlerFailures(

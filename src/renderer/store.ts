@@ -17,6 +17,7 @@ import type {
   WorkItemRef,
 } from '../shared/types';
 import type { TrackerProvider } from '../shared/trackers';
+import { TEXT_MAX } from '../shared/telemetry';
 import { taskConnectionId } from '../shared/workspaces';
 import { api, onSettingsSaved } from './api';
 import { firstScreen } from './onboardingState';
@@ -386,8 +387,6 @@ export type Store = AskSlice & {
     message: string,
     action?: Notice['action'],
     details?: string,
-    /** What telemetry gets in place of a message that can name what never leaves the machine. */
-    sent?: string,
   ): void;
   dismiss(id: string): void;
   load(): Promise<void>;
@@ -629,7 +628,7 @@ export const useStore = create<Store>((set, get) => ({
         : {}),
     });
   },
-  notify: (level, message, rawAction, details, sent) => {
+  notify: (level, message, rawAction, details) => {
     // Git missing, wherever it came from: offer the setup list.
     const action =
       rawAction ??
@@ -668,7 +667,7 @@ export const useStore = create<Store>((set, get) => ({
     }
     // Main scrubs the message (paths, repo and work item names) before it is sent.
     if (level !== 'info')
-      track('notice', { level, message: (sent ?? message).slice(0, 200) });
+      track('notice', { level, message: message.slice(0, TEXT_MAX) });
     const id = `n${++noticeSeq}`;
     set({
       notices: [

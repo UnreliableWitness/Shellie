@@ -31,6 +31,7 @@ export function sentTelemetry() {
   });
   const undo = reportLoggedErrors(() => client);
   return {
+    client,
     async call(
       channel: string,
       fn: () => Promise<unknown>,

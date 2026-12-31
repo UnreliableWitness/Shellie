@@ -14,7 +14,9 @@ export function failureCode(e: unknown): string | null {
  */
 export function logFailed(what: string, e: unknown): void {
   const code = failureCode(e);
-  if (code !== null || e instanceof GitError)
+  // Node's codes for a mistake in our own code, which needs its message and stack; but those of its file calls name files.
+  const mistake = code !== null && /^ERR_(?!FS_)/.test(code);
+  if ((code !== null && !mistake) || e instanceof GitError)
     console.error(`${what}: ${code ?? 'git'}`);
   else console.error(what, e);
 }

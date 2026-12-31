@@ -40,14 +40,7 @@ export function dreamAskEnded(e: DreamAskEnded): void {
             text: d.text ? `${next.text}\n${d.text}` : next.text,
             quote: next.quote ?? d.quote,
           }));
-          // The reason can name folders.
-          now.notify(
-            'error',
-            errorMessage(err),
-            undefined,
-            undefined,
-            'An ask that waited was not sent',
-          );
+          now.notify('error', errorMessage(err));
         });
       // The sign comes when the ask that waited has ended too.
       return;
