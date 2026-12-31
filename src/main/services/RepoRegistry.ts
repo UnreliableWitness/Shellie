@@ -140,9 +140,14 @@ export class RepoRegistry {
 
   /**
    * Registers a repository Shellie fetched into the project folder (`managed`). Writes nothing into it: its own
-   * `.shellie.yml`, when it has one, is read as for any repo. Refuses a folder already registered.
+   * `.shellie.yml`, when it has one, is read as for any repo. `asksFirst`: nothing of it
+   * runs here before a yes. Refuses a folder already registered.
    */
-  async addManaged(folder: string, connectionId: string | null): Promise<Repo> {
+  async addManaged(
+    folder: string,
+    connectionId: string | null,
+    o: { asksFirst?: boolean } = {},
+  ): Promise<Repo> {
     const real = await fs.realpath(folder);
     const top = await this.git.toplevel(real);
     // Not the checkout around it: a data folder inside a git checkout (a dev run) must never register that checkout.
@@ -156,6 +161,7 @@ export class RepoRegistry {
       path: top,
       connectionId,
       managed: true,
+      ...(o.asksFirst && { asksFirst: true as const }),
     });
     await this.store.update((s) => {
       if (s.repos.some((r) => samePath(r.path, top)))
@@ -506,6 +512,7 @@ export class RepoRegistry {
           | 'keptFrom'
           | 'acceptedRemote'
           | 'acceptedCommands'
+          | 'asksFirst'
           | 'pageSettingsSeen'
         >
       >,
@@ -534,6 +541,7 @@ export class RepoRegistry {
       ...(base.acceptedCommands && {
         acceptedCommands: base.acceptedCommands,
       }),
+      ...(base.asksFirst && { asksFirst: base.asksFirst }),
       ...(base.pageSettingsSeen && {
         pageSettingsSeen: base.pageSettingsSeen,
       }),

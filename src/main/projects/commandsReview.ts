@@ -23,7 +23,7 @@ export type CommandsReviewDeps = {
    * Only the gate, for what is only shown, where every repository asks at once (`shownGateOf`); absent: `gated`. An
    * accept never uses it.
    */
-  shown?: (repo: Repo) => Promise<Pick<GatedConfig, 'gate'>>;
+  shown?: (repo: Repo) => Promise<Pick<GatedConfig, 'gate' | 'packages'>>;
   /** `RepoRegistry.acceptCommands`. */
   accept: (repoId: string, commands: Partial<PageCommands>) => Promise<unknown>;
   /**
@@ -52,7 +52,9 @@ export async function commandsReviewOf(
 ): Promise<CommandsReview | null> {
   const repo = typeof repoId === 'string' ? d.repo(repoId) : undefined;
   if (!repo) return null;
-  const { gate } = await (d.shown ?? d.gated)(repo);
+  // One that asks first compares with its file and Shellie's proposal too, which only the whole read has.
+  const read = repo.asksFirst ? d.gated : (d.shown ?? d.gated);
+  const { gate, packages } = await read(repo);
   if (gate.state !== 'waiting' && gate.state !== 'never') return null;
   return {
     name: repo.name,
@@ -62,6 +64,7 @@ export async function commandsReviewOf(
         ? shownOf(repo.acceptedCommands ?? {}, repo)
         : null,
     next: shownOf(gate.next, repo),
+    ...(packages && { packages }),
   };
 }
 

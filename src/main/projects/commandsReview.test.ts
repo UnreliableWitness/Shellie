@@ -207,3 +207,23 @@ describe('tasks that are open already', () => {
     });
   });
 });
+
+describe('a repository that asks first', () => {
+  it('is read whole, and says when agent packages come with the yes', async () => {
+    const w = world({ page: NEW });
+    const d: CommandsReviewDeps = {
+      ...w.d,
+      repo: () => ({ ...w.d.repo('r1')!, asksFirst: true }),
+      gated: async (r) => ({ ...(await w.d.gated(r)), packages: true }),
+      shown: async () => ({ gate: { state: 'file' } }),
+    };
+    expect(await commandsReviewOf(d, 'r1')).toEqual({
+      name: 'api',
+      state: 'never',
+      old: null,
+      next: NEW,
+      packages: true,
+    });
+    expect(await acceptReviewed(d, 'r1', NEW)).toMatchObject({ ok: true });
+  });
+});

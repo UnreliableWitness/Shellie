@@ -118,6 +118,11 @@ export function CommandsReviewPanel({
             ]}
             note={old ? (k) => (same(k) ? '(not changed)' : null) : undefined}
           />
+          {review.packages && (
+            <p className="small">
+              Tasks then also install the agent packages in its apm.yml.
+            </p>
+          )}
         </>
       )}
       {refused && (

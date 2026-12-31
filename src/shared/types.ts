@@ -400,6 +400,11 @@ const RepoObjectSchema = z.object({
     })
     .optional(),
   /**
+   * Added by its link, so nobody has seen what it runs: nothing of it runs here before a yes, Shellie's own defaults and
+   * its `.shellie.yml` included (`commandsFor`).
+   */
+  asksFirst: z.literal(true).optional(),
+  /**
    * This computer last saw the repository with settings on its page in the project, and the `copy` list the page gave
    * then. While its page cannot be read, its `.shellie.yml` never takes over and agents are kept from these files.
    */

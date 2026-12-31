@@ -15,6 +15,7 @@ import {
 import { isPageUnread, type PageSettingsRead } from '../projects/pageSettings';
 import type { EffectiveConfig } from './effectiveConfig';
 import { safeEvent } from '../telemetry/helpers';
+import { proposedFor } from './repoInspect';
 import { loadShellieFile, shellieDefaults } from './ShellieConfig';
 
 export type GatedConfig = {
@@ -23,6 +24,8 @@ export type GatedConfig = {
   gate: Gate;
   /** Null: nothing from the page may run (`never`); otherwise the commands to use. */
   commands: Commands | null;
+  /** `asksFirst` only: a yes also lets its own agent packages (`apm.yml`) be installed. */
+  packages?: boolean;
   /** Settings from the page only: what Shellie does by itself for a command field nothing sets. */
   defaults?: Commands;
 };
@@ -39,6 +42,8 @@ type CommandsForDeps = {
   autoAccepted?: () => void;
   /** Shellie's own defaults for a repository (`npm ci` with a lock file, no run commands, apm's own file). */
   defaults?: (repoPath: string) => Promise<ShellieConfig>;
+  /** What Shellie proposes for a repository that asks first and says nothing itself. */
+  proposed?: typeof proposedFor;
 };
 
 /**
@@ -179,12 +184,83 @@ export async function shownGateOf(
   return { gate: await gateOf(repo, pageCommandsOf(page), d) };
 }
 
+/** An empty list or map runs nothing: nobody is asked about it. */
+const orNull = <T extends object>(v: T | null | undefined): T | null =>
+  v && Object.keys(v).length > 0 ? v : null;
+
+/**
+ * The gate of a repository added by its link (`Repo.asksFirst`): every command waits for a yes, whether it comes from
+ * the project's page, its `.shellie.yml` or Shellie itself. What nobody accepted has no default here.
+ */
+async function askingFirst(
+  repo: Repo,
+  d: Pick<CommandsForDeps, 'proposed'>,
+  config: EffectiveConfig,
+): Promise<GatedConfig> {
+  const overrides = repo.overrides ?? {};
+  const accepted = repo.acceptedCommands ?? null;
+  const unread = config.pageUnread || config.fileError !== null;
+  const own = await (d.proposed ?? proposedFor)(repo.path);
+  const says = config.pageCommands ?? {
+    setup: config.file.setup ?? null,
+    run: config.file.run ?? null,
+    // `auto` is what Shellie does by itself: as if the file said nothing.
+    apm: config.file.apm === 'auto' ? null : (config.file.apm ?? null),
+  };
+  const silent = !config.fromPage && !config.found;
+  const page: Commands = {
+    // Shellie's own install counts as a command when the page or the file leaves the setup out.
+    setup: orNull(says.setup ?? own.commands.setup),
+    run: orNull(silent ? own.commands.run : says.run),
+    apm: says.apm,
+  };
+  const packages =
+    own.packages &&
+    page.apm === null &&
+    overrides.apm === undefined &&
+    accepted === null;
+  const { autoAccept: _, ...decided } = commandsGate({
+    page,
+    accepted,
+    fileNow: null,
+    overrides,
+  });
+  const gate: Gate = unread
+    ? { state: 'file' }
+    : packages
+      ? { state: 'never', next: page }
+      : decided;
+  const out: EffectiveConfig = {
+    ...config,
+    fromPage: true,
+    pageCommands: page,
+  };
+  if (overrides.setup === undefined) out.setup = accepted?.setup ?? [];
+  if (overrides.run === undefined) out.run = accepted?.run ?? {};
+  if (overrides.apm === undefined) {
+    const apm = accepted?.apm;
+    if (!accepted || (page.apm !== null && !apm)) out.apm = false;
+    else if (apm === null || apm === undefined) delete out.apm;
+    else out.apm = apm;
+  }
+  return {
+    config: out,
+    gate,
+    commands: accepted
+      ? { setup: out.setup, run: out.run, apm: out.apm ?? null }
+      : null,
+    ...(packages && { packages }),
+    defaults: { setup: [], run: {}, apm: null },
+  };
+}
+
 export async function commandsFor(
   repo: Repo,
   d: CommandsForDeps,
   opts: { lenient?: boolean } = {},
 ): Promise<GatedConfig> {
   const config = await d.loadConfig(repo.path, opts);
+  if (repo.asksFirst) return askingFirst(repo, d, config);
   if (!config.fromPage || !config.pageCommands)
     return {
       config,

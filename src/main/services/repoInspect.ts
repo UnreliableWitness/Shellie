@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { Connection } from '../../shared/types';
+import type { PageCommands } from '../../shared/repoConfig';
 import type { RepoFacts, RepoInspection } from '../../shared/repoInspection';
 import { pathExists, readJson } from '../fsRetry';
 import { matchConnection, parseAzureReposRemote } from './azureRepos';
@@ -13,6 +14,33 @@ const INSTALL = {
   pnpm: 'pnpm install --frozen-lockfile',
   yarn: 'yarn install --frozen-lockfile',
 } as const;
+
+type CommandFacts = Pick<RepoFacts, 'lockfile' | 'dotnet' | 'devScript'>;
+
+/** The setup and run commands Shellie proposes for what is in a repository; null for none. */
+function proposedCommands(facts: CommandFacts): PageCommands {
+  const setup: string[] = [];
+  if (facts.lockfile) setup.push(INSTALL[facts.lockfile]);
+  if (facts.dotnet.length > 0) setup.push('dotnet restore');
+  return {
+    setup: setup.length > 0 ? setup : null,
+    run: facts.devScript
+      ? { dev: facts.devScript === 'dev' ? 'npm run dev' : 'npm start' }
+      : null,
+    apm: null,
+  };
+}
+
+/** `proposedCommands` for a repository's folder, and whether it has agent packages of its own (`apm.yml`). */
+export async function proposedFor(
+  folder: string,
+): Promise<{ commands: PageCommands; packages: boolean }> {
+  const entries = await fs.readdir(folder);
+  return {
+    commands: proposedCommands(await commandFacts(folder, entries)),
+    packages: entries.includes('apm.yml'),
+  };
+}
 
 /** The `.shellie.yml` text for what was found (pure). */
 export function proposeConfig(
@@ -28,14 +56,12 @@ export function proposeConfig(
     lines.push(
       `copy: [${facts.envFiles.map((f) => JSON.stringify(f)).join(', ')}]`,
     );
-  const setup: string[] = [];
-  if (facts.lockfile) setup.push(INSTALL[facts.lockfile]);
-  if (facts.dotnet.length > 0) setup.push('dotnet restore');
-  if (setup.length > 0) lines.push('setup:', ...setup.map((c) => `  - ${c}`));
-  if (facts.devScript)
+  const { setup, run } = proposedCommands(facts);
+  if (setup) lines.push('setup:', ...setup.map((c) => `  - ${c}`));
+  if (run)
     lines.push(
       'run:',
-      `  dev: ${facts.devScript === 'dev' ? 'npm run dev' : 'npm start'}`,
+      ...Object.entries(run).map(([name, c]) => `  ${name}: ${c}`),
     );
   if (facts.apm)
     lines.push(
@@ -70,16 +96,15 @@ export async function findEnvCandidates(
   }
 }
 
-async function readFacts(
-  git: GitClient,
+async function commandFacts(
   top: string,
-): Promise<{ facts: RepoFacts; existingFile: string | null }> {
-  const entries = await fs.readdir(top);
-  const lockfile = (await pathExists(path.join(top, 'package-lock.json')))
+  entries: string[],
+): Promise<CommandFacts> {
+  const lockfile = entries.includes('package-lock.json')
     ? 'npm'
-    : (await pathExists(path.join(top, 'pnpm-lock.yaml')))
+    : entries.includes('pnpm-lock.yaml')
       ? 'pnpm'
-      : (await pathExists(path.join(top, 'yarn.lock')))
+      : entries.includes('yarn.lock')
         ? 'yarn'
         : null;
   let devScript: RepoFacts['devScript'] = null;
@@ -88,14 +113,24 @@ async function readFacts(
   );
   if (typeof pkg?.scripts?.dev === 'string') devScript = 'dev';
   else if (typeof pkg?.scripts?.start === 'string') devScript = 'start';
+  return {
+    lockfile,
+    dotnet: entries.filter((e) => /\.(sln|csproj)$/i.test(e)).sort(),
+    devScript,
+  };
+}
+
+async function readFacts(
+  git: GitClient,
+  top: string,
+): Promise<{ facts: RepoFacts; existingFile: string | null }> {
+  const entries = await fs.readdir(top);
   const envFiles = await findEnvCandidates(top, git, entries);
   const existingFile = await configFileFor(top);
   return {
     existingFile,
     facts: {
-      lockfile,
-      dotnet: entries.filter((e) => /\.(sln|csproj)$/i.test(e)).sort(),
-      devScript,
+      ...(await commandFacts(top, entries)),
       apm: entries.includes('apm.yml'),
       envFiles,
       existing: existingFile ? await fs.readFile(existingFile, 'utf8') : null,

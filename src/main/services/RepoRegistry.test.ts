@@ -513,6 +513,14 @@ describe('RepoRegistry managed repositories', () => {
     return { root, folder: path.join(repos, 'api') };
   }
 
+  it('keeps that a repository asks first, also when it is read again', async () => {
+    const reg = await registry();
+    const { folder } = fetched();
+    const repo = await reg.addManaged(folder, 'c1', { asksFirst: true });
+    expect(repo.asksFirst).toBe(true);
+    expect((await reg.refresh(repo.id)).asksFirst).toBe(true);
+  });
+
   it('addManaged registers a fetched folder as managed and writes nothing into it', async () => {
     const reg = await registry();
     const { folder } = fetched();
