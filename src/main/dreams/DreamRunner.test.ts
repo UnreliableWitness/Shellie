@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -20,6 +21,7 @@ import { gitInTouched, TOUCHES } from '../test-helpers/gitWatch';
 import {
   addOrigin,
   cleanupTempRepos,
+  commitLink,
   git,
   makeRepo,
 } from '../test-helpers/gitRepo';
@@ -1273,6 +1275,91 @@ describe('new rules', () => {
   });
 });
 
+/** What is outside the repository and the brain, with the links of a commit that lead there. */
+function outsideOf(home: string, at: string) {
+  const dir = path.join(root, 'outside');
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'mine.md');
+  writeFileSync(file, 'mine\n');
+  const links = {
+    edited: `${at}/edited.md`,
+    still: `${at}/still.md`,
+    folder: `${at}/folder`,
+  };
+  commitLink(home, links.edited, file);
+  commitLink(home, links.still, file);
+  commitLink(home, links.folder, dir);
+  // A dream starts from what the remote has.
+  if (home === repo) git(repo, 'push', '-q', 'origin', 'main');
+  return {
+    links,
+    dir,
+    file,
+    asItWas: () => {
+      expect(readFileSync(file, 'utf8')).toBe('mine\n');
+      expect(readdirSync(dir)).toEqual(['mine.md']);
+    },
+  };
+}
+/** How a commit keeps `at`: its kind, and its text. */
+const keptAs = (home: string, rev: string, at: string) => [
+  git(home, 'ls-tree', rev, '--', at).split(' ')[0],
+  git(home, 'cat-file', 'blob', `${rev}:${at}`),
+];
+
+describe('a link the repository holds', () => {
+  it('is a small file in the dream’s worktree: what it leads to stays as it is, and the commit keeps it a link', async () => {
+    const out = outsideOf(repo, '.apm/rules');
+    const { edited, still, folder } = out.links;
+    const done = await runner([
+      {
+        sessionId: 'ses_p',
+        edits: { [edited]: 'elsewhere.md', '.apm/rules/a.md': 'A\n' },
+        report: report(proposal('Rule A', edited), {
+          ...proposal('Rule B', '.apm/rules/a.md'),
+        }),
+      },
+      { sessionId: 'ses_c', verdicts: ['pass', 'pass'] },
+    ]).dream(repoArg(), opts());
+    expect(done.outcome).toBe('proposed');
+    out.asItWas();
+    const r = store.repo('r1').result!;
+    for (const at of [edited, still, folder])
+      expect(lstatSync(path.join(r.worktreePath, at)).isFile()).toBe(true);
+    expect(r.proposals.map((p) => p.files)).toEqual([
+      [edited],
+      ['.apm/rules/a.md'],
+    ]);
+    expect(r.reverted).toEqual([]);
+    // The one it wrote in is a link still, with what it wrote as the place it leads to.
+    expect(keptAs(repo, r.branch, edited)).toEqual(['120000', 'elsewhere.md']);
+    expect(keptAs(repo, r.branch, still)).toEqual(['120000', out.file]);
+    expect(keptAs(repo, r.branch, folder)).toEqual(['120000', out.dir]);
+  });
+
+  it('is put back as a small file when the dream may not change it', async () => {
+    const out = outsideOf(repo, 'src');
+    const done = await runner([
+      {
+        sessionId: 'ses_p',
+        edits: { [out.links.edited]: 'x', '.apm/rules/a.md': 'A\n' },
+        report: report(proposal('Rule A', '.apm/rules/a.md')),
+      },
+      { sessionId: 'ses_c', verdicts: ['pass'] },
+    ]).dream(repoArg(), opts());
+    expect(done.outcome).toBe('proposed');
+    out.asItWas();
+    const r = store.repo('r1').result!;
+    expect(r.reverted).toEqual([out.links.edited]);
+    expect(
+      lstatSync(path.join(r.worktreePath, out.links.edited)).isFile(),
+    ).toBe(true);
+    expect(
+      git(r.worktreePath, '-c', 'core.symlinks=false', 'status', '-s'),
+    ).toBe('');
+  });
+});
+
 describe('DreamRunner with a brain', () => {
   const MERGE = 'f'.repeat(40);
   const COMMIT = `c0ffee${'1'.repeat(34)}`;
@@ -1362,6 +1449,25 @@ describe('DreamRunner with a brain', () => {
       expect(brainLeft()).toEqual({ branches: [], worktrees: 1 });
     },
   );
+
+  it('a link the brain holds is a small file in the dream’s worktree of it, and what it leads to stays as it is', async () => {
+    const out = outsideOf(brain, 'wiki');
+    const { edited, still } = out.links;
+    const r = await withBrain([
+      {
+        sessionId: 'ses_p',
+        edits: { [`../brain/${edited}`]: PAGE },
+        report: report(page('Billing', edited)),
+      },
+      { sessionId: 'ses_c', verdicts: ['pass'] },
+    ]).dream(repoArg(), opts());
+    expect(r.outcome).toBe('proposed');
+    out.asItWas();
+    const { branch, worktreePath } = store.repo('r1').result!.brain!;
+    expect(lstatSync(path.join(worktreePath, still)).isFile()).toBe(true);
+    expect(keptAs(brain, branch, still)).toEqual(['120000', out.file]);
+    expect(keptAs(brain, branch, edited)).toEqual(['120000', PAGE]);
+  });
 
   it('proposes a brain page and commits it on the brain dream branch', async () => {
     let diff: string | null = null;

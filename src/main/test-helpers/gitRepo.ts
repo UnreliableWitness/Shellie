@@ -69,6 +69,17 @@ export function commitFile(
   git(repo, 'commit', '-q', '-m', message);
 }
 
+/** Commits a link at `at` that leads to `to`, as git keeps one: making one here would need a right on Windows. */
+export function commitLink(repo: string, at: string, to: string): void {
+  const file = path.join(path.dirname(repo), 'link-text');
+  writeFileSync(file, to);
+  const id = git(repo, 'hash-object', '-w', '--no-filters', file).trim();
+  rmSync(file);
+  git(repo, 'update-index', '--add', '--cacheinfo', `120000,${id},${at}`);
+  git(repo, 'commit', '-q', '-m', `link ${at}`);
+  git(repo, 'checkout', '-q', '--', at);
+}
+
 /** Adds a bare `origin` next to the repo and pushes main to it. Returns the bare path. */
 export function addOrigin(repo: string): string {
   const root = path.dirname(repo);

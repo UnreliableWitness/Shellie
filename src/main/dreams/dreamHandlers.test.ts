@@ -1,5 +1,6 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -38,6 +39,7 @@ import { SettingsStore } from '../usage/SettingsStore';
 import {
   cleanupTempRepos,
   commitFile,
+  commitLink,
   git,
   makeRepo,
 } from '../test-helpers/gitRepo';
@@ -2446,9 +2448,125 @@ describe('asking for a change to a proposal', () => {
       note(data, { note: 'An answer.' });
     });
     await ask(a);
-    expect(walks()).toBe(during[0] + 1);
+    // For git's own files, and for links before it is put back.
+    expect(walks()).toBe(during[0] + 2);
     await a.handlers['dream:diff']('r1', 'p2');
-    expect(walks()).toBe(during[0] + 1);
+    expect(walks()).toBe(during[0] + 2);
+  });
+
+  it.each(['stopped', 'timed out'])(
+    'looks through the worktree on each action after a run that was %s, as it may still write',
+    async (how) => {
+      const r = await dreamWithThree();
+      const a = api();
+      run.mockImplementation(
+        (_cmd: unknown, o: RunOpts) =>
+          new Promise<string>((_resolve, reject) => {
+            if (how === 'timed out')
+              reject(new Error('opencode timed out after 600000 ms'));
+            o.signal.addEventListener('abort', () =>
+              reject(new Error('killed')),
+            );
+          }),
+      );
+      vi.mocked(deps.broadcast).mockClear();
+      await a.handlers['dream:adjust']('r1', 'p2', 'make it shorter');
+      await a.handlers['dream:adjustStop']('r1');
+      await ended();
+      // A git of its own, made after the end was settled.
+      mkdirSync(path.join(r.worktreePath, 'late', '.git'), { recursive: true });
+      const seen = gitInTouched(() => [r.worktreePath]);
+      await expect(
+        a.handlers['dream:adjust']('r1', 'p2', 'make it shorter'),
+      ).rejects.toThrow(/files are gone/);
+      expect(seen).toEqual([]);
+      rmSync(path.join(r.worktreePath, 'late'), { recursive: true });
+      // A run that ends by itself writes no more: then once is enough again.
+      agent((_wt, data) => note(data, { note: 'An answer.' }));
+      await ask(a);
+      const read = vi.spyOn(fsp, 'readdir');
+      await a.handlers['dream:diff']('r1', 'p2');
+      expect(read.mock.calls.map(([dir]) => dir)).not.toContain(r.worktreePath);
+    },
+  );
+
+  it('looks through the worktree again before an ask starts', async () => {
+    const r = await dreamWithThree();
+    const a = api();
+    await a.handlers['dream:diff']('r1', 'p2');
+    mkdirSync(path.join(r.worktreePath, 'late', '.git'), { recursive: true });
+    await expect(
+      a.handlers['dream:adjust']('r1', 'p2', 'make it shorter'),
+    ).rejects.toThrow(/files are gone/);
+  });
+
+  describe('a link the repository holds', () => {
+    let outside: string;
+    const LINK = '.apm/rules/linked.md';
+    const FOLDER = '.apm/linked';
+    /** A dream of an earlier version: its worktree was laid down with real links. */
+    const linked = () => {
+      outside = path.join(dir, 'outside');
+      mkdirSync(outside);
+      writeFileSync(path.join(outside, 'mine.md'), 'mine\n');
+      commitLink(repoPath, LINK, path.join(outside, 'mine.md'));
+      commitLink(repoPath, FOLDER, outside);
+      return dreamWithThree();
+    };
+    const asItWas = () => {
+      expect(readdirSync(outside)).toEqual(['mine.md']);
+      expect(readFileSync(path.join(outside, 'mine.md'), 'utf8')).toBe(
+        'mine\n',
+      );
+    };
+    const areFiles = (wt: string) =>
+      [LINK, FOLDER].map((f) => lstatSync(path.join(wt, f)).isFile());
+    const kinds = () =>
+      [LINK, FOLDER].map(
+        (f) => git(repoPath, 'ls-tree', BRANCH, '--', f).split(' ')[0],
+      );
+
+    it('is a small file before an ask of a dream that was open already runs, and proposals, undo and redo stay', async () => {
+      const r = await linked();
+      const a = api();
+      const before: boolean[][] = [];
+      agent((wt, data) => {
+        before.push(areFiles(wt));
+        writeFileSync(path.join(wt, LINK), 'x.md');
+        writeFileSync(path.join(wt, '.apm/rules/b.md'), 'shorter\n');
+        note(data, { note: 'Shorter.' });
+      });
+      await ask(a);
+      expect(before).toEqual([[true, true]]);
+      asItWas();
+      expect(lastAsk()).toMatchObject({ outcome: 'changed' });
+      expect(result().proposals.map((p) => p.id)).toEqual(['p1', 'p2', 'p3']);
+      expect(show(`${BRANCH}:.apm/rules/b.md`)).toBe('shorter\n');
+      expect(show(`${BRANCH}:${LINK}`)).toBe('x.md');
+      expect(kinds()).toEqual(['120000', '120000']);
+
+      await a.handlers['dream:adjustUndo']('r1', 'p2');
+      expect(p2().commit).toBe(r.proposals[1].commit);
+      expect(show(`${BRANCH}:.apm/rules/b.md`)).toBe('rule 2\n');
+      expect(show(`${BRANCH}:${LINK}`)).toBe(path.join(outside, 'mine.md'));
+      await a.handlers['dream:adjustRedo']('r1', 'p2');
+      expect(show(`${BRANCH}:.apm/rules/b.md`)).toBe('shorter\n');
+      expect(areFiles(r.worktreePath)).toEqual([true, true]);
+      expect(kinds()).toEqual(['120000', '120000']);
+      asItWas();
+    });
+
+    it('is a small file in a worktree that is made again after an ask', async () => {
+      const r = await linked();
+      agent((wt) => rmSync(path.join(wt, '.git')));
+      await ask(api());
+      expect(lastAsk()).toMatchObject({ outcome: 'failed' });
+      expect(areFiles(r.worktreePath)).toEqual([true, true]);
+      expect(result().proposals.map((p) => p.commit)).toEqual(
+        r.proposals.map((p) => p.commit),
+      );
+      asItWas();
+    });
   });
 
   it('a run that times out says so', async () => {
@@ -2979,6 +3097,8 @@ describe('the brain side of a dream', () => {
       repo?: boolean;
       text?: string;
       conflicts?: Parameters<typeof brainDream>[0]['conflicts'];
+      /** Links the brain holds, each with where it leads. */
+      links?: Record<string, string>;
     } = {},
   ): Promise<DreamResult> {
     const r =
@@ -2987,6 +3107,8 @@ describe('the brain side of a dream', () => {
         : await dreamWithThree();
     brainDir = path.join(dir, 'brains', 'acme');
     await makeBrain(brainDir);
+    for (const [at, to] of Object.entries(o.links ?? {}))
+      commitLink(brainDir, at, to);
     brainRec = {
       id: 'b1',
       name: 'Acme',
@@ -3404,6 +3526,32 @@ describe('the brain side of a dream', () => {
         expect(brainFile(r)).toBe(page('Per line'));
       },
     );
+
+    it('a link the repository or the brain holds is a small file before the run starts', async () => {
+      const outside = path.join(dir, 'outside.md');
+      writeFileSync(outside, 'mine\n');
+      commitLink(repoPath, 'linked.md', outside);
+      const r = await withBrain({
+        text: page('Per line'),
+        links: { 'wiki/linked.md': outside },
+      });
+      const at = [
+        path.join(r.worktreePath, 'linked.md'),
+        path.join(r.brain!.worktreePath, 'wiki/linked.md'),
+      ];
+      const were: boolean[] = [];
+      agent((brain, data) => {
+        were.push(...at.map((f) => lstatSync(f).isFile()));
+        writeFileSync(path.join(brain, 'wiki/linked.md'), page('Theirs'));
+        writeFileSync(path.join(brain, 'wiki/billing.md'), page('Per invoice'));
+        note(data, { note: 'Said per invoice.' });
+      });
+      await ask(api());
+      expect(were).toEqual([true, true]);
+      expect(readFileSync(outside, 'utf8')).toBe('mine\n');
+      expect(p4().adjustments!.at(-1)).toMatchObject({ outcome: 'changed' });
+      expect(brainFile(r)).toBe(page('Per invoice'));
+    });
 
     it('an ask on a brain proposal changes only wiki pages', async () => {
       const r = await withBrain({ text: page('Per line') });

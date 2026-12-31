@@ -1,7 +1,8 @@
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BotPage } from '../../../shared/bots';
 import {
   buildKey,
@@ -206,6 +207,7 @@ beforeEach(async () => {
   agent = fixes;
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   fs.rmSync(data, { recursive: true, force: true, maxRetries: 5 });
   cleanupTempRepos();
 });
@@ -748,6 +750,51 @@ describe('a run on a failed build', () => {
         ['x', 'as it was\n'],
         ['y', 'as it was\n'],
       ]);
+      kept();
+    });
+
+    it('in place of a large folder: git is asked once for what was there', async () => {
+      committed('docs/x', 'docs/y', 'docs/z');
+      const asked = vi.spyOn(GitClient.prototype, 'run');
+      const { fix } = await run(() => {
+        fs.rmSync(path.join(work, 'docs'), { recursive: true });
+        link('docs', outside);
+      });
+      const back = asked.mock.calls
+        .map(([, args]) => args)
+        .filter((args) => args.includes('checkout') && args.includes('--'));
+      expect(back.map((args) => args.slice(args.indexOf('--')))).toEqual([
+        ['--', 'docs'],
+      ]);
+      expect(fix).toMatchObject({ files: ['upload.ts'], left: ['docs'] });
+      expect(fs.readdirSync(path.join(work, 'docs'))).toEqual(['x', 'y', 'z']);
+    });
+
+    it('is not what only a listing calls one: such a file or folder stays', async () => {
+      // As Windows lists a file or folder that it keeps in another way.
+      const real = fsp.readdir;
+      vi.spyOn(fsp, 'readdir').mockImplementation((async (
+        ...a: Parameters<typeof real>
+      ) => {
+        const list = (await real(...a)) as unknown as fs.Dirent[];
+        for (const e of list)
+          if (e.name === 'upload.ts' || e.name === 'kept')
+            Object.assign(e, {
+              isSymbolicLink: () => true,
+              isDirectory: () => false,
+              isFile: () => false,
+            });
+        return list;
+      }) as never);
+      const { fix } = await run(() => {
+        fs.mkdirSync(path.join(work, 'kept'));
+        fs.writeFileSync(path.join(work, 'kept', 'a.ts'), 'a\n');
+        link('kept/docs', outside);
+      });
+      expect(fix).toMatchObject({
+        files: ['kept/a.ts', 'upload.ts'],
+        left: ['kept/docs'],
+      });
       kept();
     });
 

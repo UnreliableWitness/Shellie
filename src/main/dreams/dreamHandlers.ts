@@ -55,6 +55,7 @@ import type { Platform } from '../platform/Platform';
 import { samePath } from '../paths';
 import { configFlags, type GitClient } from '../services/GitClient';
 import { GIT_TOUCHED, isOwnWorktree } from '../services/gitFiles';
+import { removeLinks } from '../services/links';
 import { programMissing, timedOut, type runWithInput } from '../agents/run';
 import type { DreamStore } from './DreamStore';
 import { DREAM_READ_TIMEOUT_MS, proposalDiff, proposalFile } from './dreamDiff';
@@ -521,8 +522,9 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
 
   /**
    * The worktrees found whole since the last run that could write there: only an ask's run can, so a large one is not
-   * walked again on each action. `written`: those an ask's run has now. `askRuns` counts them: a walk that began
-   * before one started says nothing of after it.
+   * walked again on each action. `written`: those an ask's run has now, or had when it was stopped or failed, as such a
+   * run may write a little longer. `askRuns` counts the runs: a walk that began before one started says nothing of
+   * after it.
    */
   const walked = new Set<string>();
   const written = new Set<string>();
@@ -908,14 +910,16 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
   };
 
   /**
-   * Every untracked and ignored file of a worktree of the dream removed; with `head`, its tracked files put back to
-   * its HEAD too.
+   * Every link and every untracked and ignored file of a worktree of the dream removed; with `head`, its tracked files
+   * put back to its HEAD too. Links first: a dream of an earlier version has the repository's own as links, and the
+   * reset that follows here or in `rebuild` writes them as small files (`unattendedConfig`).
    */
   const scrubbed = async (wt: string, failed: string, head = false) => {
     const c = configFlags(
       unattendedConfig(path.join(path.dirname(wt), 'hooks')),
     );
     try {
+      await removeLinks(wt);
       await d.git.run(wt, [...c, 'clean', '-q', '-f', '-d', '-x']);
       if (head) await d.git.run(wt, [...c, 'reset', '-q', '--hard']);
     } catch (e) {
@@ -1145,15 +1149,20 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
 
   /**
    * Makes again each worktree the ask found live and its run left other than git made it: the folder goes without git,
-   * then the dream's branch, which holds the proposals, is checked out in a new one. Whether there was one.
+   * then the dream's branch, which holds the proposals, is checked out in a new one. Whether there was one. `ended`: the
+   * run ended by itself, so nothing writes there any more.
    */
-  const remadeTrees = async (a: Ask, r: DreamResult): Promise<boolean> => {
+  const remadeTrees = async (
+    a: Ask,
+    r: DreamResult,
+    ended: boolean,
+  ): Promise<boolean> => {
     let touched = false;
     for (const t of a.trees) {
       const whole = await isOwnWorktree(t.home, t.wt);
-      written.delete(t.wt);
+      if (ended) written.delete(t.wt);
       if (whole) {
-        walked.add(t.wt);
+        if (ended) walked.add(t.wt);
         continue;
       }
       touched = true;
@@ -1185,7 +1194,8 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       if (!r || r.id !== a.dreamId) return;
       let failed: string | null = 'failed' in end ? end.failed : null;
       // However the run ended, and before any git in the folders it could write in.
-      if ((await remadeTrees(a, r)) && !('failed' in end && end.stopped))
+      const stopped = 'failed' in end && end.stopped;
+      if ((await remadeTrees(a, r, !('failed' in end))) && !stopped)
         failed = GIT_TOUCHED;
       if (!('failed' in end) && end.others.length > 0) {
         // The model rule, exactly as after a dream: every project on the model goes off, with the record.
@@ -1213,7 +1223,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           failed = e instanceof Refusal ? e.message : ASK.finish;
         }
       if (failed === null) return;
-      outcome = 'failed' in end && end.stopped ? 'stopped' : 'failed';
+      outcome = stopped ? 'stopped' : 'failed';
       const reason = failed;
       // The proposal stays as it was; what the run left in the worktree goes (only in a worktree that is the dream's).
       try {
@@ -1225,7 +1235,6 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       } catch (e) {
         console.error('[dreams] the dream worktree was not put back', e);
       }
-      const stopped = outcome === 'stopped';
       await d.store.updateResult(repo.id, r.id, (x) =>
         endAsk(x, a, {
           outcome: stopped ? 'stopped' : 'failed',
@@ -1703,6 +1712,9 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
             throw refuse(ASK.switchedOff);
           const model = d.dreamsWith(repo.connectionId)?.model ?? null;
           if (model === null) throw refuse(ASK.noModel);
+          // Looked through again, whatever was found before: a run is about to work there.
+          walked.delete(r.worktreePath);
+          if (r.brain) walked.delete(r.brain.worktreePath);
           // Before any git: the record must be the dream's own, and its worktree there to work in. A brain proposal's
           // run starts in the repo's worktree when it is there (to check pages against the code), else in the brain's.
           const { dir, worktree } = await checked(repoId, r);

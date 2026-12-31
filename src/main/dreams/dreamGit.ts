@@ -30,13 +30,18 @@ type Git = Pick<
   'run' | 'branchExists' | 'worktreeRemove' | 'worktreePrune'
 >;
 
-/** `-c` settings for every git call in a dream that could start a program: hooks go to an empty folder, no signing. */
+/**
+ * `-c` settings for every git call of a dream or a bot: hooks go to an empty folder, no signing, and a link the
+ * repository holds is a small file with the place it leads to. It could lead anywhere on this disk, and an agent's own
+ * rules judge a path by its name. Git keeps it a link in every commit.
+ */
 export const unattendedConfig = (emptyHooksDir: string): string[] => [
   `core.hooksPath=${emptyHooksDir}`,
   'core.fsmonitor=false',
   'commit.gpgsign=false',
   // The dream worktree sits about 100 characters deep: without this, Windows git reports long files as deleted.
   'core.longpaths=true',
+  'core.symlinks=false',
 ];
 
 /**
