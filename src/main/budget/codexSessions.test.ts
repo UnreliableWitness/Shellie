@@ -3,6 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { usedOf } from '../agents/claudeOutput';
+import { priceRecord } from '../ledger/price';
+import { priceBook } from '../pricing/priceBook';
 import {
   codexHome,
   CodexSessionReader,
@@ -333,6 +336,26 @@ describe('what one session used', () => {
     await put(meta({ id: 'x' }) + turn() + request('r3'), 'rollout-1-x.jsonl');
     const one = { model: 'gpt-6.2-sol', t: small, size: 1000 };
     expect(await sessionRequests(home, 'root')).toEqual([one, one]);
+  });
+
+  it.each([
+    ['without a tier', undefined, 1],
+    ['in the dearer lane', 'priority', 2],
+  ])('costs what the ledger says, %s', async (_, asked, times) => {
+    await put(meta() + turn() + tier(asked) + request('r1') + request('r2'));
+    const { records } = await reader().read({});
+    const ledger = records.map(
+      (r) => priceRecord(priceBook.rates(), r.model, r.fast, r)!.costEur,
+    );
+    const normal = priceRecord(
+      priceBook.rates(),
+      'gpt-6.2-sol',
+      false,
+      small,
+    )!.costEur;
+    const { eur } = usedOf(await sessionRequests(home, 'root'));
+    expect(eur).toBe(ledger[0]! + ledger[1]!);
+    expect(eur).toBeCloseTo(2 * times * normal, 5);
   });
 
   it('has none without a file', async () => {

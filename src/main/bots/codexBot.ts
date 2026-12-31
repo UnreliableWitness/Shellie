@@ -6,7 +6,6 @@ import { BOT_AGENT_LABELS } from '../../shared/bots';
 import type { Used } from '../../shared/dayLimit';
 import { usedOf } from '../agents/claudeOutput';
 import { closedCodex } from '../agents/closedCodex';
-import { codexListener } from '../agents/codexOutput';
 import type { FolderRules } from '../agents/folderRules';
 import type { runWithInput } from '../agents/run';
 import type { Platform } from '../platform/Platform';
@@ -61,8 +60,6 @@ async function call(d: Deps, o: Options) {
   const why = whyNoCodex(await d.codex.find());
   if (why !== null) throw new BotCallFailed(why);
   if (o.signal.aborted) throw new BotCallFailed('stopped');
-  const heard = codexListener();
-  let isTold = false;
   let used = usedOf([]);
   try {
     const r = await closedCodex(
@@ -75,16 +72,8 @@ async function call(d: Deps, o: Options) {
         timeoutMs: o.timeoutMs,
         quietMs: o.quietMs,
         signal: o.signal,
-        onLine: (line) => {
-          if (!isTold) {
-            heard.take(line);
-            if (heard.session !== null) {
-              isTold = true;
-              o.onSession?.(heard.session);
-            }
-          }
-          o.onLine?.(line);
-        },
+        onLine: o.onLine,
+        onSession: o.onSession,
         // Also how a run that fails tells what it used.
         onUsing: (requests) => {
           used = usedOf(requests);
@@ -122,19 +111,22 @@ export async function codexBotCall(
 
 /**
  * One small call with the model in the setup a run gets: null when the chosen model alone answered and could read a
- * file, else why not in plain words. `root` gets a `work` and an `out` folder of its own.
+ * file, else why not in plain words. It runs in a folder of its own in `root`, since two tests can run at once.
  */
 export async function testCodexBot(
   d: Deps,
   model: string,
   root: string,
 ): Promise<{ message: string } | null> {
-  const work = path.join(root, 'work');
-  const out = path.join(root, 'out');
   const word = randomBytes(6).toString('hex');
+  let own: string | null = null;
   try {
-    await fs.mkdir(work, { recursive: true });
-    await fs.mkdir(out, { recursive: true });
+    await fs.mkdir(root, { recursive: true });
+    own = await fs.mkdtemp(path.join(root, 'codex-'));
+    const work = path.join(own, 'work');
+    const out = path.join(own, 'out');
+    await fs.mkdir(work);
+    await fs.mkdir(out);
     await fs.writeFile(path.join(work, 'word.txt'), word);
     const r = await call(d, {
       model,
@@ -159,5 +151,11 @@ export async function testCodexBot(
       message:
         e instanceof BotCallFailed ? e.reason : `${NAME} could not be started`,
     };
+  } finally {
+    // Windows can hold a folder for a moment after the run. What stays harms no other test.
+    if (own !== null)
+      await fs
+        .rm(own, { recursive: true, force: true, maxRetries: 5 })
+        .catch(() => undefined);
   }
 }

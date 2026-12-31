@@ -311,6 +311,26 @@ describe('trying a model', () => {
     );
     expect(r).toBeNull();
   });
+  it('gives two tests at once a file each, and leaves nothing behind', async () => {
+    const test = path.join(root, 'test');
+    let there = 0;
+    let bothThere: () => void;
+    const both = new Promise<void>((ok) => (bothThere = ok));
+    const words: string[] = [];
+    const d = deps(async (s) => {
+      if (++there === 2) bothThere();
+      await both;
+      const read = await s.tool('read_file', { path: 'word.txt' });
+      words.push(/[\da-f]{12}/.exec(read)![0]);
+      s.say(begin);
+      request(`r${words.length}`);
+      return s.say(...answer(`It is ${words.at(-1)}.`));
+    });
+    const asked = [1, 2].map(() => testCodexBot(d, MODEL, test));
+    expect(await Promise.all(asked)).toEqual([null, null]);
+    expect(new Set(words).size).toBe(2);
+    expect(fs.readdirSync(test)).toEqual([]);
+  });
   it('is not good without it, with another model, or without Codex', async () => {
     const test = (codex: (s: Seen) => Promise<string>) =>
       testCodexBot(deps(codex), MODEL, path.join(root, 'test'));

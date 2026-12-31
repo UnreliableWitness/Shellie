@@ -231,6 +231,19 @@ describe('closedCodex', () => {
     await isShut();
   });
 
+  it('tells its session once, as soon as Codex names it', async () => {
+    const onSession = vi.fn();
+    await call(
+      async (s) => {
+        say(s, [started]);
+        expect(onSession).toHaveBeenCalledWith(SESSION);
+        return say(s, [started, ...recorded('good').slice(1)]);
+      },
+      { onSession },
+    );
+    expect(onSession).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the token and the prompt off the command line, and writes nothing in Codex’s folder', async () => {
     await call(async (s) => say(s, recorded('good')));
     expect(seen!.token).toMatch(/^\w{64}$/);

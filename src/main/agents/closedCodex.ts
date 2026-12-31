@@ -110,6 +110,8 @@ export async function closedCodex(
     /** The session to go on with. */
     resume?: string | null;
     signal: AbortSignal;
+    /** The session, once, as soon as Codex names it: a run that fails has a cost too. */
+    onSession?: (id: string) => void;
     /** Every line Codex prints; a very long one is cut. */
     onLine?: (line: string) => void;
     /** All requests of the run so far, now and then, and once more when it ended, well or not. */
@@ -141,6 +143,7 @@ export async function closedCodex(
     typeof o.resume === 'string' &&
     heard.session !== null &&
     heard.session !== o.resume.toLowerCase();
+  let isNamed = false;
   let looking: ReturnType<typeof setInterval> | undefined;
   try {
     const args = closedCodexArgs({ ...o, url: server.url });
@@ -186,6 +189,10 @@ export async function closedCodex(
           onLine: (line) => {
             heard.take(line);
             if (heard.broke || isOther()) ending.abort();
+            if (!isNamed && heard.session !== null) {
+              isNamed = true;
+              o.onSession?.(heard.session);
+            }
             o.onLine?.(line.slice(0, LINE_MAX));
           },
         },

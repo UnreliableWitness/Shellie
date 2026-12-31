@@ -415,7 +415,12 @@ export function sessionMeter(
       const t = Object.fromEntries(
         KINDS.map((k) => [k, record[k]]),
       ) as BudgetTokens;
-      requests.set(record.id, { model: record.model, t, size: sizeOf(t) });
+      requests.set(record.id, {
+        model: record.model,
+        t,
+        size: sizeOf(t),
+        ...(record.fast ? { fast: true } : {}),
+      });
     }
     return [...requests.values()];
   };
