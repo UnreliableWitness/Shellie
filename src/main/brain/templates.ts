@@ -1057,18 +1057,18 @@ const OPENCODE_CONFIG = `${JSON.stringify(
   2,
 )}\n`;
 
+/** What OpenCode is asked for a skill, with the skill's argument. */
+export function opencodeAsk(kind: string, argument: string): string {
+  const readOnly = ['ask', 'relate', 'link', 'ways', 'steps'].includes(kind)
+    ? '\nRead only: never write, edit or run anything.'
+    : '';
+  return `Load the \`${kind}\` skill and follow it exactly. The argument is: ${argument}${readOnly}`;
+}
+
 /** The OpenCode command that runs a skill, with the skill's own description. */
 function opencodeCommand(kind: string, skill: string): string {
   const description = /^description: (.*)$/m.exec(skill)?.[1] ?? '';
-  const readOnly =
-    kind === 'ask' ||
-    kind === 'relate' ||
-    kind === 'link' ||
-    kind === 'ways' ||
-    kind === 'steps'
-      ? '\nRead only: never write, edit or run anything.'
-      : '';
-  return `---\ndescription: ${description}\n---\nLoad the \`${kind}\` skill and follow it exactly. The argument is: $ARGUMENTS${readOnly}\n`;
+  return `---\ndescription: ${description}\n---\n${opencodeAsk(kind, '$ARGUMENTS')}\n`;
 }
 
 /** Every file a brain starts from. Content depends only on the brain's name. */

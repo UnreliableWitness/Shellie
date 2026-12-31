@@ -322,8 +322,10 @@ describe('a link pass with a stand-in agent', () => {
       expect(p[k], k).toBe('deny');
     expect((p.edit as Record<string, string>)['*']).toBe('deny');
     expect((p.bash as Record<string, string>)['*']).toBe('deny');
-    // Over stdin without the command's name.
-    expect(t.calls[0].input.startsWith('{')).toBe(true);
+    // Over stdin: which skill, and its argument without the command's name.
+    expect(t.calls[0].input).toMatch(
+      /^Load the `link` skill .* The argument is: \{/,
+    );
   });
 
   it('a good answer writes the front matter and the record in one commit, the job’s own', async () => {

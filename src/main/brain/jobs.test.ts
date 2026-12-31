@@ -10,9 +10,10 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { BRAIN_JOB_KINDS } from '../../shared/brain';
 import type { BudgetStop } from '../../shared/unattended';
 import type { Command } from '../platform/Platform';
-import { brainOpencodePermission } from './templates';
+import { brainOpencodePermission, opencodeAsk } from './templates';
 import { DENY_GIT } from '../agents/opencodeUnattended';
 import { ExitError } from '../agents/run';
 import {
@@ -956,11 +957,9 @@ const RULES = (() => {
 })();
 
 describe('opencodeJobArgs and opencodeJobEnv', () => {
-  it('runs the command headless with json events, a job title, and the model only when one is set', () => {
+  it('runs headless with json events, a job title, and the model only when one is set', () => {
     expect(opencodeJobArgs('capture', 'opencode/big-pickle')).toEqual([
       'run',
-      '--command',
-      'capture',
       '--format',
       'json',
       '--title',
@@ -970,8 +969,6 @@ describe('opencodeJobArgs and opencodeJobEnv', () => {
     ]);
     expect(opencodeJobArgs('lint', null)).toEqual([
       'run',
-      '--command',
-      'lint',
       '--format',
       'json',
       '--title',
@@ -1004,7 +1001,7 @@ describe('jobs on the brain agent', () => {
     expect(calls[0].env).toEqual({ BRAIN: 'b1' });
   });
 
-  it('an OpenCode brain runs opencode with the argument on stdin and its rules in the env', async () => {
+  it('an OpenCode brain runs opencode with a plain message on stdin and its rules in the env', async () => {
     run = async () => oc('DONE');
     const r = runner({
       agent: () => 'opencode',
@@ -1023,7 +1020,7 @@ describe('jobs on the brain agent', () => {
       args: opencodeJobArgs('capture', 'opencode/big-pickle'),
       env: {},
     });
-    expect(calls[0].input).toBe('sources/x.md');
+    expect(calls[0].input).toBe(opencodeAsk('capture', 'sources/x.md'));
     expect(calls[0].env).toEqual({
       BRAIN: 'b1',
       OPENCODE_CONFIG_CONTENT: RULES,
@@ -1032,7 +1029,7 @@ describe('jobs on the brain agent', () => {
     expect(calls[1].cmd.args).toEqual(
       opencodeJobArgs('lint', 'opencode/big-pickle'),
     );
-    expect(calls[1].input).toBe('');
+    expect(calls[1].input).toBe(opencodeAsk('lint', ''));
     const capture = r.jobs('b1').find((j) => j.kind === 'capture');
     expect(capture).toMatchObject({
       status: 'done',
@@ -1044,6 +1041,34 @@ describe('jobs on the brain agent', () => {
       (await readState(dirs.b1)).state?.captured['sources/x.md']?.sessionId,
     ).toBe('ses_1');
   });
+
+  it.each(BRAIN_JOB_KINDS)(
+    'a %s job on OpenCode is a plain message, with its input as it is',
+    async (kind) => {
+      run = async () => oc('ok');
+      const argument = `{"a": "one  two"}\n  three\\n é “four” \n${'long '.repeat(40_000)}`;
+      const r = runner({
+        agent: () => 'opencode',
+        promptFor: async () => `/${kind} ${argument}`,
+        rights: () => ({
+          claudeTools: '',
+          claudeFlags: [],
+          opencodePermission: { edit: 'deny' },
+        }),
+      });
+      r.enqueue('b1', kind, 'sources/a.md');
+      await idle(r, 'b1');
+      const { cmd, input } = calls[0];
+      expect(cmd.args).toEqual(opencodeJobArgs(kind, null));
+      expect(cmd.args).not.toContain('--command');
+      const readOnly = ['relate', 'link', 'ways', 'steps'].includes(kind)
+        ? '\nRead only: never write, edit or run anything.'
+        : '';
+      expect(input).toBe(
+        `Load the \`${kind}\` skill and follow it exactly. The argument is: ${argument}${readOnly}`,
+      );
+    },
+  );
 
   it('a background sync runs as /sync book, a normal one as /sync', async () => {
     run = async () => ok('s');
@@ -1143,7 +1168,9 @@ describe('jobs on the brain agent', () => {
     });
     r.enqueue('b1', 'write', null, { target: 'chapter:Orders' });
     await idle(r, 'b1');
-    expect(calls.map((c) => c.input)).toEqual(['chapter Orders']);
+    expect(calls.map((c) => c.input)).toEqual([
+      opencodeAsk('write', 'chapter Orders'),
+    ]);
     expect(calls[0].cmd.args).toEqual(opencodeJobArgs('write', null));
   });
 
@@ -1154,7 +1181,10 @@ describe('jobs on the brain agent', () => {
     await idle(r, 'b1');
     r.enqueue('b1', 'sync', null, { background: true });
     await idle(r, 'b1');
-    expect(calls.map((c) => c.input)).toEqual(['', 'book']);
+    expect(calls.map((c) => c.input)).toEqual([
+      opencodeAsk('sync', ''),
+      opencodeAsk('sync', 'book'),
+    ]);
   });
 
   it('a sync queued by hand leaves a background book job waiting, and goes first', async () => {
@@ -1188,7 +1218,7 @@ describe('jobs on the brain agent', () => {
     await idle(r, 'b1');
     expect(calls).toHaveLength(1);
     expect(calls[0].cmd.args).toEqual(opencodeJobArgs('pictures', null));
-    expect(calls[0].input).toBe(arg);
+    expect(calls[0].input).toBe(opencodeAsk('pictures', arg));
   });
 
   it('holds the queue of an OpenCode brain on old skills: no run, no timer, no failure, until release', async () => {
@@ -1221,11 +1251,9 @@ describe('jobs on the brain agent', () => {
     r.release('b1');
     expect(r.held('b1')).toBe(false);
     await idle(r, 'b1');
-    expect(calls.map((c) => c.cmd.args[2])).toEqual([
-      'capture',
-      'lint',
-      'sync',
-    ]);
+    expect(calls.map((c) => c.cmd.args.at(-1))).toEqual(
+      ['capture', 'lint', 'sync'].map((k) => `Shellie brain job: ${k}`),
+    );
     expect(finished).toEqual(['done', 'done', 'done']);
     // A release with nothing held runs nothing.
     r.release('b1');
@@ -1765,7 +1793,7 @@ describe('stopJob', () => {
     ]);
   });
 
-  it('an ontology job on OpenCode gets its mode and input as the command’s argument', async () => {
+  it('an ontology job on OpenCode gets its mode and input as the skill’s argument', async () => {
     const r = runner({ agent: () => 'opencode' });
     run = async () =>
       JSON.stringify({
@@ -1779,9 +1807,9 @@ describe('stopJob', () => {
     });
     await idle(r, 'b1');
     expect(calls[0].cmd.args).toEqual(
-      expect.arrayContaining(['--command', 'ontology']),
+      expect.arrayContaining(['Shellie brain job: ontology']),
     );
-    expect(calls[0].input).toBe('apply ["wiki/a.md"]');
+    expect(calls[0].input).toBe(opencodeAsk('ontology', 'apply ["wiki/a.md"]'));
   });
 
   it('an ontology job that fails after its agent started is put back, as a tidy is', async () => {

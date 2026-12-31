@@ -41,7 +41,7 @@ import { jobSubject } from './brainCommits';
 import { brainJobReason } from './jobReason';
 import { opencodeResultWithSession } from './opencodeResult';
 import { acquireLock, releaseLock, writeState } from './state';
-import { brainOpencodePermission } from './templates';
+import { brainOpencodePermission, opencodeAsk } from './templates';
 
 const MAX_JOBS = 50;
 const JOB_TIMEOUT_MS = 600_000;
@@ -105,7 +105,7 @@ export function brainJobEnv(
   };
 }
 
-/** `opencode run` for a job: the brain's command of that kind, json events, and the model only when a valid one is set. */
+/** `opencode run` for a job: json events, and the model only when a valid one is set. The prompt goes on stdin, as plain text. */
 export function opencodeJobArgs(
   kind: BrainJobKind,
   model: string | null,
@@ -113,8 +113,6 @@ export function opencodeJobArgs(
   const m = opencodeModelArg(model);
   return [
     'run',
-    '--command',
-    kind,
     '--format',
     'json',
     '--title',
@@ -197,10 +195,15 @@ function claudeFailure(e: unknown, resultLine: string | null): unknown {
   return e;
 }
 
-/** What OpenCode gets on stdin: the command's argument, the prompt without its leading `/<kind>`. */
+/** What OpenCode gets on stdin: which skill to follow, with the prompt without its leading `/<kind>` as the argument. */
 function opencodeInput(kind: string, input: string): string {
-  if (input === `/${kind}`) return '';
-  return input.startsWith(`/${kind} `) ? input.slice(kind.length + 2) : input;
+  const argument =
+    input === `/${kind}`
+      ? ''
+      : input.startsWith(`/${kind} `)
+        ? input.slice(kind.length + 2)
+        : input;
+  return opencodeAsk(kind, argument);
 }
 
 /** A job's own rights: Claude Code's tools, extra flags, settings and model, OpenCode's permission. */
