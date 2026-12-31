@@ -55,6 +55,8 @@ export type RunningDeps = {
   run: AzRun;
   fetcher: typeof fetch;
   now: () => number;
+  /** What runs in a brain, read once for the live view and its design; its own when not given. */
+  here?: RunningReader;
 };
 
 /** A pass for a log is good for an hour. It stays in memory, and is asked again well before that. */
@@ -240,11 +242,39 @@ const nowOf = (c: Pick<Counted, 'lately' | 'failedLately' | 'ms'>): Now => ({
   ms: c.ms,
 });
 
+export type RunningReader = {
+  read: (brainDir: string, config: AzureConfig) => Promise<RunningHere>;
+  /** The brain changed: it is read again. */
+  clear: () => void;
+};
+
+/** What runs in each brain, kept for a short while; asked twice at once it is one read. */
+export function createRunningHere(
+  now: () => number,
+  readIn: typeof runningIn = runningIn,
+): RunningReader {
+  const kept = new Map<string, { at: number; here: Promise<RunningHere> }>();
+  return {
+    read: (brainDir, config) => {
+      const k = kept.get(brainDir);
+      if (k && now() - k.at < READ_MS) return k.here;
+      const entry = { at: now(), here: readIn(brainDir, config) };
+      kept.set(brainDir, entry);
+      // A read that failed is not kept: the next look reads again.
+      entry.here.catch(() => {
+        if (kept.get(brainDir) === entry) kept.delete(brainDir);
+      });
+      return entry.here;
+    },
+    clear: () => kept.clear(),
+  };
+}
+
 export function createRunning(d: RunningDeps) {
   const logs = new Map<string, { until: number; readers: LogReader[] }>();
   const resting = new Map<string, { until: number; problem: string }>();
   const asking = sharedByKey();
-  let lastRead: { path: string; at: number; here: RunningHere } | null = null;
+  const reader = d.here ?? createRunningHere(d.now);
 
   const open = async (env: AzureEnvironment): Promise<LogReader[]> => {
     const key = lookKey(env);
@@ -342,23 +372,12 @@ export function createRunning(d: RunningDeps) {
   };
 
   /** The brain's folder, and the environments that have something running. */
-  const read = async (
-    connectionId: string,
-    slug: string | null,
-    isKeptEnough = false,
-  ) => {
+  const read = async (connectionId: string, slug: string | null) => {
     const brain = d.brain(connectionId);
     if (!brain) return null;
-    const config = await d.config(brain.path);
     // What a person said yes to is in the settings, and those are read each time.
-    const kept =
-      isKeptEnough &&
-      lastRead?.path === brain.path &&
-      d.now() - lastRead.at < READ_MS
-        ? lastRead.here
-        : null;
-    const here = kept ?? (await runningIn(brain.path, config));
-    if (!kept) lastRead = { path: brain.path, at: d.now(), here };
+    const config = await d.config(brain.path);
+    const here = await reader.read(brain.path, config);
     const all = here.environments.filter(hasServices);
     if (all.length === 0) return null;
     const env = chosen(all, config, slug);
@@ -399,7 +418,7 @@ export function createRunning(d: RunningDeps) {
     pulse: (connectionId: string, slug: string): Promise<LivePulse | null> => {
       // Asked twice at once it is one question, from the reading of the brain on.
       return asking(`${connectionId}/${slug}`, async () => {
-        const r = await read(connectionId, slug, true);
+        const r = await read(connectionId, slug);
         return r?.place && r.env.slug === slug
           ? ask(r.here, r.env, r.place)
           : null;
