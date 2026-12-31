@@ -273,8 +273,14 @@ function ActivityLine({
       );
       return;
     }
-    // No Try again is offered for an ontology, link or ways job; this only narrows the kind.
-    if (kind === 'ontology' || kind === 'link' || kind === 'ways') return;
+    // No Try again is offered for these; this only narrows the kind.
+    if (
+      kind === 'ontology' ||
+      kind === 'link' ||
+      kind === 'ways' ||
+      kind === 'steps'
+    )
+      return;
     // A relate pass is asked for again with the repositories as they are now.
     if (kind === 'relate') {
       void tryInvoke(
@@ -399,7 +405,8 @@ function ActivityLine({
         job &&
         !isBookJob(job) &&
         job.kind !== 'ontology' &&
-        job.kind !== 'ways' && (
+        job.kind !== 'ways' &&
+        job.kind !== 'steps' && (
           <button type="button" className="btn btn-sm" onClick={retry}>
             Try again
           </button>
@@ -444,6 +451,7 @@ function jobTitle(job: BrainJob): string {
   if (job.kind === 'relate') return 'Working out how repositories relate';
   if (job.kind === 'link') return 'Connecting pages to the parts';
   if (job.kind === 'ways') return 'Looking for ways of working';
+  if (job.kind === 'steps') return 'Designing the live view';
   if (job.kind !== 'ontology') return job.kind;
   return job.target === 'apply' ? 'Tagging pages' : 'Proposing an ontology';
 }

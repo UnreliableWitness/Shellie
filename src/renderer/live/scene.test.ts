@@ -186,6 +186,8 @@ describe('what runs', () => {
     logs: true,
     routes: [{ name: 'GET /cart', ...usual }],
     otherRoutes: 0,
+    moreRoutes: [],
+    page: null,
     calls: [],
     code: { is: 'unknown' },
     ...over,
@@ -349,6 +351,65 @@ describe('what runs', () => {
       s.lid({ key: 'system database db', look: 'small' }, at(null)).rows[0]!
         .text,
     ).toBe('database');
+  });
+
+  it('has the steps above it, each with a way to who does it', () => {
+    const services = running.services.map((s) => ({ ...s, page: s.name }));
+    const recipe = {
+      version: 1 as const,
+      at: '7',
+      steps: [
+        {
+          name: 'Pay',
+          about: 'Takes the money.',
+          parts: [{ service: 'orders', routes: null }],
+        },
+        {
+          name: 'Browse',
+          about: '',
+          parts: [{ service: 'web', routes: ['GET /cart'] }],
+        },
+      ],
+      names: { web: 'The shop' },
+      knew: [],
+    };
+    const s = sceneOf(facts(), { ...running, services }, false, recipe);
+    expect(s.panes.filter((p) => p.look === 'step').map((p) => p.name)).toEqual(
+      ['Pay', 'Browse', 'Not in a step'],
+    );
+    expect(s.steps.map((x) => x.to.map((t) => t.key))).toEqual([
+      ['service orders'],
+      ['service web'],
+      [],
+    ]);
+    // An order between steps, and none to what is in no step.
+    expect(s.steps.map((x) => x.next !== null)).toEqual([true, false, false]);
+    expect(s.place).toBe('prod/7');
+    expect(s.home).toHaveLength(2);
+    const at = (p: LivePulse | null) => ({ ...end(s.streams), pulse: p });
+    const lid = (key: string, p: LivePulse | null) =>
+      s.lid({ key, look: 'step' }, at(p));
+    expect(lid('step 1', pulse(40))).toMatchObject({
+      isBad: true,
+      big: '20',
+      unit: 'requests a minute',
+      rows: [{ text: 'GET /cart: 20% fail, usually 1%', tone: 'bad' }],
+    });
+    expect(lid('step 0', null)).toMatchObject({
+      big: '1,440',
+      rows: [{ text: '100 ms, 1% fail' }, { text: 'Takes the money.' }],
+    });
+    expect(lid('step none', null).rows[0]!.text).toBe('mail');
+    expect(s.lid({ key: 'service web', look: 'service' }, at(null)).under).toBe(
+      'web',
+    );
+    expect(s.status(at(pulse(40))).text).toBe(
+      'Of 2 steps 1 fails more than usual.',
+    );
+    // Behind "Show the work" it is about the work.
+    expect(
+      sceneOf(facts(), { ...running, services }, true, recipe).steps,
+    ).toEqual([]);
   });
 
   it('draws what runs of a project without code here', () => {

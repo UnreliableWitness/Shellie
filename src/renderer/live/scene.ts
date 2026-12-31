@@ -16,6 +16,7 @@ import {
   type RunningService,
   type Usual,
 } from '../../shared/liveRunning';
+import type { LiveRecipe } from '../../shared/liveSteps';
 import type { SystemKind } from '../../shared/running';
 import { plural } from '../../shared/text';
 import { dayStart, hhmm, shortDate } from '../../shared/time';
@@ -32,8 +33,16 @@ import {
   type Rect,
   type Sheet,
 } from './layout';
+import {
+  outsideOf,
+  stateOf,
+  stepsOf,
+  withNames,
+  withSteps,
+  type Step,
+} from './steps';
 import { clockOf, type Clock } from './time';
-import { routes, type Way } from './ways';
+import { routes, wayOf, type Way } from './ways';
 
 /**
  * The choices of the view: what of a project's facts is a block, a card, a pulse and a tile, and in which words. A
@@ -92,6 +101,8 @@ export type Stream = {
   events: SceneEvent[];
 };
 export type Lid = {
+  /** What the log calls it, under the name a person gave it. */
+  under?: string;
   big: string;
   unit: string;
   rows: { text: string; tone: Tone }[];
@@ -111,7 +122,7 @@ export type Lid = {
 export type Pane = {
   /** What it is of: the figures of a service and its routes have the same. */
   key: string;
-  look: 'block' | 'card' | 'small' | 'service' | 'routes';
+  look: 'block' | 'card' | 'small' | 'service' | 'routes' | 'step';
   rect: Rect;
   /** On the sheet itself; a block has its name above it. */
   name: string | null;
@@ -168,6 +179,16 @@ export type Scene = {
   /** Ground under what lies on it; `deep`: a step higher. */
   plates: { rect: Rect; deep: boolean }[];
   calls: SceneCall[];
+  /**
+   * The steps of what the app does, and last what is in none: the services it is done by, each with a line to it, and
+   * the line to the next. That one says their order: nothing goes along it.
+   */
+  steps: {
+    key: string;
+    rect: Rect;
+    to: { key: string; way: Way }[];
+    next: Way | null;
+  }[];
   /** The services by their place, each with whose code it is. */
   services: {
     rect: Rect;
@@ -365,6 +386,42 @@ function serviceLid(
   };
 }
 
+/** How a step goes: now, else as usual; what is wrong with it, else what it is. */
+function stepLid(s: Step, p: LivePulse | null, where: string): Lid {
+  const is = stateOf(s, p);
+  const about_ = s.about ? [{ text: s.about, tone: 'dim' as const }] : [];
+  const lid = { isBad: is.tone === 'bad', stripe: is.tone, big: '', unit: '' };
+  if (s.parts.length === 0)
+    return {
+      ...lid,
+      rows: [{ text: `Nothing of it in ${where}`, tone: 'dim' }, ...about_],
+    };
+  if (!is.usual)
+    return {
+      ...lid,
+      rows: [{ text: 'It has no log', tone: 'dim' }, ...about_],
+    };
+  const [fails, ms] = is.now
+    ? [failsOf(is.now), is.now.ms]
+    : [is.usual.fails, is.usual.ms];
+  return {
+    ...lid,
+    big: about(is.now && p ? perMinute(is.now, p) : is.usual.perDay),
+    unit: is.now ? 'requests a minute' : 'requests a day',
+    rows: is.why
+      ? [{ text: is.why, tone: is.tone }]
+      : [
+          {
+            text: [ms === null ? null : took(ms), `${percent(fails)} fail`]
+              .filter(Boolean)
+              .join(', '),
+            tone: 'dim',
+          },
+          ...about_,
+        ],
+  };
+}
+
 function routesLid(s: RunningService, p: LivePulse | null): Lid {
   const now = (name: string) => p?.routes[partKey(s.key, name)];
   const size = (r: RunningService['routes'][number]) =>
@@ -416,6 +473,7 @@ type Stage = Pick<
   | 'home'
   | 'notes'
   | 'calls'
+  | 'steps'
   | 'services'
   | 'panes'
 > & {
@@ -464,6 +522,7 @@ function codeStage(cuts: readonly Cut[], whos: readonly LiveWho[]): Stage {
     home: [...at.blocks, ...at.left, ...at.right, at.below],
     notes: [],
     calls: [],
+    steps: [],
     services: [],
     panes: cuts.map((c, i) => ({
       key: c.key,
@@ -475,12 +534,22 @@ function codeStage(cuts: readonly Cut[], whos: readonly LiveWho[]): Stage {
   };
 }
 
+/** A step, or last of all the services that are in none. */
+type StepBox = {
+  key: string;
+  name: string;
+  services: string[];
+  isStep: boolean;
+};
+const OUTSIDE = 'step none';
+
 /** What runs above, each service on its code, and the work below. */
 function runningStage(
   running: LiveRunning,
   cuts: readonly Cut[],
   whos: readonly LiveWho[],
   hasWork: boolean,
+  steps: readonly StepBox[],
 ): Stage {
   const by = new Map(running.services.map((s) => [s.key, s]));
   const homeOf = (s: RunningService) => {
@@ -494,7 +563,14 @@ function runningStage(
   const calls = running.services.flatMap((s) =>
     s.calls.map((c) => ({ from: s.key, ...c })),
   );
-  for (const key of callOrder([...by.keys()], calls)) {
+  const stepAt = (key: string) => {
+    const i = steps.findIndex((s) => s.services.includes(key));
+    return i < 0 ? steps.length : i;
+  };
+  // Under their steps, and in a step who calls before who is called.
+  for (const key of callOrder([...by.keys()], calls).toSorted(
+    (a, b) => stepAt(a) - stepAt(b),
+  )) {
     const code = homeOf(by.get(key)!);
     const id = code ?? key;
     const h = houses.get(id) ?? { key: id, services: [], code: code !== null };
@@ -512,6 +588,7 @@ function runningStage(
       );
   const whereOf = (key: string) => callerAt.get(key) ?? 1e6;
   const g = gridOf({
+    steps: hasWork ? [] : steps.map((s) => s.key),
     houses: [...houses.values()],
     systems: running.systems
       .map((s) => s.key)
@@ -529,8 +606,38 @@ function runningStage(
       ? {}
       : {
           way: () => null,
-          x: [g.runs[0], g.runs[0] + g.runs[2]],
-          z: [g.runs[1], g.runs[1] + g.runs[3]],
+          x: [
+            Math.min(g.runs[0], g.steps?.[0] ?? Infinity),
+            Math.max(
+              g.runs[0] + g.runs[2],
+              g.steps ? g.steps[0] + g.steps[2] : -Infinity,
+            ),
+          ],
+          z: [g.steps?.[1] ?? g.runs[1], g.runs[1] + g.runs[3]],
+        }),
+    steps: !g.steps
+      ? []
+      : steps.map((s, i) => {
+          const rect = at(s.key);
+          const next = steps[i + 1];
+          const middle = rect[1] + rect[3] / 2;
+          return {
+            key: s.key,
+            rect,
+            to: s.isStep
+              ? s.services.flatMap((key) => {
+                  const way = g.way(s.key, key, null);
+                  return way ? [{ key, way }] : [];
+                })
+              : [],
+            next:
+              s.isStep && next?.isStep
+                ? wayOf([
+                    [rect[0] + rect[2], middle],
+                    [at(next.key)[0], middle],
+                  ])
+                : null,
+          };
         }),
     blocks: cuts.map((c) => at(c.key)),
     left: whos.map(at),
@@ -555,7 +662,7 @@ function runningStage(
     ],
     home: hasWork
       ? [g.below, ...[...whos, 'failed', 'releases'].map(at)]
-      : [g.runs],
+      : [g.runs, ...(g.steps ? [g.steps] : [])],
     notes:
       g.othersTop === null
         ? []
@@ -579,6 +686,15 @@ function runningStage(
       hasCode: homeOf(s) !== null,
     })),
     panes: [
+      ...(g.steps
+        ? steps.map((s) => ({
+            key: s.key,
+            look: 'step' as const,
+            rect: at(s.key),
+            name: s.name,
+            stays: true,
+          }))
+        : []),
       ...running.services.flatMap((s): Pane[] => {
         const isBare = homeOf(s) === null;
         const hasRoutes = s.routes.length > 0;
@@ -618,10 +734,33 @@ function runningStage(
 
 export function sceneOf(
   facts: LiveFacts,
-  running: LiveRunning | null = null,
+  runs: LiveRunning | null = null,
   /** What people and bots did, beside what runs. Without anything that runs it is always there. */
   asksWork = false,
+  /** What an agent said the app does, in steps. */
+  recipe: LiveRecipe | null = null,
 ): Scene {
+  const running = runs && withNames(runs, recipe);
+  const steps: Step[] = running && recipe ? stepsOf(running, recipe) : [];
+  const outside = running && recipe ? outsideOf(running, recipe) : [];
+  const boxes: StepBox[] = [
+    ...steps.map((s) => ({
+      key: s.key,
+      name: s.name,
+      services: s.parts.map((p) => p.service.key),
+      isStep: true,
+    })),
+    ...(outside.length > 0
+      ? [
+          {
+            key: OUTSIDE,
+            name: 'Not in a step',
+            services: outside.map((s) => s.key),
+            isStep: false,
+          },
+        ]
+      : []),
+  ];
   const hasWork = asksWork || running === null;
   const start = facts.readAt - LIVE.days * DAY;
   const span = LIVE.days * DAY;
@@ -647,7 +786,7 @@ export function sceneOf(
       ),
   );
   const at = running
-    ? runningStage(running, cuts, whos, hasWork)
+    ? runningStage(running, cuts, whos, hasWork, boxes)
     : codeStage(cuts, whos);
   const blocks: Block[] = [];
   const sheets: SceneSheet[] = [];
@@ -861,14 +1000,33 @@ export function sceneOf(
   const health: Scene['health'] = (pulse) => {
     if (!running) return null;
     if (known?.pulse !== pulse || known === null)
-      known = { pulse, health: healthOf(running, pulse) };
+      known = {
+        pulse,
+        health: withSteps(healthOf(running, pulse), steps, pulse),
+      };
     return known.health;
   };
   const lid: Scene['lid'] = ({ key, look }, m) => {
+    if (look === 'step') {
+      const step = steps.find((s) => s.key === key);
+      return step
+        ? stepLid(step, m.pulse, running!.name)
+        : {
+            big: '',
+            unit: '',
+            stripe: 'dim',
+            rows: [
+              { text: outside.map((s) => s.name).join(', '), tone: 'dim' },
+            ],
+          };
+    }
     const service = running?.services.find((s) => s.key === key);
     if (service) {
       if (look === 'routes') return routesLid(service, m.pulse);
-      return serviceLid(service, m.pulse, health(m.pulse)!.slow.has(key));
+      return {
+        ...serviceLid(service, m.pulse, health(m.pulse)!.slow.has(key)),
+        ...(service.logName ? { under: service.logName } : {}),
+      };
     }
     const system = running?.systems.find((s) => s.key === key);
     if (system)
@@ -1033,10 +1191,13 @@ export function sceneOf(
     })),
     plates: at.plates,
     calls: at.calls,
+    steps: at.steps,
     services: at.services,
     notes: at.notes,
     home: at.home,
-    place: running ? `${running.slug}${hasWork ? '/work' : ''}` : '',
+    place: running
+      ? `${running.slug}${hasWork ? '/work' : ''}${recipe ? `/${recipe.at}` : ''}`
+      : '',
     way: at.way,
     x: at.x,
     z: at.z,

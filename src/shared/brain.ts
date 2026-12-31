@@ -340,6 +340,10 @@ export const reviewReady = from(REVIEW_TEMPLATES);
 export const RUNNING_TEMPLATES = 33;
 /** Whether the brain has pages for what runs (templates v33 or later): reading an environment's traffic needs it. */
 export const runningReady = from(RUNNING_TEMPLATES);
+/** The skills version that has `/steps`: the steps above what runs in the live view (v36). */
+const DESIGN_TEMPLATES = 36;
+/** Whether the brain's skills can design the live view (templates v36 or later). */
+export const designReady = from(DESIGN_TEMPLATES);
 /** The skills version from which every app, database and the like that Azure lists has a page, seen in a log or not (v35). */
 const RESOURCE_PAGE_TEMPLATES = 35;
 /** Whether those pages are written: a colleague's older Shellie would take them out again. */
@@ -600,6 +604,11 @@ export const BRAIN_JOB_KINDS = [
    * no tools and answers with JSON; Shellie writes the way pages and `sources/ways/` itself.
    */
   'ways',
+  /**
+   * The steps of what the project's app does, for its live view (`/steps`, what runs over stdin): the agent has no
+   * tools and answers with JSON, which waits outside the brain until a person keeps it. `input`: what they asked for.
+   */
+  'steps',
 ] as const;
 export type BrainJobKind = (typeof BRAIN_JOB_KINDS)[number];
 export const SOURCE_JOB_KINDS: ReadonlySet<BrainJobKind> = new Set([

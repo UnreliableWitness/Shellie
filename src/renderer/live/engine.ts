@@ -144,6 +144,7 @@ const LOOKS: Record<
   // Above what is on a branch; the pages of a bot stay above them. The routes come as the figures go.
   service: { y: 33, gone: 0.72, isTraffic: true },
   routes: { y: 30, gone: 0.72, isTraffic: true },
+  step: { y: 33, gone: 0.8, isTraffic: true },
 };
 
 /** Where the list of what stands out lies (`.live-finds`). */
@@ -1042,7 +1043,14 @@ export class LiveEngine {
             800,
           );
         tapped = 0;
-      } else tapped = now;
+      } else {
+        tapped = now;
+        const step = this.stepAt(...at(e));
+        if (step) {
+          tapped = 0;
+          this.goTo(step);
+        }
+      }
     };
     el.addEventListener('pointerup', up, { signal });
     el.addEventListener('pointercancel', up, { signal });
@@ -1091,6 +1099,32 @@ export class LiveEngine {
   }
 
   /** The sheet under a point, the highest first. */
+  /** The services of the step at a point of the canvas. */
+  private stepAt(x: number, y: number): string[] | null {
+    const lid = this.lids.find((l) => {
+      if (l.pane.look !== 'step') return false;
+      const [a, b, w, h] = l.pane.rect;
+      const q = [
+        [a, b],
+        [a + w, b],
+        [a + w, b + h],
+        [a, b + h],
+      ].map(([px, pz]) => this.camera.project(px!, l.y, pz!));
+      // At the same side of all four edges.
+      const sides = q.map((p, i) => {
+        const r = q[(i + 1) % 4];
+        return p && r
+          ? Math.sign((r[0] - p[0]) * (y - p[1]) - (r[1] - p[1]) * (x - p[0]))
+          : 0;
+      });
+      return sides[0] !== 0 && sides.every((s) => s === sides[0]);
+    });
+    const keys = this.scene?.steps
+      .find((s) => s.key === lid?.pane.key)
+      ?.to.map((t) => t.key);
+    return keys?.length ? keys : null;
+  }
+
   private sheetUnder(x: number, z: number): SceneSheet | Moving | null {
     const hit = (s: Sheet) => holds(s.rect, x, z);
     if (this.showsBranches) {
@@ -1640,6 +1674,26 @@ export class LiveEngine {
     );
     const endAt = (key: string) =>
       mix(CALL_HEIGHT, (topOf.get(key) ?? LOW) - 3, float);
+    // From a step to who does it, and to the next step: only lines, for nobody measured what goes along them.
+    for (const s of scene.steps) {
+      const from = endAt(s.key);
+      const lay = (way: Way, to: number, a: number) => {
+        const { points, at: far, length } = way;
+        const y = (k: number) => mix(from, to, far[k]! / length);
+        for (let k = 1; k < points.length; k++)
+          this.strip(points[k - 1]!, points[k]!, {
+            y: y(k - 1),
+            to: y(k),
+            color: PALE,
+            wide: 0.8,
+            px: 1.1,
+            cap: 4,
+            a: near * a,
+          });
+      };
+      if (s.next) lay(s.next, from, 0.7);
+      for (const { key, way } of s.to) lay(way, endAt(key), 0.28);
+    }
     for (const c of this.calls) {
       const { length, points, at: far } = c.way;
       const [from, to] = [endAt(c.from), endAt(c.to)];
@@ -1769,7 +1823,12 @@ export class LiveEngine {
           ? mix(13, 24, 1 - l.alpha)
           : this.riseTo(
               l,
-              mix(y, mix(LOW, HIGH, heat?.get(key) ?? 0), float),
+              // The steps stand above all of it.
+              mix(
+                y,
+                mix(LOW, HIGH, look === 'step' ? 1 : (heat?.get(key) ?? 0)),
+                float,
+              ),
               dt,
             );
       isStill &&= l.alpha === wasAlpha && l.y === wasY;

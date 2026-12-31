@@ -48,6 +48,7 @@ export const WORK_OF: Record<BrainJobKind, BrainWork> = {
   lint: 'checking',
   tidy: 'checking',
   ontology: 'structure',
+  steps: 'structure',
   link: 'connections',
   relate: 'connections',
   write: 'writing',

@@ -1734,6 +1734,28 @@ describe('mergeServer', () => {
     });
   });
 
+  it('keeps the newest design of the live view, without a note', async () => {
+    const FILE = 'brain/live-view.json';
+    const design = (at: string) => {
+      const step = (name: string) => ({
+        name,
+        about: '',
+        parts: [{ service: `wiki/${name}.md`, routes: null }],
+      });
+      const steps = [step('Order'), step('Pay')];
+      return `${JSON.stringify({ version: 1, at, steps, names: {}, knew: [] })}\n`;
+    };
+    await write(b, FILE, design('2026-12-31T12:00:00.000Z'));
+    await commit(b, 'Brain: live view kept');
+    await push(b);
+    await write(a, FILE, design('2026-12-31T11:00:00.000Z'));
+    await commit(a, 'Brain: live view kept');
+    await fetch(a);
+    const r = await mergeServer(git, a, 'origin/main', NOW);
+    expect(await read(a, FILE)).toBe(design('2026-12-31T12:00:00.000Z'));
+    expect(r).toMatchObject({ notes: [] });
+  });
+
   describe('the suggestions for the project’s repositories', () => {
     const FILE = 'brain/project-relations.json';
     const entry = (repository: string) => ({

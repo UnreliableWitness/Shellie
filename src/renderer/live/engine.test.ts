@@ -102,6 +102,8 @@ const service = (name: string, calls: string[]): RunningService => ({
   logs: true,
   routes: [{ name: 'GET /', ...usual }],
   otherRoutes: 0,
+  moreRoutes: [],
+  page: null,
   calls: calls.map((to) => ({ to: `service ${to}`, ...usual })),
   code: { is: 'repository', repoId: 'r1' },
 });

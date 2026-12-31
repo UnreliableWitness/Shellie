@@ -26,6 +26,8 @@ const service = (
   logs: true,
   routes: [],
   otherRoutes: 0,
+  moreRoutes: [],
+  page: null,
   calls: calls.map(([to, n, ms]) => ({ to, ...usual(n, ms) })),
   code: { is: 'unknown' },
 });

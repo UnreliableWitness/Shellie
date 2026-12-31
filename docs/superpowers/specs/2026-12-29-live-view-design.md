@@ -78,6 +78,8 @@ A computer without WebGPU gets a sentence that says so. With reduced motion, the
 
 ## Release 2, in outline
 
+Worked out and built as `2026-12-31-live-view-steps-design.md`; where that differs, it holds.
+
 "Design this view" on the page: an agent of the brain reads the brain and the code once and writes a recipe: names of
 blocks, what counts as a pulse, and one shape out of calendar, map, stream of steps and field of tiles, each fed by data
 Shellie reads. Shellie checks the recipe, shows it beside the present view, and a person keeps it or not. It is a file in

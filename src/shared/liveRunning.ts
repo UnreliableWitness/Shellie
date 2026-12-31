@@ -36,11 +36,17 @@ export type RunningService = {
   /** One in an environment; what a call goes to is named by it too. */
   key: string;
   name: string;
+  /** What the log calls it, when `name` is one of the project's own words (`liveSteps.ts`). */
+  logName?: string;
+  /** Its page in the brain, the same in every environment. */
+  page: string | null;
   /** All its named routes together; null for one of which no request is known. */
   usual: Usual | null;
   /** It logs to Application Insights. */
   logs: boolean;
   routes: (Usual & { name: string })[];
+  /** Named routes after those, which are not drawn: a step can be made of them. */
+  moreRoutes: (Usual & { name: string })[];
   /** Routes that are not in `routes`. */
   otherRoutes: number;
   calls: (Usual & { to: string })[];

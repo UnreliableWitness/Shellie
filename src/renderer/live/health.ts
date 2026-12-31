@@ -44,7 +44,7 @@ const EXPECTED = 20;
 const MOST = 6;
 
 /** Clearly slower than usual: twice, and by more than somebody would call noise. */
-const isSlower = (n: Now, usual: Usual | null): boolean =>
+export const isSlower = (n: Now, usual: Usual | null): boolean =>
   n.times >= 5 &&
   n.ms !== null &&
   usual !== null &&
@@ -56,6 +56,16 @@ export const took = (ms: number): string =>
   ms >= 1000 ? `${Number((ms / 1000).toFixed(1))} s` : `${Math.round(ms)} ms`;
 export const percent = (n: number): string =>
   n > 0 && n < 1 ? 'under 1%' : `${Math.round(n)}%`;
+/** None in the minutes of now, where a usual day has enough of them to expect some. */
+export const isSilent = (
+  n: Now | undefined,
+  usual: Usual | null,
+  minutes: number,
+): boolean =>
+  n?.times === 0 &&
+  usual !== null &&
+  !usual.quiet &&
+  (usual.perDay / 1440) * minutes >= EXPECTED;
 /** A figure with no more digits than somebody reads. */
 export const about = (n: number): string =>
   (n >= 10 ? Math.round(n) : Number(n.toFixed(1))).toLocaleString('en-GB');
@@ -171,9 +181,8 @@ export function healthOf(running: LiveRunning, p: LivePulse | null): Health {
   let silent = 0;
   for (const s of running.services) {
     const n = p?.services[s.key];
-    if (!p || !n || n.times > 0 || !s.usual || s.usual.quiet) continue;
-    const expected = (s.usual.perDay / 1440) * minutes;
-    if (expected < EXPECTED) continue;
+    if (!isSilent(n, s.usual, minutes)) continue;
+    const expected = (s.usual!.perDay / 1440) * minutes;
     silent++;
     findings.push({
       key: s.key,

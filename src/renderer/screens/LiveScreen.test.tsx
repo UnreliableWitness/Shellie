@@ -6,6 +6,7 @@ import type {
   LiveRunning,
   RunningService,
 } from '../../shared/liveRunning';
+import type { LiveDesign, LiveRecipe } from '../../shared/liveSteps';
 import type { LiveBranch, LiveFacts } from '../../shared/liveView';
 import type { LiveTold } from '../live/engine';
 import type { Connection } from '../../shared/types';
@@ -19,6 +20,7 @@ const drawn = vi.hoisted(() => ({
   asked: [] as string[],
   branches: [] as unknown[],
   pulses: [] as unknown[],
+  recipes: [] as unknown[],
   on: null as null | { told: (t: unknown) => void; lost: () => void },
 }));
 vi.mock('../live/engine', () => {
@@ -49,7 +51,12 @@ vi.mock('../live/engine', () => {
     },
   };
 });
-vi.mock('../live/scene', () => ({ sceneOf: (f: unknown) => f }));
+vi.mock('../live/scene', () => ({
+  sceneOf: (f: unknown, _r: unknown, _w: unknown, recipe: unknown) => {
+    drawn.recipes.push(recipe);
+    return f;
+  },
+}));
 
 const project = { id: 'c1', name: 'uw', project: 'Shop' } as Connection;
 const facts = (over: Partial<LiveFacts> = {}) =>
@@ -95,6 +102,7 @@ beforeEach(() => {
     asked: [],
     branches: [],
     pulses: [],
+    recipes: [],
     on: null,
   });
   useStore.setState({ connections: [project], connectionId: 'c1' });
@@ -370,6 +378,8 @@ describe('LiveScreen', () => {
         logs: true,
         routes: [],
         otherRoutes: 0,
+        moreRoutes: [],
+        page: null,
         calls: [],
         code,
       });
@@ -409,6 +419,8 @@ describe('LiveScreen', () => {
                 logs: true,
                 routes: [],
                 otherRoutes: 0,
+                moreRoutes: [],
+                page: null,
                 calls: [],
                 code: { is: 'not-ours' },
               },
@@ -430,6 +442,111 @@ describe('LiveScreen', () => {
       );
       expect(screen.getByRole('slider')).toBeInTheDocument();
       expect(screen.queryByText('What stands out')).toBeNull();
+    });
+
+    describe('with a design', () => {
+      const recipe = (at: string): LiveRecipe => ({
+        version: 1,
+        at,
+        steps: [],
+        names: {},
+        knew: [],
+      });
+      const design = (over: Partial<LiveDesign> = {}): LiveDesign => ({
+        ready: true,
+        runsOn: 'Claude Code · Sonnet',
+        work: null,
+        problem: null,
+        kept: null,
+        made: null,
+        since: { services: 0, routes: 0 },
+        ...over,
+      });
+      const start = async (first: LiveDesign) => {
+        let is = first;
+        const asked: unknown[][] = [];
+        const does =
+          (what: string, next: () => LiveDesign) =>
+          async (...args: unknown[]) => {
+            asked.push([what, ...args]);
+            is = next();
+          };
+        open({
+          'live:running': async () => runs(),
+          'live:pulse': async () => pulse(),
+          'live:design': async () => is,
+          'live:design:start': does('start', () => design({ work: 'running' })),
+          'live:design:stop': does('stop', () => design()),
+          'live:design:keep': does('keep', () => design({ kept: is.made })),
+          'live:design:drop': does('drop', () => design({ kept: is.kept })),
+          'live:design:off': does('off', () => design()),
+        });
+        await shown();
+        return asked;
+      };
+      const press = async (name: string) =>
+        userEvent.click(await screen.findByRole('button', { name }));
+
+      it('says what it takes before an agent runs, and can stop it', async () => {
+        const asked = await start(design());
+        await press('Design this view');
+        expect(asked).toEqual([]);
+        expect(screen.getByText(/Claude Code · Sonnet reads/)).toBeVisible();
+        await press('Start');
+        expect(asked).toEqual([['start', 'c1', '']]);
+        expect(
+          await screen.findByText('An agent is designing this view…'),
+        ).toBeInTheDocument();
+        await press('Stop');
+        expect(
+          await screen.findByRole('button', { name: 'Design this view' }),
+        ).toBeEnabled();
+      });
+
+      it('shows a new one beside how it was, and keeps the one that is seen', async () => {
+        const asked = await start(
+          design({ made: recipe('2'), kept: recipe('1') }),
+        );
+        await screen.findByText(/This is the new design/);
+        await waitFor(() => expect(drawn.recipes.at(-1)).toEqual(recipe('2')));
+        await press('Show how it was');
+        await waitFor(() => expect(drawn.recipes.at(-1)).toEqual(recipe('1')));
+        expect(screen.queryByRole('button', { name: 'Keep it' })).toBeNull();
+        await press('Show the new design');
+        await press('Keep it');
+        expect(asked).toEqual([['keep', 'c1', '2']]);
+        await screen.findByRole('button', { name: 'Design again' });
+        expect(drawn.recipes.at(-1)).toEqual(recipe('2'));
+        await press('Take it off');
+        await waitFor(() => expect(drawn.recipes.at(-1)).toBeNull());
+      });
+
+      it('takes along what should be different, and tells what changed since', async () => {
+        const asked = await start(
+          design({ kept: recipe('1'), since: { services: 2, routes: 1 } }),
+        );
+        expect(
+          await screen.findByText(
+            'Since it was designed, 2 services came and 1 route went or got another name.',
+          ),
+        ).toBeInTheDocument();
+        await press('Design again');
+        await userEvent.type(
+          screen.getByRole('textbox', { name: 'What should be different' }),
+          'Split paying',
+        );
+        await press('Start');
+        expect(asked).toEqual([['start', 'c1', 'Split paying']]);
+      });
+
+      it('says why there is none', async () => {
+        await start(design({ ready: false, problem: 'It found no steps.' }));
+        expect(
+          await screen.findByRole('button', { name: 'Design this view' }),
+        ).toBeDisabled();
+        expect(screen.getByText('It found no steps.')).toBeInTheDocument();
+        expect(screen.getByText(/update them first/)).toBeInTheDocument();
+      });
     });
 
     it('asks for no code when it is known of every service', async () => {
