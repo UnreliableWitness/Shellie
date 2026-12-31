@@ -51,6 +51,7 @@ export function clearPrompt(o: {
 You asked about this item before: the comments that end with \`${IMPLEMENTER_SIGNATURE}\`. Read them with the replies after them.
 
 - An answer is what the team wants: take it as given, also when you would have chosen otherwise.
+- Told to go ahead ("fix it anyway", "just do it"), the item stays open and you build it. That settles every question you asked, also whether it can be closed: the verdict is \`clear\`, with a comment as a source. What to change is then yours to choose: what your question named for when nobody minds, or, when that was closing the item or changing nothing, the smallest change in these repositories that serves what the item is about, such as a gap that is left, or a test that keeps it fixed. Say in \`approach\` what you chose and what is left outside the code. A part that is a setting outside the code is no reason to leave the item to a person: build the part that is code. The verdict is \`person\` only when nothing the item is about has code in these repositories.
 - When somebody answered that they do not know or do not mind, go with what that question named for that case; a comment is then its source. If it named splitting the item or leaving it to a person, the verdict is \`person\`.
 - An item that was too big: told to build it anyway, it is no longer \`too-big\`; given a smaller scope, check that scope; told to split it while the item is still the whole thing, the verdict is \`person\`, for you split nothing.
 - Ask only what is still open. Never ask a settled question again in other words.
@@ -84,7 +85,7 @@ ${
     : `- \`feature\`: it asks for a new screen, flow or capability. A small addition to something that is there (a button, a column, a setting) is a bounded change, not a feature.
 - \`too-big\`: it is larger than size M (M is a day or two, or a few places in the code) or ${o.risk ? 'riskier than Triage said' : 'high risk'}.${rating(o.size, o.risk)}`
 }
-- \`unclear\`: a question is left that only a person can answer. Also when it is already fixed, or nothing in these repositories has to change: then ask one question, which says what you found and asks whether the item can be closed.
+- \`unclear\`: a question is left that only a person can answer. Also when it is already fixed, or nothing in these repositories has to change, unless a comment says to do it anyway: then ask one question, which says what you found and asks whether the item can be closed.
 - \`clear\`: everything else. A bug whose right behaviour is evident is clear, also when nobody wrote criteria.
 ${before}
 ## Questions
