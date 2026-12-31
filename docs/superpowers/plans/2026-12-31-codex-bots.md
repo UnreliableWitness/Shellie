@@ -47,7 +47,7 @@
 
 **Files:**
 - Modify: `src/shared/brain.ts` (`BrainOptionsSchema`, `BrainSchema.terminal`, `agentReady`), `src/shared/types.ts:293`, `src/main/brain/ways/WaysQueue.ts:36-43`, the words where `agentReady` is false (`BrainsSection.tsx:416`, `WorkOrder.tsx:125`, `heldReason` in `src/main.ts`)
-- Test: `src/shared/brain.test.ts`, `src/main/services/TaskStore.test.ts`, `src/main/brain/ways/WaysQueue.test.ts`, `src/main/services/SettingsStore.test.ts`
+- Test: `src/shared/brain.test.ts`, `src/main/services/TaskStore.test.ts`, `src/main/brain/ways/WaysQueue.test.ts`, `src/shared/usage.test.ts`
 
 **Interfaces:**
 - Produces: `BrainOptions.newerAgent?: string`, the name of an agent only a newer Shellie knows. While it is set, `agent` reads `'claude'` and `agentReady(brain)` is false.
@@ -74,10 +74,10 @@ it('leaves out a brain terminal of an unknown agent', () =>
   expect(BrainSchema.parse({ ...stored, terminal: { ...tab, kind: 'x' } }).terminal).toBeNull());
 // TaskStore.test.ts: a task with `botAgent: 'x'` is loaded without it, and `recovered` is false
 // WaysQueue.test.ts: work with sessions of 'claude' and 'x' keeps the first and the rest of the file
-// SettingsStore.test.ts: bots with `model: 'codex:gpt-6.3-astra'` load, and `isBotModel` of it is false in this release
+// usage.test.ts (SettingsSchema): bots with `model: 'codex:gpt-6.3-astra'` load, and `isBotModel` of it is false in this release
 ```
 
-- [ ] **Step 3:** Run `npx vitest run src/shared/brain.test.ts src/main/services/TaskStore.test.ts src/main/brain/ways/WaysQueue.test.ts src/main/services/SettingsStore.test.ts`. Expected: the new tests FAIL.
+- [ ] **Step 3:** Run `npx vitest run src/shared/brain.test.ts src/main/services/TaskStore.test.ts src/main/brain/ways/WaysQueue.test.ts src/shared/usage.test.ts`. Expected: the new tests FAIL.
 - [ ] **Step 4: Implement**, following `TerminalsSchema` in `types.ts:68`: a `z.preprocess` that moves an unknown `agent` string to `newerAgent`, and back when it is known; `.catch(undefined)` for `botAgent`; a filter for the sessions. The words: "This brain runs on an agent that this Shellie does not know. Update Shellie, or choose another model."
 - [ ] **Step 5:** Run the same command. Expected: PASS. Then `npm run typecheck && npm run lint`.
 - [ ] **Step 6:** Add `docs/changes/2026-12-31-unknown-agent-brains.md`, commit, open the pull request, merge it when CI is green on both systems, and see that a release has it.
