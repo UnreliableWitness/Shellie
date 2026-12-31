@@ -161,7 +161,9 @@ export function botRunsFor(store: BotStore, userData: string): BotRuns {
         store
           .allRuns()
           .filter(isUnpostedTry)
-          .map((r) => [r.sessionId, r.sessions]),
+          .map((r) => [r.sessionId, ...(r.sessions ?? [])])
+          // One without a session yet changes nothing that is stored.
+          .filter((ids) => ids.some((id) => id !== null)),
       ),
     runOf: (connectionId, sessionId, ask = false) => {
       const known = store.bySession(sessionId);
