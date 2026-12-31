@@ -5,11 +5,11 @@ import type { AzureConfig } from '../../shared/brainAzure';
 import { isWorse, partKey, RUNNING } from '../../shared/liveRunning';
 import { withTraffic } from '../../shared/running';
 import type { AzRun } from '../brain/azure/az';
-import { writeRunningPages } from '../brain/azure/traffic/disk';
+import { runningIn, writeRunningPages } from '../brain/azure/traffic/disk';
 import { renderTraffic } from '../brain/azure/traffic/files';
 import type { ServiceTraffic } from '../brain/azure/traffic/model';
 import { cleanupTempRepos, makeRepo } from '../test-helpers/gitRepo';
-import { createRunning, type RunningDeps } from './running';
+import { createRunning, createRunningHere, type RunningDeps } from './running';
 
 const SUB = '00000000-0000-0000-0000-000000000000';
 const LOG = `/subscriptions/${SUB}/resourceGroups/rg/providers/microsoft.insights/components/log`;
@@ -299,6 +299,35 @@ describe('what runs, for the live view', () => {
     now += 31 * 60_000;
     await running.pulse('c1', 'prod');
     expect(ran).toHaveLength(2 * first);
+  });
+
+  it('reads the brain once for the view and its figures, again later or once it changed', async () => {
+    const read = vi.fn(runningIn);
+    const here = createRunningHere(() => now, read);
+    const running = createRunning({ ...deps, here });
+    await Promise.all([
+      running.running('c1', 'prod'),
+      running.running('c1', 'prod'),
+    ]);
+    await running.pulse('c1', 'prod');
+    expect(read).toHaveBeenCalledTimes(1);
+    now += 90_000;
+    await running.running('c1', 'prod');
+    expect(read).toHaveBeenCalledTimes(2);
+    here.clear();
+    await running.running('c1', 'prod');
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it('reads again after a read that failed', async () => {
+    const read = vi.fn(runningIn).mockRejectedValueOnce(new Error('locked'));
+    const running = createRunning({
+      ...deps,
+      here: createRunningHere(() => now, read),
+    });
+    await expect(running.running('c1', 'prod')).rejects.toThrow('locked');
+    expect((await running.running('c1', 'prod'))!.slug).toBe('prod');
+    expect(read).toHaveBeenCalledTimes(2);
   });
 
   it('asks nothing where nobody said yes', async () => {

@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Brain, BrainJob } from '../../shared/brain';
 import type { AzureConfig } from '../../shared/brainAzure';
 import { LIVE_STEPS_FILE } from '../../shared/liveSteps';
-import { writeRunningPages } from '../brain/azure/traffic/disk';
+import { runningIn, writeRunningPages } from '../brain/azure/traffic/disk';
 import { renderTraffic } from '../brain/azure/traffic/files';
 import type { ServiceTraffic } from '../brain/azure/traffic/model';
 import { TEMPLATES_VERSION } from '../brain/templates';
@@ -12,6 +12,7 @@ import { GitClient } from '../services/GitClient';
 import { cleanupTempRepos, git, makeRepo } from '../test-helpers/gitRepo';
 import { createLiveDesign, type LiveDesignDeps } from './design';
 import { mergeRecipes } from './recipeFile';
+import { createRunningHere } from './running';
 
 const SHOP = 'wiki/shellie-service-shop.md';
 const COURIER = 'wiki/shellie-service-courier.md';
@@ -210,6 +211,31 @@ describe('designing the live view', () => {
       'kept',
       'off',
     ]);
+  });
+
+  it('shares the live view’s read of what runs, and gives the agent a fresh one', async () => {
+    const read = vi.fn(runningIn);
+    const here = createRunningHere(() => 0, read);
+    deps = { ...deps, runningHere: here.read };
+    const { d } = await run(answer);
+    await d.keep('c1', (await d.view('c1'))!.made!.at);
+    read.mockClear();
+    await put(service('mail', []));
+    for (let i = 0; i < 3; i++)
+      expect((await d.view('c1'))!.since).toEqual({ services: 0, routes: 0 });
+    expect(read).toHaveBeenCalledTimes(0);
+    here.clear();
+    expect((await d.view('c1'))!.since).toEqual({ services: 1, routes: 0 });
+    await d.view('c1');
+    expect(read).toHaveBeenCalledTimes(1);
+
+    await put(service('stock', []));
+    const { prompt } = await run(answer);
+    const input = JSON.parse((prompt as string).slice('/steps '.length));
+    expect(input.services.map((s: { name: string }) => s.name)).toContain(
+      'stock',
+    );
+    expect(read).toHaveBeenCalledTimes(1);
   });
 
   it('throws one away, and a new one leaves the kept one until then', async () => {
