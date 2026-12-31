@@ -720,6 +720,8 @@ const GithubConnectionSchema = z.object({
   owner: z.string().min(1),
   ownerKind: z.enum(['organization', 'user']),
   board: GithubBoardSchema.nullable(),
+  /** The name of the repository the project was made from; absent for a project of an owner or a board. */
+  repository: z.string().min(1).optional(),
 });
 export type GithubConnection = z.infer<typeof GithubConnectionSchema>;
 

@@ -7,8 +7,9 @@ import {
   type ConnectionInput,
   type ConnectionStatus,
   type ConnectionsFile,
+  type GithubConnection,
 } from '../../shared/types';
-import type { TrackerProvider } from '../../shared/trackers';
+import { sameGithubProject, type TrackerProvider } from '../../shared/trackers';
 import { JsonFileStore } from '../usage/JsonFileStore';
 
 /** Encrypts tokens at rest. safeCrypto adapts Electron safeStorage; tests pass a fake. */
@@ -145,16 +146,13 @@ export class ConnectionStore {
     this.normalizeUrl(input.organizationUrl, input.provider);
     if (github) {
       if (!input.github) throw new Error('Choose the GitHub owner');
-      const owner = input.github.owner.toLowerCase();
-      const number = input.github.board?.number ?? null;
-      const taken = this.current.connections.some(
-        (c) =>
-          c.id !== input.id &&
-          c.provider === 'github' &&
-          c.github?.owner.toLowerCase() === owner &&
-          (c.github.board?.number ?? null) === number,
-      );
-      if (taken) throw new Error('This project is already connected.');
+      const next = this.githubOf(input)!;
+      const same = (c: Stored | undefined) =>
+        !!c?.github && sameGithubProject(c.github, next);
+      const others = this.current.connections.filter((c) => c.id !== input.id);
+      // One that stays what it was may be saved, also next to one that looks the same (an older Shellie left them so).
+      if (!same(this.existing(input.id)) && others.some(same))
+        throw new Error('This project is already connected.');
     } else if (input.project.trim().length === 0)
       throw new Error('Enter the project name');
     if (input.pat.trim().length === 0)
@@ -197,18 +195,18 @@ export class ConnectionStore {
 
   async save(input: ConnectionInput): Promise<Connection> {
     await this.assertCanSave(input);
-    const github = input.provider === 'github' ? input.github : undefined;
+    const github = this.githubOf(input);
+    const existing = this.existing(input.id);
     const organizationUrl = github
       ? `https://github.com/${github.owner}`
       : this.normalizeUrl(input.organizationUrl, input.provider);
     const project = github
-      ? (github.board?.title ?? github.owner)
+      ? github.repository
+        ? existing?.project || input.project.trim() || github.repository
+        : (github.board?.title ?? github.owner)
       : input.project.trim();
     const pat = input.pat.trim();
     const tokenCiphertext = (await this.crypto.encrypt(pat)).toString('base64');
-    const existing = input.id
-      ? this.current.connections.find((c) => c.id === input.id)
-      : undefined;
     const record: Stored = {
       id: existing?.id ?? input.id ?? randomUUID(),
       name:
@@ -304,6 +302,18 @@ export class ConnectionStore {
       this.undecryptable.set(id, err);
       throw err;
     }
+  }
+
+  private existing(id: string | undefined): Stored | undefined {
+    return id ? this.current.connections.find((c) => c.id === id) : undefined;
+  }
+
+  /** The GitHub part to save: a project keeps the repository it was made from. */
+  private githubOf(input: ConnectionInput): GithubConnection | undefined {
+    if (input.provider !== 'github' || !input.github) return undefined;
+    const repository =
+      input.github.repository ?? this.existing(input.id)?.github?.repository;
+    return { ...input.github, ...(repository && { repository }) };
   }
 
   private stored(id: string): Stored {

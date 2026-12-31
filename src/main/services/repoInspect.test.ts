@@ -217,6 +217,32 @@ describe('inspectRepo', () => {
     });
   });
 
+  it('links a remote to the project made from that repository, else asks', async () => {
+    const gh = (id: string, repository: string) =>
+      conn({
+        id,
+        provider: 'github',
+        organizationUrl: 'https://github.com/me',
+        github: { owner: 'me', ownerKind: 'user', board: null, repository },
+      });
+    const connections = [gh('g1', 'kwito'), gh('g2', 'droog')];
+    const of = async (name: string) =>
+      (
+        await inspectRepo(withRemote(`https://github.com/me/${name}`), {
+          git: deps.git,
+          connections,
+        })
+      ).remote;
+    expect(await of('Droog')).toMatchObject({
+      connectionId: 'g2',
+      candidates: [],
+    });
+    expect(await of('other')).toMatchObject({
+      connectionId: null,
+      candidates: ['g1', 'g2'],
+    });
+  });
+
   it('has no remote without origin', async () => {
     expect((await inspectRepo(makeRepo(), deps)).remote).toBeNull();
   });

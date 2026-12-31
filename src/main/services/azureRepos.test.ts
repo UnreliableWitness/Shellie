@@ -371,4 +371,15 @@ describe('connectionForRemote', () => {
       connectionForRemote('git@github.com:acme/web.git', list, []),
     ).toBeNull();
   });
+  it('picks the project made from that repository first', () => {
+    const list = [
+      gh('a'),
+      { ...gh('b'), github: { owner: 'acme', repository: 'Web' } },
+    ];
+    expect(
+      connectionForRemote('git@github.com:acme/web.git', list, [
+        { name: 'web', connectionId: 'a' },
+      ])?.id,
+    ).toBe('b');
+  });
 });

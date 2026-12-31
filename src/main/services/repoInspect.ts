@@ -130,17 +130,21 @@ export async function inspectRepo(
             c.github?.owner.toLowerCase() === gh.owner.toLowerCase(),
         )
       : [];
+    // The project made from this repository, else the owner's only one, else the person chooses.
+    const own =
+      owners.find(
+        (c) => c.github?.repository?.toLowerCase() === gh?.name.toLowerCase(),
+      ) ?? (owners.length === 1 ? owners[0] : null);
     remote = {
       url,
       provider: azure ? 'azure-devops' : gh ? 'github' : 'other',
-      connectionId: gh
-        ? owners.length === 1
-          ? owners[0].id
-          : null
-        : (connection?.id ?? null),
+      connectionId: gh ? (own?.id ?? null) : (connection?.id ?? null),
       project: connection?.project ?? null,
       ...(gh
-        ? { candidates: owners.length > 1 ? owners.map((c) => c.id) : [] }
+        ? {
+            candidates:
+              !own && owners.length > 1 ? owners.map((c) => c.id) : [],
+          }
         : {}),
     };
   }

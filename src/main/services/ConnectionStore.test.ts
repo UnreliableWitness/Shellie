@@ -527,6 +527,61 @@ describe('GitHub connections', () => {
     await store.save(input('Acme', null, { id: first.id }));
   });
 
+  const ofRepository = (repository: string, id?: string) => {
+    const base = input('Acme', null, { id });
+    return {
+      ...base,
+      project: repository,
+      github: { ...base.github, repository },
+    };
+  };
+
+  it('keeps two repositories of one owner as two projects, named after them', async () => {
+    const f = file();
+    const store = new ConnectionStore(f, fakeCrypto());
+    await store.load();
+    await store.save(input('Acme', null));
+    const kwito = await store.save(ofRepository('kwito'));
+    const droog = await store.save(ofRepository('droog'));
+    expect([kwito.project, droog.project]).toEqual(['kwito', 'droog']);
+    await expect(store.save(ofRepository('Kwito'))).rejects.toThrow(
+      'This project is already connected.',
+    );
+    const again = new ConnectionStore(f, fakeCrypto());
+    await again.load();
+    expect(again.get(kwito.id).github?.repository).toBe('kwito');
+  });
+
+  it('keeps the repository and the name when only the token or board is saved', async () => {
+    const store = new ConnectionStore(file(), fakeCrypto());
+    await store.load();
+    const c = await store.save({ ...ofRepository('kwito'), project: 'Shop' });
+    const next = await store.save(input('Acme', board(3), { id: c.id }));
+    expect(next.project).toBe('Shop');
+    expect(next.github).toMatchObject({
+      repository: 'kwito',
+      board: { number: 3 },
+    });
+  });
+
+  it('saves a new token for each of two projects that look the same', async () => {
+    const f = file();
+    const store = new ConnectionStore(f, fakeCrypto());
+    await store.load();
+    const a = await store.save(ofRepository('kwito'));
+    const b = await store.save(ofRepository('droog'));
+    // What an older Shellie leaves: it does not know the field.
+    const raw = JSON.parse(readFileSync(f, 'utf8'));
+    for (const c of raw.connections) delete c.github.repository;
+    writeFileSync(f, JSON.stringify(raw));
+    const again = new ConnectionStore(f, fakeCrypto());
+    await again.load();
+    for (const id of [a.id, b.id])
+      await again.save({ ...input('Acme', null, { id }), pat: 'ghp_new' });
+    expect(await again.token(a.id)).toBe('ghp_new');
+    expect(await again.token(b.id)).toBe('ghp_new');
+  });
+
   it('rejects an address that is not github.com and survives a reload', async () => {
     const f = file();
     const store = new ConnectionStore(f, fakeCrypto());

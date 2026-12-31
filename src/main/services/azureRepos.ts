@@ -64,15 +64,15 @@ export function matchConnection<
 
 /**
  * The connection a discovered repository links to: an Azure Repos remote by `matchConnection`; a GitHub remote to its
- * owner's GitHub connection. Several connections of one owner: the one whose linked repos include this repository's
- * name; else null (unlinked).
+ * owner's GitHub connection. Several connections of one owner: the one made from this repository, else the one whose
+ * linked repos include its name; else null (unlinked).
  */
 export function connectionForRemote<
   C extends Pick<
     Connection,
     'organizationUrl' | 'project' | 'provider' | 'id'
   > & {
-    github?: { owner: string };
+    github?: { owner: string; repository?: string };
   },
 >(
   remoteUrl: string | null,
@@ -89,14 +89,15 @@ export function connectionForRemote<
       c.github?.owner.toLowerCase() === gh.owner.toLowerCase(),
   );
   if (owners.length <= 1) return owners[0] ?? null;
+  const name = gh.name.toLowerCase();
   return (
+    owners.find((c) => c.github?.repository?.toLowerCase() === name) ??
     owners.find((c) =>
       linkedRepos.some(
-        (r) =>
-          r.connectionId === c.id &&
-          r.name.toLowerCase() === gh.name.toLowerCase(),
+        (r) => r.connectionId === c.id && r.name.toLowerCase() === name,
       ),
-    ) ?? null
+    ) ??
+    null
   );
 }
 

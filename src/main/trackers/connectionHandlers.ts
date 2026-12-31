@@ -6,6 +6,7 @@ import type {
   Task,
   WorkItemTypeMeta,
 } from '../../shared/types';
+import { sameGithubProject } from '../../shared/trackers';
 import type { BrainStore } from '../brain/BrainStore';
 import type { DreamApi } from '../dreams/dreamHandlers';
 import { connectProbe } from '../github/connectProbe';
@@ -401,9 +402,6 @@ export function createConnectionHandlers(d: ConnectionDeps) {
       const ofOwner = (c: Connection) =>
         c.provider === 'github' &&
         c.github?.owner.toLowerCase() === owner.toLowerCase();
-      const ofBoard = (c: Connection) =>
-        ofOwner(c) &&
-        (c.github?.board?.number ?? null) === (board?.number ?? null);
       // Changing the board keeps the stored token; Update token replaces it. Either way the owner stays.
       const ownId = 'connectionId' in auth ? auth.connectionId : input.tokenFor;
       const own = ownId === undefined ? null : connections.get(ownId);
@@ -413,7 +411,10 @@ export function createConnectionHandlers(d: ConnectionDeps) {
         );
       const id = own?.id;
       // One project per owner and board: another would silently take over its token and on-start settings.
-      if (connections.list().some((c) => c.id !== id && ofBoard(c)))
+      const next = { owner, board, repository: own?.github?.repository };
+      const same = (c: Connection | null) =>
+        !!c?.github && sameGithubProject(c.github, next);
+      if (!same(own) && connections.list().some((c) => c.id !== id && same(c)))
         throw new Error('This board is already connected.');
       // Another account's token would save, then fail on every call: it must reach the project's owner.
       if (input.tokenFor !== undefined && !('connectionId' in auth)) {

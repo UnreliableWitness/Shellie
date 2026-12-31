@@ -51,3 +51,16 @@ export const hasSprints = (c: {
   provider?: TrackerProvider;
   github?: { board: { iterationFieldId: string | null } | null };
 }): boolean => c.provider !== 'github' || !!c.github?.board?.iterationFieldId;
+
+type GithubProject = {
+  owner: string;
+  repository?: string;
+  board: { number: number } | null;
+};
+/** Whether two GitHub connections are one project: the same repository, or without one the same owner and board. */
+export function sameGithubProject(a: GithubProject, b: GithubProject): boolean {
+  if (a.owner.toLowerCase() !== b.owner.toLowerCase()) return false;
+  if (a.repository || b.repository)
+    return a.repository?.toLowerCase() === b.repository?.toLowerCase();
+  return (a.board?.number ?? null) === (b.board?.number ?? null);
+}
