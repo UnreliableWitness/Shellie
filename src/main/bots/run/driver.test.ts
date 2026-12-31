@@ -431,6 +431,19 @@ describe('one rule when it goes wrong', () => {
     expect(steps.slice(-1)).toEqual(['release']);
   });
 
+  it('a session the agent named is kept though the call fails: its cost is that run’s', async () => {
+    const d = deps();
+    d.call = async (o) => {
+      o.onSession?.('ses-early');
+      throw new BotCallFailed('stopped');
+    };
+    await runBot(d, toy(), job());
+    expect(store.run('c1', 'run-1')).toMatchObject({
+      outcome: 'stopped',
+      sessionId: 'ses-early',
+    });
+  });
+
   it('this computer’s failure gives the claim back and counts nothing against the target', async () => {
     agent = () => {
       throw new BotCallFailed('OpenCode is not installed');

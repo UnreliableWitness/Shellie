@@ -4,6 +4,7 @@ import {
   botJudged,
   eurWords,
   isTry,
+  isUnpostedTry,
   type FigureRun,
 } from './botFigures';
 
@@ -183,6 +184,18 @@ describe('a bot’s figures', () => {
     expect(isTry(run({ outcome: 'stopped', try: true }))).toBe(true);
     expect(isTry(run({ outcome: 'failed', draft: true }))).toBe(true);
     expect(isTry(run({ outcome: 'failed' }))).toBe(false);
+  });
+
+  it('a try nobody posted is one by a person or a practice run, however it ended', () => {
+    for (const outcome of ['running', 'tried', 'failed', 'stopped'] as const)
+      for (const by of [{ try: true }, { draft: true }, { shadow: true }])
+        expect(isUnpostedTry(run({ outcome, ...by }))).toBe(true);
+    // From before `try` was kept.
+    expect(isUnpostedTry(run({ outcome: 'tried' }))).toBe(true);
+    for (const by of [{ try: true }, { shadow: true }])
+      expect(isUnpostedTry(run({ outcome: 'posted', ...by }))).toBe(false);
+    for (const outcome of ['running', 'failed', 'stopped'] as const)
+      expect(isUnpostedTry(run({ outcome }))).toBe(false);
   });
 });
 

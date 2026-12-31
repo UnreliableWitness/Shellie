@@ -214,6 +214,15 @@ describe('starting bots', () => {
     expect(runs.triedOf!('ses_1')).toBeNull();
     await store.finish('c1', 'r1', { outcome: 'tried', sessionId: 'ses_1' });
     expect(runs.triedOf!('ses_1')).toBe(true);
+    for (const outcome of ['failed', 'stopped', 'running'] as const) {
+      await store.finish('c1', 'r1', { outcome });
+      expect(runs.triedOf!('ses_1')).toBe(false);
+      for (const by of ['try', 'shadow'] as const) {
+        await store.finish('c1', 'r1', { [by]: true });
+        expect(runs.triedOf!('ses_1')).toBe(true);
+        await store.finish('c1', 'r1', { [by]: undefined });
+      }
+    }
     await store.finish('c1', 'r1', { outcome: 'posted', sessionId: 'ses_1' });
     expect(runs.triedOf!('ses_1')).toBe(false);
     expect(runs.runOf('c1', 'ses_1')).toEqual(told);

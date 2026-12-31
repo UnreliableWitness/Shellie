@@ -64,6 +64,8 @@ export type AttributionContext = {
   botProjects: Map<string, { organization: string; project: string }>;
   botRunOf: BotRuns['runOf'];
   botTriedOf: NonNullable<BotRuns['triedOf']>;
+  /** `BotRuns.triesKey` when the context was made; not in `key`, as it moves no record. */
+  botTries: string;
 };
 
 /** The bots folder and the runs made in it. */
@@ -76,8 +78,10 @@ export type BotRuns = {
     /** The request was made in the project's `ask` folder: an ask or a model test, never a run's. */
     ask?: boolean,
   ) => { bot: string; itemId: number | null; itemTitle: string } | null;
-  /** Whether the session's run was a try (nothing posted): true, false, or null when its run is not known. */
+  /** Whether the session's run is a try nobody posted: true, false, or null when its run is not known. */
   triedOf?: (sessionId: string) => boolean | null;
+  /** Changes when what `triedOf` says does: a try got its session, or was posted. */
+  triesKey?: () => string;
 };
 
 /**
@@ -241,6 +245,7 @@ export function attributionContext(
     ),
     botRunOf: bots?.runOf ?? (() => null),
     botTriedOf: bots?.triedOf ?? (() => null),
+    botTries: bots?.triesKey?.() ?? '',
   };
 }
 

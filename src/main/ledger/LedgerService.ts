@@ -268,8 +268,8 @@ export class LedgerService {
     const a = r.attribution;
     // A bot's run is billable, like a task's AI cost: it is work on the customer's items (owner, 2026-12-07).
     // Not what an ask about a bot or a model test cost: that is the team's own, with no run and no work item.
-    // Nor a try of a bot: trying is the team's own too. A run not known by its session (still going, or forgotten)
-    // keeps what was stored.
+    // Nor a try of a bot, however it ended: trying is the team's own too. A run not known by its session (a real one
+    // that goes or failed, or one forgotten) keeps what was stored.
     if (a.level === 'bot') {
       if (a.bot === '') return false;
       const tried = ctx.botTriedOf(i.s);
@@ -375,7 +375,7 @@ export class LedgerService {
     const sweepKey =
       billableVersion === undefined
         ? null
-        : JSON.stringify([ctx.key, developer, billableVersion]);
+        : JSON.stringify([ctx.key, developer, billableVersion, ctx.botTries]);
     // The usage store gives all it has at every pass. One the ledger has already would come out as it is stored, as
     // long as what it depends on is what it was (the same test as the sweep's below) and it has a price.
     const isQuiet =
@@ -433,7 +433,7 @@ export class LedgerService {
       });
     }
     // Stored records the readers did not bring again: move up when the context changed, re-apply billable.
-    // Each step reads only the context, the developer and the billable flags, so with none of them changed
+    // Each step reads only the context, the developer, the billable flags and the bots' tries, so with none changed
     // since the last sweep it would change nothing: skip it rather than walk every record every 30 s.
     const reattribute = ctx.key !== this.lastKey;
     const repriceRates = this.firstPass || this.repriceRates;

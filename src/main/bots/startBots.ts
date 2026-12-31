@@ -11,6 +11,7 @@ import { dayKey } from '../../shared/time';
 import { beforeReview, moveTidySetting } from '../brain/ways/beforeReview';
 import path from 'node:path';
 import { isAuditKey } from '../../shared/botAudit';
+import { isUnpostedTry } from '../../shared/botFigures';
 import { isBuildKey } from '../../shared/botFix';
 import { isPrKey } from '../../shared/botPr';
 import { botItemKey } from '../../shared/botTracker';
@@ -151,11 +152,17 @@ export const botsDirOf = (userData: string): string =>
 export function botRunsFor(store: BotStore, userData: string): BotRuns {
   return {
     dir: botsDirOf(userData),
-    // A try is not a customer's cost (owner, 2026-12-07); one that was posted after all became a run.
     triedOf: (sessionId) => {
       const run = store.bySession(sessionId)?.run;
-      return run ? run.outcome === 'tried' || run.draft === true : null;
+      return run ? isUnpostedTry(run) : null;
     },
+    triesKey: () =>
+      JSON.stringify(
+        store
+          .allRuns()
+          .filter(isUnpostedTry)
+          .map((r) => [r.sessionId, r.sessions]),
+      ),
     runOf: (connectionId, sessionId, ask = false) => {
       const known = store.bySession(sessionId);
       // Usage is read while the run goes, before its session is stored: one bot runs at a time, so it is that run's.

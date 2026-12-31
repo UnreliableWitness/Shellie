@@ -41,11 +41,22 @@ export type BotFigures = {
   tokens: number;
 };
 
+/**
+ * A try that nobody posted, by a person or by a bot that practises, however it ended: the team's own cost, not a
+ * customer's (owner, 2026-12-07). One that was posted after all became a run.
+ */
+export const isUnpostedTry = (
+  r: Pick<FigureRun, 'outcome' | 'shadow' | 'try' | 'draft'>,
+): boolean =>
+  r.outcome !== 'posted' &&
+  (r.outcome === 'tried' ||
+    r.try === true ||
+    r.draft === true ||
+    r.shadow === true);
+
 /** Whether a person tried the bot, rather than the bot doing its work. A try that was posted is its work. */
 export const isTry = (r: FigureRun): boolean =>
-  r.outcome !== 'posted' &&
-  r.shadow !== true &&
-  (r.outcome === 'tried' || r.try === true || r.draft === true);
+  r.shadow !== true && isUnpostedTry(r);
 
 /** The figures of one bot's runs, as this computer kept them. A run that is going counts once it has ended. */
 export function botFigures(runs: FigureRun[], now: number): BotFigures {
