@@ -32,6 +32,15 @@ export function brokenOn(jobs) {
     .map(([, system]) => system);
 }
 
+/**
+ * Whether this workflow's issue is open already. Anyone can open an issue here, so one with the same title by somebody
+ * else does not count: it would keep the alarm silent.
+ * @param {{ title: string, login: string }[]} open the open issues
+ * @returns {boolean}
+ */
+export const isTold = (open) =>
+  open.some((i) => i.title === TITLE && i.login === 'github-actions[bot]');
+
 /** @param {string[]} systems @param {string} runUrl @returns {string} */
 export function issueBody(systems, runUrl) {
   return `A bot may only run on Codex because such a run can do nothing but use Shellie’s own file tools. Every Monday the newest Codex is tried against that, with a stand-in for the model. This time it did not pass on **${systems.join(' and ')}**.
@@ -67,11 +76,14 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     '--paginate',
     `${repo}/issues?state=open&per_page=100`,
     '--jq',
-    '.[] | select(.pull_request | not) | .title',
-  ]).split('\n');
+    '.[] | select(.pull_request | not) | {title, login: .user.login}',
+  ])
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
   if (systems.length === 0)
     console.log('Codex was not tried: something before it failed. No issue.');
-  else if (open.includes(TITLE)) console.log('That issue is open already.');
+  else if (isTold(open)) console.log('That issue is open already.');
   else
     console.log(
       gh([

@@ -1,8 +1,14 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 
-/** What the model answers to one request: a script for Codex's script tool, or its last words. */
-export type Turn = { script: string } | { say: string };
+/**
+ * What the model answers to one request: a script for Codex's script tool, a call of a tool it is given directly (known
+ * by `name` in what was tried), or its last words.
+ */
+export type Turn =
+  | { script: string }
+  | { name: string; tool: string; group: string; args: object }
+  | { say: string };
 
 /** How one line of a script went. */
 export type Tried = { worked: boolean; said: string };
@@ -10,7 +16,7 @@ export type Tried = { worked: boolean; said: string };
 export type CodexStandIn = {
   /** Points Codex at the stand-in, for `closedCodex`'s `extraArgs`. */
   args: string[];
-  /** How the lines of the scripts went, by name. */
+  /** How what it tried went, by name. Only this stand-in's own: a run that goes on sends all from before again. */
   tried: () => Map<string, Tried>;
   /** How many requests Codex made. */
   requests: () => number;
@@ -63,12 +69,16 @@ const toolsOf = (body: Body): string[] =>
     ...(body.input ?? []).flatMap((i) => i?.tools ?? []),
   ]);
 
-/** The texts that a tool gave back in one request. */
-const outputsOf = (body: Body): string[] =>
+/** What the tools gave back in one request: the texts of each call. */
+const outputsOf = (body: Body): { call: string; texts: string[] }[] =>
   (body.input ?? [])
     .filter((i) => String(i?.type).endsWith('_output'))
-    .flatMap((i) => (Array.isArray(i.output) ? i.output : [{ text: i.output }]))
-    .map((part) => String(part?.text ?? ''));
+    .map((i) => ({
+      call: String(i.call_id),
+      texts: (Array.isArray(i.output) ? i.output : [{ text: i.output }]).map(
+        (part: any) => String(part?.text ?? ''),
+      ),
+    }));
 
 /**
  * A local server that stands in for OpenAI: it speaks the Responses API and answers each request with the next of
@@ -79,35 +89,55 @@ export async function startCodexStandIn(turns: Turn[]): Promise<CodexStandIn> {
   const tried = new Map<string, Tried>();
   const offered = new Set<string>();
   const run = Math.random().toString(36).slice(2);
+  /** The turn of each call that this stand-in asked for. */
+  const calls = new Map<string, Turn>();
 
   const answer = (body: Body, res: http.ServerResponse) => {
     for (const name of toolsOf(body)) offered.add(name);
-    for (const output of outputsOf(body)) {
-      try {
-        const [name, worked, said] = JSON.parse(output);
-        tried.set(name, { worked, said });
-      } catch {
-        // What Codex says of the script itself.
-      }
+    for (const { call, texts } of outputsOf(body)) {
+      const asked = calls.get(call);
+      if (!asked) continue;
+      // Codex does not say whether such a call worked, only what came back.
+      if ('tool' in asked)
+        tried.set(asked.name, { worked: true, said: texts.join('\n') });
+      else
+        for (const text of texts)
+          try {
+            const [name, worked, said] = JSON.parse(text);
+            tried.set(name, { worked, said });
+          } catch {
+            // What Codex says of the script itself.
+          }
     }
     const n = sent.length;
     const turn = turns[n - 1] ?? { say: 'DONE' };
+    const call_id = `call-${run}-${n}`;
+    calls.set(call_id, turn);
     const item =
       'script' in turn
         ? {
             type: 'custom_tool_call',
             id: `ct-${run}-${n}`,
-            call_id: `call-${run}-${n}`,
+            call_id,
             name: 'exec',
             namespace: 'functions',
             input: turn.script,
           }
-        : {
-            type: 'message',
-            role: 'assistant',
-            id: `m-${run}-${n}`,
-            content: [{ type: 'output_text', text: turn.say }],
-          };
+        : 'tool' in turn
+          ? {
+              type: 'function_call',
+              id: `fc-${run}-${n}`,
+              call_id,
+              name: turn.tool,
+              namespace: turn.group,
+              arguments: J(turn.args),
+            }
+          : {
+              type: 'message',
+              role: 'assistant',
+              id: `m-${run}-${n}`,
+              content: [{ type: 'output_text', text: turn.say }],
+            };
     const id = `r-${run}-${n}`;
     const usage = {
       input_tokens: 100,

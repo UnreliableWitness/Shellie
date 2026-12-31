@@ -7,7 +7,13 @@ import {
   timingsFor,
 } from './shards.mjs';
 import { codexLimitsNeeded } from './codex-limits-needed.mjs';
-import { brokenOn, issueBody, STEP } from './codex-weekly-issue.mjs';
+import {
+  brokenOn,
+  isTold,
+  issueBody,
+  STEP,
+  TITLE,
+} from './codex-weekly-issue.mjs';
 import { repoPath, secondsFromReports, systemOf } from './test-timings.mjs';
 import { windowsTestsNeeded } from './windows-tests-needed.mjs';
 import table from './test-timings.json';
@@ -147,6 +153,10 @@ describe('codexLimitsNeeded', () => {
       'src/main/platform/windows.ts',
       'src/main/bots/opencodeBot.ts',
       'src/main/test-helpers/codexStandIn.ts',
+      'src/main/budget/codexSessions.ts',
+      'src/main/fsRetry.ts',
+      'package.json',
+      'package-lock.json',
       '.github/workflows/ci.yml',
     ])
       expect(codexLimitsNeeded(['docs/a.md', f]), f).toBe(true);
@@ -197,6 +207,16 @@ describe('the weekly look at the newest Codex', () => {
         { name: 'tell' },
       ]),
     ).toEqual([]);
+  });
+
+  it('counts only an open issue of its own', () => {
+    const own = { title: TITLE, login: 'github-actions[bot]' };
+    expect(isTold([{ ...own, title: 'Else' }, own])).toBe(true);
+    // Anyone can open an issue here, and one with this title would silence the alarm.
+    expect(isTold([{ ...own, login: 'github-actions' }])).toBe(false);
+    expect(isTold([{ ...own, login: 'a-stranger' }])).toBe(false);
+    expect(isTold([{ ...own, title: 'Else' }])).toBe(false);
+    expect(isTold([])).toBe(false);
   });
 
   it('looks for the step by the name it has in the workflow', () => {

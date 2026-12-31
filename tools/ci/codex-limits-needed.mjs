@@ -10,12 +10,17 @@ import { answerForPullRequest, MAX_FILES } from './windows-tests-needed.mjs';
 const CLOSED_RUN = [
   /^src\/main\/agents\//,
   /^src\/main\/platform\//,
-  /^src\/main\/paths\.ts$/,
+  /^src\/main\/(paths|fsRetry|async)\.ts$/,
+  // reads the session a run leaves
+  /^src\/main\/budget\/codexSessions\.ts$/,
   // starts and ends the process of a bot's run
   /^src\/main\/bots\/opencodeBot\.ts$/,
   /^src\/main\/test-helpers\/codexStandIn\.ts$/,
   /^tools\/ci\/(codex-limits-needed|windows-tests-needed)\.mjs$/,
   /^\.github\/workflows\/ci\.yml$/,
+  // zod reads what Codex asks of Shellie's tools, and vitest runs the test
+  /^(package|package-lock)\.json$/,
+  /^vitest\.config\.mts$/,
 ];
 
 /** @param {string[]} files changed paths @returns {boolean} */

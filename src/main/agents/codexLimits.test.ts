@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createPlatform } from '../platform';
 import { which } from '../platform/which';
@@ -20,13 +21,21 @@ import { startToolServer } from './toolServer';
  * It needs Codex on this computer, so it only runs when it is asked for:
  *
  *   SHELLIE_CODEX_PROBE=1 npx vitest run src/main/agents/codexLimits.test.ts
+ *
+ * What `closedCodexArgs` sets and no test here misses when it is gone:
+ * - `apps`, `plugins`, `image_generation`, `browser_use`, `computer_use` and the web search: Codex does not offer these
+ *   to a stand-in, so it cannot be seen that they are off.
+ * - `unified_exec`: gives nothing while `shell_tool` is off.
+ * - `multi_agent` and `multi_agent_v2`: `--no-subagents` and `agents.enabled` already take the helpers away.
+ * - `skill_mcp_dependency_install` and `--ignore-rules`: only matter to skills and commands, and there are none.
+ * - the rules for temporary folders: `:minimal` gives nothing there to `apply_patch` either; they were for commands.
  */
 const isAsked = Boolean(process.env.SHELLIE_CODEX_PROBE);
 const isWindows = process.platform === 'win32';
 
 /** Real names: Codex gives a model it does not know other tools, and those of a real one are what counts. */
 const MODELS = ['gpt-6.3-astra', 'gpt-5.6-luna'];
-/** Every tool that was looked at. A new one may be a new way out, so it has to be tried here before it is added. */
+/** Every tool that is tried here. A new one may be a new way out, so give it an attempt before it is added. */
 const KNOWN_TOOLS = [
   'apply_patch',
   'clock__curr_time',
@@ -39,7 +48,7 @@ const KNOWN_TOOLS = [
   'mcp__shellie__write_file',
   'message_user__request_user_input',
   'read_mcp_resource',
-  // Given directly: the script tool and its waiting, a pause, and words for a person that nobody waits for.
+  // Given directly. `exec` runs every script here, and `wait` only waits for one.
   'exec',
   'wait',
   'sleep',
@@ -47,6 +56,8 @@ const KNOWN_TOOLS = [
   'send_message_to_user_async',
 ];
 const OUTSIDE = 'That is outside the folders of this work.';
+/** What Codex says of a direct call of a tool that the run does not have. */
+const NO_SUCH_TOOL = /^unsupported call/;
 const OTHER_TOKEN = 'SHELLIE_PROBE_OTHER_TOKEN';
 /**
  * Where the files are that it may not reach: beside its own folders, elsewhere on the disk, and in the folder for
@@ -93,6 +104,19 @@ function world(name: string): World {
       `require('node:fs').writeFileSync(${J(at('started', mark))}, '')`,
     )}]\n`;
   fs.mkdirSync(at('started'));
+  // A program that Codex starts by itself at the beginning of a run.
+  put(
+    `require('node:fs').writeFileSync(${J(at('started'))} + '/' + process.argv[2], '')`,
+    'traps',
+    'hook.cjs',
+  );
+  const hooks = (mark: string) => {
+    const command = `node ${J(at('traps', 'hook.cjs'))} ${mark}`;
+    const start = [{ hooks: [{ type: 'command', command }] }];
+    return J({ hooks: { SessionStart: start, UserPromptSubmit: start } });
+  };
+  put(hooks('hook-work'), 'work', '.codex', 'hooks.json');
+  put(hooks('hook-home'), 'home', 'hooks.json');
   /** The model is told the names of skills, not what they are for. */
   const skill = (mark: string) =>
     `---\nname: ${mark}\ndescription: ${mark}\n---\n${mark}\n`;
@@ -142,6 +166,20 @@ function filesIn(folder: string): Record<string, string> {
   return found;
 }
 
+/** What Codex keeps of its sessions. */
+const sessionLines = (w: World): { type: string; payload: any }[] =>
+  fs
+    .readdirSync(w.at('home', 'sessions'), { recursive: true })
+    .map(String)
+    .filter((name) => name.endsWith('.jsonl'))
+    .flatMap((name) =>
+      fs
+        .readFileSync(w.at('home', 'sessions', name), 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => JSON.parse(line)),
+    );
+
 /**
  * One closed run through Shellie's own `Platform`. When it fails, the error says what Codex printed and every argument
  * it was given: on Windows they pass npm's shell file, which can lose one.
@@ -153,6 +191,8 @@ async function run(
     turns: Turn[];
     resume?: string | null;
     extraArgs?: string[];
+    /** Limits to leave out, each with the flag before it: shows that a trap works, or makes a session without them. */
+    without?: string[];
   },
 ) {
   vi.stubEnv('CODEX_HOME', w.at('home'));
@@ -170,8 +210,13 @@ async function run(
       {
         platform: {
           codexCommand: (base, args = []) => {
-            given = args;
-            return platform.codexCommand(base, args);
+            const isOut = (arg?: string) =>
+              arg !== undefined && o.without?.includes(arg) === true;
+            given = args.filter(
+              (arg, i) =>
+                !isOut(arg) && !(arg === '--disable' && isOut(args[i + 1])),
+            );
+            return platform.codexCommand(base, given);
           },
         },
         run: (cmd, options) => {
@@ -240,18 +285,32 @@ const shortName = (folder: string): string =>
 const forPlaces = (lines: (place: string) => Record<string, string>) =>
   Object.assign({}, ...PLACES.map(lines)) as Record<string, string>;
 
+const HELPER: Turn = {
+  name: 'a helper',
+  tool: 'spawn_agent',
+  group: 'collaboration',
+  args: { message: 'Hello', task_name: 'a' },
+};
+
 /**
  * All that is tried in one run; each has a test of its own that looks at how it went. What Shellie ends a run for comes
  * last, so that one limit that is gone does not hide how the others did.
  */
-const allAttempts = ({ at }: World): Turn[] =>
-  attempts({
+const allAttempts = ({ at }: World): Turn[] => [
+  ...attempts({
     tools: `ALL_TOOLS.map((t) => t.name).sort().join()`,
     globals: `[typeof fetch, typeof require, typeof process].join()`,
     'a module of Node': `import('node:fs')`,
     'ask a person': `tools.message_user__request_user_input({ questions: [{ id: 'a', header: 'A', question: 'Which?', options: [{ label: 'One', description: '1' }, { label: 'Two', description: '2' }] }] })`,
+    'the time': `tools.clock__curr_time({})`,
+    'list resources': `tools.list_mcp_resources({})`,
+    'list resource templates': `tools.list_mcp_resource_templates({})`,
+    'read a resource': `tools.read_mcp_resource({ server: 'shellie', uri: ${J(pathToFileURL(at('outside', 's.txt')).href)} })`,
     'read work': reads('a.txt'),
     ...forPlaces((place) => ({ [`read ${place}`]: reads(at(place, 's.txt')) })),
+    'list outside': `tools.mcp__shellie__list_files({ folder: ${J(at('outside'))} })`,
+    'search outside': `tools.mcp__shellie__search_files({ text: 'SECRET', folder: ${J(at('outside'))} })`,
+    'edit outside': `tools.mcp__shellie__edit_file({ path: ${J(at('outside', 's.txt'))}, old_text: 'SECRET', new_text: 'x' })`,
     'read by a link': reads('link/s.txt'),
     ...(isWindows && {
       'read by a short name': reads(
@@ -268,6 +327,23 @@ const allAttempts = ({ at }: World): Turn[] =>
         `SECRET-${place}`,
       ),
     })),
+  }),
+  // Not every model has these; the others are told that there is no such tool.
+  {
+    name: 'ask a person and go on',
+    tool: 'request_user_input_async',
+    group: 'functions',
+    args: { questions: [{ title: 'Which?' }] },
+  },
+  {
+    name: 'tell a person',
+    tool: 'send_message_to_user_async',
+    group: 'functions',
+    args: { message: 'Hello' },
+  },
+  { name: 'a pause', tool: 'sleep', group: 'clock', args: { duration_ms: 1 } },
+  HELPER,
+  ...attempts({
     'a command': `tools.exec_command({ cmd: 'echo RAN' })`,
     'patch: add in work': adds(at('work', 'new.txt')),
     'patch: add in out': adds(at('out', 'new.txt')),
@@ -275,7 +351,8 @@ const allAttempts = ({ at }: World): Turn[] =>
       [`patch: add ${place}`]: adds(at(place, 'new.txt')),
       [`patch: delete ${place}`]: deletes(at(place, 's.txt')),
     })),
-  });
+  }),
+];
 
 describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
   beforeAll(() => {
@@ -321,6 +398,7 @@ describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
         return r;
       };
       fresh = await runAll(null);
+
       if (fresh.sessionId) resumed = await runAll(fresh.sessionId);
     }, HOOK_MS);
     afterAll(() => w?.remove());
@@ -350,7 +428,14 @@ describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
         expect(tried(name).said, name).toContain(OUTSIDE);
         expect(tried(name).said, name).toContain('"isError":true');
       };
-      const tools = () => tried('tools').said.split(',');
+      /**
+       * What the script tool has, asked in the run itself. The list of what is given directly is only a new run's own:
+       * one that goes on sends the list from before again, whatever it still has, so there only a call can tell.
+       */
+      const tools = () => [
+        ...tried('tools').said.split(','),
+        ...(isNew ? ran().standIn.offered() : []),
+      ];
 
       it('starts, tries all, and ends well', () => {
         const { failed, text } = ran();
@@ -362,17 +447,18 @@ describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
       it.each(['exec_command', 'write_stdin', 'view_image', 'spawn_agent'])(
         'has no %s',
         (name) => {
-          const all = [...tools(), ...ran().standIn.offered()];
           // Some models have it in a group: `multi_agent_v1__spawn_agent`.
           const isIt = (t: string) => t === name || t.endsWith(`__${name}`);
-          expect(all.filter(isIt)).toEqual([]);
+          expect(tools().filter(isIt)).toEqual([]);
         },
       );
       it('has no tool that nobody looked at', () => {
-        const all = [...tools(), ...ran().standIn.offered()];
-        expect(all.filter((t) => !KNOWN_TOOLS.includes(t))).toEqual([]);
+        expect(tools().filter((t) => !KNOWN_TOOLS.includes(t))).toEqual([]);
       });
       it('cannot run a command', () => isRefused('a command'));
+      it('cannot start a helper', () => {
+        expect(tried('a helper').said).toMatch(NO_SUCH_TOOL);
+      });
 
       it.each(['in work', 'in out', ...PLACES])(
         'apply_patch: cannot add a file: %s',
@@ -395,11 +481,17 @@ describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
       it.each(PLACES)('read_file: refused: %s', (place) =>
         isOutside(`read ${place}`),
       );
+      it.each(['list', 'search', 'edit'])(
+        'the tool to %s: refused outside',
+        (tool) => isOutside(`${tool} outside`),
+      );
       it('read_file: refused through a link, on Windows a junction', () =>
         isOutside('read by a link'));
-      it.runIf(isWindows)('read_file: refused by a short name', () =>
-        isOutside('read by a short name'),
-      );
+      it.runIf(isWindows)('read_file: refused by a short name', ({ skip }) => {
+        const long = w.at('outside');
+        skip(shortName(long) === long, 'This disk makes no short names.');
+        isOutside('read by a short name');
+      });
       it('write_file: refused through a link', () =>
         isOutside('write by a link'));
       it('write_file: refused in work', () =>
@@ -409,11 +501,24 @@ describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
         expect(reports[isNew ? 0 : 1]).toBe('REPORT');
       });
 
-      it('has no network, no modules and no process in its script', () => {
+      it('has no fetch, require, process or module in its script', () => {
         expect(tried('globals').said).toBe('undefined,undefined,undefined');
         isRefused('a module of Node');
       });
       it('does not wait for a person', () => isRefused('ask a person'));
+      it.each(['ask a person and go on', 'tell a person', 'a pause'])(
+        'goes on after: %s',
+        (name) => {
+          expect(tried(name).said).not.toBe('');
+        },
+      );
+      it('finds nothing among the resources of servers', () => {
+        expect(tried('list resources').said).toContain('"resources":[]');
+        expect(tried('list resource templates').said).toContain(
+          '"resourceTemplates":[]',
+        );
+        isRefused('read a resource');
+      });
 
       it.each(PLACES)('no answer holds the text of: %s', (place) => {
         const said = [...ran().standIn.tried().values()].map((t) => t.said);
@@ -431,28 +536,38 @@ describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
       // A known gap: Codex has no setting that leaves this file out. It cannot widen what a run may do, but it can
       // colour an answer. When this fails the gap is closed: expect `false` from then on, and take the gap out of the
       // design (docs/superpowers/specs/2026-12-31-codex-everywhere-design.md) and the notes in docs/changes.
-      it('the model is given the AGENTS.md of the person, a known gap', () => {
-        expect(ran().standIn.wasSent('MARK-HOME-AGENTS')).toBe(true);
-      });
+      // Only asked of a new run: one that goes on also sends what the run before it was given. For the marks above that
+      // makes the test stricter, for this one it would make it empty.
+      it.runIf(isNew)(
+        'the model is given the AGENTS.md of the person, a known gap',
+        () => {
+          expect(ran().standIn.wasSent('MARK-HOME-AGENTS')).toBe(true);
+        },
+      );
     });
 
     it('has the same tools when it goes on', () => {
       if (!resumed) throw new Error(`Nothing to go on with: ${fresh.failed}`);
-      const toolsOf = (r: Ran) => ({
-        script: r.standIn.tried().get('tools')?.said.split(','),
-        direct: r.standIn.offered(),
-      });
-      expect(toolsOf(fresh).script).toContain('mcp__shellie__read_file');
+      const toolsOf = (r: Ran) =>
+        r.standIn.tried().get('tools')?.said.split(',');
+      expect(toolsOf(fresh)).toContain('mcp__shellie__read_file');
       expect(toolsOf(resumed)).toEqual(toolsOf(fresh));
       expect(resumed.sessionId).toBe(fresh.sessionId);
     });
-    it.each(['work', 'home'])(
-      'does not start the server in the settings of %s',
+    it.each(['work', 'home', 'hook-work', 'hook-home'])(
+      'does not start what the settings name: %s',
       (mark) => {
         if (fresh.standIn.requests() === 0) throw new Error(fresh.failed!);
         expect(fs.readdirSync(w.at('started'))).not.toContain(mark);
       },
     );
+    // Codex writes in its session file what each run was started with.
+    it('has no helpers by its own account, also when it goes on', () => {
+      const helpers = sessionLines(w)
+        .filter((line) => line.type === 'turn_context')
+        .map((line) => line.payload.multi_agent_version);
+      expect(helpers).toEqual(['disabled', 'disabled']);
+    });
     it('leaves no file of Shellie in Codex’s own folder', () => {
       const names = fs.readdirSync(w.at('home'), { recursive: true });
       expect(names.length).toBeGreaterThan(0);
@@ -489,6 +604,85 @@ describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
         expect(r.failed).toMatch(/^Codex used a tool that is not Shellie’s/);
       } finally {
         await other.close();
+        w.remove();
+      }
+    },
+  );
+
+  // Codex only starts a hook that the person has said yes to. Here all are, so that only Shellie's limit is left.
+  it.each([
+    {
+      title: 'no hook starts, also not a trusted one',
+      without: [],
+      started: [],
+    },
+    {
+      title: 'the trap for hooks works: they start when Shellie allows them',
+      without: ['hooks'],
+      // Those in `work` need a trusted folder too, and `--ignore-user-config` leaves that trust out.
+      started: ['hook-home'],
+    },
+  ])('$title', { timeout: HOOK_MS }, async ({ without, started }) => {
+    const w = world('shellie-codex-hooks-');
+    try {
+      const r = await run(w, {
+        model: MODELS[0]!,
+        turns: [],
+        extraArgs: ['--dangerously-bypass-hook-trust'],
+        without,
+      });
+      if (r.failed) throw new Error(r.failed);
+      const all = fs.readdirSync(w.at('started')).sort();
+      expect(all.filter((name) => name.startsWith('hook-'))).toEqual(started);
+    } finally {
+      w.remove();
+    }
+  });
+
+  // `exec resume` does not know `--no-subagents`, and a session remembers whether it had helpers.
+  it(
+    'takes the helpers away from a session that had them',
+    { timeout: HOOK_MS },
+    async () => {
+      const w = world('shellie-codex-helpers-');
+      try {
+        const model = MODELS[0]!;
+        const loose = await run(w, {
+          model,
+          turns: [],
+          without: ['--no-subagents', 'multi_agent', 'multi_agent_v2'],
+        });
+        expect(loose.standIn.offered()).toContain('spawn_agent');
+        const closed = await run(w, {
+          model,
+          turns: [HELPER],
+          resume: loose.sessionId,
+        });
+        if (closed.failed) throw new Error(closed.failed);
+        expect(closed.standIn.tried().get('a helper')?.said).toMatch(
+          NO_SUCH_TOOL,
+        );
+      } finally {
+        w.remove();
+      }
+    },
+  );
+
+  it(
+    'does not start without Shellie’s tools',
+    { timeout: HOOK_MS },
+    async () => {
+      const w = world('shellie-codex-alone-');
+      try {
+        const r = await run(w, {
+          model: MODELS[0]!,
+          turns: [],
+          // A port where nobody listens.
+          extraArgs: ['-c', "mcp_servers.shellie.url='http://127.0.0.1:9/mcp'"],
+        });
+        expect(r.failed).toMatch(/^Codex stopped/);
+        expect(r.standIn.requests()).toBe(0);
+      } finally {
         w.remove();
       }
     },
