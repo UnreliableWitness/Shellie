@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultBots, type BotPage } from '../../shared/bots';
 import type { BudgetRecord } from '../../shared/budget';
+import type { CostRecord } from '../../shared/ledger';
 import type { Connection } from '../../shared/types';
 import { attributionContext } from '../ledger/attribute';
 import { LedgerService } from '../ledger/LedgerService';
@@ -47,6 +48,18 @@ let unread: BudgetRecord[];
 let stop: AbortController;
 /** How the agent's call ends once its first request is in the ledger. */
 let ends: 'well' | 'failed' | 'stopped';
+/** What the agent waits for once it named its session, and once its first request is in the ledger. */
+let named: () => Promise<void>;
+let firstRead: () => Promise<void>;
+
+/** The session a try's agent named is on disk; only a try's is kept while it runs. */
+const sessionKept = async () => {
+  if (store.run('c1', 'run-1')?.unbilledUntilPosted)
+    await vi.waitFor(
+      () => expect(store.run('c1', 'run-1')?.sessionId).toBe('ses-1'),
+      { timeout: 4000, interval: 5 },
+    );
+};
 
 const request = (agent: Agent, id: string): BudgetRecord => ({
   id,
@@ -123,6 +136,8 @@ beforeEach(async () => {
   unread = [];
   stop = new AbortController();
   ends = 'well';
+  named = sessionKept;
+  firstRead = async () => undefined;
   newLedger();
   await ledger.pass();
 });
@@ -187,9 +202,10 @@ const deps = (agent: Agent) => ({
       reader: { sessionModels: () => [AGENTS[agent].model] },
       run: async (_cmd, o) => {
         o.onLine?.(JSON.stringify(AGENTS[agent].names));
-        await new Promise((done) => setTimeout(done, 20));
+        await named();
         unread.push(request(agent, 'while it runs'));
         await ledger.pass();
+        await firstRead();
         // Read only once the run is over, as what an agent asked last mostly is.
         unread.push(request(agent, 'at the end'));
         if (ends === 'stopped') stop.abort();
@@ -268,6 +284,36 @@ describe.each(Object.keys(AGENTS) as Agent[])('a try on %s', (agent) => {
       job(agent),
     );
     expect(meanwhile).toEqual({ 'while it runs': false });
+  });
+
+  it('is billed for one look when that comes before its session is on disk, and put right by the next', async () => {
+    let write = (): void => undefined;
+    const slow = new Promise<void>((done) => (write = done));
+    const finish = store.finish.bind(store);
+    vi.spyOn(store, 'finish').mockImplementation(async (...o) => {
+      await slow;
+      return finish(...o);
+    });
+    named = async () => undefined;
+    let first: CostRecord[] = [];
+    let next: CostRecord[] = [];
+    let sentAgain: string[] = [];
+    firstRead = async () => {
+      first = kept.all();
+      // The cost server can have it by then.
+      await kept.markSent(first);
+      write();
+      await sessionKept();
+      await ledger.pass();
+      next = kept.all();
+      sentAgain = kept.dirty(10).map((r) => r.id);
+    };
+    await tryBot(deps(agent), toy, job(agent));
+    expect(first.map((r) => [r.id, r.billable])).toEqual([
+      ['while it runs', true],
+    ]);
+    expect(next).toEqual([{ ...first[0], billable: false }]);
+    expect(sentAgain).toEqual(['while it runs']);
   });
 
   it('that was posted is billed from then on, without a restart', async () => {

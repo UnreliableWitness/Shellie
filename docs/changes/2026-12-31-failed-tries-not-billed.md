@@ -60,9 +60,14 @@ Customers may have been invoiced from it.
   goes to no bot and is not billed. This is as it was, and left so on purpose: billing it is a choice of its own.
 - An agent stopped before it names its session is not known as the try's. Claude Code names it before it asks anything;
   OpenCode at its first step, so what a request cut off before that cost (if OpenCode counts it) stays as it was read.
+- The ledger can read a try's first request before the session it named is on disk, as on a slow disk. That request is
+  billable until the next look, at most half a minute later, and is then put right by itself. A connected cost server
+  can get it as billable in between; it gets the corrected record after that, in place of the first. Only
+  when Shellie is killed before the session is on disk does it stay billable.
 - A request whose session no run has is taken for the run of the project that is going, or that was cut off and is not
-  closed yet, and is billed, also when that run is a try: its session is not that run's. This can happen to the last requests of a try that was thrown away
-  before they were read, and of an old run whose session was never kept. Older than this change.
+  closed yet, and is billed, also when that run is a try: its session is not that run's. This can happen to the last
+  requests of a try that was thrown away before they were read, and of an old run whose session was never kept. Older
+  than this change.
 - An older Shellie reads a run with the new mark, and drops the mark when it saves. After going back a version and
   forward again, failed tries made meanwhile count as from before; what the ledger has of them then stays. The older one
   itself bills a failed try whose session is known.
@@ -71,7 +76,8 @@ Customers may have been invoiced from it.
 ## Verified
 
 The tests of the new rule were seen to fail first. Those of the older rule (finished, draft and posted tries from before
-the update) and of a field this version does not know passed from the start: they guard what must stay. `triesNotBilled.test.ts` goes from the agent's call to the stored record through the real
-driver, bots' store and ledger, for both agents: a person's try, a draft and a practice run that go well, fail or are
-stopped, during the run, after it and after a restart; a try that is posted; a failed real run. For runs from before
-the update: the record and its sent mark stay, and the older rule is applied.
+the update) and of a field this version does not know passed from the start: they guard what must stay.
+`triesNotBilled.test.ts` goes from the agent's call to the stored record through the real driver, bots' store and
+ledger, for both agents: a person's try, a draft and a practice run that go well, fail or are stopped, during the run,
+after it and after a restart; a try that is posted; a failed real run. For runs from before the update: the record and
+its sent mark stay, and the older rule is applied.
