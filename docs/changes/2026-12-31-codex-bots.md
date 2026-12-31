@@ -39,7 +39,7 @@ instead, which works the same on both systems.
 - **It has the folders the bot has on Claude Code** (`codexBotRules`): it reads its folder and writes its report beside it. The
   bot that repairs a failed build may also change its worktree. A path is followed to the real file before it is judged, so a
   link, `..` or a short Windows name does not lead out.
-- **It never changes a file that Claude Code protects** (`src/main/agents/claudeProtected.ts`): `.git`, `.claude`, `.npmrc`,
+- **It never changes a file that Claude Code protects** (`src/shared/claudeProtected.ts`): `.git`, `.claude`, `.npmrc`,
   `.vscode`, `.husky`, shell startup files and the like. Claude Code refuses these by itself, whatever Shellie allows, so
   Shellie does it here. The names come from "Protected paths" in Claude Code's documentation, as read on 2026-12-31. They hold
   at any depth, in any case, for a file and for a folder, and through a link. Shellie adds the settings of the other agents:
@@ -93,7 +93,8 @@ an issue when it gets out.
   down.
 - **Claude Code's list of protected files can grow**, and nothing tells us: `claudeProtected.ts` says when to read it again.
 - **A settings file of Claude Code that is a link**: Claude Code also protects the file it leads to, under any name. On Codex
-  that file can be changed, when it is in the worktree.
+  that file can be changed, when it is in the worktree. Since `2026-12-31-opencode-protected-files.md` Shellie puts it back
+  after the run, when the link is in the repository.
 - **Not tried: a sign-in that is not in Codex's own file.** Codex keeps it in `auth.json` unless you set
   `cli_auth_credentials_store` to `keyring` or `auto`. A bot's run leaves your settings out, so with such a setting, or with
   a model provider of your own, it may say that Codex is not signed in.

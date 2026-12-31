@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DREAM_PROTECTED, isProtectedPath } from '../../shared/dreams';
+import { decide, type Rules } from '../test-helpers/opencodeRules';
 import { dreamArgs, dreamEnv, otherModels } from './opencodeDream';
 
 const MODEL = 'zai/glm-5.3';
@@ -10,7 +11,6 @@ const WORKTREE = '/u/Shellie/dreams/2026-11-20-1/worktree';
 const DATA = '/u/Shellie/dreams/2026-11-20-1/data';
 const BRAIN = '/u/Shellie/dreams/2026-11-20-1/brain';
 
-type Rules = Record<string, unknown>;
 const config = (
   o: {
     worktree?: string;
@@ -35,27 +35,6 @@ const config = (
     permission: Rules;
     mcp: unknown;
   };
-
-/** OpenCode 1.19.3's own matching: `*` matches anything (slashes too), `?` one character, the last matching rule wins. */
-const wildcard = (text: string, pattern: string) =>
-  new RegExp(
-    `^${pattern
-      .replace(/\\/g, '/')
-      .replace(/[.+^${}()|[\]\\]/g, '\\$&')
-      .replace(/\*/g, '.*')
-      .replace(/\?/g, '.')}$`,
-    's',
-  ).test(text.replace(/\\/g, '/'));
-const decide = (rules: Rules, tool: string, target: string) => {
-  let action: unknown = 'ask';
-  for (const [perm, v] of Object.entries(rules)) {
-    if (!wildcard(tool, perm)) continue;
-    const patterns = typeof v === 'string' ? { '*': v } : (v as Rules);
-    for (const [p, a] of Object.entries(patterns))
-      if (wildcard(target, p)) action = a;
-  }
-  return action;
-};
 
 describe('dreamArgs', () => {
   it('runs with json events, the dream title and the chosen model', () =>
@@ -120,6 +99,24 @@ describe('dreamEnv', () => {
     expect(c.agent.title.disable).toBe(true);
     expect(c.permission.task).toBe('deny');
     expect(c.mcp).toEqual({});
+  });
+
+  it('switches off what a run without a person never needs, and closes git’s own files in every run', () => {
+    for (const readOnlyWorktree of [false, true]) {
+      const c = JSON.parse(
+        dreamEnv(
+          {},
+          { model: MODEL, worktree: WORKTREE, dataDir: DATA, readOnlyWorktree },
+        ).OPENCODE_CONFIG_CONTENT,
+      );
+      expect(c).toMatchObject({
+        snapshot: false,
+        lsp: false,
+        formatter: false,
+      });
+      for (const p of ['.git', '.GIT', 'a/.Git/config', '../data/.gIt/config'])
+        expect(decide(c.permission, 'edit', p), p).toBe('deny');
+    }
   });
 
   it('denies shell, web and every tool it does not name', () => {

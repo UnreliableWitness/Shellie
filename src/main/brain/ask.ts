@@ -26,6 +26,7 @@ import {
 } from '../ask/steps';
 import { parseJsonc } from '../jsonc';
 import { programMissing } from '../agents/run';
+import { UNATTENDED } from '../agents/opencodeUnattended';
 import { askGiven } from './askGiven';
 import { opencodeFailure, type BrainJobDeps } from './jobs';
 import { opencodeResultWithSession } from './opencodeResult';
@@ -339,6 +340,7 @@ export class BrainAsks {
                 ...d.env(brainId),
                 OPENCODE_CONFIG_CONTENT: JSON.stringify({
                   permission: askOpencodePermission(own ?? undefined),
+                  ...UNATTENDED,
                 }),
               },
             },

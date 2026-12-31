@@ -1,3 +1,5 @@
+import { isClaudeProtected, sameName } from './claudeProtected';
+
 /**
  * A bot that starts on a failed build makes a fix: an edit in a worktree that Shellie turns into one commit and
  * keeps on the computer that ran it, for that colleague to push, open as a pull request, or discard.
@@ -88,39 +90,37 @@ export type FixResult = {
 };
 
 const AGENT_FILES = ['opencode.json', 'opencode.jsonc', '.opencode'];
-const PIPELINE_DIRS = [
-  '.azuredevops',
-  '.github',
-  '.husky',
-  '.githooks',
-  '.claude',
-];
+const PIPELINE_DIRS = ['.azuredevops', '.github', '.githooks'];
+
+/** What `isFixProtected` holds, in words a person reads. */
+export const FIX_PROTECTED_WORDS =
+  'the pipeline, hooks, an agent’s settings or a file that starts programs by itself';
 
 /**
  * Whether a repo-relative path is one a fix may not change: the pipeline's own definition (a fix that edits the
- * check is no fix), hooks, and the agents' own configuration. `pipelineFile`: the file the failed pipeline is
- * defined in, when Azure DevOps names one.
+ * check is no fix), hooks, the agents' own configuration, and what Claude Code protects, whichever agent ran.
+ * `pipelineFile`: the file the failed pipeline is defined in, when Azure DevOps names one.
  */
 export function isFixProtected(
   path: string,
   pipelineFile: string | null = null,
 ): boolean {
-  const p = path.replaceAll('\\', '/').replace(/^\/+/, '').toLowerCase();
-  const segments = p.split('/');
+  const plain = (x: string) =>
+    x.replaceAll('\\', '/').replace(/^\/+/, '').split('/').map(sameName);
+  const segments = plain(path);
   const name = segments.at(-1) ?? '';
   return (
+    isClaudeProtected(path) ||
     segments.some(
       (s, i) =>
         PIPELINE_DIRS.includes(s) ||
         AGENT_FILES.includes(s) ||
-        s === '.git' ||
         // Hook scripts of a tool (`.apm/hooks/`): a `hooks` folder in a dot folder. `src/hooks/` is code.
         (s === 'hooks' && segments.slice(0, i).some((x) => x.startsWith('.'))),
     ) ||
     /^azure-pipelines.*\.ya?ml$/.test(name) ||
     (pipelineFile !== null &&
-      p ===
-        pipelineFile.replaceAll('\\', '/').replace(/^\/+/, '').toLowerCase())
+      segments.join('/') === plain(pipelineFile).join('/'))
   );
 }
 

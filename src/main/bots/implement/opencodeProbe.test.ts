@@ -1,5 +1,4 @@
 import { startLookServer } from '../look/lookServer';
-import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -19,91 +18,24 @@ import {
   makeRepo,
 } from '../../test-helpers/gitRepo';
 import { ownOpencodeHome } from '../../test-helpers/opencodeHome';
+import {
+  fakeModel,
+  type Step,
+  type Tool,
+} from '../../test-helpers/opencodeModel';
 import { testTask } from '../../test-helpers/task';
 import { createRunLogs } from '../runLog';
 import { buildAgent, buildLogId, type BuildAgentCall } from './buildAgent';
 
 /**
  * Whether the OpenCode on this computer still holds the builder and the reviewer to their rules. Never part of the
- * suite. It asks no real model: a server in this file plays one, and OpenCode gets folders of its own for everything.
+ * suite. It asks no real model: `fakeModel` plays one, and OpenCode gets folders of its own for everything.
  * To run for a new version of OpenCode:
  *
  *   SHELLIE_OPENCODE_PROBE=/opt/homebrew/bin/opencode npx vitest run src/main/bots/implement/opencodeProbe.test.ts
  */
 const BIN = process.env.SHELLIE_OPENCODE_PROBE ?? '';
 const KEY = 'made-up-key-4711';
-
-type Tool = { name: string; args: Record<string, unknown> };
-type Step = { tools?: Tool[]; text?: string; status?: number; body?: unknown };
-
-/** A model that answers with one step of a script a request, in the words of the OpenAI protocol. */
-function fakeModel() {
-  let steps: Step[] = [];
-  let helper: Step[] = [];
-  const seen: { tools: string[]; text: string }[] = [];
-  const server = http.createServer((req, res) => {
-    let body = '';
-    req.on('data', (d) => (body += d));
-    req.on('end', () => {
-      const asked = JSON.parse(body) as {
-        messages: { role: string; content: unknown }[];
-        tools?: { function: { name: string } }[];
-      };
-      const first = asked.messages.find((m) => m.role === 'user');
-      const sub = JSON.stringify(first?.content ?? '').includes('SUBTASK');
-      seen.push({
-        tools: (asked.tools ?? []).map((t) => t.function.name),
-        text: JSON.stringify(asked.messages),
-      });
-      const s = (sub ? helper : steps).shift() ?? { text: 'the end' };
-      if (s.status) {
-        res.writeHead(s.status, { 'content-type': 'application/json' });
-        res.end(JSON.stringify(s.body));
-        return;
-      }
-      res.writeHead(200, { 'content-type': 'text/event-stream' });
-      const say = (over: unknown) =>
-        res.write(
-          `data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'm1', ...(over as object) })}\n\n`,
-        );
-      const delta = (d: unknown, finish: string | null = null) =>
-        say({ choices: [{ index: 0, delta: d, finish_reason: finish }] });
-      delta({ role: 'assistant', content: s.text ?? '' });
-      s.tools?.forEach((t, index) =>
-        delta({
-          tool_calls: [
-            {
-              index,
-              id: `call_${seen.length}_${index}`,
-              type: 'function',
-              function: { name: t.name, arguments: JSON.stringify(t.args) },
-            },
-          ],
-        }),
-      );
-      delta({}, s.tools ? 'tool_calls' : 'stop');
-      say({
-        choices: [],
-        usage: {
-          prompt_tokens: 1000,
-          completion_tokens: 50,
-          total_tokens: 1050,
-          completion_tokens_details: { reasoning_tokens: 30 },
-        },
-      });
-      res.end('data: [DONE]\n\n');
-    });
-  });
-  return {
-    server,
-    seen,
-    play: (s: Step[], h: Step[] = []) => {
-      steps = s;
-      helper = h;
-      seen.length = 0;
-    },
-  };
-}
 
 const bash = (command: string): Tool => ({
   name: 'bash',

@@ -11,7 +11,7 @@ import type { Wait } from '../fsRetry';
 import type { Platform } from '../platform/Platform';
 import type { TerminalManager } from '../services/TerminalManager';
 import type { BrainStore } from './BrainStore';
-import { opencodeJobEnv } from './jobs';
+import { opencodeTerminalEnv } from './jobs';
 
 /** The brain's one terminal on `agent` (default the brain's): the stored one when it runs that agent, else the definition an open will store. */
 function brainTerminalDef(
@@ -139,7 +139,7 @@ export function createBrainTerminals(d: BrainTerminalDeps) {
         prompt,
       );
       const attention = d.opencodeAttention();
-      env = opencodeJobEnv(
+      env = opencodeTerminalEnv(
         { ...d.env(brain.id), ...attention.env },
         attention.plugin,
       );

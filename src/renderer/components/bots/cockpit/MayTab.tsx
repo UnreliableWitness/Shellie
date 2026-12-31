@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { FIX_PROTECTED_WORDS } from '../../../../shared/botFix';
 import { blocksOf } from '../../../../shared/bots';
 import {
   BOT_TAGS,
@@ -115,7 +116,7 @@ function mayOf(view: BotsView, card: BotCard): May {
       ],
       never: [
         'Push, merge or open a pull request: you do, or you discard',
-        'Change the pipeline, hooks or an agent’s settings',
+        `Change ${FIX_PROTECTED_WORDS}`,
         'Run commands, tests or the build, or use the web',
         'Fix a build twice, or a branch more than twice a day',
         `Act on a pull request by someone outside the project’s team in ${words.tracker}: its author controls the code and the log`,

@@ -5,7 +5,7 @@ import { whyNoCodex } from '../../shared/agents';
 import { BOT_AGENT_LABELS } from '../../shared/bots';
 import type { Used } from '../../shared/dayLimit';
 import { usedOf } from '../agents/claudeOutput';
-import { CLAUDE_PROTECTED } from '../agents/claudeProtected';
+import { CLAUDE_PROTECTED } from '../../shared/claudeProtected';
 import { closedCodex } from '../agents/closedCodex';
 import type { FolderRules } from '../agents/folderRules';
 import type { runWithInput } from '../agents/run';

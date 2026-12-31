@@ -1,5 +1,6 @@
 import { AGENTS } from '../../shared/agents';
 import { BOT_JOB_TITLE } from '../../shared/bots';
+import { CLAUDE_PROTECTED } from '../../shared/claudeProtected';
 import { errorMessage } from '../../shared/errors';
 import { isOpencodeModel } from '../../shared/brain';
 import { DreamFailed, sessionOf } from '../dreams/dreamRun';
@@ -204,6 +205,8 @@ export async function botCall(
     dataDir: o.out,
     readOnlyWorktree: o.edit !== true,
     plainFolder: o.edit !== true,
+    // Claude Code refuses these by itself.
+    ...(o.edit === true ? { neverWrite: CLAUDE_PROTECTED } : {}),
   });
   const stdout = await botProcess(d.run, cmd, env, 'opencode', o);
   let sessionId: string | null;

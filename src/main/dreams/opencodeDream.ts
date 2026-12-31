@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { isOpencodeModel } from '../../shared/brain';
 import { DREAM_JOB_TITLE, DREAM_PROTECTED } from '../../shared/dreams';
+import { DENY_GIT, denyNames, UNATTENDED } from '../agents/opencodeUnattended';
 import { pathFor, slashes } from '../attention/opencodePlugin';
 
 const checkedModel = (model: string): string => {
@@ -99,6 +100,8 @@ function dreamPermission(
   brainPagesOnly = false,
   /** The data folder as a plain folder's run sees it; see `plainFolder`. */
   fromRoot: string[] = [],
+  /** More names of files and folders that are never written, beside `DREAM_PROTECTED`. */
+  neverWrite: readonly string[] = [],
 ) {
   const rel = (to: string) => slashes(pathFor(worktree).relative(worktree, to));
   // The path from the disk's root, as `path.relative('/', file)` gives it: without the leading slash, and on Windows
@@ -143,14 +146,10 @@ function dreamPermission(
       ...rootRules,
       ...brainRules,
       // Last, so they win everywhere: OpenCode's own config and hook folders, at the root and at any depth.
-      ...Object.fromEntries(
-        DREAM_PROTECTED.flatMap((n) => [
-          n,
-          `${n}/**`,
-          `**/${n}`,
-          `**/${n}/**`,
-        ]).map((g) => [g, 'deny']),
-      ),
+      // They do not hold everything: another case is refused on Windows only (seen in 1.19.3; git's own files are
+      // named in every case). Whoever gives `neverWrite` has to look again after the run.
+      ...denyNames([...DREAM_PROTECTED, ...neverWrite]),
+      ...DENY_GIT,
     },
     external_directory: {
       '*': 'deny',
@@ -239,6 +238,8 @@ export function dreamEnv(
      * `brainWorktree` the worktree is the brain's own, and its `wiki/` is what may be written.
      */
     brainPagesOnly?: boolean;
+    /** Names of files and folders the run never writes, at any depth. */
+    neverWrite?: readonly string[];
   },
 ): Record<string, string> {
   const model = checkedModel(o.model);
@@ -267,6 +268,7 @@ export function dreamEnv(
     o.brainPagesOnly === true,
     // As given too: OpenCode names the file as the model typed it, and the model reads the folder from the prompt.
     o.plainFolder === true ? [dataDir, o.dataDir] : [],
+    o.neverWrite,
   );
   return {
     ...base,
@@ -298,6 +300,7 @@ export function dreamEnv(
       ),
       permission,
       mcp: {},
+      ...UNATTENDED,
       // Session text is customer material: no share link, by hand or automatic (key checked in 1.19.3's schema).
       share: 'disabled',
     }),

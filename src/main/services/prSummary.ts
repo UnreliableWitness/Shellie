@@ -1,6 +1,7 @@
 import { COMMENT_WORDS } from '../../shared/commentWords';
 import { PR_JOB_TITLE, type PrSummaryModel } from '../../shared/prDraft';
 import { clip } from '../../shared/text';
+import { UNATTENDED } from '../agents/opencodeUnattended';
 import type { Turn } from '../sessions/sessionDigest';
 import { opencodePermission } from '../secrets/deny';
 
@@ -138,6 +139,7 @@ export function prOpencodeEnv(
             }
           : {}),
       },
+      ...UNATTENDED,
     }),
   };
 }

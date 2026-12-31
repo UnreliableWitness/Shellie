@@ -36,6 +36,7 @@ import {
   opencodeStep,
   progressLog,
 } from '../ask/steps';
+import { DENY_GIT, UNATTENDED } from '../agents/opencodeUnattended';
 import { jobSubject } from './brainCommits';
 import { brainJobReason } from './jobReason';
 import { opencodeResultWithSession } from './opencodeResult';
@@ -123,20 +124,37 @@ export function opencodeJobArgs(
 }
 
 /**
- * An OpenCode job's env, and the brain terminal's: the brain's own permission rules as the inline config, so an
- * inherited one cannot loosen them; `plugin` (the terminal's attention plugin) is loaded through it too.
+ * The brain terminal's env on OpenCode: the brain's own permission rules as the inline config, so an inherited one
+ * cannot loosen them; `plugin` (the terminal's attention plugin) is loaded through it too.
  */
-export function opencodeJobEnv(
+export function opencodeTerminalEnv(
   base: Record<string, string>,
-  plugin: string | null = null,
-  /** A job's own permissions in place of the brain's (a relate job's); left out, the brain's. */
-  permission: object = brainOpencodePermission(),
+  plugin: string | null,
 ): Record<string, string> {
   return {
     ...base,
     OPENCODE_CONFIG_CONTENT: JSON.stringify({
-      permission,
+      permission: brainOpencodePermission(),
       ...(plugin ? { plugin: [plugin] } : {}),
+    }),
+  };
+}
+
+/** An OpenCode job's env: the same rules, and what every run without a person gets (`opencodeUnattended.ts`). */
+export function opencodeJobEnv(
+  base: Record<string, string>,
+  /** A job's own permissions in place of the brain's (a relate job's); left out, the brain's. */
+  permission: JobRights['opencodePermission'] = brainOpencodePermission(),
+): Record<string, string> {
+  const { edit } = permission as { edit?: unknown };
+  return {
+    ...base,
+    OPENCODE_CONFIG_CONTENT: JSON.stringify({
+      permission:
+        edit !== null && typeof edit === 'object'
+          ? { ...permission, edit: { ...edit, ...DENY_GIT } }
+          : permission,
+      ...UNATTENDED,
     }),
   };
 }
@@ -972,7 +990,6 @@ export class BrainJobRunner {
               timeoutMs,
               env: opencodeJobEnv(
                 d.env(brainId),
-                null,
                 // A job with rights of its own (a relate job: reading only) runs on those.
                 ownRights?.opencodePermission,
               ),

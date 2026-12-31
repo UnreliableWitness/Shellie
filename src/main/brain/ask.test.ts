@@ -307,6 +307,9 @@ describe('BrainAsks', () => {
     );
     expect(JSON.parse(c.env?.OPENCODE_CONFIG_CONTENT ?? '{}')).toEqual({
       permission: askOpencodePermission({ edit: [], bash: ['make *'] }),
+      snapshot: false,
+      lsp: false,
+      formatter: false,
     });
     expect(
       JSON.parse(c.env?.OPENCODE_CONFIG_CONTENT ?? '{}').permission.bash[

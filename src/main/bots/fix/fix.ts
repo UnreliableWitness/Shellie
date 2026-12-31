@@ -5,6 +5,7 @@ import {
   buildMarks,
   buildOfKey,
   FIX_LIMITS,
+  FIX_PROTECTED_WORDS,
   type FixResult,
   fixText,
 } from '../../../shared/botFix';
@@ -13,6 +14,7 @@ import {
   type BotBuild,
   type BotFound,
 } from '../../../shared/botTracker';
+import { clip, oneLine } from '../../../shared/text';
 import type { BuildsPart, MarksPart } from '../../trackers/Tracker';
 import { PageSettingsUnread } from '../../services/effectiveConfig';
 import { TrackerTeamUnread } from '../../trackers/TrackerError';
@@ -32,9 +34,7 @@ import {
 import { buildLock } from './lock';
 import {
   BRANCH_MOVED,
-  GIT_TOUCHED,
-  ONLY_PIPELINE,
-  TOO_LARGE,
+  NoFix,
   type Collected,
   type FixFolder,
   type FixStep,
@@ -283,6 +283,15 @@ const fixOf = (b: BotBuild, more: Partial<FixResult> = {}): FixResult => ({
   ...more,
 });
 
+const FILES_SAID = 10;
+/** The files in a sentence, at most `FILES_SAID` of them. */
+const filesSaid = (files: string[]): string =>
+  files
+    .slice(0, FILES_SAID)
+    .map((f) => clip(oneLine(f), 200))
+    .join(', ') +
+  (files.length > FILES_SAID ? ` and ${files.length - FILES_SAID} more` : '');
+
 type Made = { fix: FixResult; notes: string[] };
 type Folder = FixFolder & { repoPath: string; steps: FixStep[] };
 
@@ -407,14 +416,13 @@ function fixPath(
           pipelineFile,
         });
       } catch (e) {
-        if (
-          e instanceof Error &&
-          (e.message === GIT_TOUCHED ||
-            e.message === ONLY_PIPELINE ||
-            e.message === TOO_LARGE)
-        )
-          throw new ItemFailure(e.message);
-        throw e;
+        if (!(e instanceof NoFix)) throw e;
+        // Which files, and what the bot says is wrong: a person takes it from there.
+        throw new ItemFailure(
+          e.files.length === 0
+            ? e.message
+            : `${e.message}. It changed ${filesSaid(e.files)}. Its reason: ${why}`,
+        );
       }
       return {
         fix: fixOf(b, {
@@ -429,7 +437,7 @@ function fixPath(
         notes:
           got.left.length > 0
             ? [
-                `Left as they were: ${got.left.join(', ')} (a fix may not change the pipeline, hooks or an agent’s settings)`,
+                `Left as they were: ${got.left.join(', ')} (a fix may not change ${FIX_PROTECTED_WORDS})`,
               ]
             : [],
       };

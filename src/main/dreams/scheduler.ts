@@ -24,7 +24,12 @@ import { isInside, sameFolder, samePath } from '../paths';
 import { configFlags, type GitClient } from '../services/GitClient';
 import type { DreamRunner } from './DreamRunner';
 import type { DreamStore } from './DreamStore';
-import { DREAM_TEST_PREFIX, removeDream, unattendedConfig } from './dreamGit';
+import {
+  DREAM_TEST_PREFIX,
+  dropWorktree,
+  removeDream,
+  unattendedConfig,
+} from './dreamGit';
 import { settledWithin } from '../agents/endRun';
 import type { OpencodeModelList } from './models';
 import {
@@ -606,10 +611,7 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
       ) &&
       !keep.worktrees.some((k) => sameFolder(k, p));
     for (const w of (await d.git.worktreeList(brainDir)).slice(1))
-      if (isDreamWorktree(w.path))
-        await d.git
-          .worktreeRemove(brainDir, w.path, true)
-          .catch(() => undefined);
+      if (isDreamWorktree(w.path)) await dropWorktree(d.git, brainDir, w.path);
     await d.git.worktreePrune(brainDir);
     const checkedOut = new Set(
       (await d.git.worktreeList(brainDir)).map((w) => w.branch),

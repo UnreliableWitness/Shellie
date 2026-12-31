@@ -1,7 +1,8 @@
 /**
  * What Claude Code itself never lets a run without a person change, whatever Shellie allows: files that start
- * something by themselves (hooks, package managers, editors, shells) or say what an agent may do. An agent that has
- * only Shellie's tools does not have that rule, so Shellie keeps it for it (`neverWrite`).
+ * something by themselves (hooks, package managers, editors, shells) or say what an agent may do. Other agents do not
+ * have that rule, so Shellie keeps it for them: Codex by Shellie's tools and OpenCode by its rules (both `neverWrite`),
+ * and after a repair of a build `isFixProtected` puts back what was changed all the same.
  *
  * The names are those of "Protected paths" on https://code.claude.com/docs/en/permission-modes, read on 2026-12-31
  * (Claude Code 2.1.358); add none that are not there. NOTHING TELLS US WHEN THAT LIST GROWS: read the page again
@@ -63,3 +64,27 @@ export const CLAUDE_PROTECTED = [
   '.mcp.json',
   '.claude.json',
 ];
+
+/** One form for the ways a disk may read the same name: case, look-alike letters, characters that are not shown. */
+export const sameName = (name: string): string =>
+  name
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, '')
+    .normalize('NFKC')
+    .toUpperCase()
+    .toLowerCase();
+
+/** The first of `names` that is, or holds, the path of these `parts`, at any depth. `.config/git` is two parts. */
+export function nameIn(
+  names: readonly string[],
+  parts: string[],
+): string | undefined {
+  const path = parts.map(sameName);
+  return names.find((name) => {
+    const wanted = name.split('/').map(sameName);
+    return path.some((_, i) => wanted.every((w, j) => path[i + j] === w));
+  });
+}
+
+/** Whether a repo-relative path is one that Claude Code protects. */
+export const isClaudeProtected = (path: string): boolean =>
+  nameIn(CLAUDE_PROTECTED, path.split(/[\\/]/)) !== undefined;

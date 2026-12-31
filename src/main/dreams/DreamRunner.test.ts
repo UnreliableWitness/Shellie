@@ -16,6 +16,7 @@ import { PageSettingsUnread } from '../services/effectiveConfig';
 import { GitClient } from '../services/GitClient';
 import { runWithInput } from '../agents/run';
 import { fakeOpencode, type FakeRun } from '../test-helpers/fakeOpencode';
+import { gitInTouched, TOUCHES } from '../test-helpers/gitWatch';
 import {
   addOrigin,
   cleanupTempRepos,
@@ -279,6 +280,67 @@ describe('DreamRunner', () => {
     expect(calls[0].input).toContain(`${result.dataDir}/report.json`);
     expect(r.running()).toBeNull();
   });
+
+  describe.each(Object.entries(TOUCHES))(
+    'a run that changed git’s own files: %s',
+    (_name, touch) => {
+      const wt = () =>
+        path.join(
+          realpathSync(root),
+          'userdata',
+          'dreams',
+          'r1',
+          `${DATE}-1`,
+          'wt',
+        );
+      const touching = (
+        at: number,
+        fails = false,
+      ): Partial<DreamRunnerDeps> => {
+        let n = 0;
+        return {
+          run: async (cmd, o) => {
+            const said = await runWithInput(cmd, o);
+            if (++n === at) {
+              touch(o.cwd);
+              if (fails) throw new Error('stopped working');
+            }
+            return said;
+          },
+        };
+      };
+      it.each([
+        ['the propose run', 1],
+        ['the check run', 2],
+      ])(
+        '%s ends the dream with that reason, before git runs there',
+        async (_n, at) => {
+          const seen = gitInTouched(() => [wt()]);
+          const out = await runner(twoProposals(), touching(at)).dream(
+            repoArg(),
+            opts(),
+          );
+          expect(out).toEqual({
+            outcome: 'failed',
+            reason:
+              'The run changed git’s own files, so nothing of it was kept',
+          });
+          expect(seen).toEqual([]);
+          expectNothingLeft();
+        },
+      );
+      it('a run that failed is cleared away without git running there', async () => {
+        const seen = gitInTouched(() => [wt()]);
+        const out = await runner(twoProposals(), touching(1, true)).dream(
+          repoArg(),
+          opts(),
+        );
+        expect(out.outcome).toBe('failed');
+        expect(seen).toEqual([]);
+        expectNothingLeft();
+      });
+    },
+  );
 
   it('keeps only proposals with a quote of the developer, and says who said each quote', async () => {
     tasks = [
@@ -1271,6 +1333,35 @@ describe('DreamRunner with a brain', () => {
   });
 
   const PAGE = `---\ntitle: Billing\nsources: [x, ${NOTE}]\n---\n\nInvoices are rounded per line.\n`;
+
+  it.each(Object.entries(TOUCHES))(
+    'a run that changed git’s own files in the brain’s worktree ends the dream before git runs there: %s',
+    async (_name, touch) => {
+      const at = path.join(
+        realpathSync(root),
+        'userdata',
+        'dreams',
+        'r1',
+        `${DATE}-1`,
+        'brain',
+      );
+      const seen = gitInTouched(() => [at]);
+      const out = await withBrain(twoProposals(), {
+        run: async (cmd, o) => {
+          const said = await runWithInput(cmd, o);
+          touch(at);
+          return said;
+        },
+      }).dream(repoArg(), opts());
+      expect(out).toMatchObject({
+        outcome: 'failed',
+        reason: 'The run changed git’s own files, so nothing of it was kept',
+      });
+      expect(seen).toEqual([]);
+      expectNothingLeft();
+      expect(brainLeft()).toEqual({ branches: [], worktrees: 1 });
+    },
+  );
 
   it('proposes a brain page and commits it on the brain dream branch', async () => {
     let diff: string | null = null;

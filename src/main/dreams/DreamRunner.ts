@@ -24,6 +24,7 @@ import { findSecrets } from '../secrets/findSecrets';
 import type { Platform } from '../platform/Platform';
 import { PageSettingsUnread } from '../services/effectiveConfig';
 import { GitError, type GitClient } from '../services/GitClient';
+import { GIT_TOUCHED, isOwnWorktree } from '../services/gitFiles';
 import type { runWithInput } from '../agents/run';
 import type { DreamStore } from './DreamStore';
 import {
@@ -839,10 +840,16 @@ export class DreamRunner {
         },
       );
     } catch (e) {
-      // Stopped: the interruption, whatever the run threw.
+      // Stopped: the interruption, whatever the run threw. `settle` looks at git's files itself (`removeDream`).
       this.checkStop(m);
       throw e;
     }
+    // Before any git in the folders the run could write in.
+    if (
+      !(await isOwnWorktree(m.repo.path, m.worktree)) ||
+      (m.brain && !(await isOwnWorktree(m.brain.dir, m.brainWorktree)))
+    )
+      throw new DreamFailed(GIT_TOUCHED);
     if (others.length)
       throw new Ended({ outcome: 'wrong-model', answered: others });
   }

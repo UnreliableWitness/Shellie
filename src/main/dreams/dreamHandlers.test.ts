@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import {
   afterEach,
@@ -42,6 +43,7 @@ import {
 } from '../test-helpers/gitRepo';
 import { realGitFor } from '../test-helpers/useFakeGit';
 import { brainDream, makeBrain } from '../test-helpers/brainDream';
+import { gitInTouched, TOUCHES } from '../test-helpers/gitWatch';
 import { testPlatform } from '../test-helpers/shell';
 import { commitFiles } from './dreamGit';
 import {
@@ -184,7 +186,10 @@ beforeEach(async () => {
   brainRec = undefined;
 });
 
-afterEach(() => cleanupTempRepos());
+afterEach(() => {
+  vi.restoreAllMocks();
+  cleanupTempRepos();
+});
 
 const api = () => createDreamHandlers(deps);
 const changed = () => vi.mocked(deps.broadcast).mock.calls.length;
@@ -2355,6 +2360,97 @@ describe('asking for a change to a proposal', () => {
     ]);
   });
 
+  describe.each(Object.entries(TOUCHES))(
+    'a run that changed git’s own files: %s',
+    (_name, touch) => {
+      const LEFT = 'The run changed git’s own files, so nothing of it was kept';
+      const intact = (r: DreamResult) => {
+        expect(asIs(p2())).toEqual(r.proposals[1]);
+        expect(dirty(r.worktreePath)).toBe('');
+        expect(
+          readFileSync(path.join(r.worktreePath, '.apm/rules/b.md'), 'utf8'),
+        ).toBe('rule 2\n');
+      };
+      it.each([
+        ['ended well', false],
+        ['failed', true],
+      ])(
+        'it %s: no git runs there, the worktree is made again and the next ask works',
+        async (_n, fails) => {
+          const r = await dreamWithThree();
+          const seen = gitInTouched(() => [r.worktreePath]);
+          agent((wt, data) => {
+            touch(wt);
+            note(data, { note: 'Done.' });
+            if (fails) throw new Error('fell over');
+          });
+          await ask(api());
+          expect(lastAsk()).toMatchObject({ outcome: 'failed', reason: LEFT });
+          expect(seen).toEqual([]);
+          intact(r);
+          agent((_wt, data) => note(data, { note: 'An answer.' }));
+          await ask(api());
+          expect(lastAsk()).toMatchObject({ outcome: 'answer' });
+        },
+      );
+      it('it was stopped: the same, and it says it was stopped', async () => {
+        const r = await dreamWithThree();
+        const seen = gitInTouched(() => [r.worktreePath]);
+        run.mockImplementation(
+          (_cmd: unknown, o: RunOpts) =>
+            new Promise<string>((_resolve, reject) => {
+              touch(o.cwd);
+              o.signal.addEventListener('abort', () =>
+                reject(new Error('killed')),
+              );
+            }),
+        );
+        const a = api();
+        vi.mocked(deps.broadcast).mockClear();
+        await a.handlers['dream:adjust']('r1', 'p2', 'make it shorter');
+        await a.handlers['dream:adjustStop']('r1');
+        await ended();
+        expect(lastAsk()).toMatchObject({ outcome: 'stopped' });
+        expect(seen).toEqual([]);
+        intact(r);
+      });
+      it('left by an app that was closed meanwhile: it counts as gone, and discard clears it without git there', async () => {
+        const r = await dreamWithThree();
+        const seen = gitInTouched(() => [r.worktreePath]);
+        touch(r.worktreePath);
+        await expect(
+          api().handlers['dream:adjust']('r1', 'p2', 'make it shorter'),
+        ).rejects.toThrow(/files are gone/);
+        await api().handlers['dream:discard']('r1');
+        expect(existsSync(r.worktreePath)).toBe(false);
+        expect(await new GitClient().branchExists(repoPath, BRANCH)).toBe(
+          false,
+        );
+        expect(seen).toEqual([]);
+      });
+    },
+  );
+
+  it('looks through a dream’s worktree once, and again only after a run that could write there', async () => {
+    const r = await dreamWithThree();
+    const read = vi.spyOn(fsp, 'readdir');
+    const walks = () =>
+      read.mock.calls.filter(([dir]) => dir === r.worktreePath).length;
+    const a = api();
+    await a.handlers['dream:diff']('r1', 'p2');
+    await a.handlers['dream:diff']('r1', 'p1');
+    expect(walks()).toBe(1);
+    const during: number[] = [];
+    agent((_wt, data) => {
+      during.push(walks());
+      note(data, { note: 'An answer.' });
+    });
+    await ask(a);
+    expect(walks()).toBe(during[0] + 1);
+    await a.handlers['dream:diff']('r1', 'p2');
+    expect(walks()).toBe(during[0] + 1);
+  });
+
   it('a run that times out says so', async () => {
     await dreamWithThree();
     run.mockRejectedValue(new Error('opencode timed out after 600000 ms'));
@@ -3291,6 +3387,23 @@ describe('the brain side of a dream', () => {
         }),
       );
     });
+
+    it.each(Object.entries(TOUCHES))(
+      'a run that changed git’s own files in the brain’s worktree fails, and no git runs there: %s',
+      async (_name, touch) => {
+        const r = await withBrain({ text: page('Per line') });
+        const seen = gitInTouched(() => [r.brain!.worktreePath]);
+        agent((brain) => touch(brain));
+        await ask(api());
+        expect(p4().adjustments!.at(-1)).toMatchObject({
+          outcome: 'failed',
+          reason: 'The run changed git’s own files, so nothing of it was kept',
+        });
+        expect(seen).toEqual([]);
+        expect(dirty(r.brain!.worktreePath)).toBe('');
+        expect(brainFile(r)).toBe(page('Per line'));
+      },
+    );
 
     it('an ask on a brain proposal changes only wiki pages', async () => {
       const r = await withBrain({ text: page('Per line') });
