@@ -2,8 +2,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { botAgentOf } from '../../../shared/bots';
-import { isCheckoutTop } from '../../agents/checkout';
 import { real } from '../../agents/opencodeUnattended';
+import { GitClient } from '../../services/GitClient';
 import { parseJsonc } from '../../jsonc';
 import { obj } from '../report';
 
@@ -27,7 +27,9 @@ const isFilled = (v: unknown): boolean =>
 /** Whether `references` has one that is no local folder: OpenCode fetches it with git, also when it is told not to read the file. */
 const hasAddress = (references: unknown): boolean =>
   Object.values(obj(references) ?? {}).some((r) =>
-    typeof r === 'string' ? !/^[./~]/.test(r) : !(obj(r) && 'path' in obj(r)!),
+    typeof r === 'string'
+      ? !/^[./~]/.test(r)
+      : !obj(r) || 'repository' in obj(r)! || !('path' in obj(r)!),
   );
 
 /** The first file that brings a plugin or such an address, by its path in the folder; null when none does. */
@@ -70,7 +72,8 @@ const whatIs = (file: string): string =>
 
 /**
  * Why a run without a person does not start OpenCode in `folder`; null when it may. OpenCode looks there and in the
- * folders above, up to the top of the repository. The person's own, in their home folder, are theirs.
+ * folders above, up to the top that git gives. Where git gives none it can go up to the top of the disk (1.19.3, with
+ * a `.git` that leads nowhere). The person's own, in their home folder, are theirs.
  */
 export async function pluginRefusal(
   folder: string,
@@ -79,13 +82,21 @@ export async function pluginRefusal(
 ): Promise<string | null> {
   const start = real(path.resolve(folder));
   const home = real(os.homedir());
+  const top = await new GitClient()
+    .run(start, ['-c', 'core.longpaths=true', 'rev-parse', '--show-toplevel'], {
+      expected: ['not-a-repo'],
+    })
+    .then(
+      (out) => real(path.resolve(out.trim())),
+      () => null,
+    );
   for (let at = start; at !== home; at = path.dirname(at)) {
     const file = await pluginIn(at);
     if (file) {
       const from = path.relative(start, path.join(at, file));
       return `OpenCode was not started: this folder ${whatIs(from.replaceAll('\\', '/'))}. Remove it, or ${instead}.`;
     }
-    if ((await isCheckoutTop(at)) || path.dirname(at) === at) break;
+    if (at === top || path.dirname(at) === at) break;
   }
   return null;
 }

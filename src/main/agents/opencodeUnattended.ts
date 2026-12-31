@@ -58,7 +58,11 @@ export const unattendedEnv = (
   OPENCODE_CONFIG: '',
 });
 
-/** A name in every letter case: OpenCode's rules look at the case where a disk may not. */
+/**
+ * A name in every letter case: OpenCode's rules look at the case where a disk may not. A `?` in it is any one character
+ * to OpenCode. FEW: OpenCode answers each refused write with every `edit` rule there is, and that stays in the
+ * conversation.
+ */
 export function inEveryCase(name: string): string[] {
   let names = [''];
   for (const c of name)
@@ -68,13 +72,30 @@ export function inEveryCase(name: string): string[] {
   return names;
 }
 
-/** `edit` rules that close names at any depth. They go last: the last rule that fits wins. */
-export const denyNames = (names: readonly string[]): Record<string, 'deny'> =>
-  Object.fromEntries(
-    names
-      .flatMap((n) => [n, `${n}/**`, `**/${n}`, `**/${n}/**`])
-      .map((g) => [g, 'deny' as const]),
-  );
+const deny = (globs: string[]): Record<string, 'deny'> =>
+  Object.fromEntries(globs.map((g) => [g, 'deny' as const]));
+
+/** `edit` rules that close files by name, at any depth. All of these go last: the last rule that fits wins. */
+export const denyFiles = (names: readonly string[]): Record<string, 'deny'> =>
+  deny(names.flatMap((n) => [n, `**/${n}`]));
+
+/** The same for what is in folders of these names. */
+export const denyFolders = (names: readonly string[]): Record<string, 'deny'> =>
+  deny(names.flatMap((n) => [`${n}/**`, `**/${n}/**`]));
+
+/** The same for names that can be either. */
+export const denyNames = (
+  names: readonly string[],
+): Record<string, 'deny'> => ({
+  ...denyFiles(names),
+  ...denyFolders(names),
+});
+
+/** OpenCode's own files are not changed during a run. */
+export const DENY_OPENCODE: Record<string, 'deny'> = {
+  ...denyFolders(inEveryCase('.o??????e')),
+  ...denyFiles(['op????d?.????', 'op????d?.?????'].flatMap(inEveryCase)),
+};
 
 /** Git's own files. */
-export const DENY_GIT: Record<string, 'deny'> = denyNames(inEveryCase('.git'));
+export const DENY_GIT: Record<string, 'deny'> = denyNames(inEveryCase('.g?t'));

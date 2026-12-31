@@ -333,6 +333,18 @@ describe('Shellie’s guard in OpenCode', () => {
       expect(await tries(tool, args)).toContain('outside the folders');
     expect(await tries('apply_patch', patch('.env'))).toBe(SECRET);
     expect(await tries('write', { filePath: '.git' })).toContain('not yours');
+    // OpenCode's own files, in every letter case and at any depth.
+    const OWN =
+      "OpenCode's own files cannot be changed in this build. Leave them and say so in your report.";
+    const move = {
+      patchText:
+        '*** Begin Patch\n*** Update File: a.ts\n*** Move to: .opencode/b.ts\n*** End Patch',
+    };
+    expect(await tries('apply_patch', move)).toContain(OWN);
+    for (const f of ['.OpenCode/x/a.js', 'in/opencode.JSON', 'opencode.jsonc'])
+      expect(await tries('write', { filePath: f }), f).toContain(OWN);
+    for (const f of ['opencode.md', 'src/opencode/a.ts'])
+      expect(await tries('write', { filePath: f }), f).toBe('allowed');
   });
 
   it('reads only in the folders of a review', async () => {

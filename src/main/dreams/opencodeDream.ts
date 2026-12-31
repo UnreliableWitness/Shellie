@@ -7,6 +7,7 @@ import { isOpencodeModel } from '../../shared/brain';
 import { DREAM_JOB_TITLE, DREAM_PROTECTED } from '../../shared/dreams';
 import {
   DENY_GIT,
+  DENY_OPENCODE,
   denyNames,
   real,
   UNATTENDED,
@@ -83,8 +84,8 @@ function dreamPermission(
   brainPagesOnly = false,
   /** The data folder as a plain folder's run sees it; see `plainFolder`. */
   fromRoot: string[] = [],
-  /** More names of files and folders that are never written, beside `DREAM_PROTECTED`. */
-  neverWrite: readonly string[] = [],
+  /** More rules for what is never written, beside `DREAM_PROTECTED`. */
+  neverWrite: Record<string, 'deny'> = {},
 ) {
   const rel = (to: string) => slashes(pathFor(worktree).relative(worktree, to));
   // The path from the disk's root, as `path.relative('/', file)` gives it: without the leading slash, and on Windows
@@ -129,9 +130,11 @@ function dreamPermission(
       ...rootRules,
       ...brainRules,
       // Last, so they win everywhere: OpenCode's own config and hook folders, at the root and at any depth.
-      // They do not hold everything: another case is refused on Windows only (seen in 1.19.3; git's own files are
-      // named in every case). Whoever gives `neverWrite` has to look again after the run.
-      ...denyNames([...DREAM_PROTECTED, ...neverWrite]),
+      // They do not hold everything: another case is refused on Windows only (seen in 1.19.3; git's and
+      // OpenCode's own files are named in every case). Whoever gives `neverWrite` has to look again after the run.
+      ...denyNames(DREAM_PROTECTED.filter((n) => !n.includes('opencode'))),
+      ...neverWrite,
+      ...DENY_OPENCODE,
       ...DENY_GIT,
     },
     external_directory: {
@@ -221,8 +224,8 @@ export function dreamEnv(
      * `brainWorktree` the worktree is the brain's own, and its `wiki/` is what may be written.
      */
     brainPagesOnly?: boolean;
-    /** Names of files and folders the run never writes, at any depth. */
-    neverWrite?: readonly string[];
+    /** Rules for what the run never writes (`denyNames`). */
+    neverWrite?: Record<string, 'deny'>;
   },
 ): Record<string, string> {
   const model = checkedModel(o.model);

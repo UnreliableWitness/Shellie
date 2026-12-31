@@ -127,10 +127,14 @@ export const ShellieGuard = async ({ directory, worktree }) => {
     if (isSecret(p)) no('the file holds a secret');
     if (read && isOutside(read, p)) no('it is outside the folders of this review');
   };
+  // OpenCode's own files are not changed during a run.
+  const OWN = /(^|[\\/])(\.opencode|opencode\.jsonc?)([\\/]|$)/i;
+  const isOwn = (f) => write.some((w) => within(w, f) && OWN.test(path.relative(w, f)));
   const mayWrite = (p) => {
     if (isSecret(p)) no('the file holds a secret');
     if (isOutside(write, p)) no('it is outside the folders you may write in');
     if (keep.some((k) => both(path.resolve(directory, p)).some((f) => within(k, f)))) no('this file is not yours to change');
+    if (both(path.resolve(directory, p)).some(isOwn)) no("OpenCode's own files cannot be changed in this build. Leave them and say so in your report.");
   };
   // A file is named without an @ in a helper's prompt.
   const attaches = (prompt) => {

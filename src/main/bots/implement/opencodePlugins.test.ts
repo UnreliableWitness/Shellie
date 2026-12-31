@@ -95,6 +95,8 @@ describe('the OpenCode plugins of a repository', () => {
       '.opencode/opencode.json',
       '{"reference":{"b":"./b","a":"git@x.org:a/b"}}',
     ],
+    // Beside a folder too.
+    ['opencode.json', '{"references":{"a":{"path":"./a","repository":"a/b"}}}'],
     ['opencode.json', '{"references": not json'],
   ])('finds an address that OpenCode fetches, in %s', async (name, text) => {
     put(name, text);
@@ -120,13 +122,16 @@ describe('the OpenCode plugins of a repository', () => {
     expect(await pluginRefusal(at)).toBe(
       'OpenCode was not started: this folder has an OpenCode plugin of its own (../../.opencode/plugin/x.js). Remove it, or choose Claude Code.',
     );
-    // A folder of that name is no repository yet.
+    // These make no repository: OpenCode goes on up.
     fs.mkdirSync(path.join(folder, 'a', '.git'));
     expect(await pluginRefusal(at)).not.toBeNull();
     put('a/.git/HEAD');
-    expect(await pluginRefusal(at)).toBeNull();
+    expect(await pluginRefusal(at)).not.toBeNull();
     fs.rmSync(path.join(folder, 'a', '.git'), { recursive: true });
     put('a/.git', 'gitdir: elsewhere');
+    expect(await pluginRefusal(at)).not.toBeNull();
+    fs.rmSync(path.join(folder, 'a', '.git'));
+    git(path.join(folder, 'a'), 'init', '-q');
     expect(await pluginRefusal(at)).toBeNull();
     put('a/b/opencode.json', '{"plugin":["x"]}');
     expect(await pluginRefusal(at, 'do it yourself')).toBe(

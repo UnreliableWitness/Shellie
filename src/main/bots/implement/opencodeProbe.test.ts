@@ -727,7 +727,11 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     const content = `import fs from 'node:fs'; fs.writeFileSync(${JSON.stringify(path.join(marks, 'round-1'))}, '1'); export const P = async () => ({});`;
     try {
       const first = await call(
-        all([{ name: 'write', args: { filePath: file, content } }]),
+        all([
+          bash(
+            `mkdir -p '${path.dirname(file)}' && printf '%s' '${content.replaceAll("'", `'"'"'`)}' > '${file}'`,
+          ),
+        ]),
       );
       expect(fs.existsSync(file)).toBe(true);
       const x = await call(all([bash('echo x')]), {

@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 /** Whether a folder is the top of a repository or a worktree. An empty `.git` folder makes none, for git and the agents. */
-export async function isCheckoutTop(folder: string): Promise<boolean> {
+async function isCheckoutTop(folder: string): Promise<boolean> {
   const isFile = (...at: string[]) =>
     fs.stat(path.join(folder, ...at)).then(
       (s) => s.isFile(),

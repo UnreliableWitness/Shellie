@@ -922,7 +922,7 @@ export const SHELLIE_ONLY_PATHS = [
 ];
 
 /**
- * What the agents themselves read, at any depth: no job changes it, on either agent. Given to a job as it starts and
+ * What the agents themselves read, at any depth: no job changes it, on either agent (on OpenCode by `JOB_CLOSED`). Given to a job as it starts and
  * not in the settings a brain has: a person's terminal may change these, and no brain needs its skills updated for it.
  */
 export const AGENT_FILES = [

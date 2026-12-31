@@ -2,7 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { CLAUDE_PROTECTED } from '../../shared/claudeProtected';
+import {
+  CLAUDE_PROTECTED,
+  CLAUDE_PROTECTED_FOLDERS,
+} from '../../shared/claudeProtected';
 import { runWithInput } from '../agents/run';
 import { unattendedConfig } from '../dreams/dreamGit';
 import { dreamCall } from '../dreams/dreamRun';
@@ -149,7 +152,7 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
   it('refuses every protected name and writes the ones beside them', async () => {
     const no = CLAUDE_PROTECTED.flatMap((n) => [
       n,
-      `in/${n}/x`,
+      ...(CLAUDE_PROTECTED_FOLDERS.includes(n) ? [`in/${n}/x`] : []),
       `at/some/depth/${n}`,
       // As a model most often gives it.
       path.join(work, 'whole', n),
@@ -197,6 +200,30 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     expect(fs.existsSync(data)).toBe(true);
     expect(fs.existsSync(path.join(data, 'snapshot'))).toBe(false);
     expect((await collect()).files).toEqual(['a/b.txt']);
+  }, 120_000);
+
+  it('refuses OpenCode’s own files in another letter case too, for a bot and a dream', async () => {
+    const no = [
+      '.OpenCode/plugin/x.js',
+      'in/.OPENCODE/plugins/x.js',
+      'OpenCode.json',
+      'opencode.JSONC',
+    ];
+    const at = path.join(root, 'fix', 'out');
+    const dream = () =>
+      dreamCall(opencode('m1'), {
+        ...asked('m1'),
+        what: 'propose',
+        project: 'p1',
+        worktree: work,
+        dataDir: at,
+      });
+    for (const call of [undefined, dream]) {
+      const said = await answers('m1', [...no, 'opencode.md'].map(write), call);
+      expect(no.filter((_, i) => !said[i].includes(REFUSED))).toEqual([]);
+      expect(said.at(-1)).not.toContain(REFUSED);
+      expect(fs.existsSync(path.join(work, '.opencode'))).toBe(false);
+    }
   }, 120_000);
 
   it('puts back a name in another case, which its rules only refuse on Windows', async () => {

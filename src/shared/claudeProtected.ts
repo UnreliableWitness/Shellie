@@ -13,8 +13,7 @@
  * settings file leads to. The page has exceptions within `.claude`, such as `.claude/worktrees`; there are none here,
  * because Shellie closes all of `.claude` on Claude Code too (`claudeBotSettings`).
  */
-export const CLAUDE_PROTECTED = [
-  // Folders
+export const CLAUDE_PROTECTED_FOLDERS = [
   '.git',
   '.config/git',
   '.vscode',
@@ -25,7 +24,8 @@ export const CLAUDE_PROTECTED = [
   '.yarn',
   '.mvn',
   '.claude',
-  // Files
+];
+export const CLAUDE_PROTECTED_FILES = [
   '.gitconfig',
   '.gitmodules',
   '.bashrc',
@@ -63,6 +63,10 @@ export const CLAUDE_PROTECTED = [
   'pyrightconfig.json',
   '.mcp.json',
   '.claude.json',
+];
+export const CLAUDE_PROTECTED = [
+  ...CLAUDE_PROTECTED_FOLDERS,
+  ...CLAUDE_PROTECTED_FILES,
 ];
 
 /** One form for the ways a disk may read the same name: case, look-alike letters, characters that are not shown. */

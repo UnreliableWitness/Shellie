@@ -19,7 +19,7 @@ import {
   brainOpencodePermission,
   opencodeAsk,
 } from './templates';
-import { isWindows } from '../test-helpers/shell';
+import { decide } from '../test-helpers/opencodeRules';
 import { unattendedEnv } from '../agents/opencodeUnattended';
 import { ExitError } from '../agents/run';
 import {
@@ -1061,15 +1061,24 @@ describe('jobs on the brain agent', () => {
     const { edit } = JSON.parse(
       opencodeJobEnv('/b', {}).OPENCODE_CONFIG_CONTENT,
     ).permission;
-    for (const n of names)
-      for (const at of [n, `${n}/**`, `**/${n}`, `**/${n}/**`])
-        expect(edit[at]).toBe('deny');
     // OpenCode looks at the case, where a disk may not.
-    if (!isWindows)
-      for (const at of ['.OpenCode/**', '.CLAUDE/**', 'OpenCode.*'])
-        expect(edit[at]).toBe('deny');
+    for (const p of [
+      '.opencode/plugin/x.js',
+      '.claude/x.md',
+      '.mcp.json',
+      'opencode.json',
+      'opencode.jsonc',
+      '.OpenCode/plugin/x.js',
+      'a/.CLAUDE/x.md',
+      'OpenCode.JSON',
+      '.MCP.json',
+    ])
+      expect(decide({ edit }, 'edit', p), p).toBe('deny');
+    // Each refused write puts all of them in the conversation.
+    expect(Object.keys(edit).length).toBeLessThan(95);
     // A page about one stays a page.
-    expect(edit['**/opencode.*']).toBeUndefined();
+    for (const p of ['wiki/opencode.md', 'wiki/claude.md'])
+      expect(decide({ edit }, 'edit', p), p).toBe('allow');
   });
 
   it('says that OpenCode does not have the chosen model', async () => {

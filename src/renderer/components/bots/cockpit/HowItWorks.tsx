@@ -184,7 +184,8 @@ function HowItBuilds({ rules }: { rules: string[] }) {
           pull request. It builds one item at a time on a computer, takes
           nothing a colleague has, and does not work where the code is public.
           With OpenCode it needs version 1.17.20 or later, and does not build in
-          a repository that has an OpenCode plugin of its own.
+          a repository that has an OpenCode plugin of its own or names a git
+          address in opencode.json.
         </p>
         <p>
           <strong>What makes it stop.</strong> After three rounds of building

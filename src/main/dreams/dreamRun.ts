@@ -34,7 +34,7 @@ import {
   settledWithin,
 } from '../agents/endRun';
 
-/** A dream failed for this reason: a fixed phrase, never session text, a path or a program's output. */
+/** A dream failed for this reason: a fixed phrase, which can name a file by its path in the folder; never session text or a program's output. */
 export class DreamFailed extends Error {
   constructor(readonly reason: string) {
     super(reason);

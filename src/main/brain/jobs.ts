@@ -52,6 +52,9 @@ import {
 import { pluginRefusal } from '../bots/implement/opencodePlugins';
 import {
   DENY_GIT,
+  DENY_OPENCODE,
+  denyFiles,
+  denyFolders,
   denyNames,
   inEveryCase,
   UNATTENDED,
@@ -164,19 +167,12 @@ export function opencodeTerminalEnv(
   };
 }
 
-/** What no job on OpenCode writes, after the rules of its brain. On Windows OpenCode's rules leave the case alone. */
+/** What no job on OpenCode writes, after the rules of its brain: in every letter case (`DENY_OPENCODE`). */
 export const JOB_CLOSED: Record<string, 'deny'> = {
-  ...denyNames(AGENT_FILES),
-  ...(process.platform === 'win32'
-    ? {}
-    : {
-        ...denyNames(
-          AGENT_FILES.filter((n) => n.startsWith('.')).flatMap(inEveryCase),
-        ),
-        ...Object.fromEntries(
-          inEveryCase('opencode').map((n) => [`${n}.*`, 'deny' as const]),
-        ),
-      }),
+  // Claude Code's: `.claude` and `.mcp.json`.
+  ...denyFolders(inEveryCase('.c????e')),
+  ...denyFiles(inEveryCase('.m??.????')),
+  ...DENY_OPENCODE,
   ...DENY_GIT,
 };
 
