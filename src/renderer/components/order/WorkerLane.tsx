@@ -1,5 +1,4 @@
 import { type ReactNode, useState } from 'react';
-import type { AgentsDetected } from '../../../shared/agents';
 import {
   BOT_AGENT_LABELS,
   botAgentOf,
@@ -14,13 +13,8 @@ import type { BudgetToday } from '../../../shared/budgetToday';
 import { atLimitWords, type PlanLimit } from '../../../shared/planLimit';
 import { type BudgetStop, vendorOfModel } from '../../../shared/unattended';
 import { track } from '../../telemetry';
-import {
-  failure,
-  type Listed,
-  listSays,
-  modelsOf,
-  offHere,
-} from '../models/ModelChoice';
+import { failure, listSays, modelsOf, offHere } from '../models/ModelChoice';
+import type { Here, Listed } from '../models/useAgents';
 import { Lane, type LaneCard } from './Lane';
 import { type Option, StepEditor } from './StepEditor';
 import type { CardState } from './taskRow';
@@ -34,10 +28,7 @@ export type Budgets = {
 };
 
 /** The agents of this computer and the models they list, as `useAgents` reads them. */
-export type AgentsHere = {
-  listed: Listed;
-  detected: AgentsDetected | null;
-};
+export type AgentsHere = Here & { listed: Listed };
 
 /** The choice of agent that follows this computer's default. */
 const DEFAULT = 'default';
@@ -61,13 +52,14 @@ export function WorkerLane({
   standard,
   second,
   held,
+  firstHeld = null,
   secondHeld = null,
   onFirst,
   onSecond,
   onSwap,
   single,
   budgets,
-  agents: { listed, detected },
+  agents: { listed, detected, wantCodex },
   children,
 }: {
   work: 'bot' | 'brain';
@@ -90,6 +82,8 @@ export function WorkerLane({
   second: string | null;
   /** Another reason than a budget that it does not run. */
   held: string | null;
+  /** Why its first model alone cannot run. A budget that holds it hands over to the second all the same. */
+  firstHeld?: string | null;
   /** The same for its second model alone. */
   secondHeld?: string | null;
   /** Each tests and keeps the model; resolves to why not, or null. */
@@ -116,7 +110,7 @@ export function WorkerLane({
   const active = held
     ? -1
     : !stop[0]
-      ? !runs
+      ? !runs || firstHeld
         ? -1
         : 0
       : second && !stop[1] && !secondHeld
@@ -130,6 +124,7 @@ export function WorkerLane({
     stop[0] !== 'plan';
   const stateOf = (i: number): CardState => {
     if (i === 0 && held) return { tone: 'warn', text: held };
+    if (i === 0 && firstHeld) return { tone: 'warn', text: firstHeld };
     if (i === 1 && secondHeld) return { tone: 'warn', text: secondHeld };
     const s = stop[i];
     const limit = budgets.limit(i === 0 ? first : second);
@@ -165,6 +160,7 @@ export function WorkerLane({
   ];
 
   const show = (i: number | null) => {
+    if (i !== null && offered.includes('codex')) wantCodex();
     setOpen(i);
     setLooking(null);
     setProblem(null);
@@ -236,7 +232,7 @@ export function WorkerLane({
       }
       addLabel="Add a second"
       end={
-        held || !runs
+        held || !runs || (firstHeld && !stop[0])
           ? null
           : active === 1
             ? { tone: 'muted', text: `Moved to ${botModelLabel(second!)}` }

@@ -10,74 +10,15 @@ import {
   botModelLabel,
   botModelName,
   CLAUDE_BOT_MODELS,
-  CODEX_BOT,
   NO_PRICE,
   type BotAgent,
 } from '../../../shared/bots';
-import { api } from '../../api';
 import { defaultBrainAgent } from '../../brainAgent';
 import { useStore } from '../../store';
+import { type Listed, useAgents } from './useAgents';
 
 /** The choice of Agent that follows another one. */
 const DEFAULT = 'default';
-
-/** The models an agent lists itself, as bot model strings: undefined while reading, null when there is no list. */
-export type Listed = Record<'opencode' | 'codex', string[] | null | undefined>;
-
-/** The agents on this computer; null while they are looked for. */
-export function useDetected(): AgentsDetected | null {
-  const [detected, setDetected] = useState<AgentsDetected | null>(null);
-  useEffect(() => {
-    let live = true;
-    const look = async (again: boolean) => {
-      const a = await api().invoke('agents:detect', again);
-      if (!live) return;
-      setDetected(a);
-      // What is kept can be from before Codex was updated.
-      const { codex } = a.agents;
-      if (!again && codex?.found && codexOff(codex) !== null) await look(true);
-    };
-    look(false).catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, []);
-  return detected;
-}
-
-/** What the agents list themselves, and which are on this computer. */
-export function useAgents(): {
-  listed: Listed;
-  detected: AgentsDetected | null;
-} {
-  const [listed, setListed] = useState<Listed>({
-    opencode: undefined,
-    codex: undefined,
-  });
-  const detected = useDetected();
-  useEffect(() => {
-    let live = true;
-    const keep = (agent: keyof Listed, models: string[] | null) => {
-      if (live) setListed((l) => ({ ...l, [agent]: models }));
-    };
-    api()
-      .invoke('agents:opencodeModels')
-      .then(
-        (m) => keep('opencode', m),
-        () => keep('opencode', null),
-      );
-    api()
-      .invoke('agents:codexModels')
-      .then(
-        (m) => keep('codex', m && m.map((x) => `${CODEX_BOT}${x}`)),
-        () => keep('codex', null),
-      );
-    return () => {
-      live = false;
-    };
-  }, []);
-  return { listed, detected };
-}
 
 /** The models a person can pick for an agent. */
 export const modelsOf = (agent: BotAgent, listed: Listed): string[] =>
@@ -162,7 +103,13 @@ export function ModelChoice({
 }) {
   const go = useStore((s) => s.go);
   const id = useId();
-  const { listed, detected } = useAgents();
+  const { listed, detected, wantCodex } = useAgents();
+  const usesCodex = [saved, follow?.model ?? null].some(
+    (m) => m !== null && botAgentOf(m) === 'codex',
+  );
+  useEffect(() => {
+    if (usesCodex) wantCodex();
+  }, [usesCodex, wantCodex]);
   // An agent that is looked at while no model of it is picked yet.
   const [looking, setLooking] = useState<BotAgent | null>(null);
   // `own`: tested as its own model; else as what it follows.
@@ -181,16 +128,15 @@ export function ModelChoice({
   // While its own model is tested, the selects show that one; a test of the default leaves them as they are.
   const trying = testing?.own ? testing.model : null;
   const settled = trying ?? saved;
-  const standard = defaultBrainAgent(detected);
   const agent: BotAgent | typeof DEFAULT =
     (trying === null ? looking : null) ??
     (settled !== null
       ? botAgentOf(settled)
       : follow
         ? DEFAULT
-        : standard.found
-          ? standard.agent
-          : (offered.find((a) => detected?.agents[a].found) ?? standard.agent));
+        : (offered.find(
+            (a) => detected?.agents[a].found && offHere(a, detected) === null,
+          ) ?? defaultBrainAgent(detected).agent));
   const ofAgent = (m: string | null) =>
     m !== null && botAgentOf(m) === agent ? m : null;
   // What "Test again" tests: the model that is shown, or the default a bot follows.
@@ -198,7 +144,10 @@ export function ModelChoice({
   const shown = ofAgent(settled);
   const list = agent === DEFAULT ? [] : modelsOf(agent, listed);
   const notListed = (m: string) =>
-    agent === 'opencode' && !!listed.opencode && !listed.opencode.includes(m);
+    agent !== DEFAULT &&
+    agent !== 'claude' &&
+    !!listed[agent] &&
+    !listed[agent].includes(m);
   const models =
     shown !== null && !list.includes(shown) ? [shown, ...list] : list;
 
@@ -241,6 +190,16 @@ export function ModelChoice({
         tone: 'warn',
         text: whyNoCodex(detected?.agents.codex ?? null)!,
       };
+    // OpenCode's bots are held then: that goes before what the hold says.
+    const isGone = shown !== null && notListed(shown);
+    if (isGone && agent === 'opencode')
+      return {
+        tone: 'warn',
+        text: 'OpenCode does not list this model any more. Choose another.',
+      };
+    // A list that is missing stops no run, so what holds the model is said first.
+    const own = inUse && status?.(inUse, answered === inUse);
+    if (own) return own;
     const ofList = agent === DEFAULT ? null : listSays(agent, listed);
     if (ofList) return ofList;
     if (agent !== DEFAULT && shown === null)
@@ -250,14 +209,13 @@ export function ModelChoice({
             tone: 'muted',
             text: 'Nothing changes until a model you pick here answers.',
           };
-    if (shown !== null && notListed(shown))
+    if (isGone)
       return {
         tone: 'warn',
-        text: 'OpenCode does not list this model any more. Choose another.',
+        text: 'Codex does not list this model any more. The bot still tries it; choose another if it fails.',
       };
     if (inUse === null) return { tone: 'muted', text: 'No agent chosen yet' };
-    const own = status?.(inUse, answered === inUse);
-    return own ?? { tone: 'green', text: 'Tested, ready' };
+    return { tone: 'green', text: 'Tested, ready' };
   };
   const said = line();
   const changeLimit: ReactNode = (
@@ -282,6 +240,7 @@ export function ModelChoice({
             className="field"
             value={agent}
             disabled={testing !== null}
+            onFocus={wantCodex}
             onChange={(e) => {
               if (e.target.value === DEFAULT) return void unfollow();
               setFailed(null);

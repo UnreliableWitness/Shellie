@@ -1,6 +1,12 @@
 import type { AgentId } from '../../../shared/agents';
 import { taskLine } from '../../../shared/agentRoles';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -24,6 +30,7 @@ import { sampleBuilding } from '../../test-helpers/buildFixtures';
 import { type FakeHandlers, installFakeApi } from '../../test-helpers/fakeApi';
 import { bothHaveRoom } from '../../test-helpers/roomFixture';
 import { onlyAgent } from '../../../shared/terminals';
+import { forgetLook } from '../models/useAgents';
 import { taskRow } from './taskRow';
 import { WorkOrder } from './WorkOrder';
 
@@ -104,9 +111,10 @@ const lit = (l: HTMLElement) =>
 const inLane = (l: HTMLElement, name: string | RegExp) =>
   within(l).getByRole('button', { name });
 
-beforeEach(() =>
-  useStore.setState({ connections: [], notices: [], settings: null }),
-);
+beforeEach(() => {
+  forgetLook();
+  useStore.setState({ connections: [], notices: [], settings: null });
+});
 
 it('shows who starts and who takes over, and what a used budget would do, without changing anything', async () => {
   const api = show({ settings: { taskOrder: [OPUS, ASTRA] } });
@@ -343,6 +351,53 @@ describe('Codex', () => {
     await waitFor(() => expect(cards(l)[0]).toContain(why));
     expect(cards(l)[0]).toContain('Codexgpt-5.6-luna');
     expect(lit(l)).toBeNull();
+  });
+
+  it('hands over to the second when its budget is used, also where it is missing', async () => {
+    show({
+      bots: [{}],
+      botSettings: {
+        agents: { triage: LUNA },
+        seconds: { triage: 'claude-code:haiku' },
+      },
+      api: api(null),
+    });
+    const l = await lane('Triage');
+    const why = 'Codex is not on this computer';
+    await waitFor(() => expect(cards(l)[0]).toContain(why));
+    // With room, the first is what it starts on.
+    expect(lit(l)).toBeNull();
+    expect(l).not.toHaveTextContent('Waits until a budget has room again.');
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Try OpenAI used up' }),
+    );
+    expect(lit(l)).toContain('Haiku');
+    expect(cards(l)[0]).toContain(why);
+    expect(l).toHaveTextContent('Moved to Claude Code · Haiku');
+  });
+
+  it('is looked for again where a bot uses it, or a bot’s card is opened, not a brain’s', async () => {
+    const looks = (x: ReturnType<typeof show>) =>
+      x.calls.filter((c) => c.channel === 'agents:detect' && c.args[0]).length;
+    const detect = {
+      'agents:detect': (force?: boolean) => here(force ? '0.180.0' : null),
+    };
+    const page = show({ brain: {}, bots: [{}], api: api(null, detect) });
+    await userEvent.click(inLane(await lane('Brain Shop'), /^Brain Shop, 1/));
+    expect(looks(page)).toBe(0);
+    const l = await lane('Triage');
+    await userEvent.click(inLane(l, /^Triage, 1/));
+    await waitFor(() => expect(inLane(l, 'Codex')).toBeEnabled());
+    expect(looks(page)).toBe(1);
+    cleanup();
+    forgetLook();
+    show({
+      bots: [{}],
+      botSettings: { agents: { triage: LUNA } },
+      api: api(null, detect),
+    });
+    const uses = await lane('Triage');
+    await waitFor(() => expect(lit(uses)).toContain('gpt-5.6-luna'));
   });
 
   it('a second on it cannot take over where it is too old', async () => {

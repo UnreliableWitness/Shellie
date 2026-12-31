@@ -1,11 +1,19 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultBots, NO_PRICE } from '../../../shared/bots';
 import type { BotCard, BotsView } from '../../../shared/botView';
 import { useStore } from '../../store';
 import { botCard, botsView, MODEL } from '../../test-helpers/botFixtures';
 import { installFakeApi } from '../../test-helpers/fakeApi';
+import { forgetLook } from '../models/useAgents';
 import { AgentPicker } from './AgentPicker';
 
 const HAIKU = 'claude-code:haiku';
@@ -83,9 +91,10 @@ const later = <T,>() => {
   return { promise, answer, fail };
 };
 
-beforeEach(() =>
-  useStore.setState({ screen: { kind: 'bot', botId: 'triage' }, notices: [] }),
-);
+beforeEach(() => {
+  forgetLook();
+  useStore.setState({ screen: { kind: 'bot', botId: 'triage' }, notices: [] });
+});
 
 describe('the agent picker', () => {
   it('a bot that follows the default says which that is, with no model to pick', async () => {
@@ -288,7 +297,8 @@ describe('the agent picker', () => {
       'agents:detect': () => found(true, version),
       'agents:codexModels': () => ['gpt-6.3-astra', 'gpt-5.6-luna'],
     });
-    const option = (name: string) => screen.findByRole('option', { name });
+    const option = (name: string | RegExp) =>
+      screen.findByRole('option', { name });
 
     it('a bot can get one of the models Codex lists, tested as Codex’s', async () => {
       const api = show(viewWith(null), codex());
@@ -362,12 +372,113 @@ describe('the agent picker', () => {
       },
     );
 
-    it('one that looked too old is looked at again: it may be updated by now', async () => {
-      show(viewWith(null), {
+    const looks = (api: ReturnType<typeof show>) =>
+      api.sent('agents:detect').filter(([again]) => again).length;
+    /** Codex is only there for who looks past the kept answer. */
+    const now = (was: string | null): Extra => ({
+      ...codex(),
+      'agents:detect': (force) => found(true, force ? '0.181.0' : was),
+    });
+
+    it.each(['0.179.0', null])(
+      'one that is %s is looked at again once a person opens the picker',
+      async (was) => {
+        const api = show(viewWith(null), now(was));
+        expect(await option(/^Codex \(/)).toBeDisabled();
+        expect(looks(api)).toBe(0);
+        await userEvent.click(agent());
+        await waitFor(async () => expect(await option('Codex')).toBeEnabled());
+        expect(looks(api)).toBe(1);
+      },
+    );
+
+    it.each([ASTRA, null])(
+      'and by itself where a bot (%s) or the default uses it',
+      async (own) => {
+        const api = show(viewWith(own, ASTRA), now(null));
+        await waitFor(() => expect(looks(api)).toBe(1));
+        expect(await screen.findByText('Tested, ready')).toBeVisible();
+      },
+    );
+
+    it('pickers that open together share one look; a later return to the window looks again', async () => {
+      const api = show(viewWith(ASTRA), codex(null));
+      render(
+        <AgentPicker
+          project="c1"
+          view={viewWith(ASTRA)}
+          botId="triage"
+          from="cockpit"
+        />,
+      );
+      await waitFor(() =>
+        expect(
+          screen.getAllByText('Codex is not on this computer.'),
+        ).toHaveLength(2),
+      );
+      await waitFor(() => expect(looks(api)).toBe(1));
+      const back = () => act(async () => void fireEvent.focus(window));
+      await back();
+      expect(looks(api)).toBe(1);
+      const at = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+      try {
+        await back();
+        expect(looks(api)).toBe(2);
+      } finally {
+        at.mockRestore();
+      }
+    });
+
+    it('its list is read again on return to the window, until there is one', async () => {
+      let list: string[] | null = null;
+      const api = show(viewWith(null), {
         ...codex(),
-        'agents:detect': (force) => found(true, force ? '0.181.0' : '0.179.0'),
+        'agents:codexModels': () => list,
       });
-      expect(await option('Codex')).toBeEnabled();
+      await option('Codex');
+      await pick(agent(), 'codex');
+      await screen.findByText(/^Open Codex once/);
+      list = ['gpt-6.3-astra'];
+      await act(async () => void fireEvent.focus(window));
+      expect(await option('gpt-6.3-astra')).toBeVisible();
+      await act(async () => void fireEvent.focus(window));
+      expect(api.sent('agents:codexModels')).toHaveLength(2);
+    });
+
+    it('a hold is said before a missing list', async () => {
+      show(
+        viewWith(ASTRA, HAIKU, {
+          hold: { why: 'agent-off', reason: 'No usage left' },
+        }),
+        { ...codex(), 'agents:codexModels': () => null },
+      );
+      await option('Codex');
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Switched off here after failing. Test it again.',
+      );
+    });
+
+    it('a saved model Codex lost is marked, and said to be tried still', async () => {
+      show(viewWith('codex:gpt-5-old'), codex());
+      expect(await option('gpt-5-old (not listed any more)')).toBeVisible();
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Codex does not list this model any more. The bot still tries it; choose another if it fails.',
+      );
+    });
+
+    it('a default does not start on one that is too old', async () => {
+      const both = found(false, '0.179.0');
+      const old = {
+        ...both,
+        agents: { ...both.agents, claude: both.agents.copilot },
+      };
+      show(
+        viewWith(null, null),
+        { ...codex(), 'agents:detect': () => old },
+        null,
+      );
+      await option('Codex (Needs Codex 0.180.0 or later)');
+      expect(agent()).toHaveValue('claude');
     });
 
     it('one that never read its list says what to do', async () => {

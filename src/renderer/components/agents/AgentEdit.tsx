@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect } from 'react';
 import {
   AGENTS,
   agentCard,
@@ -31,7 +31,7 @@ import {
   useModelTest,
 } from '../models/taskModels';
 import { ModelTestNote } from '../models/ModelTestNote';
-import { useDetected } from '../models/ModelChoice';
+import { useDetected } from '../models/useAgents';
 import { Choice } from '../order/StepEditor';
 
 /** Saves one change of the settings; false when that failed. */
@@ -97,7 +97,8 @@ const orList = (names: string[]): string =>
 
 /** What Codex cannot do for bots and brains that the others can. */
 function CodexForBots() {
-  const detected = useDetected();
+  const { detected, wantCodex } = useDetected();
+  useEffect(wantCodex, [wantCodex]);
   const isOld = codexOff(detected?.agents.codex ?? null) !== null;
   return (
     <>

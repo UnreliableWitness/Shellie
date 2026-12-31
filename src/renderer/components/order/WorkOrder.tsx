@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   BOT_AGENTS,
   botAgentOf,
@@ -35,7 +35,8 @@ import { healthUsed, shareOf } from '../cost/limitWords';
 import { Loading } from '../ui/LoadState';
 import { HelpTip } from '../ui/HelpTip';
 import { BrainWorkModels, keepBrainModel } from '../models/BrainModels';
-import { offHere, useAgents } from '../models/ModelChoice';
+import { offHere } from '../models/ModelChoice';
+import { useAgents } from '../models/useAgents';
 import { LeftBar } from './Lane';
 import { TaskLane } from './TaskLane';
 import { type AgentsHere, type Budgets, WorkerLane } from './WorkerLane';
@@ -209,10 +210,17 @@ function BotLane({
   const { id, name, kind } = card.bot;
   const { hold } = card;
   const first = botModelOf(s, id);
+  const second = s.seconds?.[id] ?? null;
+  const { detected, wantCodex } = rest.agents;
+  const usesCodex = [first, second].some(
+    (m) => m !== null && botAgentOf(m) === 'codex',
+  );
+  useEffect(() => {
+    if (usesCodex) wantCodex();
+  }, [usesCodex, wantCodex]);
   /** A Codex that cannot run here: known before a run fails on it. */
   const noCodex = (model: string | null): string | null => {
     if (model === null || botAgentOf(model) !== 'codex') return null;
-    const { detected } = rest.agents;
     const off = offHere('codex', detected);
     return off && !detected?.agents.codex.found ? `Codex is ${off}` : off;
   };
@@ -240,16 +248,16 @@ function BotLane({
             .invoke('bot:useDefault', project, id)
             .then(() => null, errorMessage),
       }}
-      second={s.seconds?.[id] ?? null}
+      second={second}
       held={
         NOT_ON[card.state] ??
         pausedFor(view, card) ??
-        noCodex(first) ??
         (!hold || BY_BUDGET.has(hold.why) || hold.why === 'no-model'
           ? null
           : (hold.reason ?? 'It waits, see its page'))
       }
-      secondHeld={card.secondHold ?? noCodex(s.seconds?.[id] ?? null)}
+      firstHeld={noCodex(first)}
+      secondHeld={card.secondHold ?? noCodex(second)}
       onSwap={() =>
         api()
           .invoke('bot:swap', project, id)
