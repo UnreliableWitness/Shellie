@@ -1,5 +1,5 @@
 import { rulesIn } from '../test-helpers/opencodeRules';
-import { onlyTools } from '../agents/opencodeUnattended';
+import { AGENT, onlyTools } from '../agents/opencodeUnattended';
 import { describe, expect, it } from 'vitest';
 import {
   PR_PROMPT_MAX,
@@ -160,7 +160,7 @@ describe('the OpenCode writer', () => {
       '--format',
       'json',
       '--agent',
-      'shellie',
+      AGENT,
       '--title',
       'Shellie PR description',
     ]);

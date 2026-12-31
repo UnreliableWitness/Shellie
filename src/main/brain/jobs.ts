@@ -8,6 +8,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  realpath,
   rm,
   stat,
   writeFile,
@@ -15,6 +16,8 @@ import {
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { errorMessage } from '../../shared/errors';
+import { checkoutTop } from '../agents/checkout';
+import { toRel } from '../paths';
 import { dayKey } from '../../shared/time';
 import {
   BRAIN_JOB_TITLE,
@@ -44,47 +47,45 @@ import {
   opencodeStep,
   progressLog,
 } from '../ask/steps';
+import { TOOLS_TOKEN } from '../agents/closedCodex';
 import {
   CLAUDE_UNATTENDED,
-  denyRulesIn,
+  closedInClaude,
   PERSON_SETTINGS,
 } from '../agents/claudeUnattended';
+import type { FolderRules } from '../agents/folderRules';
 import { pluginRefusal } from '../bots/implement/opencodePlugins';
+import { AS_AGENT, rulesOf, unattendedEnv } from '../agents/opencodeUnattended';
 import {
-  AS_AGENT,
-  DENY_GIT,
-  DENY_OPENCODE,
-  denyFiles,
-  denyFolders,
-  denyNames,
-  inEveryCase,
-  onlyTools,
-  unattendedEnv,
-} from '../agents/opencodeUnattended';
-import {
+  closedIn,
   personRules,
   SettingsRefusal,
-  type PersonRules,
 } from '../agents/opencodePerson';
 import { guardedRun, UnguardedRun } from '../agents/opencodeWriteGuard';
 import { jobSubject } from './brainCommits';
 import { brainJobReason } from './jobReason';
-import { opencodeResultWithSession } from './opencodeResult';
-import { acquireLock, releaseLock, writeState } from './state';
 import {
-  AGENT_FILES,
-  BRAIN_CLAUDE_PERMISSIONS,
-  brainOpencodePermission,
-  opencodeAsk,
-} from './templates';
+  claudeJobSettings,
+  claudeServers,
+  jobNote,
+  opencodeJobConfig,
+  pastProxy,
+  startJobTools,
+  whyLinked,
+  whyNoHistory,
+  type JobTools,
+} from './jobTools';
+import { opencodeResultWithSession } from './opencodeResult';
+import { acquireLock, readState, releaseLock, writeState } from './state';
+import { brainOpencodePermission, opencodeAsk } from './templates';
 
 const MAX_JOBS = 50;
 const JOB_TIMEOUT_MS = 600_000;
 /** A long read is read from many pages and written in one go: it gets twice the time of another job. */
 const WRITE_TIMEOUT_MS = 1_200_000;
 
-/** What a brain job can do: read, search, write and edit files, and run the git commands its settings allow. */
-const JOB_TOOLS = 'Read,Glob,Grep,Write,Edit,Bash';
+/** What a brain job can do by itself: read, search, write and edit files. Shellie does the rest for it (`jobTools.ts`). */
+const JOB_TOOLS = 'Read,Glob,Grep,Write,Edit';
 
 function brainJobFlags(model: BrainModel, tools = JOB_TOOLS): string[] {
   return [
@@ -98,8 +99,7 @@ function brainJobFlags(model: BrainModel, tools = JOB_TOOLS): string[] {
     '--permission-mode',
     'acceptEdits',
     // The tools a skill uses and no others: every tool a run has is described to the model on each request, and the
-    // full set costs about 16,000 tokens a request more than these six (measured 2026-12-16). Bash is for the git
-    // commands the brain's settings allow.
+    // full set costs about 16,000 tokens a request more than these and Bash (measured 2026-12-16).
     // No tools at all is one argument, `--tools=`: an empty argument of its own is lost on Windows through an npm
     // shim's PowerShell command line (checked with the real CLI on 2026-12-22: `--tools=` gives none).
     ...(tools === '' ? ['--tools='] : ['--tools', tools]),
@@ -172,43 +172,6 @@ export function opencodeTerminalEnv(
       permission: brainOpencodePermission(),
       ...(plugin ? { plugin: [plugin] } : {}),
     }),
-  };
-}
-
-/** What no job on OpenCode writes, after the rules of its brain: in every letter case (`DENY_OPENCODE`). */
-export const JOB_CLOSED: Record<string, 'deny'> = {
-  // Claude Code's: `.claude` and `.mcp.json`.
-  ...denyFolders(inEveryCase('.c????e')),
-  ...denyFiles(inEveryCase('.m??.????')),
-  ...DENY_OPENCODE,
-  ...DENY_GIT,
-};
-
-/** An OpenCode job's env: the same rules, and what every run without a person gets (`opencodeUnattended.ts`). */
-export function opencodeJobEnv(
-  /** The brain's folder. */
-  dir: string,
-  base: Record<string, string>,
-  /** A job's own permissions in place of the brain's (a relate job's); left out, the brain's. */
-  permission: JobRights['opencodePermission'] = brainOpencodePermission(),
-  person?: PersonRules,
-): Record<string, string> {
-  const { edit } = permission as { edit?: unknown };
-  return {
-    ...unattendedEnv(dir, base),
-    OPENCODE_CONFIG_CONTENT: JSON.stringify(
-      onlyTools(
-        {
-          ...permission,
-          ...(edit !== null && typeof edit === 'object'
-            ? { edit: { ...edit, ...JOB_CLOSED } }
-            : {}),
-          // No job works with helpers.
-          task: 'deny',
-        },
-        person,
-      ),
-    ),
   };
 }
 
@@ -291,6 +254,42 @@ function opencodeInput(kind: string, input: string): string {
   return opencodeAsk(kind, argument);
 }
 
+/** Whether a job is about what changed since an earlier commit, so it is of no use without git's history. */
+const needsHistory = (job: BrainJob, input: string): boolean =>
+  (job.kind === 'sync' && !isBookJob(job)) ||
+  (job.kind === 'write' && input.startsWith('/write update '));
+
+/** Its answer rests on less than it needed, so what it wrote is put back. */
+class NotKept extends Error {}
+const NOT_FOUND =
+  'The agent could not reach Shellie’s tools for this job, so nothing was kept.';
+const NOT_ASKED =
+  'The agent did not look at what changed, so nothing was kept.';
+
+/** Whether a line of the agent's output shows that it began without the tools of the job. */
+function beganWithout(line: string, tools: JobTools): boolean {
+  const isClaude = line.includes('"mcp_servers"');
+  if (!isClaude && !line.includes('"step_start"')) return false;
+  let e: { type?: unknown; subtype?: unknown; mcp_servers?: unknown };
+  try {
+    e = JSON.parse(line) as typeof e;
+  } catch {
+    return false;
+  }
+  // OpenCode says nothing of its servers, but asks for the tools before its first step.
+  if (e.type === 'step_start') return !tools.wasFound();
+  return (
+    e.type === 'system' &&
+    e.subtype === 'init' &&
+    Array.isArray(e.mcp_servers) &&
+    !e.mcp_servers.some(
+      (x: { name?: unknown; status?: unknown }) =>
+        x?.name === 'shellie' &&
+        (x.status === 'connected' || x.status === 'pending'),
+    )
+  );
+}
+
 /** A job's own rights: Claude Code's tools, extra flags, settings and model, OpenCode's permission. */
 export type JobRights = {
   claudeTools: string;
@@ -327,27 +326,41 @@ export async function sweepSettingsFolders(base = tmpdir()): Promise<void> {
   );
 }
 
+/** What Claude Code gets in a file for one of its flags. */
+type FlagFiles = { '--settings': object; '--mcp-config'?: object };
+
 /**
- * Runs `use` with a settings file holding `settings` and what every run without a person gets; the file's folder is
- * removed after.
+ * Runs `use` with a file for each of the flags, holding its value; their folder is removed after. The settings get what
+ * every run without a person has.
  */
-export async function withSettingsFile<T>(
-  settings: object,
-  use: (file: string) => Promise<T>,
+async function withFlagFiles<T>(
+  files: FlagFiles,
+  use: (flags: string[]) => Promise<T>,
 ): Promise<T> {
   await sweepSettingsFolders();
   const dir = await mkdtemp(path.join(tmpdir(), SETTINGS_PREFIX));
   try {
-    const file = path.join(dir, 'settings.json');
-    await writeFile(
-      file,
-      JSON.stringify({ ...settings, env: CLAUDE_UNATTENDED }),
-    );
-    return await use(file);
+    const flags: string[] = [];
+    for (const [flag, value] of Object.entries({
+      ...files,
+      '--settings': { ...files['--settings'], env: CLAUDE_UNATTENDED },
+    })) {
+      const file = path.join(dir, `${flag.replace(/^-+/, '')}.json`);
+      await writeFile(file, JSON.stringify(value));
+      flags.push(flag, file);
+    }
+    return await use(flags);
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
+
+/** The same with a settings file only. */
+export const withSettingsFile = <T>(
+  settings: object,
+  use: (file: string) => Promise<T>,
+): Promise<T> =>
+  withFlagFiles({ '--settings': settings }, ([, file]) => use(file!));
 
 /**
  * What Claude Code gets on stdin for a brain's skill, given as `/<skill> <argument>`: the skill's own text, then the
@@ -371,30 +384,6 @@ export async function claudeSkillInput(
       ? `\n\nARGUMENTS: ${argument}`
       : '';
   return `Follow the \`${kind}\` skill of this brain exactly. Base directory for this skill: ${path.dirname(file)}\n\n${filled}${after}`;
-}
-
-/** The settings of a brain job on Claude Code: the brain's rules, the rules its folder adds, and the job's own. */
-async function jobSettings(
-  dir: string,
-  own?: JobRights['claudeSettings'],
-): Promise<object> {
-  const { allow, deny } = BRAIN_CLAUDE_PERMISSIONS;
-  return {
-    permissions: {
-      allow,
-      deny: [
-        ...new Set([
-          ...deny,
-          ...Object.keys(denyNames(AGENT_FILES)).flatMap((p) => [
-            `Edit(${p})`,
-            `Write(${p})`,
-          ]),
-          ...(await denyRulesIn(dir)),
-          ...(own?.permissions.deny ?? []),
-        ]),
-      ],
-    },
-  };
 }
 
 /** What a hook's `promptFor` answers: the default prompt (undefined), its own, or a text for a job with nothing to do. */
@@ -985,6 +974,7 @@ export class BrainJobRunner {
     let agentRan = false;
     // Its run ended and its output is being kept (the commit and its checks).
     let keeping = false;
+    let tools = null as JobTools | null;
     try {
       job.status = 'running';
       job.startedAt = this.now().toISOString();
@@ -1000,12 +990,30 @@ export class BrainJobRunner {
           // Nothing for the agent to do: nothing changed, so there is nothing to commit.
           job.result = input.skip;
         } else {
+          const asked = input ?? prompt(job);
+          const ownRights = d.rights?.(job);
+          if (OWN_RIGHTS.has(job.kind) && !ownRights)
+            throw new Error(NO_RIGHTS);
+          if (!ownRights) {
+            const why =
+              (await whyLinked(dir)) ??
+              (needsHistory(job, asked) ? await whyNoHistory(dir) : null);
+            if (why) throw new Error(why);
+          }
           agentRan = true;
           await this.runSkill(
             brainId,
             dir,
             job,
-            input ?? prompt(job),
+            asked,
+            ownRights,
+            async (closed) => {
+              if (ownRights) return null;
+              agentRan = false;
+              tools = await startJobTools(dir, stop.signal, closed);
+              agentRan = true;
+              return tools;
+            },
             stop.signal,
             // Its result is being kept from here: a Stop now would say nothing was changed while it was.
             () => {
@@ -1018,6 +1026,8 @@ export class BrainJobRunner {
         job.status = 'done';
       }
     } catch (e) {
+      // Before anything is put back: a call that is under way could still change a file.
+      await tools?.close();
       if (stop.signal.aborted) {
         // Stopped by the person: not a failure, and nothing it wrote is kept.
         job.status = 'stopped';
@@ -1050,7 +1060,7 @@ export class BrainJobRunner {
         // hand edit, with no Take back.
         if (
           agentRan &&
-          d.unattended?.(job) &&
+          (d.unattended?.(job) || e instanceof NotKept) &&
           !NOTHING_TO_PUT_BACK.has(job.kind)
         )
           await d
@@ -1063,6 +1073,7 @@ export class BrainJobRunner {
             );
       }
     } finally {
+      await tools?.close();
       l.stop = null;
       if (!heldBack) job.endedAt = this.now().toISOString();
       await releaseLock(dir).catch(() => undefined);
@@ -1092,7 +1103,12 @@ export class BrainJobRunner {
     dir: string,
     job: BrainJob,
     input: string,
-    signal: AbortSignal,
+    ownRights: JobRights | undefined,
+    /** Starts Shellie's tools, held to what the agent's own rules close; null for a job with rights of its own. */
+    start: (
+      closed: Pick<FolderRules, 'closed' | 'isClosed'>,
+    ) => Promise<JobTools | null>,
+    stop: AbortSignal,
     keeping: () => void,
   ): Promise<void> {
     const d = this.deps;
@@ -1103,13 +1119,23 @@ export class BrainJobRunner {
         : job.kind === 'sync'
           ? SYNC_TIMEOUT_MS
           : JOB_TIMEOUT_MS);
-    const ownRights = d.rights?.(job);
-    if (OWN_RIGHTS.has(job.kind) && !ownRights) throw new Error(NO_RIGHTS);
+    let tools: JobTools | null = null;
+    const without = new AbortController();
+    const signal = AbortSignal.any([stop, without.signal]);
+    const look = (line: string) => {
+      if (tools && beganWithout(line, tools)) without.abort();
+    };
+    const syncedTo = async () =>
+      (await readState(dir)).state?.lastSyncCommit ?? null;
+    const before = await syncedTo();
     let result: string;
     let sessionId: string | null;
     let resultLine: string | null = null;
     const work = WORK_OF[job.kind];
     // The steps only: what the agent writes as it thinks is not shown.
+    const env = ownRights
+      ? d.env(brainId)
+      : { ...d.env(brainId), ...pastProxy(d.env(brainId)) };
     const log = progressLog((p) => d.progress?.(brainId, job.id, p), {
       everyMs: 1000,
     });
@@ -1123,14 +1149,22 @@ export class BrainJobRunner {
         if (refusal) throw new Error(refusal);
         // Rights of its own are to read only.
         const run = ownRights ? d.run : guardedRun(d.run);
-        const base = d.env(brainId);
+        const jobEnv = unattendedEnv(dir, env);
         const person = await personRules(d, {
           cwd: dir,
-          env: unattendedEnv(dir, base),
+          env: jobEnv,
           signal,
         }).catch((e: unknown) => {
           throw opencodeFailure(e);
         });
+        const configOf = (t: JobTools | null) =>
+          opencodeJobConfig(t, ownRights?.opencodePermission, person);
+        const at = await realpath(dir);
+        const top = (await checkoutTop(at)) ?? at;
+        tools = await start({
+          isClosed: closedIn(rulesOf(configOf(null)), toRel(top, at)),
+        });
+        const config = configOf(tools);
         const stdout = await run(
           d.platform.opencodeCommand(
             undefined,
@@ -1138,19 +1172,20 @@ export class BrainJobRunner {
           ),
           {
             cwd: dir,
-            input: opencodeInput(job.kind, input),
+            input: [
+              ...(tools ? [jobNote('opencode')] : []),
+              opencodeInput(job.kind, input),
+            ].join('\n\n'),
             timeoutMs,
-            env: opencodeJobEnv(
-              dir,
-              base,
-              // A job with rights of its own (a relate job: reading only) runs on those.
-              ownRights?.opencodePermission,
-              person,
-            ),
+            env: {
+              ...jobEnv,
+              OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
+            },
             signal,
             agent: { tool: 'opencode' },
             ownGroup: true,
             onLine: (line) => {
+              look(line);
               const step = opencodeStep(line, dir);
               if (step) log.step(step);
             },
@@ -1169,27 +1204,39 @@ export class BrainJobRunner {
             : own;
         job.ranOn = model;
         const asked = await claudeSkillInput(dir, input);
-        const stdout = await withSettingsFile(
-          await jobSettings(dir, ownRights?.claudeSettings),
-          (settings) =>
+        const servers = await start({ closed: await closedInClaude(dir, env) });
+        tools = servers;
+        const stdout = await withFlagFiles(
+          {
+            '--settings': await claudeJobSettings(
+              dir,
+              ownRights?.claudeSettings,
+            ),
+            ...(servers && { '--mcp-config': claudeServers(servers) }),
+          },
+          (files) =>
             d
               .run(
-                d.platform.claudeCommand(null, [
+                d.platform.claudeCommand(servers ? jobNote('claude') : null, [
                   ...brainJobFlags(model, ownRights?.claudeTools),
                   ...(ownRights?.claudeFlags ?? []),
-                  '--settings',
-                  settings,
+                  ...files,
                 ]),
                 {
                   cwd: dir,
                   input: asked,
                   timeoutMs,
-                  env: { ...d.env(brainId), ...CLAUDE_UNATTENDED },
+                  env: {
+                    ...env,
+                    ...CLAUDE_UNATTENDED,
+                    ...(servers && { [TOOLS_TOKEN]: servers.token }),
+                  },
                   signal,
                   agent: { tool: 'claude-code' },
                   onLine: (line) => {
                     // Kept as it passes: a long run prints more than the runner collects, and the result comes last.
                     if (isClaudeResultLine(line)) resultLine = line;
+                    look(line);
                     const step = claudeEvent(line, dir)?.step;
                     if (step) log.step(step);
                   },
@@ -1203,11 +1250,19 @@ export class BrainJobRunner {
           ? claudeResultWithSession(resultLine)
           : claudeStreamResult(stdout));
       }
+    } catch (e) {
+      throw without.signal.aborted ? new NotKept(NOT_FOUND) : e;
     } finally {
       log.stop();
     }
     // Stopped as the run ended: nothing of it is kept.
-    if (signal.aborted) throw new Error('stopped');
+    if (stop.aborted) throw new Error('stopped');
+    if (tools && needsHistory(job, input)) {
+      const why = tools.whyNothing();
+      if (why) throw new NotKept(why);
+      if (!tools.toldChanges() && (await syncedTo()) !== before)
+        throw new NotKept(NOT_ASKED);
+    }
     keeping();
     job.result = result;
     job.sessionId = sessionId;

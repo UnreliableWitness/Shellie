@@ -1,4 +1,5 @@
 import { existsSync, statSync } from 'node:fs';
+import { isOwnAgent } from '../agents/opencodeUnattended';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -77,7 +78,8 @@ export function parseOpenCodeMessage(
     !d.modelID
   )
     return null;
-  const agent = d.agent ?? d.mode;
+  const named = d.agent ?? d.mode;
+  const agent = named && isOwnAgent(named) ? 'shellie' : named;
   return {
     id: `oc:${id}`,
     tool: 'opencode',

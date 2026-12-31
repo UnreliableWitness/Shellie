@@ -1,3 +1,4 @@
+import { AGENT } from '../agents/opencodeUnattended';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -47,7 +48,7 @@ describe('dreamArgs', () => {
       '--format',
       'json',
       '--agent',
-      'shellie',
+      AGENT,
       '--title',
       'Shellie dream p-1: propose',
       '-m',
@@ -83,7 +84,7 @@ describe('dreamEnv', () => {
     const c = config();
     expect(c.model).toBe(MODEL);
     expect(c.small_model).toBe(MODEL);
-    expect(c.default_agent).toBe('shellie');
+    expect(c.default_agent).toBe(AGENT);
     for (const name of [
       'build',
       'plan',
@@ -92,7 +93,7 @@ describe('dreamEnv', () => {
       'title',
       'summary',
       'compaction',
-      'shellie',
+      AGENT,
     ])
       expect(c.agent[name].model).toBe(MODEL);
     // Nothing is open for another agent.

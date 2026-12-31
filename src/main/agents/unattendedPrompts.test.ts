@@ -27,7 +27,7 @@ import { createTaskWriter } from '../prDraft/taskWriter';
 import { claudeSettingsFile } from '../services/claudeTheme';
 import { createAgentLaunch } from '../tasks/agentLaunch';
 import { fakeClaudeModel, ownClaudeHome } from '../test-helpers/claudeModel';
-import { ownOpencodeHome } from '../test-helpers/opencodeHome';
+import { ownOpencodeHome, STAND_IN_ONLY } from '../test-helpers/opencodeHome';
 import { decide, rulesIn } from '../test-helpers/opencodeRules';
 import { withSettings } from '../test-helpers/writeGuard';
 import { fakeModel } from '../test-helpers/opencodeModel';
@@ -604,6 +604,7 @@ describe('text in a prompt is only text', () => {
     /** The person's, in a home of the test's own. */
     const settings = (config: object) => {
       const { port } = model.server.address() as AddressInfo;
+      for (const [k, v] of Object.entries(STAND_IN_ONLY)) vi.stubEnv(k, v);
       put(
         path.join(
           ownOpencodeHome(root),
@@ -679,7 +680,7 @@ describe('text in a prompt is only text', () => {
 
     const list = { '*': 'deny', 'open/**': 'allow' };
     /** What the person has, and what a run cannot do then. */
-    const TOOLS: [string, object, { read?: 1; grep?: 1; git?: 1 }][] = [
+    const TOOLS: [string, object, { read?: 1; grep?: 1 }][] = [
       ['a list to read', { permission: { read: list } }, { read: 1 }],
       [
         'a list that asks, for the build agent',
@@ -689,44 +690,17 @@ describe('text in a prompt is only text', () => {
       ['no grep', { permission: { grep: 'deny' } }, { grep: 1 }],
       ['an ask for grep', { permission: { grep: 'ask' } }, { grep: 1 }],
       ['grep switched off', { tools: { grep: false } }, { grep: 1 }],
-      ['no bash', { permission: { bash: 'deny' } }, { git: 1 }],
-      [
-        'no bash for the build agent',
-        { agent: { build: { permission: { bash: 'deny' } } } },
-        { git: 1 },
-      ],
-      [
-        'a command for the build agent',
-        {
-          agent: { build: { permission: { bash: { 'git status*': 'deny' } } } },
-        },
-        { git: 1 },
-      ],
-      [
-        'a command',
-        {
-          permission: {
-            bash: {
-              '*': 'ask',
-              'git status*': 'allow',
-              'git status --short*': 'deny',
-            },
-          },
-        },
-        { git: 1 },
-      ],
       [
         'a default agent of their own',
         {
           default_agent: 'mine',
           agent: {
             build: { permission: { grep: 'deny' } },
-            mine: { permission: { read: list, bash: 'deny' } },
+            mine: { permission: { read: list, bash: 'allow' } },
           },
         },
-        { read: 1, git: 1 },
+        { read: 1 },
       ],
-      ['an ask for bash', { permission: { bash: 'ask' } }, {}],
       [
         'an ask for edit, for the build agent',
         { agent: { build: { permission: { edit: 'ask' } } } },
@@ -767,9 +741,8 @@ describe('text in a prompt is only text', () => {
           const isAsk =
             what === 'an ask for grep' && /a dream|a bot/.test(name);
           expect(sent.includes('FOUND-IT here')).toBe(isAsk || !closed.grep);
-          expect(sent.includes('?? ')).toBe(
-            name === 'a brain job' && !closed.git,
-          );
+          // No run has commands.
+          expect(sent).not.toContain('?? ');
         },
         90_000,
       );
@@ -952,7 +925,7 @@ describe('text in a prompt is only text', () => {
             expect(s.tools).not.toContain(t);
         expect(sent).not.toContain('LOOKED');
         if (isSkilled) expect(sent).toContain('TEXT-SKILL');
-        if (name === 'a brain job') expect(sent).toContain('On branch main');
+        expect(sent).not.toContain('On branch main');
       },
       90_000,
     );

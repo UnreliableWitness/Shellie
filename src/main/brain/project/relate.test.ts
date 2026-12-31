@@ -325,7 +325,13 @@ describe('a relate pass with a stand-in agent', () => {
     t.ask();
     await t.done();
     const p = rulesIn(t.calls[0].env?.OPENCODE_CONFIG_CONTENT);
-    expect(p).toMatchObject({ edit: 'deny', bash: 'deny' });
+    expect(p).toMatchObject({
+      '*': 'deny',
+      edit: 'deny',
+      bash: 'deny',
+      glob: 'allow',
+      grep: 'allow',
+    });
     expect(p.task).toBe('deny');
     expect((p.read as Record<string, string>)['**/.env']).toBe('deny');
     expect(p.external_directory).toMatchObject({

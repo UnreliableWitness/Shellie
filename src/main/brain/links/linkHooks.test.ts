@@ -316,6 +316,9 @@ describe('a link pass with a stand-in agent', () => {
       'webfetch',
       'task',
       'external_directory',
+      'edit',
+      'bash',
+      '*',
     ])
       expect(p[k], k).toBe('deny');
     expect(p.edit).toBe('deny');

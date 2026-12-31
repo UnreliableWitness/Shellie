@@ -5,10 +5,10 @@ import { sessionMeter } from '../budget/codexSessions';
 import type { Platform } from '../platform/Platform';
 import type { Sized } from '../pricing/requests';
 import { codexListener } from './codexOutput';
-import { fileTools } from './fileTools';
+import { fileTools, type Tool } from './fileTools';
 import type { FolderRules } from './folderRules';
 import { LINE_MAX, type runWithInput } from './run';
-import { startToolServer } from './toolServer';
+import { startToolServer, type ToolServer } from './toolServer';
 
 const NAME = AGENTS.codex.tab;
 
@@ -39,13 +39,13 @@ const SESSION_ID = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const USING_MS = 4000;
 
 /**
- * The arguments of a run that has only Shellie's tools. The person's own settings are left out, and what is set here
+ * The arguments of a run that has only Shellie's tools, or none. The person's own settings are left out, and what is set here
  * holds for this run alone. Values stand in single quotes: double ones do not survive npm's `.cmd` file on Windows.
  */
 export function closedCodexArgs(o: {
   model: string;
-  /** Where Shellie serves its tools. */
-  url: string;
+  /** Where Shellie serves its tools; null for a run without tools. */
+  url: string | null;
   /** The session to go on with. */
   resume?: string | null;
 }): string[] {
@@ -65,7 +65,11 @@ export function closedCodexArgs(o: {
     "default_permissions='closed'",
     "permissions.closed.filesystem={':minimal'='read',':tmpdir'='deny',':slash_tmp'='deny'}",
     // Required: without Shellie's tools the run does not start.
-    `mcp_servers.shellie={url='${o.url}',bearer_token_env_var='${TOOLS_TOKEN}',required=true,default_tools_approval_mode='approve'}`,
+    ...(o.url === null
+      ? []
+      : [
+          `mcp_servers.shellie={url='${o.url}',bearer_token_env_var='${TOOLS_TOKEN}',required=true,default_tools_approval_mode='approve'}`,
+        ]),
     // What `--no-subagents` says, which `exec resume` does not know.
     ...(goesOn ? ['agents.enabled=false'] : []),
   ];
@@ -92,9 +96,17 @@ export function closedCodexArgs(o: {
 const howToReachFiles = (tools: { name: string }[]): string =>
   `Files here are reached only with these tools: ${tools.map((t) => `mcp__shellie__${t.name}`).join(', ')}. What Codex says about its own sandbox does not apply to them: each tool says so itself when a path is not open to it.`;
 
+/** What a run can reach. One without rules has no tools at all, so extra ones belong only to a run with rules. */
+type Reach =
+  | {
+      rules: FolderRules;
+      /** Tools beside the file tools. They keep to the folders by themselves: `rules` do not hold them. */
+      extraTools?: Tool[];
+    }
+  | { rules: null; extraTools?: undefined };
+
 /**
- * One Codex run without a person that can only use Shellie's file tools, held to `rules`. Codex's own tools are off,
- * and a run that uses one anyway is ended. Throws `BotCallFailed`.
+ * One Codex run without a person that can only use Shellie's tools, held to `rules`. Codex's own tools are off, and a run that uses one anyway is ended. Throws `BotCallFailed`.
  */
 export async function closedCodex(
   d: {
@@ -108,7 +120,6 @@ export async function closedCodex(
   },
   o: {
     model: string;
-    rules: FolderRules;
     /** Where Codex runs. The ledger tells by it whose session it is. */
     cwd: string;
     prompt: string;
@@ -123,22 +134,25 @@ export async function closedCodex(
     onLine?: (line: string) => void;
     /** All requests of the run so far, now and then, and once more when it ended, well or not. */
     onUsing?: (requests: Sized[]) => void;
-  },
+  } & Reach,
 ): Promise<{ sessionId: string | null; text: string; requests: Sized[] }> {
-  const heard = codexListener();
+  const heard = codexListener(o.rules !== null);
   const ending = new AbortController();
   const signal = AbortSignal.any([o.signal, ending.signal]);
-  const tools = fileTools(o.rules);
-  const server = await startToolServer({
-    name: 'shellie',
-    tools,
-    signal,
-  }).catch((e: unknown) => {
-    throw new BotCallFailed(
-      `Shellie could not start its tools for ${NAME}`,
-      errorMessage(e),
-    );
-  });
+  let server: ToolServer | null = null;
+  let prompt = o.prompt;
+  if (o.rules) {
+    try {
+      const tools = [...fileTools(o.rules), ...(o.extraTools ?? [])];
+      prompt = `${howToReachFiles(tools)}\n\n${o.prompt}`;
+      server = await startToolServer({ name: 'shellie', tools, signal });
+    } catch (e) {
+      throw new BotCallFailed(
+        `Shellie could not start its tools for ${NAME}`,
+        errorMessage(e),
+      );
+    }
+  }
   const tell = (requests: Sized[]) => {
     try {
       o.onUsing?.(requests);
@@ -154,7 +168,7 @@ export async function closedCodex(
   let isNamed = false;
   let looking: ReturnType<typeof setInterval> | undefined;
   try {
-    const args = closedCodexArgs({ ...o, url: server.url });
+    const args = closedCodexArgs({ ...o, url: server?.url ?? null });
     args.splice(-1, 0, ...(d.extraArgs ?? []));
     const cmd = d.platform.codexCommand(undefined, args);
 
@@ -182,11 +196,11 @@ export async function closedCodex(
       await botProcess(
         d.run,
         cmd,
-        { ...cmd.env, [TOOLS_TOKEN]: server.token },
+        { ...cmd.env, ...(server && { [TOOLS_TOKEN]: server.token }) },
         'codex',
         {
           work: o.cwd,
-          prompt: `${howToReachFiles(tools)}\n\n${o.prompt}`,
+          prompt,
           timeoutMs: o.timeoutMs,
           quietMs: o.quietMs,
           signal,
@@ -233,6 +247,6 @@ export async function closedCodex(
     return { sessionId: heard.session, text: heard.text, requests };
   } finally {
     clearInterval(looking);
-    await server.close();
+    await server?.close();
   }
 }

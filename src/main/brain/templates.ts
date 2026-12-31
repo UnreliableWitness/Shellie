@@ -1,4 +1,5 @@
 import { SOURCES_RULE } from '../../shared/brainSources';
+import { CLAUDE_PROTECTED } from '../../shared/claudeProtected';
 import { LESSON_LIMITS } from '../../shared/lessons';
 import {
   PROJECT_PAGE,
@@ -922,19 +923,39 @@ export const SHELLIE_ONLY_PATHS = [
 ];
 
 /**
- * What the agents themselves read, at any depth: no job changes it, on either agent (on OpenCode by `JOB_CLOSED`). Given to a job as it starts and
- * not in the settings a brain has: a person's terminal may change these, and no brain needs its skills updated for it.
+ * What no job changes in a brain, whichever agent it runs on: patterns from the brain's folder. The rules of every
+ * agent are made of this one list.
  */
-export const AGENT_FILES = [
-  '.opencode',
-  '.claude',
-  '.mcp.json',
-  'opencode.json',
-  'opencode.jsonc',
+export const JOB_CLOSED = [
+  'sources/**',
+  'brain/pictures-dropped.json',
+  'brain/conflicts.json',
+  'brain/reads.json',
+  'brain/tidy.json',
+  'brain/ontology.json',
+  'brain/page-links.json',
+  'brain/live-view.json',
+  'brain/mail-decisions.json',
+  'brain/project-relations.json',
+  'ontology/core.yaml',
+  ...SHELLIE_ONLY_PATHS,
 ];
 
-/** Claude Code's rules in a brain; `deny` closes what only Shellie writes. */
-export const BRAIN_CLAUDE_PERMISSIONS: { allow: string[]; deny: string[] } = {
+/**
+ * Names that no job changes at any depth: files that start a program by themselves or say what an agent may do. A job
+ * on one agent leaves those of the others alone too, as a brain can change its agent.
+ */
+export const JOB_NEVER_WRITES = [
+  ...CLAUDE_PROTECTED,
+  'opencode.json',
+  'opencode.jsonc',
+  '.opencode',
+  '.codex',
+  '.agents',
+];
+
+/** Claude Code's rules in a brain, for a person's terminal; `deny` closes what only Shellie writes. */
+const BRAIN_CLAUDE_PERMISSIONS = {
   allow: [
     'Bash(git diff:*)',
     'Bash(git log:*)',
@@ -942,55 +963,9 @@ export const BRAIN_CLAUDE_PERMISSIONS: { allow: string[]; deny: string[] } = {
     'Bash(git rev-parse:*)',
     'Bash(git status:*)',
   ],
-  deny: [
-    'Edit(sources/**)',
-    'Write(sources/**)',
-    'MultiEdit(sources/**)',
-    'NotebookEdit(sources/**)',
-    'Edit(brain/pictures-dropped.json)',
-    'Write(brain/pictures-dropped.json)',
-    'MultiEdit(brain/pictures-dropped.json)',
-    'NotebookEdit(brain/pictures-dropped.json)',
-    'Edit(brain/conflicts.json)',
-    'Write(brain/conflicts.json)',
-    'MultiEdit(brain/conflicts.json)',
-    'NotebookEdit(brain/conflicts.json)',
-    'Edit(brain/reads.json)',
-    'Write(brain/reads.json)',
-    'MultiEdit(brain/reads.json)',
-    'NotebookEdit(brain/reads.json)',
-    'Edit(brain/tidy.json)',
-    'Write(brain/tidy.json)',
-    'MultiEdit(brain/tidy.json)',
-    'NotebookEdit(brain/tidy.json)',
-    'Edit(brain/ontology.json)',
-    'Write(brain/ontology.json)',
-    'MultiEdit(brain/ontology.json)',
-    'NotebookEdit(brain/ontology.json)',
-    'Edit(brain/page-links.json)',
-    'Write(brain/page-links.json)',
-    'MultiEdit(brain/page-links.json)',
-    'NotebookEdit(brain/page-links.json)',
-    'Edit(brain/live-view.json)',
-    'Write(brain/live-view.json)',
-    'MultiEdit(brain/live-view.json)',
-    'NotebookEdit(brain/live-view.json)',
-    'Edit(brain/mail-decisions.json)',
-    'Write(brain/mail-decisions.json)',
-    'MultiEdit(brain/mail-decisions.json)',
-    'NotebookEdit(brain/mail-decisions.json)',
-    'Edit(brain/project-relations.json)',
-    'Write(brain/project-relations.json)',
-    'MultiEdit(brain/project-relations.json)',
-    'NotebookEdit(brain/project-relations.json)',
-    'Edit(ontology/core.yaml)',
-    'Write(ontology/core.yaml)',
-    'MultiEdit(ontology/core.yaml)',
-    'NotebookEdit(ontology/core.yaml)',
-    ...SHELLIE_ONLY_PATHS.flatMap((p) =>
-      ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].map((t) => `${t}(${p})`),
-    ),
-  ],
+  deny: JOB_CLOSED.flatMap((p) =>
+    ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].map((t) => `${t}(${p})`),
+  ),
 };
 
 const SETTINGS = `${JSON.stringify(
@@ -1023,7 +998,10 @@ const SKILLS: { kind: string; content: string }[] = [
   { kind: 'steps', content: LIVE_STEPS },
 ].map(({ kind, content }) => ({ kind, content: named(kind, content) }));
 
-/** The same intent as `.claude/settings.json`; the last matching rule wins, so the broad rule comes first. */
+/**
+ * For a person's own terminal and OpenCode in the brain's folder: the same intent as `.claude/settings.json`. The last
+ * matching rule wins, so the broad rule comes first. A job has rules of its own (`jobTools.ts`).
+ */
 export function brainOpencodePermission(): {
   edit: Record<string, 'allow' | 'deny'>;
   bash: Record<string, 'allow' | 'deny'>;
@@ -1032,20 +1010,7 @@ export function brainOpencodePermission(): {
   return {
     edit: {
       '*': 'allow',
-      'sources/**': 'deny',
-      'brain/pictures-dropped.json': 'deny',
-      'brain/conflicts.json': 'deny',
-      'brain/reads.json': 'deny',
-      'brain/tidy.json': 'deny',
-      'brain/ontology.json': 'deny',
-      'brain/page-links.json': 'deny',
-      'brain/live-view.json': 'deny',
-      'brain/mail-decisions.json': 'deny',
-      'brain/project-relations.json': 'deny',
-      'ontology/core.yaml': 'deny',
-      ...Object.fromEntries(
-        SHELLIE_ONLY_PATHS.map((p) => [p, 'deny' as const]),
-      ),
+      ...Object.fromEntries(JOB_CLOSED.map((p) => [p, 'deny' as const])),
     },
     bash: {
       '*': 'deny',

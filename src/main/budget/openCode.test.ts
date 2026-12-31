@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
+import { AGENT } from '../agents/opencodeUnattended';
 import { prRequestLine, withoutPrRequests } from '../prDraft/protocol';
 import {
   OpenCodeReader,
@@ -84,6 +85,17 @@ describe('parseOpenCodeMessage', () => {
     const top = parseOpenCodeMessage('m1', 'ses1', data, null);
     expect(top).not.toHaveProperty('parentSessionId');
     expect(top).not.toHaveProperty('agentLabel');
+  });
+  it('gives Shellie’s own agent one name, and leaves that of the person as it is', () => {
+    const label = (agent: string) =>
+      parseOpenCodeMessage(
+        'm1',
+        'ses2',
+        JSON.stringify({ ...JSON.parse(msg()), agent }),
+        'ses1',
+      )?.agentLabel;
+    expect(label(AGENT)).toBe('shellie');
+    expect(label('shellie-helper')).toBe('shellie-helper');
   });
   it('skips user messages, unfinished messages and bad JSON', () => {
     expect(parseOpenCodeMessage('m', 's', msg({ role: 'user' }))).toBeNull();

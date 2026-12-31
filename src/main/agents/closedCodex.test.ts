@@ -9,6 +9,7 @@ import { BotCallFailed, BotWentQuiet } from '../bots/opencodeBot';
 import { CodexSessionReader } from '../budget/codexSessions';
 import { closedCodex, closedCodexArgs, TOOLS_TOKEN } from './closedCodex';
 import { setupReason } from '../bots/run/driver';
+import type { Tool } from './fileTools';
 import { ExitError, type runWithInput } from './run';
 
 const url = 'http://127.0.0.1:5/mcp';
@@ -82,6 +83,24 @@ describe('closedCodexArgs', () => {
     isClosed(a);
   });
 
+  it('names no server for a run without tools', () => {
+    for (const resume of [null, SESSION]) {
+      const o = { model: 'gpt-6.3-astra', resume };
+      const settings = (a: string[]) => pairs(a, '-c');
+      const without = closedCodexArgs({ ...o, url: null });
+      expect(without.join(' ')).not.toMatch(/mcp_servers|shellie/i);
+      // All else is as closed as with them.
+      expect(without.filter((a) => a !== '-c')).toEqual(
+        closedCodexArgs({ ...o, url }).filter(
+          (a) => a !== '-c' && !a.startsWith('mcp_servers'),
+        ),
+      );
+      expect(settings(without)).toHaveLength(
+        settings(closedCodexArgs({ ...o, url })).length - 1,
+      );
+    }
+  });
+
   it('refuses what is not a model or a session', () => {
     for (const model of ['x y', '', '-c', "a'b", 'a\n', 'a;b', 'a/b'])
       expect(() => closedCodexArgs({ model, url }), model).toThrow(
@@ -148,8 +167,10 @@ const call = (
       home,
       extraArgs,
       run: (cmd, o) => {
-        const at = /url='([^']+)'/.exec(cmd.args.join(' '))![1]!;
-        seen = { args: cmd.args, o, url: at, token: cmd.env![TOOLS_TOKEN]! };
+        // Both are empty for a run without tools.
+        const at = /url='([^']+)'/.exec(cmd.args.join(' '))?.[1] ?? '';
+        const token = cmd.env?.[TOOLS_TOKEN] ?? '';
+        seen = { args: cmd.args, o, url: at, token };
         return codex(seen);
       },
     },
@@ -257,6 +278,66 @@ describe('closedCodex', () => {
       );
     },
   );
+
+  it('gives a run the extra tools too, and names them', async () => {
+    const git: Tool = {
+      name: 'git_read',
+      description: 'Reads git.',
+      inputSchema: { type: 'object' },
+      call: async () => ({ text: 'GIT' }),
+    };
+    let said: unknown;
+    await call(
+      async (s) => {
+        said = await ask(s, { name: 'git_read', arguments: {} });
+        return say(s, recorded('good'));
+      },
+      { rules: { base: work, read: [work], write: [] }, extraTools: [git] },
+    );
+    expect(JSON.stringify(said)).toContain('GIT');
+    expect(seen!.o.input).toContain(
+      'mcp__shellie__search_files, mcp__shellie__git_read. What',
+    );
+  });
+
+  it.each([null, SESSION])(
+    'gives a run without rules no tools and says nothing of them, session: %s',
+    async (resume) => {
+      await call(
+        async (s) =>
+          say(s, [
+            started,
+            ...recorded('good')
+              .slice(1)
+              .filter((line) => !line.includes('mcp_tool_call')),
+          ]),
+        {
+          rules: null,
+          resume,
+        },
+      );
+      expect(seen!.o.input).toBe('the-prompt');
+      expect(seen!.args.join(' ')).not.toContain('mcp_servers');
+      expect(seen!.token).toBe('');
+    },
+  );
+
+  it('starts nothing when a rule is not written well, and says so', async () => {
+    const closed = [{ folder: work, read: ['/keys'] }];
+    const rules = { base: work, read: [work], write: [], closed };
+    const e = await why(call(async () => '', { rules }));
+    expect(e.reason).toBe('Shellie could not start its tools for Codex');
+    expect(e.detail).toContain('/keys');
+    expect(seen).toBeNull();
+  });
+
+  it('has no extra tools without rules, by its types', () => {
+    type O = Parameters<typeof closedCodex>[1];
+    const base = {} as Omit<O, 'rules' | 'extraTools'>;
+    // @ts-expect-error A run without rules has no tools at all.
+    const both: O = { ...base, rules: null, extraTools: [] };
+    expect(both.rules).toBeNull();
+  });
 
   it('tells its session once, as soon as Codex names it', async () => {
     const onSession = vi.fn();

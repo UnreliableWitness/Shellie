@@ -1,3 +1,4 @@
+import { AGENT } from '../agents/opencodeUnattended';
 import { rulesIn } from '../test-helpers/opencodeRules';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -78,7 +79,7 @@ describe('a bot call', () => {
       '--format',
       'json',
       '--agent',
-      'shellie',
+      AGENT,
       '--title',
       'Shellie bot c1: triage',
       '-m',

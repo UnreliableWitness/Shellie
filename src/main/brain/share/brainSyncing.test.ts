@@ -136,7 +136,7 @@ it('each job that ends, done, failed or stopped, is told at once with the job it
     new Promise((_, reject) =>
       o.signal?.addEventListener('abort', () => reject(new Error('stopped'))),
     );
-  const stopped = runner.enqueue('f', 'sync');
+  const stopped = runner.enqueue('f', 'lint');
   await vi.waitFor(() => expect(stopped.status).toBe('running'));
   runner.stopJob('f', stopped.id);
   await vi.waitFor(() => expect(told).toHaveLength(3));

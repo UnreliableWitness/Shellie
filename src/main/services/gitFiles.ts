@@ -22,26 +22,47 @@ export function leadsTo(
   base: string,
   said: string,
   p: typeof path = path,
+  /** Another folder that is known to be in use: a path may be on the share that one is on too. */
+  known: string = base,
 ): string | null {
   const to = said.replace(/[\r\n]+$/, '');
   const names = to.split(p.sep === '\\' ? /[\\/]/ : '/');
   const down = names.findIndex((n) => n !== '..');
   if (to === '' || (down >= 0 && names.includes('..', down))) return null;
-  return p.resolve(base, to);
+  const at = p.resolve(base, to);
+  if (p.sep === '\\') {
+    // From the folder or drive that a program happens to be in, which is another for git.
+    if (/^([a-z]:(?![\\/])|[\\/](?![\\/]))/i.test(to)) return null;
+    // Another computer: only asking there sends it the person's sign-in.
+    const root = (x: string) => p.parse(p.resolve(x)).root.toLowerCase();
+    if (
+      root(at).startsWith('\\\\') &&
+      ![base, known].some((x) => root(x) === root(at))
+    )
+      return null;
+  }
+  return at;
 }
 
 /** The git folder a worktree's `.git` file names; null when it is no such file (a link is not one). */
-async function namedGitDir(dotGit: string): Promise<string | null> {
+async function namedGitDir(
+  dotGit: string,
+  known?: string,
+): Promise<string | null> {
   const st = await fsp.lstat(dotGit).catch(() => null);
   if (!st?.isFile()) return null;
   const to = /^gitdir: ([^\r\n]+)\r?\n?$/.exec((await text(dotGit)) ?? '')?.[1];
-  return to ? leadsTo(await fsp.realpath(path.dirname(dotGit)), to) : null;
+  return to
+    ? leadsTo(await fsp.realpath(path.dirname(dotGit)), to, path, known)
+    : null;
 }
 
 /** The git folder that a worktree's own git folder says it shares with the others. */
-async function sharedBy(own: string): Promise<string | null> {
+async function sharedBy(own: string, known?: string): Promise<string | null> {
   const said = await text(path.join(own, 'commondir'));
-  return said === null ? null : leadsTo(await fsp.realpath(own), said);
+  return said === null
+    ? null
+    : leadsTo(await fsp.realpath(own), said, path, known);
 }
 
 /** The git folders of `repoPath`, the person's own (a clone, a worktree or bare): its own, and the one all share. */
@@ -59,13 +80,15 @@ async function gitDirsOf(
 /** The git folder of the worktree `dir` and the shared one it is in; null unless all three name each other. */
 async function worktreeDirs(
   dir: string,
+  known?: string,
 ): Promise<{ own: string; common: string } | null> {
-  const own = await namedGitDir(path.join(dir, '.git'));
+  const own = await namedGitDir(path.join(dir, '.git'), known);
   if (!own || path.basename(path.dirname(own)) !== 'worktrees') return null;
   const common = path.dirname(path.dirname(own));
   const back = await text(path.join(own, 'gitdir'));
-  const at = back === null ? null : leadsTo(await fsp.realpath(own), back);
-  const shared = await sharedBy(own);
+  const at =
+    back === null ? null : leadsTo(await fsp.realpath(own), back, path, dir);
+  const shared = await sharedBy(own, known);
   return at &&
     sameFolder(path.dirname(at), dir) &&
     shared &&
@@ -147,7 +170,7 @@ export async function isOwnWorktree(
   walk = true,
 ): Promise<boolean> {
   try {
-    const at = await worktreeDirs(dir);
+    const at = await worktreeDirs(dir, repoPath);
     if (!at) return false;
     const repo = await gitDirsOf(repoPath);
     return (

@@ -1,6 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+/** For a test with a stand-in for the model: every address but this computer's own leads nowhere. */
+export const STAND_IN_ONLY = {
+  ...Object.fromEntries(
+    ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY'].flatMap((k) => [
+      [k, 'http://127.0.0.1:9'],
+      [k.toLowerCase(), 'http://127.0.0.1:9'],
+    ]),
+  ),
+  NO_PROXY: '127.0.0.1',
+  no_proxy: '127.0.0.1',
+};
+
 /**
  * Gives an OpenCode that a test really starts folders of its own under `root`: nothing of the person's settings,
  * sign-ins and sessions is read or written. Gives the home folder. For a test file of its own: it changes the

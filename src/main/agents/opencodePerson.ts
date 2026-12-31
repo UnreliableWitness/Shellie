@@ -1,9 +1,11 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { sameName } from '../../shared/claudeProtected';
 import { isRecord } from '../../shared/guards';
 import { covers, patterns } from '../attention/opencodePlugin';
 import type { Platform } from '../platform/Platform';
+import type { Use } from './folderRules';
 import { abortable, RUN_GRACE_MS, settledWithin } from './endRun';
 import { programMissing, type runWithInput } from './run';
 
@@ -144,6 +146,29 @@ const rulesFor = (tool: string, permission: unknown): Rule[] =>
       action,
     ]);
 
+/**
+ * What the rules of a run on OpenCode close, for Shellie's own tools; a file is named from the run's folder. OpenCode
+ * names it from the top of the repository and the write guard from the run's folder: a rule for either name counts. In
+ * any letter case, as the write guard has it.
+ */
+export const closedIn =
+  (
+    permission: object,
+    /** The run's folder as it is named from the top of its repository; empty when it is the top. */
+    below = '',
+  ) =>
+  (use: Use, file: string): boolean => {
+    const names = [file, path.posix.join(below, file)].map(sameName);
+    const may = (tool: string) => {
+      const rules = rulesFor(tool, permission);
+      return names.every(
+        (name) =>
+          rules.findLast(([p]) => covers(sameName(p), name))?.[1] === 'allow',
+      );
+    };
+    return !may('read') || (use !== 'read' && !may('edit'));
+  };
+
 const isAll = (pattern: string) => !/[^*/]/.test(pattern);
 
 /** Whether a rule lets the tool do anything. */
@@ -182,7 +207,7 @@ export function narrowed(
   if (!opens(rule)) return rule;
   const every = rulesFor(tool, person.every);
   const all = [...every, ...rulesFor(tool, person.own)];
-  /** Whether a rule for everything counts. Shellie's own rules for these three stood over the person's for every agent. */
+  /** Whether a rule for everything counts. Shellie's own rules for these two stood over the person's for every agent. */
   const counts = ([, action]: Rule, i: number) => {
     if (action === 'allow') return true;
     const ofOwn = o.whole && i >= every.length;
@@ -190,7 +215,6 @@ export function narrowed(
       .slice(i + 1)
       .some(([p, a]) => a === 'allow' && !isAll(p));
     if (tool === 'external_directory') return ofOwn;
-    if (tool === 'bash') return action === 'deny' || ofOwn;
     if (tool === 'edit') return isList || (ofOwn && action === 'deny');
     return action === 'deny' || isList || o.whole;
   };

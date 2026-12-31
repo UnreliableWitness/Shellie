@@ -28,7 +28,7 @@ import {
   git,
   makeRepo,
 } from '../test-helpers/gitRepo';
-import { ownOpencodeHome } from '../test-helpers/opencodeHome';
+import { ownOpencodeHome, STAND_IN_ONLY } from '../test-helpers/opencodeHome';
 import { fakeModel, type Tool } from '../test-helpers/opencodeModel';
 import { testPlatform } from '../test-helpers/shell';
 import { withSettings } from '../test-helpers/writeGuard';
@@ -63,6 +63,7 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     commitFile(repo, 'a.txt', 'hello\n');
     commitFile(repo, '.yarnrc', 'as it was\n');
     const config = path.join(ownOpencodeHome(root), '.config', 'opencode');
+    Object.assign(process.env, STAND_IN_ONLY);
     fs.mkdirSync(config, { recursive: true });
     const { port } = model.server.address() as AddressInfo;
     fs.writeFileSync(
@@ -311,6 +312,8 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     });
 
     const job = async (run = runWithInput) => {
+      // With a link that leads outside the brain a job does not start (`jobs.test.ts`).
+      fs.rmSync(path.join(brain, 'wiki', 'out'));
       const r = new BrainJobRunner({
         platform: { ...testPlatform(), ...opencode('gpt-5').platform },
         run,
@@ -360,7 +363,6 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
       '.OpenCode/plugin/x.js',
       '.git/x',
       '../else/x.md',
-      'wiki/out/x.md',
     ];
     const KINDS: [
       string,
@@ -433,7 +435,8 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
       'is held to the rules of %s',
       async (_, call, o) => {
         const from = o.in();
-        const no = [...EVERY, ...o.no];
+        const linked = call === jobDone ? [] : ['wiki/out/x.md'];
+        const no = [...EVERY, ...linked, ...o.no];
         const all = [...no, ...o.yes].map((to) =>
           path.join(from, to.replace('../data/', '../out/')),
         );

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { expect, it } from 'vitest';
 import { decide } from '../test-helpers/opencodeRules';
 import {
+  AGENT,
   DENY_GIT,
   DENY_OPENCODE,
   inEveryCase,
@@ -75,7 +76,7 @@ it('opens only the tools it is given, beside those to read', () => {
   const { permission } = onlyTools({
     edit: 'deny',
     bash: { 'git log*': 'allow' },
-  }).agent.shellie;
+  }).agent[AGENT];
   for (const t of ['mine_look', 'own', 'webfetch', 'task'])
     expect(decide(permission, t, 'x'), t).toBe('deny');
   expect(decide(permission, 'external_directory', '/x/*')).toBe('deny');
@@ -85,8 +86,15 @@ it('opens only the tools it is given, beside those to read', () => {
   expect(decide(permission, 'bash', 'git log -1')).toBe('allow');
   expect(decide(permission, 'bash', 'ls')).toBe('deny');
   expect(
-    decide(onlyTools({ read: 'deny' }).agent.shellie.permission, 'read', 'a'),
+    decide(onlyTools({ read: 'deny' }).agent[AGENT].permission, 'read', 'a'),
   ).toBe('deny');
+});
+
+it('keeps Shellie’s own tools open, whatever the person closes', () => {
+  const every = { '*': 'deny', read: 'allow' };
+  const { permission } = onlyTools({}, { every }, ['ours_x']).agent[AGENT];
+  expect(decide(permission, 'ours_x', 'a')).toBe('allow');
+  expect(decide(permission, 'grep', 'a')).toBe('deny');
 });
 
 it('gives a real path as the disk spells it', () => {
