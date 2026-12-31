@@ -921,6 +921,18 @@ export const SHELLIE_ONLY_PATHS = [
   `${WAY_USES_DIR}**`,
 ];
 
+/**
+ * What the agents themselves read, at any depth: no job changes it, on either agent. Given to a job as it starts and
+ * not in the settings a brain has: a person's terminal may change these, and no brain needs its skills updated for it.
+ */
+export const AGENT_FILES = [
+  '.opencode',
+  '.claude',
+  '.mcp.json',
+  'opencode.json',
+  'opencode.jsonc',
+];
+
 /** Claude Code's rules in a brain; `deny` closes what only Shellie writes. */
 export const BRAIN_CLAUDE_PERMISSIONS: { allow: string[]; deny: string[] } = {
   allow: [

@@ -14,7 +14,7 @@ import {
   isInGit,
   pluginBlock,
   pluginIn,
-  startsPlugin,
+  pluginRefusal,
 } from './opencodePlugins';
 
 let folder: string;
@@ -51,7 +51,7 @@ describe('the OpenCode plugins of a repository', () => {
     put(name, text);
     expect(await pluginIn(folder)).toBe(name);
     expect(await pluginBlock('lab/m1', [{ name: 'shop', path: folder }])).toBe(
-      `shop has an OpenCode plugin of its own (${name}), which could undo the limits Shellie sets. Choose Claude Code for this bot, or remove the plugin from the repository.`,
+      `shop ${text === '' ? `has an OpenCode plugin of its own (${name})` : `names a plugin or a git address for OpenCode in ${name}`}, which could undo the limits Shellie sets. Choose Claude Code for this bot, or remove it from the repository.`,
     );
     expect(
       await pluginBlock('claude-code:haiku', [{ name: 'shop', path: folder }]),
@@ -88,14 +88,59 @@ describe('the OpenCode plugins of a repository', () => {
     },
   );
 
+  it.each([
+    ['opencode.json', '{"references":{"a":"someone/shop"}}'],
+    ['opencode.jsonc', '{"references":{"a":{"repository":"x.org/a/b"}}}'],
+    [
+      '.opencode/opencode.json',
+      '{"reference":{"b":"./b","a":"git@x.org:a/b"}}',
+    ],
+    ['opencode.json', '{"references": not json'],
+  ])('finds an address that OpenCode fetches, in %s', async (name, text) => {
+    put(name, text);
+    expect(await pluginIn(folder)).toBe(name);
+    expect(await pluginBlock('lab/m1', [{ name: 'shop', path: folder }])).toBe(
+      `shop names a plugin or a git address for OpenCode in ${name}, which could undo the limits Shellie sets. Choose Claude Code for this bot, or remove it from the repository.`,
+    );
+  });
+
+  it('leaves a reference to a folder', async () => {
+    put(
+      'opencode.json',
+      '{"references":{"a":"./a","b":"~/b","c":"/c","d":{"path":"d"}},"reference":{}}',
+    );
+    expect(await pluginIn(folder)).toBeNull();
+  });
+
   it('looks for a run in the folders above too, up to the top of the repository', async () => {
     const at = path.join(folder, 'a', 'b');
     fs.mkdirSync(at, { recursive: true });
-    expect(await startsPlugin(at)).toBe(false);
+    expect(await pluginRefusal(at)).toBeNull();
     put('.opencode/plugin/x.js');
-    expect(await startsPlugin(at)).toBe(true);
+    expect(await pluginRefusal(at)).toBe(
+      'OpenCode was not started: this folder has an OpenCode plugin of its own (../../.opencode/plugin/x.js). Remove it, or choose Claude Code.',
+    );
+    // A folder of that name is no repository yet.
     fs.mkdirSync(path.join(folder, 'a', '.git'));
-    expect(await startsPlugin(at)).toBe(false);
+    expect(await pluginRefusal(at)).not.toBeNull();
+    put('a/.git/HEAD');
+    expect(await pluginRefusal(at)).toBeNull();
+    fs.rmSync(path.join(folder, 'a', '.git'), { recursive: true });
+    put('a/.git', 'gitdir: elsewhere');
+    expect(await pluginRefusal(at)).toBeNull();
+    put('a/b/opencode.json', '{"plugin":["x"]}');
+    expect(await pluginRefusal(at, 'do it yourself')).toBe(
+      'OpenCode was not started: this folder names a plugin or a git address for OpenCode in opencode.json. Remove it, or do it yourself.',
+    );
+  });
+
+  it.skipIf(isWindows)('looks above the real folder of a link', async () => {
+    put('real/.opencode/plugin/x.js');
+    fs.mkdirSync(path.join(folder, 'real/a'));
+    fs.symlinkSync('real/a', path.join(folder, 'link'));
+    expect(await pluginRefusal(path.join(folder, 'link'))).toContain(
+      '(../.opencode/plugin/x.js)',
+    );
   });
 
   it('knows whether git has what was found, itself or by a link to it', async () => {

@@ -33,7 +33,7 @@ import type { Turn } from '../sessions/sessionDigest';
 import { prHeading } from '../tasks/taskPulls';
 import type { SettingsStore } from '../usage/SettingsStore';
 import { telemetryEnv } from '../usage/telemetryEnv';
-import { HAS_PLUGIN, startsPlugin } from '../bots/implement/opencodePlugins';
+import { pluginRefusal } from '../bots/implement/opencodePlugins';
 import { denyRulesIn } from '../agents/claudeUnattended';
 import { withSettingsFile } from '../brain/jobs';
 import { askTab } from './askTab';
@@ -180,7 +180,12 @@ export function createTaskWriter(d: TaskWriterDeps) {
     if (signal.aborted)
       return { error: 'Skipped', reason: 'skipped', agent: null };
     try {
-      if (await startsPlugin(w.worktreePath)) throw new Error(HAS_PLUGIN);
+      // Only when Claude Code was not found.
+      const refusal = await pluginRefusal(
+        w.worktreePath,
+        'install Claude Code, or write the text yourself',
+      );
+      if (refusal) throw new Error(refusal);
       const out = await d.runAgent(
         d.platform.opencodeCommand(undefined, prOpencodeArgs()),
         {

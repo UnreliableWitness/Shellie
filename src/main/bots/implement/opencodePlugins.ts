@@ -2,6 +2,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { botAgentOf } from '../../../shared/bots';
+import { isCheckoutTop } from '../../agents/checkout';
+import { real } from '../../agents/opencodeUnattended';
 import { parseJsonc } from '../../jsonc';
 import { obj } from '../report';
 
@@ -22,7 +24,13 @@ const HARMLESS = ['.gitkeep', '.DS_Store', 'README.md'];
 const isFilled = (v: unknown): boolean =>
   Array.isArray(v) ? v.length > 0 : v !== undefined && v !== null;
 
-/** The first file that brings a plugin, by its path in the repository; null when none does. */
+/** Whether `references` has one that is no local folder: OpenCode fetches it with git, also when it is told not to read the file. */
+const hasAddress = (references: unknown): boolean =>
+  Object.values(obj(references) ?? {}).some((r) =>
+    typeof r === 'string' ? !/^[./~]/.test(r) : !(obj(r) && 'path' in obj(r)!),
+  );
+
+/** The first file that brings a plugin or such an address, by its path in the folder; null when none does. */
 export async function pluginIn(folder: string): Promise<string | null> {
   for (const at of FOLDERS) {
     let names: string[];
@@ -44,33 +52,42 @@ export async function pluginIn(folder: string): Promise<string | null> {
     try {
       const config = obj(parseJsonc(text || '{}'));
       if (isFilled(config?.plugin) || isFilled(config?.plugins)) return at;
+      // The second is its older name.
+      if (hasAddress(config?.references) || hasAddress(config?.reference))
+        return at;
     } catch {
       // OpenCode may read what Shellie cannot.
-      if (/plugin/i.test(text)) return at;
+      if (/plugin|reference|\\u/i.test(text)) return at;
     }
   }
   return null;
 }
 
-/** Said when a run without a person is not started for such a plugin. */
-export const HAS_PLUGIN =
-  'OpenCode was not started: this folder has an OpenCode plugin of its own. Remove the plugin, or choose Claude Code.';
+const whatIs = (file: string): string =>
+  /(^|\/)opencode\.jsonc?$/.test(file) && !/\/plugins?\//.test(file)
+    ? `names a plugin or a git address for OpenCode in ${file}`
+    : `has an OpenCode plugin of its own (${file})`;
 
 /**
- * Whether OpenCode would start a plugin of the folder it runs in: it looks there and in the folders above, up to the
- * top of the repository. The person's own, in their home folder, are theirs.
+ * Why a run without a person does not start OpenCode in `folder`; null when it may. OpenCode looks there and in the
+ * folders above, up to the top of the repository. The person's own, in their home folder, are theirs.
  */
-export async function startsPlugin(folder: string): Promise<boolean> {
-  const home = os.homedir();
-  for (let at = path.resolve(folder); at !== home; at = path.dirname(at)) {
-    if (await pluginIn(at)) return true;
-    const isTop = await fs.stat(path.join(at, '.git')).then(
-      () => true,
-      () => false,
-    );
-    if (isTop || path.dirname(at) === at) break;
+export async function pluginRefusal(
+  folder: string,
+  /** What the person can do beside removing it. */
+  instead = 'choose Claude Code',
+): Promise<string | null> {
+  const start = real(path.resolve(folder));
+  const home = real(os.homedir());
+  for (let at = start; at !== home; at = path.dirname(at)) {
+    const file = await pluginIn(at);
+    if (file) {
+      const from = path.relative(start, path.join(at, file));
+      return `OpenCode was not started: this folder ${whatIs(from.replaceAll('\\', '/'))}. Remove it, or ${instead}.`;
+    }
+    if ((await isCheckoutTop(at)) || path.dirname(at) === at) break;
   }
-  return false;
+  return null;
 }
 
 /** Whether a worktree would get the file too: git has it, or a link on the way to it. */
@@ -101,7 +118,7 @@ export async function pluginBlock(
   for (const r of repositories) {
     const file = await pluginIn(r.path);
     if (file && (await counts(r.path, file)))
-      return `${r.name} has an OpenCode plugin of its own (${file}), which could undo the limits Shellie sets. Choose Claude Code for this bot, or remove the plugin from the repository.`;
+      return `${r.name} ${whatIs(file)}, which could undo the limits Shellie sets. Choose Claude Code for this bot, or remove it from the repository.`;
   }
   return null;
 }

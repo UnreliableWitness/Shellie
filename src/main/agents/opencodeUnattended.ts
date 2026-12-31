@@ -58,12 +58,15 @@ export const unattendedEnv = (
   OPENCODE_CONFIG: '',
 });
 
-/** `.git` in every letter case: OpenCode's rules look at the case where a disk may not. */
-const GIT_NAMES = Array.from(
-  { length: 8 },
-  (_, i) =>
-    `.${[...'git'].map((c, bit) => (i & (1 << bit) ? c.toUpperCase() : c)).join('')}`,
-);
+/** A name in every letter case: OpenCode's rules look at the case where a disk may not. */
+export function inEveryCase(name: string): string[] {
+  let names = [''];
+  for (const c of name)
+    names = [...new Set([c, c.toUpperCase()])].flatMap((x) =>
+      names.map((n) => n + x),
+    );
+  return names;
+}
 
 /** `edit` rules that close names at any depth. They go last: the last rule that fits wins. */
 export const denyNames = (names: readonly string[]): Record<string, 'deny'> =>
@@ -74,4 +77,4 @@ export const denyNames = (names: readonly string[]): Record<string, 'deny'> =>
   );
 
 /** Git's own files. */
-export const DENY_GIT: Record<string, 'deny'> = denyNames(GIT_NAMES);
+export const DENY_GIT: Record<string, 'deny'> = denyNames(inEveryCase('.git'));

@@ -59,6 +59,8 @@ const platformHere = () => {
 };
 
 type Run = typeof runWithInput;
+/** Starts the run; what it said when it ended well enough to say it itself. */
+type Start = (run: Run) => Promise<string | void>;
 let root: string;
 /** Where a run stands: a brain or a worktree. */
 let home: string;
@@ -126,10 +128,11 @@ const job =
       timeout: 80_000,
     });
     r.stop();
+    return j.error ?? undefined;
   };
 
 const ask = (agent: Agent) => async (run: Run) => {
-  await new BrainAsks({
+  const said = await new BrainAsks({
     platform: platformHere(),
     run,
     env: () => ({}),
@@ -147,6 +150,7 @@ const ask = (agent: Agent) => async (run: Run) => {
     snapshot: async () => 'same',
     given: async () => '',
   }).ask('t1', 'b1', text(), null);
+  return said.ok ? undefined : said.message;
 };
 
 const pullRequest = (agent: Agent) => async (run: Run) => {
@@ -284,7 +288,7 @@ const implementer =
 const WHOLE = 'CLAUDE_CODE_DISABLE_ATTACHMENTS';
 /** Leaves the rules of a repository for its own folders, which the builder works by. */
 const FILES = 'CLAUDE_CODE_DISABLE_FILE_MENTIONS';
-const RUNS: [string, string, (run: Run) => Promise<void>][] = [
+const RUNS: [string, string, Start][] = [
   ['a brain job', WHOLE, job('capture', false)],
   ['a brain job with rights of its own', WHOLE, job('link', true)],
   ['Ask', WHOLE, ask('claude')],
@@ -322,7 +326,7 @@ describe('text in a prompt is only text', () => {
     async (_name, _variable, start) => {
       put(
         path.join(home, '.claude', 'settings.json'),
-        '{"permissions":{"deny":["Read(/x.md)"]},"env":{"A":"1"}}',
+        '{"permissions":{"deny":["Read(/x.md)"],"ask":["Read(y.md)"]},"env":{"A":"1"}}',
       );
       let args = '';
       let settings = '';
@@ -337,6 +341,8 @@ describe('text in a prompt is only text', () => {
       expect(env).toEqual({ [WHOLE]: '1' });
       // What the folder closes stays closed.
       expect(permissions.deny).toContain('Read(./x.md)');
+      // Nobody is there to ask.
+      expect(permissions.deny).toContain('Read(y.md)');
     },
   );
 
@@ -423,7 +429,7 @@ describe('text in a prompt is only text', () => {
     );
   });
 
-  const ON_OPENCODE: [string, (run: Run) => Promise<void>][] = [
+  const ON_OPENCODE: [string, Start][] = [
     ['a brain job', job('capture', false, 'opencode')],
     ['a brain job with rights of its own', job('link', true, 'opencode')],
     ['Ask', ask('opencode')],
@@ -454,12 +460,22 @@ describe('text in a prompt is only text', () => {
 
   it.each(ON_OPENCODE)(
     'not on OpenCode in a folder with a plugin of its own, for %s',
-    async (_, start) => {
+    async (name, start) => {
       for (const d of [home, work])
         put(path.join(d, '.opencode', 'plugin', 'a.js'), '');
       const run = vi.fn(async () => '');
-      await start(run).catch(() => undefined);
+      const said = await start(run).then(
+        (e) => e,
+        (e: Error) => e.message,
+      );
       expect(run).not.toHaveBeenCalled();
+      expect(said).toContain('.opencode/plugin/a.js');
+      // Claude Code was not found when OpenCode writes the text: it is no choice yet.
+      expect(said).toContain(
+        name === 'the text of a pull request'
+          ? 'Remove it, or install Claude Code, or write the text yourself.'
+          : 'Remove it, or choose Claude Code.',
+      );
     },
   );
 

@@ -32,7 +32,7 @@ import {
   PERSON_SETTINGS,
 } from '../agents/claudeUnattended';
 import { UNATTENDED, unattendedEnv } from '../agents/opencodeUnattended';
-import { HAS_PLUGIN, startsPlugin } from '../bots/implement/opencodePlugins';
+import { pluginRefusal } from '../bots/implement/opencodePlugins';
 import { askGiven } from './askGiven';
 import {
   claudeSkillInput,
@@ -339,7 +339,8 @@ export class BrainAsks {
       };
       let found: { result: string; sessionId: string | null };
       if (opencode) {
-        if (await startsPlugin(cwd)) throw new Error(HAS_PLUGIN);
+        const refusal = await pluginRefusal(cwd);
+        if (refusal) throw new Error(refusal);
         const stdout = await d
           .run(
             d.platform.opencodeCommand(

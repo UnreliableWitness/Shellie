@@ -19,11 +19,14 @@ import {
   brainOpencodePermission,
   opencodeAsk,
 } from './templates';
-import { DENY_GIT, unattendedEnv } from '../agents/opencodeUnattended';
+import { isWindows } from '../test-helpers/shell';
+import { unattendedEnv } from '../agents/opencodeUnattended';
 import { ExitError } from '../agents/run';
 import {
   BrainJobRunner,
   brainJobEnv,
+  claudeSkillInput,
+  JOB_CLOSED,
   opencodeJobArgs,
   opencodeJobEnv,
   sweepSettingsFolders,
@@ -958,7 +961,7 @@ const oc = (text: string, id = 'ses_1') =>
 const RULES = (() => {
   const p = brainOpencodePermission();
   return JSON.stringify({
-    permission: { ...p, edit: { ...p.edit, ...DENY_GIT }, task: 'deny' },
+    permission: { ...p, edit: { ...p.edit, ...JOB_CLOSED }, task: 'deny' },
     snapshot: false,
     lsp: false,
     formatter: false,
@@ -1015,9 +1018,58 @@ describe('jobs on the brain agent', () => {
     r.enqueue('b1', 'capture', 'sources/x.md');
     await idle(r, 'b1');
     expect(calls[0].input).toBe(
-      'Follow the `capture` skill of this brain exactly. Its text:\n\nRead the source.\n\nARGUMENTS: sources/x.md',
+      `Follow the \`capture\` skill of this brain exactly. Base directory for this skill: ${at}\n\nRead the source.\n\nARGUMENTS: sources/x.md`,
     );
     expect(calls[1].input).toBe('/lint');
+  });
+
+  it('puts the argument where a skill asks for it', async () => {
+    const at = path.join(dirs.b1, '.claude', 'skills', 'capture');
+    await mkdir(at, { recursive: true });
+    await writeFile(
+      path.join(at, 'SKILL.md'),
+      '---\nname: capture\n---\nRead $ARGUMENTS, then list $ARGUMENTS.\n',
+    );
+    const given = async (argument: string) =>
+      (await claudeSkillInput(dirs.b1, `/capture${argument}`)).split('\n\n')[1];
+    expect(await given(' a $& b')).toBe('Read a $& b, then list a $& b.');
+    expect(await given(' $ARGUMENTS')).toBe(
+      'Read $ARGUMENTS, then list $ARGUMENTS.',
+    );
+    expect(await given('')).toBe('Read , then list .');
+    expect(await claudeSkillInput(dirs.b1, '/capture x')).not.toContain(
+      'ARGUMENTS:',
+    );
+  });
+
+  it('closes the files of the agents themselves, on both agents', async () => {
+    const names = ['.opencode', '.claude', '.mcp.json', 'opencode.json'];
+    let settings = '';
+    run = async (cmd) => {
+      const at = cmd.args[cmd.args.indexOf('--settings') + 1];
+      settings = await readFile(at, 'utf8');
+      return ok('DONE');
+    };
+    const r = runner();
+    r.enqueue('b1', 'sync');
+    await idle(r, 'b1');
+    const { deny } = JSON.parse(settings).permissions;
+    for (const n of names)
+      for (const t of ['Edit', 'Write'])
+        for (const at of [n, `${n}/**`, `**/${n}`, `**/${n}/**`])
+          expect(deny).toContain(`${t}(${at})`);
+    const { edit } = JSON.parse(
+      opencodeJobEnv('/b', {}).OPENCODE_CONFIG_CONTENT,
+    ).permission;
+    for (const n of names)
+      for (const at of [n, `${n}/**`, `**/${n}`, `**/${n}/**`])
+        expect(edit[at]).toBe('deny');
+    // OpenCode looks at the case, where a disk may not.
+    if (!isWindows)
+      for (const at of ['.OpenCode/**', '.CLAUDE/**', 'OpenCode.*'])
+        expect(edit[at]).toBe('deny');
+    // A page about one stays a page.
+    expect(edit['**/opencode.*']).toBeUndefined();
   });
 
   it('says that OpenCode does not have the chosen model', async () => {
@@ -1575,7 +1627,10 @@ describe('a job’s own rights', () => {
     expect(seen).toEqual({
       permissions: {
         allow: BRAIN_CLAUDE_PERMISSIONS.allow,
-        deny: [...BRAIN_CLAUDE_PERMISSIONS.deny, ...settings.permissions.deny],
+        deny: expect.arrayContaining([
+          ...BRAIN_CLAUDE_PERMISSIONS.deny,
+          ...settings.permissions.deny,
+        ]),
       },
       env: CLAUDE_UNATTENDED,
     });

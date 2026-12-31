@@ -49,9 +49,11 @@ import {
   denyRulesIn,
   PERSON_SETTINGS,
 } from '../agents/claudeUnattended';
-import { HAS_PLUGIN, startsPlugin } from '../bots/implement/opencodePlugins';
+import { pluginRefusal } from '../bots/implement/opencodePlugins';
 import {
   DENY_GIT,
+  denyNames,
+  inEveryCase,
   UNATTENDED,
   unattendedEnv,
 } from '../agents/opencodeUnattended';
@@ -60,6 +62,7 @@ import { brainJobReason } from './jobReason';
 import { opencodeResultWithSession } from './opencodeResult';
 import { acquireLock, releaseLock, writeState } from './state';
 import {
+  AGENT_FILES,
   BRAIN_CLAUDE_PERMISSIONS,
   brainOpencodePermission,
   opencodeAsk,
@@ -161,6 +164,22 @@ export function opencodeTerminalEnv(
   };
 }
 
+/** What no job on OpenCode writes, after the rules of its brain. On Windows OpenCode's rules leave the case alone. */
+export const JOB_CLOSED: Record<string, 'deny'> = {
+  ...denyNames(AGENT_FILES),
+  ...(process.platform === 'win32'
+    ? {}
+    : {
+        ...denyNames(
+          AGENT_FILES.filter((n) => n.startsWith('.')).flatMap(inEveryCase),
+        ),
+        ...Object.fromEntries(
+          inEveryCase('opencode').map((n) => [`${n}.*`, 'deny' as const]),
+        ),
+      }),
+  ...DENY_GIT,
+};
+
 /** An OpenCode job's env: the same rules, and what every run without a person gets (`opencodeUnattended.ts`). */
 export function opencodeJobEnv(
   /** The brain's folder. */
@@ -176,7 +195,7 @@ export function opencodeJobEnv(
       permission: {
         ...permission,
         ...(edit !== null && typeof edit === 'object'
-          ? { edit: { ...edit, ...DENY_GIT } }
+          ? { edit: { ...edit, ...JOB_CLOSED } }
           : {}),
         // No job works with helpers.
         task: 'deny',
@@ -338,7 +357,12 @@ export async function claudeSkillInput(
   // Jobs wait while a brain's skills are not there: Claude Code says it when one is gone all the same.
   if (skill === null) return input;
   const text = skill.replace(/^---\r?\n[^]*?\r?\n---\r?\n/, '').trim();
-  return `Follow the \`${kind}\` skill of this brain exactly. Its text:\n\n${text}${argument ? `\n\nARGUMENTS: ${argument}` : ''}`;
+  const filled = text.replaceAll('$ARGUMENTS', () => argument ?? '');
+  const after =
+    argument && !text.includes('$ARGUMENTS')
+      ? `\n\nARGUMENTS: ${argument}`
+      : '';
+  return `Follow the \`${kind}\` skill of this brain exactly. Base directory for this skill: ${path.dirname(file)}\n\n${filled}${after}`;
 }
 
 /** The settings of a brain job on Claude Code: the brain's rules, the rules its folder adds, and the job's own. */
@@ -353,6 +377,10 @@ async function jobSettings(
       deny: [
         ...new Set([
           ...deny,
+          ...Object.keys(denyNames(AGENT_FILES)).flatMap((p) => [
+            `Edit(${p})`,
+            `Write(${p})`,
+          ]),
           ...(await denyRulesIn(dir)),
           ...(own?.permissions.deny ?? []),
         ]),
@@ -1083,7 +1111,8 @@ export class BrainJobRunner {
           opencodeModelArg(job.instead?.by ?? job.model) ??
           d.opencodeModel(brainId, work);
         if (model) job.ranOn = model;
-        if (await startsPlugin(dir)) throw new Error(HAS_PLUGIN);
+        const refusal = await pluginRefusal(dir);
+        if (refusal) throw new Error(refusal);
         const stdout = await d
           .run(
             d.platform.opencodeCommand(

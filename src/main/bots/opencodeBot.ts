@@ -1,4 +1,4 @@
-import { HAS_PLUGIN, startsPlugin } from './implement/opencodePlugins';
+import { pluginRefusal } from './implement/opencodePlugins';
 import { AGENTS } from '../../shared/agents';
 import { BOT_JOB_TITLE } from '../../shared/bots';
 import { CLAUDE_PROTECTED } from '../../shared/claudeProtected';
@@ -196,7 +196,8 @@ export async function botCall(
     onLine?: (line: string) => void;
   },
 ): Promise<{ sessionId: string | null; others: string[] }> {
-  if (await startsPlugin(o.work)) throw new BotCallFailed(HAS_PLUGIN);
+  const refusal = await pluginRefusal(o.work);
+  if (refusal) throw new BotCallFailed(refusal);
   const cmd = d.platform.opencodeCommand(
     undefined,
     botArgs(o.model, o.project, o.apart),

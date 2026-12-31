@@ -1,3 +1,4 @@
+import { needsClaude } from './main/agents/claudeUnattended';
 import { agentClock, AgentRunStore } from './main/time/AgentRuns';
 import { buildOfRecords, practisedRecords } from './main/budget/buildSessions';
 import {
@@ -1165,6 +1166,10 @@ async function boot(): Promise<void> {
         .catch((err) => console.error('Saving whatsNewSeen failed', err));
     const recovered = await recoverInterruptedTasks(store);
     const platform = createPlatform();
+    const runAgent = needsClaude(
+      (cmd, o) => ptyHost.run(cmd, o),
+      async () => (await probeAgent(platform, runProbe, 'claude')).version,
+    );
     // A brain in a repo on GitHub or another host signs in as found when it was shared or joined.
     // Shellie's own sign-in to GitHub, for a machine with no other; not offered in a build without the app's id.
     const githubClientId =
@@ -1363,7 +1368,7 @@ async function boot(): Promise<void> {
         console.error('[time] the hours of runs could not be read', e),
       );
     const agents = agentClock({
-      run: (cmd, o) => ptyHost.run(cmd, o),
+      run: runAgent,
       add: (run) => keep(agentRuns.add(run)),
     });
     closeAgentRuns = agents.close;
@@ -3245,7 +3250,7 @@ async function boot(): Promise<void> {
       terminals,
       repos,
       // Copied env files leave out every name stored for the repo, in any environment.
-      runAgent: (cmd, o) => ptyHost.run(cmd, o),
+      runAgent,
       runner: new SetupRunner(git, platform, (repoId) => [
         ...new Set(secrets.list({ repoId }).map((v) => v.name)),
       ]),
