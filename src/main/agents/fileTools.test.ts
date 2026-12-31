@@ -2,9 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { promises as fs, mkdtempSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fileTools, globMatcher, type ToolAnswer } from './fileTools';
-import type { FolderRules } from './folderRules';
+import { realDisk, type FolderRules } from './folderRules';
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
 let root: string;
@@ -176,12 +176,15 @@ describe('read_file', () => {
       );
   });
 
-  it('answers soon on a file of 200 MB', async () => {
-    await put('work/huge.log', '');
-    await fs.truncate(path.join(work, 'huge.log'), 200 * 1024 * 1024);
+  it('answers soon on a text of 200 MB', async () => {
+    const part = Buffer.alloc(10 * 1024 * 1024, 'a line of text.\n');
+    const file = await fs.open(path.join(work, 'huge.log'), 'w');
+    for (let i = 0; i < 20; i++) await file.write(part);
+    await file.close();
     const start = Date.now();
-    await call('read_file', { path: 'huge.log' });
+    const got = await text('read_file', { path: 'huge.log' });
     expect(Date.now() - start).toBeLessThan(2000);
+    expect(got).toMatch(/\n\nLines 1 to 2000 of 13107200\.$/);
   });
 
   it('says what is wrong without a path of this computer', async () => {
@@ -267,6 +270,68 @@ describe('list_files', () => {
     );
   });
 
+  it('stops in a folder with very many links', async () => {
+    for (let i = 0; i < 100; i++)
+      await fs.symlink(
+        path.join(work, 'src'),
+        path.join(work, 'src', 'deep', `l${i}`),
+        'junction',
+      );
+    // Each look at the clock is a second later.
+    let now = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => (now += 1000));
+    const stat = vi.spyOn(fs, 'stat');
+    try {
+      expect(await text('list_files', { folder: 'src/deep' })).toContain(
+        'Stopped after 30 seconds',
+      );
+      expect(stat.mock.calls.length).toBeLessThan(40);
+    } finally {
+      clock.mockRestore();
+      stat.mockRestore();
+    }
+  });
+
+  it.each(['list_files', 'search_files'])(
+    '%s says that the folder cannot be opened',
+    async (name) => {
+      const readdir = vi
+        .spyOn(fs, 'readdir')
+        .mockRejectedValue(Object.assign(new Error(work), { code: 'EACCES' }));
+      const args = name === 'list_files' ? {} : { text: 'x' };
+      try {
+        expect(await call(name, args)).toEqual(
+          failed(
+            'The system does not allow that, or another program holds the file.',
+          ),
+        );
+      } finally {
+        readdir.mockRestore();
+      }
+      expect(await call(name, { ...args, folder: 'a.ts' })).toEqual(
+        failed('That is a file, not a folder.'),
+      );
+    },
+  );
+
+  // Elsewhere such a target is an ordinary name, so only the Windows rule leaves the link out.
+  it.runIf(process.platform !== 'win32')(
+    'leaves out a link to another computer on Windows',
+    async () => {
+      await put('work/\\\\server\\share', 'secret');
+      await fs.symlink('\\\\server\\share', path.join(work, 'away.ts'));
+      const tools = fileTools(rules, { ...realDisk, isWindows: true });
+      const ask = (name: string, args: object) =>
+        tools.find((t) => t.name === name)!.call(args);
+      expect(await ask('list_files', { pattern: '*.ts' })).toEqual({
+        text: 'a.ts\nb.ts',
+      });
+      expect(
+        await ask('search_files', { text: 'secret', pattern: '*.ts' }),
+      ).toEqual({ text: 'Nothing found.' });
+    },
+  );
+
   // A link to a file needs rights on Windows.
   it.runIf(process.platform !== 'win32')(
     'leaves out a link to a file outside and keeps one inside',
@@ -305,6 +370,36 @@ describe('search_files', () => {
         pattern: 'src/**',
       }),
     ).toBe('src/b.ts:1: a.*B');
+  });
+
+  it('searches another folder of the run', async () => {
+    await put('work/src/b.ts', 'find');
+    await put('work/b.ts', 'find');
+    await put('out/r.md', 'find');
+    expect(
+      await text('search_files', {
+        text: 'find',
+        folder: 'src',
+        pattern: '*.ts',
+      }),
+    ).toBe('src/b.ts:1: find');
+    const hit = await text('search_files', { text: 'find', folder: out });
+    expect(hit).toMatch(/\/out\/r\.md:1: find$/);
+    expect(
+      await call('search_files', { text: 's', folder: '../outside' }),
+    ).toEqual(failed('That is outside the folders of this work.'));
+  });
+
+  it('has no text that keeps it busy', async () => {
+    for (let i = 0; i < 10; i++)
+      await put(`work/${i}.txt`, Buffer.alloc(5 * 1024 * 1024, 'a'));
+    const start = Date.now();
+    expect(
+      await text('search_files', {
+        text: `${'a'.repeat(500)}b${'a'.repeat(499)}`,
+      }),
+    ).toBe('Nothing found.');
+    expect(Date.now() - start).toBeLessThan(3000);
   });
 
   it('gives at most 200 lines, each cut at 400 characters', async () => {
@@ -359,6 +454,23 @@ describe('write_file', () => {
     expect(await fs.readdir(out)).toHaveLength(2);
   });
 
+  it('leaves the old file when its rights cannot be kept', async () => {
+    await put('out/a.md', 'old');
+    const chmod = vi.spyOn(fs, 'chmod').mockRejectedValue(new Error('no'));
+    try {
+      expect(
+        await call('write_file', {
+          path: path.join(out, 'a.md'),
+          content: 'b',
+        }),
+      ).toEqual(failed('That did not work.'));
+    } finally {
+      chmod.mockRestore();
+    }
+    expect(await get('out/a.md')).toBe('old');
+    expect(await fs.readdir(out)).toEqual(['a.md']);
+  });
+
   // Windows has no such bit.
   it.runIf(process.platform !== 'win32')(
     'keeps a script a script',
@@ -398,6 +510,17 @@ describe('edit_file', () => {
         ),
       );
     expect(await get('out/a.txt')).toBe('aaa b');
+  });
+
+  it('has no text that keeps it busy', async () => {
+    await put('out/a.txt', Buffer.alloc(5 * 1024 * 1024, 'a'));
+    const half = 'a'.repeat(16_001);
+    const start = Date.now();
+    expect(await edit(`${half}b${half}`, 'x')).toMatchObject({ isError: true });
+    // The second look, for another place, is held to the same.
+    await put('out/a.txt', `${half}b${'a'.repeat(5_000_000)}`);
+    expect(await edit(`${half}b${half}`, 'x')).toEqual({ text: 'Changed.' });
+    expect(Date.now() - start).toBeLessThan(4000);
   });
 
   it('keeps CRLF', async () => {

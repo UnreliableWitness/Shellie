@@ -3,9 +3,9 @@ import { promises as fs, type Stats } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { serial, tick } from '../async';
-import { writeAtomic } from '../fsRetry';
+import { renameWithRetry } from '../fsRetry';
 import { isInside, pathKey, toRel } from '../paths';
-import { judge, type FolderRules } from './folderRules';
+import { judge, realDisk, type Disk, type FolderRules } from './folderRules';
 
 export type ToolAnswer =
   | { text: string; isError?: true }
@@ -47,6 +47,30 @@ const REASONS: Record<string, string> = {
   EPERM: 'The system does not allow that, or another program holds the file.',
   EBUSY: 'Another program holds the file.',
 };
+
+/**
+ * Finds `wanted` in a text in one pass (Knuth, Morris and Pratt). The built-in `indexOf` can take the length of both
+ * multiplied: seconds for a few megabytes, in which Shellie stands still, and both texts come from a model.
+ */
+function finder(wanted: string): (text: string, from?: number) => number {
+  const size = wanted.length;
+  /** How much of the start of `wanted` still fits when the letter after this one does not. */
+  const back = new Int32Array(size);
+  const step = (fits: number, letter: number): number => {
+    while (fits > 0 && wanted.charCodeAt(fits) !== letter)
+      fits = back[fits - 1]!;
+    return wanted.charCodeAt(fits) === letter ? fits + 1 : fits;
+  };
+  for (let i = 1, fits = 0; i < size; i++)
+    back[i] = fits = step(fits, wanted.charCodeAt(i));
+  return (text, from = 0) => {
+    for (let i = from, fits = 0; i < text.length; i++) {
+      fits = step(fits, text.charCodeAt(i));
+      if (fits === size) return i - size + 1;
+    }
+    return -1;
+  };
+}
 
 /** Matches `items` against a pattern with stars. It only ever goes back to the last star, so it cannot run away. */
 function matches<P, T>(
@@ -234,6 +258,7 @@ async function* filesBelow(
   rules: FolderRules,
   root: string,
   until: number,
+  disk: Disk,
 ): AsyncGenerator<string, void> {
   const open: { at: string; isFolder: boolean }[] = [
     { at: root, isFolder: true },
@@ -245,19 +270,29 @@ async function* filesBelow(
       yield at;
       continue;
     }
-    if (!(await judge(rules, 'read', at)).ok) continue;
-    // A folder that cannot be opened is left out, not the end of the whole walk.
+    const isRoot = at === root;
+    const j = await judge(rules, 'read', at, disk);
+    if (!j.ok) {
+      if (isRoot) throw new Refused(j.why);
+      continue;
+    }
+    // A folder further down that cannot be opened is left out, not the end of the whole walk.
     const entries = await fs
       .readdir(at, { withFileTypes: true })
-      .catch(() => []);
+      .catch((e: unknown) => {
+        if (isRoot) throw e;
+        return [];
+      });
     entries.sort((a, b) => (a.name < b.name ? 1 : -1));
     for (const e of entries) {
+      // Each link asks the disk, and one folder may hold very many.
+      if (Date.now() >= until) break;
       if (e.name.toLowerCase() === '.git') continue;
       const p = path.join(at, e.name);
       if (e.isDirectory()) open.push({ at: p, isFolder: true });
       else if (
         e.isFile() ||
-        (e.isSymbolicLink() && (await isFileLink(rules, p)))
+        (e.isSymbolicLink() && (await isFileLink(rules, p, disk)))
       )
         open.push({ at: p, isFolder: false });
     }
@@ -265,8 +300,12 @@ async function* filesBelow(
 }
 
 /** A link to a file inside the folders of the run. */
-async function isFileLink(rules: FolderRules, link: string): Promise<boolean> {
-  const j = await judge(rules, 'read', link);
+async function isFileLink(
+  rules: FolderRules,
+  link: string,
+  disk: Disk,
+): Promise<boolean> {
+  const j = await judge(rules, 'read', link, disk);
   if (!j.ok) return false;
   return fs.stat(j.file).then(
     (st) => st.isFile(),
@@ -281,15 +320,18 @@ async function writeText(file: string, text: string): Promise<void> {
   });
   await fs.mkdir(path.dirname(file), { recursive: true });
   // A name nobody can foresee, so nothing can be waiting there.
-  const suffix = `.${randomUUID()}.tmp`;
+  const temp = `${file}.${randomUUID()}.tmp`;
   try {
-    await writeAtomic(file, text, suffix);
+    await fs.writeFile(temp, text);
+    // It takes the place of the old file; a script has to stay one that can be started.
+    if (old) await fs.chmod(temp, old.mode);
+    await renameWithRetry(temp, file);
   } catch (e) {
-    await fs.rm(`${file}${suffix}`, { force: true }).catch(() => undefined);
+    // Windows does not remove a file that may only be read, and it may have those rights by now.
+    await fs.chmod(temp, 0o600).catch(() => undefined);
+    await fs.rm(temp, { force: true }).catch(() => undefined);
     throw e;
   }
-  // The new file took the place of the old one; a script has to stay one that can be started.
-  if (old) await fs.chmod(file, old.mode);
 }
 
 async function editText(
@@ -313,12 +355,13 @@ async function editText(
   const isCrlf = text.includes('\r\n') && !/(?<!\r)\n/.test(text);
   const ends = (t: string) => (isCrlf ? t.replace(/\r?\n/g, '\r\n') : t);
   const old = ends(oldText);
-  const at = text.indexOf(old);
+  const find = finder(old);
+  const at = find(text);
   if (at < 0)
     throw new Refused(
       'old_text is not in the file. Read the file and copy it exactly.',
     );
-  if (text.includes(old, at + 1))
+  if (find(text, at + 1) >= 0)
     throw new Refused(
       'old_text is in the file more than once. Give more of the text around it.',
     );
@@ -367,6 +410,11 @@ function tool<S extends z.ZodType>(
 const PathArg = z
   .string()
   .describe('Relative to the start folder, or an absolute path.');
+const FolderArg = z
+  .string()
+  .describe(
+    'Where to look and where the pattern starts; the start folder when left out.',
+  );
 const PatternArg = z
   .string()
   .min(1)
@@ -379,15 +427,26 @@ const PatternArg = z
  * The file tools of one run, held to its folders. The run has no other way to a file, and all it asks may come from
  * hostile text it has read: every path goes through `judge`, and only what `judge` gives back is used.
  */
-export function fileTools(rules: FolderRules): Tool[] {
+export function fileTools(rules: FolderRules, disk: Disk = realDisk): Tool[] {
   const allowed = async (use: 'read' | 'write', asked: string) => {
-    const j = await judge(rules, use, asked);
+    const j = await judge(rules, use, asked, disk);
     if (!j.ok) throw new Refused(j.why);
     return j.file;
   };
-  /** A found file as the model can ask for it again. */
-  const shownIn = (base: string) => (file: string) =>
-    isInside(base, file) ? toRel(base, file) : file.split(path.sep).join('/');
+  /** The folder to look in, and how a file found there is named so the model can ask for it again. */
+  const lookIn = async (folder = '.') => {
+    const root = await allowed('read', folder);
+    if (!(await fs.stat(root)).isDirectory())
+      throw new Refused('That is a file, not a folder.');
+    const base = await fs.realpath(rules.base);
+    return {
+      root,
+      nameOf: (file: string) =>
+        isInside(base, file)
+          ? toRel(base, file)
+          : file.split(path.sep).join('/'),
+    };
+  };
   /** One change at a time: two edits of one file asked at once would lose one. */
   const inTurn = serial();
 
@@ -421,23 +480,15 @@ export function fileTools(rules: FolderRules): Tool[] {
       `Lists the files in a folder and below it, sorted, at most ${FILES_MAX}. Leaves out .git and does not go into linked folders.`,
       z.strictObject({
         pattern: PatternArg.optional(),
-        folder: z
-          .string()
-          .optional()
-          .describe(
-            'Where to look and where the pattern starts; the start folder when left out.',
-          ),
+        folder: FolderArg.optional(),
       }),
       async (a) => {
         const isMatch = matcherOf(a.pattern);
-        const root = await allowed('read', a.folder ?? '.');
-        if (!(await fs.stat(root)).isDirectory())
-          throw new Refused('That is a file, not a folder.');
-        const shown = shownIn(await fs.realpath(rules.base));
+        const { root, nameOf } = await lookIn(a.folder);
         const until = Date.now() + WALK_MS;
         const found: string[] = [];
-        for await (const file of filesBelow(rules, root, until))
-          if (isMatch(toRel(root, file))) found.push(shown(file));
+        for await (const file of filesBelow(rules, root, until, disk))
+          if (isMatch(toRel(root, file))) found.push(nameOf(file));
         const isStopped = Date.now() >= until;
         found.sort();
         const list = joined(found.slice(0, FILES_MAX));
@@ -462,7 +513,7 @@ export function fileTools(rules: FolderRules): Tool[] {
     ),
     tool(
       'search_files',
-      `Finds a plain text in the files of the start folder and below it. Gives "path:line: the line", at most ${HITS_MAX} lines, each cut at ${HIT_CHARS_MAX} characters. Leaves out .git, linked folders, files over 5 MB and files that are not text.`,
+      `Finds a plain text in the files of a folder and below it. Gives "path:line: the line", at most ${HITS_MAX} lines, each cut at ${HIT_CHARS_MAX} characters. Leaves out .git, linked folders, files over 5 MB and files that are not text.`,
       z.strictObject({
         text: z
           .string()
@@ -471,20 +522,20 @@ export function fileTools(rules: FolderRules): Tool[] {
           .regex(/^[^\r\n]*$/, 'has to be within one line')
           .describe('The exact text, within one line. Not a pattern.'),
         pattern: PatternArg.optional(),
+        folder: FolderArg.optional(),
         ignore_case: z.boolean().optional(),
       }),
       async (a) => {
         const isMatch = matcherOf(a.pattern);
-        const root = await allowed('read', '.');
+        const { root, nameOf } = await lookIn(a.folder);
         const fold = (t: string) => (a.ignore_case ? t.toLowerCase() : t);
-        const wanted = fold(a.text);
+        const find = finder(fold(a.text));
         const until = Date.now() + WALK_MS;
         const hits: string[] = [];
         let tooLarge = 0;
-        for await (const found of filesBelow(rules, root, until)) {
-          const name = toRel(root, found);
-          if (!isMatch(name)) continue;
-          const j = await judge(rules, 'read', found);
+        for await (const found of filesBelow(rules, root, until, disk)) {
+          if (!isMatch(toRel(root, found))) continue;
+          const j = await judge(rules, 'read', found, disk);
           if (!j.ok) continue;
           // One file that cannot be read is no reason to give nothing.
           const st = await statFile(j.file).catch(() => null);
@@ -496,9 +547,10 @@ export function fileTools(rules: FolderRules): Tool[] {
           const bytes = await fs.readFile(j.file).catch(() => null);
           if (!bytes || bytes.includes(0)) continue;
           const text = bytes.toString('utf8');
-          if (!fold(text).includes(wanted)) continue;
+          if (find(fold(text)) < 0) continue;
+          const name = nameOf(found);
           for (const [i, line] of text.split(/\r?\n/).entries()) {
-            if (!fold(line).includes(wanted)) continue;
+            if (find(fold(line)) < 0) continue;
             if (hits.length > HITS_MAX) break;
             hits.push(
               `${name}:${i + 1}: ${

@@ -3,9 +3,18 @@ import { promises as fs, mkdtempSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { isWindowsTrick, judge, type FolderRules } from './folderRules';
+import {
+  isWindowsTrick,
+  judge,
+  realDisk,
+  type Disk,
+  type FolderRules,
+} from './folderRules';
 
 const OUTSIDE = 'That is outside the folders of this work.';
+/** This disk, with the Windows rules on or off. */
+const onWindows: Disk = { ...realDisk, isWindows: true };
+const onMac: Disk = { ...realDisk, isWindows: false };
 const root = mkdtempSync(path.join(os.tmpdir(), 'folder-rules-'));
 const real = realpathSync.native(root);
 const at = (...p: string[]) => path.join(root, ...p);
@@ -150,10 +159,29 @@ describe('judge', () => {
 
   it('judges by the text of Windows only there', async () => {
     const asked = 'a.txt:hidden';
-    expect((await judge(rules, 'read', asked, 'win32')).ok).toBe(false);
-    expect((await judge(rules, 'read', asked, 'darwin')).ok).toBe(true);
-    expect((await judge(rules, 'read', 'a.txt', 'win32')).ok).toBe(true);
+    expect((await judge(rules, 'read', asked, onWindows)).ok).toBe(false);
+    expect((await judge(rules, 'read', asked, onMac)).ok).toBe(true);
+    expect((await judge(rules, 'read', 'a.txt', onWindows)).ok).toBe(true);
   });
+
+  // Elsewhere such a target is an ordinary name, so the link works and only the rule can refuse it.
+  it.runIf(process.platform !== 'win32')(
+    'reads the target of a link before following it, on Windows only',
+    async () => {
+      const share = '\\\\server\\share';
+      await fs.mkdir(at('work', share));
+      await fs.writeFile(at('work', share, 's.txt'), 's');
+      await fs.symlink(share, at('work/to-share'));
+      await fs.symlink('to-share', at('work/chain'));
+      for (const asked of ['to-share/s.txt', 'chain/s.txt', 'chain']) {
+        expect(await judge(rules, 'read', asked, onWindows)).toEqual({
+          ok: false,
+          why: OUTSIDE,
+        });
+        expect((await judge(rules, 'read', asked, onMac)).ok).toBe(true);
+      }
+    },
+  );
 
   describe.runIf(process.platform === 'win32')('on Windows', () => {
     it('reads a file by another case', async () => {
@@ -189,6 +217,100 @@ describe('judge', () => {
         why: OUTSIDE,
       });
     });
+  });
+});
+
+/**
+ * A disk as Windows shows it: `Z:` is mapped to a share, `C:\\code` is the person's own link to that share, and the
+ * share holds links. `contacted` has what was asked of `\\\\evil`: that is what gives the sign-in away.
+ */
+function windowsDisk(
+  links: Record<string, string>,
+): Disk & { contacted: string[] } {
+  const contacted: string[] = [];
+  const files = ['C:\\', '\\\\nas\\code\\work', '\\\\nas\\code\\work\\a.txt'];
+  const all: Record<string, string> = { 'C:\\code': '\\\\nas\\code', ...links };
+  const missing = () => Object.assign(new Error('none'), { code: 'ENOENT' });
+  const long = (file: string) => {
+    if (/evil/i.test(file)) contacted.push(file);
+    return file
+      .replace(/^Z:\\/i, '\\\\nas\\code\\')
+      .replace(/^C:\\code\\/i, '\\\\nas\\code\\');
+  };
+  return {
+    contacted,
+    isWindows: true,
+    path: path.win32,
+    realpath: async (file) => {
+      let at = long(file);
+      for (let i = 0; i < 9; i++)
+        for (const [link, to] of Object.entries(all))
+          if (at === link || at.startsWith(`${link}\\`))
+            at = long(
+              path.win32.resolve(path.win32.dirname(link), to) +
+                at.slice(link.length),
+            );
+      if (!files.includes(at)) throw missing();
+      return at;
+    },
+    lstat: async (file) => {
+      const at = long(file);
+      if (!(at in all) && !files.includes(at)) throw missing();
+      return { isSymbolicLink: () => at in all };
+    },
+    readlink: async (file) => all[long(file)]!,
+  };
+}
+
+describe('judge on a Windows share', () => {
+  const file = '\\\\nas\\code\\work\\a.txt';
+
+  it.each(['Z:\\work', 'C:\\code\\work', '\\\\nas\\code\\work'])(
+    'knows the run folder %s by its real path too',
+    async (base) => {
+      const r: FolderRules = { base, read: [], write: [base] };
+      const disk = windowsDisk({});
+      for (const asked of ['a.txt', `${base}\\a.txt`, file])
+        for (const use of ['read', 'write'] as const)
+          expect(await judge(r, use, asked, disk)).toEqual({ ok: true, file });
+      expect((await judge(r, 'read', '\\\\nas\\code\\x', disk)).ok).toBe(false);
+    },
+  );
+
+  it.each([
+    ['a link', { away: '\\\\evil\\share' }],
+    ['a link with slashes', { away: '//evil/share' }],
+    ['a link by a device path', { away: '\\\\?\\UNC\\evil\\share' }],
+    [
+      'a chain of links',
+      { away: 'two', two: '.\\three', three: '\\\\evil\\share' },
+    ],
+    ['a chain that leaves the folder', { away: 'C:\\two' }],
+  ])('never asks the other computer of %s', async (_, links) => {
+    const work = '\\\\nas\\code\\work\\';
+    const disk = windowsDisk({
+      'C:\\two': '\\\\evil\\share',
+      ...Object.fromEntries(
+        Object.entries(links).map(([name, to]) => [work + name, to]),
+      ),
+    });
+    const r: FolderRules = { base: 'Z:\\work', read: [], write: ['Z:\\work'] };
+    for (const asked of ['away', 'away\\s.txt', `${work}away`])
+      for (const use of ['read', 'write'] as const)
+        expect(await judge(r, use, asked, disk)).toEqual({
+          ok: false,
+          why: OUTSIDE,
+        });
+    expect(disk.contacted).toEqual([]);
+  });
+
+  it('follows a link that stays inside, and ends on links in a circle', async () => {
+    const work = '\\\\nas\\code\\work\\';
+    const disk = windowsDisk({ [`${work}near`]: 'a.txt' });
+    const r: FolderRules = { base: 'Z:\\work', read: ['Z:\\work'], write: [] };
+    expect(await judge(r, 'read', 'near', disk)).toEqual({ ok: true, file });
+    const round = windowsDisk({ [`${work}x`]: 'y', [`${work}y`]: 'x' });
+    expect((await judge(r, 'read', 'x', round)).ok).toBe(false);
   });
 });
 

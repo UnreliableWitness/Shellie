@@ -15,6 +15,24 @@ export type FolderRules = {
 
 export type Judged = { ok: true; file: string } | { ok: false; why: string };
 
+/** What `judge` asks of the disk, so the Windows rules can be tested anywhere. */
+export type Disk = {
+  isWindows: boolean;
+  path: typeof path;
+  realpath: (file: string) => Promise<string>;
+  lstat: (file: string) => Promise<{ isSymbolicLink(): boolean }>;
+  readlink: (file: string) => Promise<string>;
+};
+export const realDisk: Disk = {
+  isWindows: process.platform === 'win32',
+  path,
+  // The promise version asks the system, so it also undoes short names and another case.
+  realpath: (file) => fs.realpath(file),
+  lstat: (file) => fs.lstat(file),
+  readlink: (file) => fs.readlink(file),
+};
+
+const LINKS_MAX = 40;
 const PATH_MAX = 4096;
 const OUTSIDE = 'That is outside the folders of this work.';
 
@@ -48,22 +66,70 @@ export function isWindowsTrick(asked: string, folders: string[]): boolean {
     );
 }
 
+const isMissing = (e: unknown): boolean =>
+  ['ENOENT', 'ENOTDIR'].includes((e as NodeJS.ErrnoException).code ?? '');
+
 /** The real path of a file, or of its nearest folder that exists plus the rest. Null when it cannot be told. */
-async function realOf(file: string): Promise<string | null> {
+async function realOf(file: string, disk: Disk): Promise<string | null> {
+  const p = disk.path;
   const rest: string[] = [];
-  for (let at = file; ; at = path.dirname(at)) {
+  for (let at = file; ; at = p.dirname(at)) {
     try {
-      // The promise version asks the system, so it also undoes short names and another case.
-      return path.join(await fs.realpath(at), ...rest);
+      return p.join(await disk.realpath(at), ...rest);
     } catch (e) {
-      const { code } = e as NodeJS.ErrnoException;
-      if (code !== 'ENOENT' && code !== 'ENOTDIR') return null;
+      if (!isMissing(e)) return null;
     }
     // A link to something that is not there: writing to it would make that, wherever it is.
-    if (await fs.lstat(at).catch(() => null)) return null;
-    if (path.dirname(at) === at) return null;
-    rest.unshift(path.basename(at));
+    if (await disk.lstat(at).catch(() => null)) return null;
+    if (p.dirname(at) === at) return null;
+    rest.unshift(p.basename(at));
   }
+}
+
+type Folder = { given: string; real: string };
+
+/**
+ * `file` with every link on its way replaced by what it leads to, each target judged by its text before anything
+ * there is asked for: following a link to another computer sends that computer the person's sign-in. Null when a link
+ * is refused. The way to the run's own folders is trusted: Shellie chose those.
+ */
+async function withoutLinks(
+  file: string,
+  folders: Folder[],
+  disk: Disk,
+): Promise<string | null> {
+  const p = disk.path;
+  const texts = folders.flatMap((f) => [f.given, f.real]);
+  let next = file;
+  for (let links = 0; links <= LINKS_MAX; links++) {
+    let start = p.parse(next).root;
+    let rest = p.relative(start, next);
+    for (const { given, real } of folders)
+      for (const folder of [given, real])
+        if (isInside(folder, next, p)) {
+          start = real;
+          rest = p.relative(folder, next);
+        }
+    const names = rest.split(p.sep).filter((name) => name !== '');
+    let at = start;
+    let target: string | null = null;
+    for (const [i, name] of names.entries()) {
+      at = p.join(at, name);
+      try {
+        if (!(await disk.lstat(at)).isSymbolicLink()) continue;
+        target = await disk.readlink(at);
+      } catch (e) {
+        // Below what is not there are no links.
+        if (isMissing(e)) break;
+        return null;
+      }
+      if (isWindowsTrick(target, texts)) return null;
+      next = p.resolve(p.dirname(at), target, ...names.slice(i + 1));
+      break;
+    }
+    if (target === null) return p.join(start, ...names);
+  }
+  return null;
 }
 
 /** One form for the ways a disk may read the same name: case, look-alike letters, characters that are not shown. */
@@ -79,11 +145,12 @@ function closedName(
   names: string[],
   folders: string[],
   file: string,
+  p: typeof path,
 ): string | undefined {
-  const around = folders.filter((folder) => isInside(folder, file));
+  const around = folders.filter((folder) => isInside(folder, file, p));
   const parts = (
-    around.length > 0 ? around.map((f) => path.relative(f, file)) : [file]
-  ).flatMap((p) => p.split(path.sep).map(sameName));
+    around.length > 0 ? around.map((f) => p.relative(f, file)) : [file]
+  ).flatMap((part) => part.split(p.sep).map(sameName));
   return names.find((name) => parts.includes(sameName(name)));
 }
 
@@ -97,38 +164,51 @@ export async function judge(
   rules: FolderRules,
   use: 'read' | 'write',
   asked: string,
-  platform: NodeJS.Platform = process.platform,
+  disk: Disk = realDisk,
 ): Promise<Judged> {
+  const p = disk.path;
   const no = (why: string): Judged => ({ ok: false, why });
   if (asked === '') return no('The path is empty.');
   if (asked.includes('\0'))
     return no('The path has a character that is not allowed.');
   if (asked.length > PATH_MAX) return no('The path is too long.');
 
-  const absolute = (folders: string[]) =>
-    folders.filter((f) => path.isAbsolute(f));
-  const write = absolute(rules.write);
-  const all = [...absolute(rules.read), ...write];
-  if (platform === 'win32' && isWindowsTrick(asked, [rules.base, ...all]))
-    return no(
-      'That path cannot be used: give a plain one, without a colon, a device name, another computer, or a name that ends in a dot or a space.',
-    );
+  const foldersOf = async (given: string[]): Promise<Folder[]> =>
+    (
+      await Promise.all(
+        given
+          .filter((f) => p.isAbsolute(f))
+          .map(async (f) => ({ given: f, real: await realOf(f, disk) })),
+      )
+    ).filter((f): f is Folder => f.real !== null);
+  const [read, write] = await Promise.all([
+    foldersOf(rules.read),
+    foldersOf(rules.write),
+  ]);
+  const all = [...read, ...write];
 
-  const plain = path.resolve(rules.base, asked);
-  const file = await realOf(plain);
-  if (file === null) return no(OUTSIDE);
-  const realFolders = async (folders: string[]) =>
-    (await Promise.all(folders.map(realOf))).filter((f) => f !== null);
-  if (!(await realFolders(all)).some((folder) => isInside(folder, file)))
+  const plain = p.resolve(rules.base, asked);
+  let unlinked: string | null = plain;
+  if (disk.isWindows) {
+    // The real folders too: a folder on a mapped drive really is on a share, and files found there are asked by that.
+    const texts = all.flatMap((f) => [f.given, f.real]);
+    if (isWindowsTrick(asked, texts))
+      return no(
+        'That path cannot be used: give a plain one, without a colon, a device name, another computer, or a name that ends in a dot or a space.',
+      );
+    unlinked = await withoutLinks(plain, all, disk);
+  }
+  const file = unlinked === null ? null : await realOf(unlinked, disk);
+  if (file === null || !all.some((f) => isInside(f.real, file, p)))
     return no(OUTSIDE);
   if (use === 'read') return { ok: true, file };
 
-  const writeReal = await realFolders(write);
-  if (!writeReal.some((folder) => isInside(folder, file)))
+  if (!write.some((f) => isInside(f.real, file, p)))
     return no('That may be read but not written.');
   const names = rules.neverWrite ?? [];
+  const folders = write.flatMap((f) => [f.given, f.real]);
   const closed =
-    closedName(names, write, plain) ?? closedName(names, writeReal, file);
+    closedName(names, folders, plain, p) ?? closedName(names, folders, file, p);
   if (closed !== undefined) return no(`Nothing in ${closed} may be written.`);
   return { ok: true, file };
 }
