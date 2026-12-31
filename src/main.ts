@@ -160,7 +160,7 @@ import { brainPasses, startBrainScheduler } from './main/brain/scheduler';
 import { createBrainAzure } from './main/brain/azure/service';
 import { azRunner } from './main/brain/azure/az';
 import { readAzureConfig } from './main/brain/azure/config';
-import { createRunning } from './main/live/running';
+import { createRunning, createRunningHere } from './main/live/running';
 import { createLiveDesign } from './main/live/design';
 import { BotStore } from './main/bots/BotStore';
 import { BuildStore } from './main/bots/implement/BuildStore';
@@ -800,6 +800,8 @@ function brainFilesChanged(brainId: string): void {
 
 /** The brains' pages as the repository cards ask for them, one read for the asks of one moment. */
 const shownPages = new PagesShare();
+/** What runs in each brain, one read for the live view and its design until the brain changes. */
+const runningHere = createRunningHere(Date.now);
 
 function broadcast<K extends keyof Events>(
   event: K,
@@ -809,7 +811,10 @@ function broadcast<K extends keyof Events>(
 ): void {
   // The registered folders changed (added, switched to Shellie's copy, removed): their remotes are read again.
   if (event === 'repos:changed' && !o.remotesKept) remoteCache?.clear();
-  if (event === 'brain:changed') shownPages.clear();
+  if (event === 'brain:changed') {
+    shownPages.clear();
+    runningHere.clear();
+  }
   // After the cache is cleared: a report built again reads the remotes anew.
   if (projectReports) reportsHear(projectReports, event, payload);
   // Edits, options, archive and removal pass here; the job runner's status changes use `jobEvents` and only send.
@@ -1826,6 +1831,7 @@ async function boot(): Promise<void> {
       folder: path.join(userData, 'live-designs'),
       event: (props) => telemetry.event('live.design', props),
       changed: (brainId) => broadcast('brain:changed', { brainId }),
+      runningHere: runningHere.read,
     });
     // Ways of working: a piece of work's sessions read, the answer checked, its ways kept or put aside for a look.
     const waysQueue = new WaysQueue(path.join(userData, 'ways.json'));
@@ -3002,6 +3008,7 @@ async function boot(): Promise<void> {
       },
       liveDesign,
       running: createRunning({
+        here: runningHere,
         wanted: liveDesign.wanted,
         brain: projectBrain,
         config: readAzureConfig,

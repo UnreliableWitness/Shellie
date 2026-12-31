@@ -40,6 +40,7 @@ import {
 import { findSecrets } from '../secrets/findSecrets';
 import type { GitClient } from '../services/GitClient';
 import { readRecipe } from './recipeFile';
+import type { RunningReader } from './running';
 
 /**
  * "Design this view": an agent says, once and when a person asks, which steps the project's app is made of. It has no
@@ -79,6 +80,8 @@ export type LiveDesignDeps = {
   now?: () => Date;
   /** The OpenCode configs whose rule patterns a run's rules name; tests give none. */
   opencodeConfigs?: (brainDir: string) => string[];
+  /** What runs, as the live view read it last; read fresh when not given. */
+  runningHere?: RunningReader['read'];
 };
 
 type Service = {
@@ -203,8 +206,9 @@ export function createLiveDesign(d: LiveDesignDeps) {
       .runner()
       .jobs(brainId)
       .find((j) => j.kind === 'steps' && PENDING.has(j.status));
-  const read = async (b: Pick<Brain, 'path'>) =>
-    runningIn(b.path, await d.config(b.path));
+  const shared = d.runningHere ?? runningIn;
+  const read = async (b: Pick<Brain, 'path'>, fresh = false) =>
+    (fresh ? runningIn : shared)(b.path, await d.config(b.path));
 
   return {
     /** Null for a project without a brain. */
@@ -307,7 +311,8 @@ export function createLiveDesign(d: LiveDesignDeps) {
         if (job.kind !== 'steps') return undefined;
         const b = d.byId(job.brainId);
         if (!b) throw new Error(GONE);
-        const here = await read(b);
+        // What the agent is given is read anew.
+        const here = await read(b, true);
         const services = servicesOf(here);
         if (services.size === 0) throw new Error(NOTHING_RUNS);
         prepared.set(job.id, {
