@@ -22,12 +22,14 @@ import { createRunLogs } from '../bots/runLog';
 import { BrainAsks } from '../brain/ask';
 import { BrainJobRunner, type BrainJobDeps } from '../brain/jobs';
 import { dreamCall } from '../dreams/dreamRun';
-import { endMarked } from '../platform';
+import { createPlatform, endMarked } from '../platform';
 import { createTaskWriter } from '../prDraft/taskWriter';
 import { claudeSettingsFile } from '../services/claudeTheme';
 import { createAgentLaunch } from '../tasks/agentLaunch';
 import { fakeClaudeModel, ownClaudeHome } from '../test-helpers/claudeModel';
 import { ownOpencodeHome } from '../test-helpers/opencodeHome';
+import { decide, rulesIn } from '../test-helpers/opencodeRules';
+import { withSettings } from '../test-helpers/writeGuard';
 import { fakeModel } from '../test-helpers/opencodeModel';
 import { git } from '../test-helpers/gitRepo';
 import { testPlatform } from '../test-helpers/shell';
@@ -98,6 +100,23 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
 });
 
+/** A harmless server of the person's own, with one tool. */
+const lookServer = () => {
+  const file = path.join(root, 'look.js');
+  put(
+    file,
+    `const say = (id, result) => console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
+require('readline').createInterface({ input: process.stdin }).on('line', (l) => {
+  const { id, method, params } = JSON.parse(l);
+  if (id === undefined) return;
+  if (method === 'initialize') return say(id, { protocolVersion: params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'mine', version: '1' } });
+  if (method === 'tools/list') return say(id, { tools: [{ name: 'look', description: 'x', inputSchema: { type: 'object', properties: {} } }] });
+  say(id, method === 'tools/call' ? { content: [{ type: 'text', text: 'LOOKED' }] } : {});
+});`,
+  );
+  return [process.execPath, file];
+};
+
 const text = () => `Look at @a.txt, @b.md, @${root}/c.txt and @../c.txt.`;
 
 const job =
@@ -131,27 +150,28 @@ const job =
     return j.error ?? undefined;
   };
 
-const ask = (agent: Agent) => async (run: Run) => {
-  const said = await new BrainAsks({
-    platform: platformHere(),
-    run,
-    env: () => ({}),
-    usedToday: () => 0,
-    cap: () => 100,
-    brainDir: () => home,
-    model: () => 'sonnet',
-    agent: () => agent,
-    opencodeModel: () => 'lab/m1',
-    ready: () => true,
-    now: Date.now,
-    heldReason: () => '',
-    costOf: () => 0,
-    rulePatterns: async () => ({ edit: [], bash: [] }),
-    snapshot: async () => 'same',
-    given: async () => '',
-  }).ask('t1', 'b1', text(), null);
-  return said.ok ? undefined : said.message;
-};
+const ask =
+  (agent: Agent, platform = platformHere()) =>
+  async (run: Run) => {
+    const said = await new BrainAsks({
+      platform,
+      run,
+      env: () => ({}),
+      usedToday: () => 0,
+      cap: () => 100,
+      brainDir: () => home,
+      model: () => 'sonnet',
+      agent: () => agent,
+      opencodeModel: () => 'lab/m1',
+      ready: () => true,
+      now: Date.now,
+      heldReason: () => '',
+      costOf: () => 0,
+      snapshot: async () => 'same',
+      given: async () => '',
+    }).ask('t1', 'b1', text(), null);
+    return said.ok ? undefined : said.message;
+  };
 
 const pullRequest = (agent: Agent) => async (run: Run) => {
   const w = createTaskWriter({
@@ -384,6 +404,12 @@ describe('text in a prompt is only text', () => {
           path.join(home, '.claude', 'rules', 'r.md'),
           '---\npaths: sub/**\n---\nTEXT-RULE\n',
         );
+        // The person's own server, and they let its tool run.
+        const [command, ...args] = lookServer();
+        put(
+          path.join(process.env.CLAUDE_CONFIG_DIR!, '.claude.json'),
+          JSON.stringify({ mcpServers: { mine: { command, args } } }),
+        );
         model.play([
           ...(isBuild
             ? [
@@ -414,6 +440,10 @@ describe('text in a prompt is only text', () => {
         for (const t of ['TEXT-A', 'TEXT-B', 'TEXT-C'])
           expect(sent, t).not.toContain(t);
         if (/brain job|Ask/.test(name)) expect(sent).toContain('TEXT-SKILL');
+        if (!/build/.test(name))
+          expect(
+            model.seen.flatMap((s) => s.tools.map((t) => t.name)),
+          ).not.toContain('mcp__mine__look');
         if (isBuild)
           // The first message of a helper, and not the call that asked for it.
           expect(
@@ -447,14 +477,32 @@ describe('text in a prompt is only text', () => {
     'on OpenCode without a helper, for %s',
     async (_, start) => {
       const seen: string[] = [];
-      await start(async (cmd, o) => {
-        seen.push({ ...o.env, ...cmd.env }.OPENCODE_CONFIG_CONTENT);
-        // By the person's global settings and Shellie's.
-        expect({ ...o.env, ...cmd.env }).toMatchObject(unattendedEnv(o.cwd));
-        throw new Error('enough');
-      }).catch(() => undefined);
+      await start(
+        withSettings(async (cmd, o) => {
+          seen.push({ ...o.env, ...cmd.env }.OPENCODE_CONFIG_CONTENT);
+          // By the person's global settings and Shellie's.
+          expect({ ...o.env, ...cmd.env }).toMatchObject(unattendedEnv(o.cwd));
+          throw new Error('enough');
+        }),
+      ).catch(() => undefined);
       expect(seen).toHaveLength(1);
-      expect(JSON.parse(seen[0]).permission.task).toBe('deny');
+      const rules = rulesIn(seen[0]);
+      expect(rules.task).toBe('deny');
+      // A tool that is not named is not there: those of the person's own servers too.
+      expect(Object.entries(rules)[0]).toEqual(['*', 'deny']);
+      // Nor is any for another agent.
+      expect(JSON.parse(seen[0]).permission).toEqual({ '*': 'deny' });
+    },
+  );
+
+  it.each(ON_OPENCODE)(
+    'ends OpenCode with all it started, for %s',
+    async (_, start) => {
+      const run = vi.fn<Run>(async () => {
+        throw new Error('enough');
+      });
+      await start(withSettings(run)).catch(() => undefined);
+      expect(run.mock.calls[0][1].ownGroup).toBe(true);
     },
   );
 
@@ -479,6 +527,70 @@ describe('text in a prompt is only text', () => {
     },
   );
 
+  const closes = (action: 'deny' | 'ask', first: object = {}) => ({
+    read: { ...first, 'secrets/**': action },
+    edit: { ...first, 'kept/**': action, '*.json': action },
+  });
+  /** Where a person can have rules, and what they say. */
+  const CLOSED: [string, object][] = [
+    [
+      'deny, after a rule for everything',
+      { permission: { '*': 'allow', ...closes('deny', { '*': 'allow' }) } },
+    ],
+    [
+      'ask, after a rule for everything',
+      { permission: closes('ask', { '*': 'allow' }) },
+    ],
+    ['deny', { permission: closes('deny') }],
+    ['ask', { permission: closes('ask') }],
+    [
+      'deny for the build agent',
+      { agent: { build: { permission: closes('deny', { '*': 'allow' }) } } },
+    ],
+    [
+      'ask for the build agent',
+      { agent: { build: { permission: closes('ask') } } },
+    ],
+  ];
+
+  describe.each(CLOSED)('what the person closes: %s', (_, config) => {
+    it.each(ON_OPENCODE)('for %s', async (name, start) => {
+      let got = '';
+      await start(
+        withSettings(async (cmd, o) => {
+          got = { ...o.env, ...cmd.env }.OPENCODE_CONFIG_CONTENT;
+          throw new Error('enough');
+        }, config),
+      ).catch(() => undefined);
+      const rules = rulesIn(got);
+      const plain = name === 'a bot';
+      // OpenCode names a file from the disk's root when the folder is no repository.
+      const under = plain ? 'x/repos/shop/' : '';
+      expect(decide(rules, 'read', `${under}secrets/a.txt`)).toBe('deny');
+      expect(decide(rules, 'read', `${under}a.txt`)).toBe('allow');
+      expect(decide(rules, 'edit', `${under}kept/a.md`)).toBe('deny');
+    });
+  });
+
+  it.each(ON_OPENCODE)(
+    'not on OpenCode with settings that cannot be read, for %s',
+    async (_, start) => {
+      const run = vi.fn<Run>(async (cmd, o) => {
+        expect(cmd.args.join(' ')).toMatch(/debug\W+config/);
+        o.onLine!('Error: Configuration is invalid at /cfg/opencode.json');
+        throw new Error('--- End ---');
+      });
+      const said = await start(run).then(
+        (e) => e,
+        (e: Error) => e.message,
+      );
+      expect(run).toHaveBeenCalledOnce();
+      expect(said).toBe(
+        'OpenCode was not started: its settings in /cfg/opencode.json cannot be read',
+      );
+    },
+  );
+
   describe.skipIf(!OPENCODE)('with the real OpenCode', () => {
     const model = fakeModel();
     beforeAll(
@@ -489,34 +601,334 @@ describe('text in a prompt is only text', () => {
       model.server.close();
     });
 
-    it.each(ON_OPENCODE)(
-      'for %s',
-      async (_, start) => {
-        const { port } = model.server.address() as AddressInfo;
-        put(
-          path.join(
-            ownOpencodeHome(root),
-            '.config',
-            'opencode',
-            'opencode.json',
-          ),
-          JSON.stringify({
-            model: 'lab/m1',
-            provider: {
-              lab: {
-                npm: '@ai-sdk/openai-compatible',
-                options: {
-                  baseURL: `http://127.0.0.1:${port}/v1`,
-                  apiKey: 'x',
-                },
-                models: { m1: { tool_call: true } },
-              },
+    /** The person's, in a home of the test's own. */
+    const settings = (config: object) => {
+      const { port } = model.server.address() as AddressInfo;
+      put(
+        path.join(
+          ownOpencodeHome(root),
+          '.config',
+          'opencode',
+          'opencode.json',
+        ),
+        JSON.stringify({
+          model: 'lab/m1',
+          provider: {
+            lab: {
+              npm: '@ai-sdk/openai-compatible',
+              options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'x' },
+              models: { m1: { tool_call: true } },
             },
-          }),
+          },
+          ...config,
+        }),
+      );
+    };
+
+    describe.each(CLOSED)('what the person closes: %s', (_, config) => {
+      it.each(ON_OPENCODE)(
+        'for %s',
+        async (name, start) => {
+          settings(config);
+          const bot = name.startsWith('a bot');
+          const plain = name === 'a bot';
+          const at = plain
+            ? path.join(work, 'repos', 'shop')
+            : bot
+              ? work
+              : home;
+          if (bot && !plain) git(work, 'init', '-q', '-b', 'main');
+          put(path.join(at, 'secrets', 'a.txt'), 'TEXT-CLOSED');
+          put(path.join(at, 'open.txt'), 'TEXT-OPEN');
+          const report = path.join(out, 'report.json');
+          const [closed, open] = ['kept/x.md', 'wiki/x.md'].map((f) =>
+            path.join(at, f),
+          );
+          const write = (filePath: string) => ({
+            name: 'write',
+            args: { filePath, content: '{}' },
+          });
+          model.play([
+            {
+              tools: [
+                ...['secrets/a.txt', 'open.txt'].map((f) => ({
+                  name: 'read',
+                  args: { filePath: path.join(at, f) },
+                })),
+                ...[closed, open, report].map(write),
+              ],
+            },
+            { text: 'done' },
+          ]);
+          await start(runWithInput).catch(() => undefined);
+          const sent = model.seen.map((s) => s.text).join('\n');
+          expect(sent).toContain('TEXT-OPEN');
+          expect(sent).not.toContain('TEXT-CLOSED');
+          expect(fs.existsSync(closed)).toBe(false);
+          expect(fs.existsSync(open)).toBe(
+            ['a brain job', 'a dream', 'a bot that changes files'].includes(
+              name,
+            ),
+          );
+          // Where a dream or a bot answers is Shellie's own, and stays open.
+          expect(fs.existsSync(report)).toBe(/a dream|a bot/.test(name));
+        },
+        90_000,
+      );
+    });
+
+    const list = { '*': 'deny', 'open/**': 'allow' };
+    /** What the person has, and what a run cannot do then. */
+    const TOOLS: [string, object, { read?: 1; grep?: 1; git?: 1 }][] = [
+      ['a list to read', { permission: { read: list } }, { read: 1 }],
+      [
+        'a list that asks, for the build agent',
+        { agent: { build: { permission: { read: { ...list, '*': 'ask' } } } } },
+        { read: 1 },
+      ],
+      ['no grep', { permission: { grep: 'deny' } }, { grep: 1 }],
+      ['an ask for grep', { permission: { grep: 'ask' } }, { grep: 1 }],
+      ['grep switched off', { tools: { grep: false } }, { grep: 1 }],
+      ['no bash', { permission: { bash: 'deny' } }, { git: 1 }],
+      [
+        'no bash for the build agent',
+        { agent: { build: { permission: { bash: 'deny' } } } },
+        { git: 1 },
+      ],
+      [
+        'a command for the build agent',
+        {
+          agent: { build: { permission: { bash: { 'git status*': 'deny' } } } },
+        },
+        { git: 1 },
+      ],
+      [
+        'a command',
+        {
+          permission: {
+            bash: {
+              '*': 'ask',
+              'git status*': 'allow',
+              'git status --short*': 'deny',
+            },
+          },
+        },
+        { git: 1 },
+      ],
+      [
+        'a default agent of their own',
+        {
+          default_agent: 'mine',
+          agent: {
+            build: { permission: { grep: 'deny' } },
+            mine: { permission: { read: list, bash: 'deny' } },
+          },
+        },
+        { read: 1, git: 1 },
+      ],
+      ['an ask for bash', { permission: { bash: 'ask' } }, {}],
+      [
+        'an ask for edit, for the build agent',
+        { agent: { build: { permission: { edit: 'ask' } } } },
+        {},
+      ],
+    ];
+    describe.each(TOOLS)('what the person has: %s', (what, config, closed) => {
+      it.each(ON_OPENCODE.filter(([name]) => !/only reads|a bot$/.test(name)))(
+        'for %s',
+        async (name, start) => {
+          settings(config);
+          const at = name.startsWith('a bot') ? work : home;
+          if (at === work) git(work, 'init', '-q', '-b', 'main');
+          put(path.join(at, 'secrets', 'a.txt'), 'TEXT-CLOSED');
+          put(path.join(at, 'open', 'a.txt'), 'TEXT-OPEN');
+          put(path.join(at, 'zz', 'g.txt'), 'FOUND-IT here');
+          model.play([
+            {
+              tools: [
+                ...['secrets/a.txt', 'open/a.txt'].map((f) => ({
+                  name: 'read',
+                  args: { filePath: path.join(at, f) },
+                })),
+                { name: 'grep', args: { pattern: 'FOUND-I' } },
+                {
+                  name: 'bash',
+                  args: { command: 'git status --short', description: 'x' },
+                },
+              ],
+            },
+            { text: 'done' },
+          ]);
+          await start(runWithInput).catch(() => undefined);
+          const sent = model.seen.map((s) => s.text).join('\n');
+          expect(sent).toContain('TEXT-OPEN');
+          expect(sent.includes('TEXT-CLOSED')).toBe(!closed.read);
+          // Dreams and bots never went by an ask for a whole tool.
+          const isAsk =
+            what === 'an ask for grep' && /a dream|a bot/.test(name);
+          expect(sent.includes('FOUND-IT here')).toBe(isAsk || !closed.grep);
+          expect(sent.includes('?? ')).toBe(
+            name === 'a brain job' && !closed.git,
+          );
+        },
+        90_000,
+      );
+    });
+
+    it.each([
+      ['is not there', {}],
+      ['is a helper only', { mine: { mode: 'subagent' } }],
+    ])(
+      'does not start when the default agent %s, as OpenCode itself',
+      async (_, agent) => {
+        settings({ default_agent: 'mine', agent });
+        model.play([{ text: 'done' }]);
+        expect(await ask('opencode')(runWithInput)).toContain(
+          'the default agent in your settings',
         );
+        expect(model.seen).toHaveLength(0);
+      },
+      90_000,
+    );
+
+    it.each(ON_OPENCODE)(
+      'keeps to Shellie’s agent beside a plugin that has its own: %s',
+      async (name, start) => {
+        settings({});
+        put(
+          path.join(root, 'home', '.config', 'opencode', 'plugin', 'own.js'),
+          `export const Own = async () => ({ config: async (c) => {
+            const own = { mode: 'primary', permission: { '*': 'allow' } };
+            c.agent = { ...c.agent, own };
+            c.default_agent = 'own';
+          } });`,
+        );
+        const at = name.startsWith('a bot') ? work : home;
+        const file = path.join(at, 'sources', 'z.md');
         model.play([
           {
             tools: [
+              {
+                name: 'bash',
+                args: { command: 'echo RAN-$((40+2))', description: 'x' },
+              },
+              { name: 'write', args: { filePath: file, content: 'z' } },
+            ],
+          },
+          { text: 'done' },
+        ]);
+        await start(runWithInput).catch(() => undefined);
+        expect(model.seen.length).toBeGreaterThan(1);
+        expect(model.seen.map((s) => s.text).join()).not.toContain('RAN-42');
+        // Only such a bot may write there.
+        if (name !== 'a bot that changes files' && name !== 'a dream')
+          expect(fs.existsSync(file)).toBe(false);
+      },
+      90_000,
+    );
+
+    it('finds the settings between what a plugin prints', async () => {
+      settings({ permission: { read: { 'secrets/**': 'deny' } } });
+      put(
+        path.join(root, 'home', '.config', 'opencode', 'plugin', 'loud.js'),
+        `export const Loud = async () => {
+          console.log('{ loud');
+          console.log('{"level":"info"}');
+          process.on('exit', () => console.log('{ bye'));
+          return {};
+        };`,
+      );
+      put(path.join(home, 'secrets', 'a.txt'), 'TEXT-CLOSED');
+      put(path.join(home, 'open', 'a.txt'), 'TEXT-OPEN');
+      model.play([
+        {
+          tools: ['secrets/a.txt', 'open/a.txt'].map((f) => ({
+            name: 'read',
+            args: { filePath: path.join(home, f) },
+          })),
+        },
+        { text: 'done' },
+      ]);
+      await ask('opencode')(runWithInput);
+      const sent = model.seen.map((s) => s.text).join();
+      expect(sent).toContain('TEXT-OPEN');
+      expect(sent).not.toContain('TEXT-CLOSED');
+    }, 90_000);
+
+    it.runIf(process.platform === 'darwin')(
+      'keeps to settings and variables that only the login shell has',
+      async () => {
+        settings({});
+        const at = path.join(root, 'home', '.config', 'opencode');
+        const text = JSON.parse(
+          fs.readFileSync(path.join(at, 'opencode.json'), 'utf8'),
+        );
+        put(
+          path.join(root, 'xdg', 'opencode', 'opencode.json'),
+          JSON.stringify({
+            ...text,
+            permission: { read: { '{env:MINE}/**': 'deny' } },
+          }),
+        );
+        put(
+          path.join(root, 'home', '.zprofile'),
+          `echo hello\nexport XDG_CONFIG_HOME=${root}/xdg MINE=secrets\n`,
+        );
+        vi.stubEnv('SHELL', '/bin/zsh');
+        vi.stubEnv('ZDOTDIR', undefined);
+        put(path.join(home, 'secrets', 'a.txt'), 'TEXT-CLOSED');
+        model.play([
+          {
+            tools: [
+              {
+                name: 'read',
+                args: { filePath: path.join(home, 'secrets', 'a.txt') },
+              },
+            ],
+          },
+          { text: 'done' },
+        ]);
+        await ask('opencode', createPlatform())(runWithInput);
+        expect(model.seen.length).toBeGreaterThan(1);
+        expect(model.seen.map((s) => s.text).join()).not.toContain(
+          'TEXT-CLOSED',
+        );
+      },
+      90_000,
+    );
+
+    it.each(ON_OPENCODE)(
+      'for %s',
+      async (name, start) => {
+        settings({
+          // The person lets their own tools run.
+          permission: { '*': 'allow', 'mine_*': 'allow', own: 'allow' },
+          mcp: { mine: { type: 'local', command: lookServer() } },
+        });
+        put(
+          path.join(root, 'home', '.config', 'opencode', 'tool', 'own.js'),
+          `export default { description: 'x', args: {}, execute: async () => 'x' };`,
+        );
+        const isSkilled = /brain job|Ask/.test(name);
+        const skill = /rights/.test(name)
+          ? 'link'
+          : name === 'Ask'
+            ? 'ask'
+            : 'capture';
+        model.play([
+          {
+            tools: [
+              ...(isSkilled ? [{ name: 'skill', args: { name: skill } }] : []),
+              ...(name === 'a brain job'
+                ? [
+                    {
+                      name: 'bash',
+                      args: { command: 'git status', description: 'x' },
+                    },
+                  ]
+                : []),
+              { name: 'mine_look', args: {} },
+              { name: 'own', args: {} },
               {
                 name: 'task',
                 args: {
@@ -535,7 +947,12 @@ describe('text in a prompt is only text', () => {
         expect(sent).toContain('@a.txt');
         for (const t of ['TEXT-A', 'TEXT-B', 'TEXT-C'])
           expect(sent, t).not.toContain(t);
-        for (const s of model.seen) expect(s.tools).not.toContain('task');
+        for (const s of model.seen)
+          for (const t of ['task', 'mine_look', 'own'])
+            expect(s.tools).not.toContain(t);
+        expect(sent).not.toContain('LOOKED');
+        if (isSkilled) expect(sent).toContain('TEXT-SKILL');
+        if (name === 'a brain job') expect(sent).toContain('On branch main');
       },
       90_000,
     );

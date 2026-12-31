@@ -1,4 +1,6 @@
 // handlers tests, part 4 of 6 (split so CI can run them on several machines at once).
+import { withSettings } from '../test-helpers/writeGuard';
+import { rulesIn } from '../test-helpers/opencodeRules';
 import {
   appendFileSync,
   chmodSync,
@@ -523,7 +525,7 @@ describe('handlers: finish with a pull request', () => {
         input: string;
         env?: Record<string, string>;
       }[] = [];
-      hx.services.runAgent = async (cmd, o) => {
+      hx.services.runAgent = withSettings(async (cmd, o) => {
         calls.push({
           command: cmd.command,
           args: cmd.args,
@@ -540,7 +542,7 @@ describe('handlers: finish with a pull request', () => {
             part: { type: 'text', text: '## What changed\n- OpenCode' },
           }),
         ].join('\n');
-      };
+      });
       const r = await hx.h['prDrafts:write'](hx.t.id, 'home');
       expect(r).toMatchObject({
         status: 'ready',
@@ -551,9 +553,7 @@ describe('handlers: finish with a pull request', () => {
         /opencode.*run.*--format.*json.*Shellie PR description/,
       );
       expect(calls[1].input).toContain('Add the feature');
-      const permission = JSON.parse(
-        calls[1].env!.OPENCODE_CONFIG_CONTENT,
-      ).permission;
+      const permission = rulesIn(calls[1].env!.OPENCODE_CONFIG_CONTENT);
       expect(permission).toMatchObject({
         edit: 'deny',
         bash: 'deny',

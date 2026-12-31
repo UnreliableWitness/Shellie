@@ -1,3 +1,4 @@
+import { withSettings } from '../../test-helpers/writeGuard';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -154,7 +155,6 @@ function setup(
     installId: async () => 'aaaaaaaa-1111',
     now: () => NOW,
     changed: (id) => changed.push(id),
-    opencodeConfigs: () => [],
     ...o.hooks,
   });
   const calls: {
@@ -178,7 +178,7 @@ function setup(
         env: {},
       }),
     },
-    run: (async (cmd, r) => {
+    run: withSettings((async (cmd, r) => {
       calls.push({ args: cmd.args, input: r.input, env: r.env });
       return JSON.stringify({
         type: 'result',
@@ -186,7 +186,7 @@ function setup(
         result: await agent(r.input),
         session_id: 'x1',
       });
-    }) as BrainJobDeps['run'],
+    }) as BrainJobDeps['run']),
     env: () => ({}),
     usedToday: () => 0,
     cap: () => 500_000,

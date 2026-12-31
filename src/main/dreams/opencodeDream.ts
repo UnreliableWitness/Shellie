@@ -4,16 +4,24 @@
  */
 
 import { isOpencodeModel } from '../../shared/brain';
-import { DREAM_JOB_TITLE, DREAM_PROTECTED } from '../../shared/dreams';
 import {
+  DREAM_JOB_TITLE,
+  DREAM_PROTECTED,
+  DREAM_PROTECTED_SETTINGS,
+} from '../../shared/dreams';
+import {
+  AS_AGENT,
+  asAgent,
   DENY_GIT,
   DENY_OPENCODE,
+  denyFiles,
   denyNames,
   real,
   UNATTENDED,
   unattendedEnv,
 } from '../agents/opencodeUnattended';
-import { pathFor, slashes } from '../attention/opencodePlugin';
+import { narrowed, type PersonRules } from '../agents/opencodePerson';
+import { pathFor, patterns, slashes } from '../attention/opencodePlugin';
 
 const checkedModel = (model: string): string => {
   if (!isOpencodeModel(model))
@@ -44,6 +52,7 @@ export function dreamArgs(
     'run',
     '--format',
     'json',
+    ...AS_AGENT,
     '--title',
     `${dreamTitlePrefix(checkedProject(project))} ${what}`,
     '-m',
@@ -80,6 +89,7 @@ function dreamPermission(
   worktree: string,
   dataDir: string,
   readOnlyWorktree: boolean,
+  person: PersonRules,
   brainWorktree?: string,
   brainPagesOnly = false,
   /** The data folder as a plain folder's run sees it; see `plainFolder`. */
@@ -116,23 +126,32 @@ function dreamPermission(
       : brainPagesOnly
         ? { 'wiki/**': 'allow' }
         : {};
+  // The run's own folder stays open: it holds what the run is given and what it answers.
+  const dataRules = { [`${data}/**`]: 'allow', ...rootRules };
+  const tool = (name: string, rule: unknown = 'allow') =>
+    narrowed(name, rule, person, {
+      whole: false,
+      // OpenCode names a file in a plain folder from the disk's root.
+      ...(name === 'read' && fromRoot.length ? { copies: '*/repos/**' } : {}),
+    });
+  const read = tool('read');
   return {
     '*': 'deny',
-    read: 'allow',
-    glob: 'allow',
-    grep: 'allow',
-    list: 'allow',
+    read: read === 'allow' ? read : { ...patterns(read), ...dataRules },
+    glob: tool('glob'),
+    grep: tool('grep'),
+    list: tool('list'),
     todowrite: 'allow',
     edit: {
-      '*': 'deny',
-      ...worktreeRules,
-      [`${data}/**`]: 'allow',
-      ...rootRules,
-      ...brainRules,
+      ...patterns(
+        tool('edit', { '*': 'deny', ...worktreeRules, ...brainRules }),
+      ),
+      ...dataRules,
       // Last, so they win everywhere: OpenCode's own config and hook folders, at the root and at any depth.
-      // They do not hold everything: another case is refused on Windows only (seen in 1.19.3; git's and
-      // OpenCode's own files are named in every case). Whoever gives `neverWrite` has to look again after the run.
+      // Another case is refused on Windows only (seen in 1.19.3; git's and OpenCode's own files are named in every
+      // case). Shellie's guard holds the run to these rules in any case (`opencodeWriteGuard.ts`).
       ...denyNames(DREAM_PROTECTED.filter((n) => !n.includes('opencode'))),
+      ...denyFiles([DREAM_PROTECTED_SETTINGS]),
       ...neverWrite,
       ...DENY_OPENCODE,
       ...DENY_GIT,
@@ -226,6 +245,8 @@ export function dreamEnv(
     brainPagesOnly?: boolean;
     /** Rules for what the run never writes (`denyNames`). */
     neverWrite?: Record<string, 'deny'>;
+    /** What the person closes in their own settings. */
+    person?: PersonRules;
   },
 ): Record<string, string> {
   const model = checkedModel(o.model);
@@ -246,32 +267,33 @@ export function dreamEnv(
     throw new Error(
       'The brain worktree must be outside the worktree and the data folder, and hold neither',
     );
-  const permission = dreamPermission(
+  const rules = dreamPermission(
     worktree,
     dataDir,
     o.readOnlyWorktree === true,
+    o.person ?? {},
     brainWorktree,
     o.brainPagesOnly === true,
     // As given too: OpenCode names the file as the model typed it, and the model reads the folder from the prompt.
     o.plainFolder === true ? [dataDir, o.dataDir] : [],
     o.neverWrite,
   );
+  const { agent, default_agent, permission } = asAgent(rules, { model });
   return {
     ...unattendedEnv(worktree, base),
     OPENCODE_CONFIG_CONTENT: JSON.stringify({
       model,
       small_model: model,
-      default_agent: 'build',
-      agent: Object.fromEntries(
-        AGENTS.map((name) => [
-          name,
-          {
-            model,
-            ...(DISABLED.has(name) ? { disable: true } : {}),
-            ...(name === 'build' ? { permission } : {}),
-          },
-        ]),
-      ),
+      default_agent,
+      agent: {
+        ...Object.fromEntries(
+          AGENTS.map((name) => [
+            name,
+            { model, ...(DISABLED.has(name) ? { disable: true } : {}) },
+          ]),
+        ),
+        ...agent,
+      },
       permission,
       mcp: {},
       ...UNATTENDED,

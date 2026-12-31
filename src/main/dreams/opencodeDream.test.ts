@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DREAM_PROTECTED, isProtectedPath } from '../../shared/dreams';
-import { decide, type Rules } from '../test-helpers/opencodeRules';
+import { decide, rulesIn, type Rules } from '../test-helpers/opencodeRules';
 import { dreamArgs, dreamEnv, otherModels } from './opencodeDream';
 
 const MODEL = 'zai/glm-5.3';
@@ -20,21 +20,25 @@ const config = (
     plainFolder?: boolean;
     brainPagesOnly?: boolean;
   } = {},
-) =>
-  JSON.parse(
-    dreamEnv({}, { model: MODEL, worktree: WORKTREE, dataDir: DATA, ...o })
-      .OPENCODE_CONFIG_CONTENT,
-  ) as {
-    model: string;
-    small_model: string;
-    default_agent: string;
-    agent: Record<
-      string,
-      { model?: string; disable?: boolean; permission?: Rules }
-    >;
-    permission: Rules;
-    mcp: unknown;
+) => {
+  const content = dreamEnv(
+    {},
+    { model: MODEL, worktree: WORKTREE, dataDir: DATA, ...o },
+  ).OPENCODE_CONFIG_CONTENT;
+  return {
+    ...(JSON.parse(content) as {
+      model: string;
+      small_model: string;
+      default_agent: string;
+      agent: Record<
+        string,
+        { model?: string; disable?: boolean; permission?: Rules }
+      >;
+      mcp: unknown;
+    }),
+    permission: rulesIn(content) as Rules,
   };
+};
 
 describe('dreamArgs', () => {
   it('runs with json events, the dream title and the chosen model', () =>
@@ -42,6 +46,8 @@ describe('dreamArgs', () => {
       'run',
       '--format',
       'json',
+      '--agent',
+      'shellie',
       '--title',
       'Shellie dream p-1: propose',
       '-m',
@@ -66,20 +72,18 @@ describe('dreamEnv', () => {
       { model: MODEL, worktree: WORKTREE, dataDir: DATA },
     );
     expect(env.A).toBe('1');
-    expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT).permission.bash).toBe(
-      'deny',
-    );
+    expect(rulesIn(env.OPENCODE_CONFIG_CONTENT).bash).toBe('deny');
   });
 
   it('never lets a dream session be shared (OpenCode 1.19.3 config key `share`)', () => {
     expect((config() as unknown as { share: string }).share).toBe('disabled');
   });
 
-  it('pins every model key to the chosen model and the agent to build', () => {
+  it('pins every model key to the chosen model and the agent to its own', () => {
     const c = config();
     expect(c.model).toBe(MODEL);
     expect(c.small_model).toBe(MODEL);
-    expect(c.default_agent).toBe('build');
+    expect(c.default_agent).toBe('shellie');
     for (const name of [
       'build',
       'plan',
@@ -88,8 +92,16 @@ describe('dreamEnv', () => {
       'title',
       'summary',
       'compaction',
+      'shellie',
     ])
       expect(c.agent[name].model).toBe(MODEL);
+    // Nothing is open for another agent.
+    expect(
+      JSON.parse(
+        dreamEnv({}, { model: MODEL, worktree: WORKTREE, dataDir: DATA })
+          .OPENCODE_CONFIG_CONTENT,
+      ).permission,
+    ).toEqual({ '*': 'deny' });
   });
 
   it('switches off subagents, title generation and MCP servers', () => {
@@ -192,7 +204,7 @@ describe('dreamEnv', () => {
           },
         );
         expect(env.PWD).toBe(path.join(real, 'worktree'));
-        const { permission } = JSON.parse(env.OPENCODE_CONFIG_CONTENT);
+        const permission = rulesIn(env.OPENCODE_CONFIG_CONTENT);
         expect(permission.edit).toHaveProperty(['../data/**'], 'allow');
         expect(permission.external_directory).toHaveProperty(
           [`${path.join(real, 'data')}/**`],
@@ -204,11 +216,6 @@ describe('dreamEnv', () => {
       }
     },
   );
-
-  it('gives the build agent rules equal to the top-level ones', () => {
-    const c = config();
-    expect(c.agent.build.permission).toEqual(c.permission);
-  });
 
   it('lets edits through in the worktree and the data folder only (edit paths are relative to the worktree)', () => {
     const { permission } = config();
@@ -246,7 +253,7 @@ describe('dreamEnv', () => {
 
   it('has few rules: each refused write puts all of them in the conversation', () => {
     expect(Object.keys(config().permission.edit as object).length).toBeLessThan(
-      70,
+      75,
     );
   });
 
@@ -271,20 +278,7 @@ describe('dreamEnv', () => {
   });
 
   it('lets a read-only run (the check) edit the data folder only, nothing in the worktree', () => {
-    const env = dreamEnv(
-      {},
-      {
-        model: MODEL,
-        worktree: WORKTREE,
-        dataDir: DATA,
-        readOnlyWorktree: true,
-      },
-    );
-    const c = JSON.parse(env.OPENCODE_CONFIG_CONTENT) as ReturnType<
-      typeof config
-    >;
-    const { permission } = c;
-    expect(c.agent.build.permission).toEqual(permission);
+    const { permission } = config({ readOnlyWorktree: true });
     for (const p of [
       'README.md',
       '.apm/skills/x/SKILL.md',
@@ -306,7 +300,6 @@ describe('dreamEnv', () => {
   it('the permission lets the dream edit brain wiki pages only', () => {
     const c = config({ brainWorktree: BRAIN });
     const { permission } = c;
-    expect(c.agent.build.permission).toEqual(permission);
     const edit = permission.edit as Rules;
     expect(edit['../brain/wiki/**']).toBe('allow');
     const keys = Object.keys(edit);
@@ -498,6 +491,7 @@ describe('isProtectedPath', () => {
       'opencode.jsonc',
       '.opencode',
       'hooks',
+      '.husky',
     ]);
     for (const p of [
       'opencode.json',
@@ -512,12 +506,19 @@ describe('isProtectedPath', () => {
       'hooks/pre-commit',
       '.apm/hooks/format.json',
       '.apm/Hooks/run.sh',
+      '.husky/pre-commit',
+      'a/.Husky/x',
+      '.claude/settings.json',
+      'a/.Claude/Settings.local.JSON',
     ])
       expect(isProtectedPath(p), p).toBe(true);
     for (const p of [
       'README.md',
       '.apm/skills/x/SKILL.md',
       'docs/opencode.json.md',
+      '.claude/skills/x/SKILL.md',
+      '.claude/skills/settings.json',
+      'settings.json',
       'opencode',
       '.apm/rules/hooks.md',
       'src/use-hooks/x.ts',

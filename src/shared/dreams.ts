@@ -18,25 +18,30 @@ export type DreamLimit = z.infer<typeof DreamLimitSchema>;
 /**
  * What a dream never writes, at any depth: OpenCode's own configuration (config files, and the folder that holds
  * agents, plugins (code OpenCode runs) and more), and anything in a folder named `hooks` (hook scripts, such as apm's
- * `.apm/hooks/`, run by themselves once merged, with no model and no person in between). OpenCode refuses the edit,
- * and later steps refuse them as allowed folders and revert them after a run.
+ * `.apm/hooks/`, run by themselves once merged, with no model and no person in between) or `.husky`. The agent's rules refuse
+ * the edit, and later steps refuse them as allowed folders and revert them after a run.
  */
 export const DREAM_PROTECTED = [
   'opencode.json',
   'opencode.jsonc',
   '.opencode',
   'hooks',
+  '.husky',
 ];
+/** The settings of Claude Code: they name hooks and what an agent may do. A dream may write the rest of `.claude`. */
+export const DREAM_PROTECTED_SETTINGS = '.claude/settings*.json';
 
 /**
- * Whether a repo-relative path is or lies in one of `DREAM_PROTECTED`. Without regard to case: on macOS and Windows
+ * Whether a repo-relative path is or lies in one of `DREAM_PROTECTED`, or is `DREAM_PROTECTED_SETTINGS`. Without regard to case: on macOS and Windows
  * `OpenCode.json` is the same file as `opencode.json`.
  */
 export function isProtectedPath(repoRelativePath: string): boolean {
-  return repoRelativePath
-    .toLowerCase()
-    .split(/[\\/]/)
-    .some((segment) => DREAM_PROTECTED.includes(segment));
+  const parts = repoRelativePath.toLowerCase().split(/[\\/]/);
+  return parts.some(
+    (part, i) =>
+      DREAM_PROTECTED.includes(part) ||
+      (parts[i - 1] === '.claude' && /^settings.*\.json$/.test(part)),
+  );
 }
 
 /**
@@ -53,7 +58,7 @@ const DreamFolderSchema = z
       !/^[A-Za-z]:/.test(f) &&
       f.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..') &&
       !isProtectedPath(f),
-    'a repo-relative sub-path with forward slashes, no . or .. or empty segment, not OpenCode configuration or hooks',
+    'a repo-relative sub-path with forward slashes, no . or .. or empty segment, not settings of an agent or hooks',
   );
 
 export const DreamRepoSchema = z.object({

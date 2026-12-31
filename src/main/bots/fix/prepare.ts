@@ -16,6 +16,7 @@ import {
 } from '../../dreams/dreamGit';
 import type { BotBuild } from '../../../shared/botTracker';
 import { oneLine } from '../../../shared/text';
+import { real } from '../../agents/opencodeUnattended';
 import type { GitClient } from '../../services/GitClient';
 import { GIT_TOUCHED, isOwnWorktree } from '../../services/gitFiles';
 import { atOrIn, linksAt, removeLinks } from '../../services/links';
@@ -171,7 +172,8 @@ ${o.steps
           prefix: `${BUILD_DIR}/brain/`,
         })
       : NO_BRAIN_FILES;
-  return { work, out, config, logs, cut, brain };
+  // As the program names it: the prompt says where the report goes.
+  return { work, out: real(out), config, logs, cut, brain };
 }
 
 /** Why the run gives no fix, which a person is told as it is. */

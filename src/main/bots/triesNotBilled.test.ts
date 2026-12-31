@@ -16,6 +16,7 @@ import {
   CODEX_SESSION as SESSION,
 } from '../test-helpers/codex';
 import { testPlatform } from '../test-helpers/shell';
+import { loadsGuard } from '../test-helpers/writeGuard';
 import { BotStore, type BotRun } from './BotStore';
 import { botLimit } from './limit';
 import { projectCalls } from './projectCalls';
@@ -219,7 +220,7 @@ const deps = (agent: Agent) => ({
         }),
       },
       reader: { sessionModels: () => [AGENTS[agent].model] },
-      run: async (_cmd, o) => {
+      run: loadsGuard(async (_cmd, o) => {
         o.onLine?.(JSON.stringify(AGENTS[agent].names));
         await named();
         unread.push(request(agent, 'while it runs'));
@@ -247,7 +248,7 @@ const deps = (agent: Agent) => ({
         ]
           .map((l) => JSON.stringify(l))
           .join('\n');
-      },
+      }),
     },
     'c1',
   ),

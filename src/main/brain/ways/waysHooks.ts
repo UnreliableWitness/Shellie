@@ -59,7 +59,6 @@ import {
   type DigestLine,
   type WorkTurn,
 } from '../../sessions/workDigest';
-import { opencodeConfigFiles, opencodeRulePatterns } from '../ask';
 import { withBrainGit } from '../gitMutex';
 import type { BrainJobRunner, JobPrompt, JobRights } from '../jobs';
 import { linkOpencodePermission } from '../links/linkHooks';
@@ -384,11 +383,8 @@ export function createWaysHooks(d: {
   changed?: (brainId: string) => void;
   /** Whether a brain's waiting work may go on at launch (it is there, awake, and its skills know the job). */
   canRun?: (brainId: string) => boolean;
-  /** The OpenCode configs whose rule patterns a run's rules name (`opencodeConfigFiles`); tests give none. */
-  opencodeConfigs?: (brainDir: string) => string[];
 }) {
   const now = d.now ?? (() => new Date());
-  const configs = d.opencodeConfigs ?? ((dir) => opencodeConfigFiles(dir));
   // Per brain: it runs one job at a time.
   const before = new Map<string, Before>();
   const prepared = (job: BrainJob): Before | undefined => {
@@ -886,12 +882,10 @@ export function createWaysHooks(d: {
     return lines.length ? { notWanted: lines } : {};
   };
   /** As a link job: no tools at all. On the brain's own model: what is a habit takes judgement. */
-  const noTools = async (brainId: string): Promise<JobRights> => ({
+  const noTools = (): JobRights => ({
     claudeTools: '',
     claudeFlags: [],
-    opencodePermission: linkOpencodePermission(
-      await opencodeRulePatterns(configs(d.brainDir(brainId))),
-    ),
+    opencodePermission: linkOpencodePermission(),
   });
 
   /** None when they cannot be read: a look goes on without them. */
@@ -975,7 +969,7 @@ export function createWaysHooks(d: {
       known,
       unshown: told.unshown,
       lines,
-      rights: await noTools(brainId),
+      rights: noTools(),
     });
     return waysPrompt({
       work: { title },
@@ -1081,7 +1075,7 @@ export function createWaysHooks(d: {
       shown: new Map(look.shown.map((w) => [w.page, w])),
       asked,
       rules: beside.rules,
-      rights: await noTools(job.brainId),
+      rights: noTools(),
     });
     return look.prompt;
   };
@@ -1139,7 +1133,7 @@ export function createWaysHooks(d: {
           (t) => t.filter((x) => x.who === 'Developer').length >= MIN_TYPED,
         );
       const title = mask(work.title);
-      const rights = await noTools(job.brainId);
+      const rights = noTools();
       const { pages, merged, all } = await waysNow(job.brainId);
       // As the pages are now: what the brain no longer has cannot be asked about.
       const givenNow = (

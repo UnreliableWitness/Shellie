@@ -4,6 +4,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { workItemSection } from '../../shared/naming';
 import type { ItemDetails } from '../../shared/tracker';
+import { real } from '../agents/opencodeUnattended';
 import { unattendedConfig } from '../dreams/dreamGit';
 import type { BotItem, ItemPullRequest } from '../../shared/botTracker';
 import { PageSettingsUnread } from '../services/effectiveConfig';
@@ -252,7 +253,8 @@ export async function freshFolders(root: string) {
   for (const name of await fsp.readdir(work))
     if (name !== 'repos')
       await fsp.rm(path.join(work, name), { recursive: true, force: true });
-  return { work, out, reposDir, hooks };
+  // As the program names it: the prompt says where the report goes.
+  return { work, out: real(out), reposDir, hooks };
 }
 
 /**

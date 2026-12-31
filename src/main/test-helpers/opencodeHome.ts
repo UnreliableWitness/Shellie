@@ -18,6 +18,9 @@ export function ownOpencodeHome(root: string): string {
     XDG_CACHE_HOME: path.join(home, '.cache'),
     XDG_STATE_HOME: path.join(home, '.local', 'state'),
     OPENCODE_DISABLE_MODELS_FETCH: '1',
+    // In a new home it would fetch its plugin package first.
+    npm_config_registry: 'http://127.0.0.1:9',
+    npm_config_fetch_retries: '0',
     // The person's git settings are not in the made-up home.
     GIT_AUTHOR_NAME: 'Test',
     GIT_AUTHOR_EMAIL: 'test@example.invalid',

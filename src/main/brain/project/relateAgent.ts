@@ -98,17 +98,14 @@ export function relateClaudeSettings(input: RelateInput): {
 }
 
 /**
- * OpenCode's permissions for a relate run: a question's (nothing edited, no command, no web, no subagent, every rule
- * pattern the configs name denied by name: `askOpencodePermission`), reading the files that may hold secrets denied, and
+ * OpenCode's permissions for a relate run: a question's (nothing edited, no command, no web, no subagent:
+ * `askOpencodePermission`), reading the files that may hold secrets denied, and
  * outside the brain only the folders (`external_directory`). The last matching rule wins, so the broad rule comes first.
  */
-export function relateOpencodePermission(
-  input: RelateInput,
-  own: Parameters<typeof askOpencodePermission>[0] = { edit: [], bash: [] },
-) {
+export function relateOpencodePermission(input: RelateInput) {
   const abs = (d: string) => slashes(d).replace(/\/+$/, '');
   return {
-    ...askOpencodePermission(own),
+    ...askOpencodePermission(),
     read: <Record<string, 'allow' | 'deny'>>{
       '*': 'allow',
       ...Object.fromEntries(

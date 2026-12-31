@@ -15,7 +15,11 @@ import { CLAUDE_UNATTENDED } from '../agents/claudeUnattended';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { BrainModel } from '../../shared/brain';
-import { DREAM_PROTECTED, isProtectedPath } from '../../shared/dreams';
+import {
+  DREAM_PROTECTED,
+  DREAM_PROTECTED_SETTINGS,
+  isProtectedPath,
+} from '../../shared/dreams';
 import { rulePaths } from '../agents/claudeOutput';
 import { isInside } from '../paths';
 
@@ -69,12 +73,13 @@ export function claudeDreamSettings(o: DreamFolders): {
         ...(changesRepo(o) ? under('Edit', work) : []),
         ...under('Edit', wiki, '/wiki'),
       ],
-      deny: [...work, ...data, ...brain].flatMap((f) =>
-        [...DREAM_PROTECTED, '.git'].flatMap((n) => [
+      deny: [...work, ...data, ...brain].flatMap((f) => [
+        ...[...DREAM_PROTECTED, '.git'].flatMap((n) => [
           `Edit(${f}/**/${n})`,
           `Edit(${f}/**/${n}/**)`,
         ]),
-      ),
+        `Edit(${f}/**/${DREAM_PROTECTED_SETTINGS})`,
+      ]),
     },
   };
 }
@@ -129,10 +134,6 @@ One thing about writing: you cannot write in a folder named .claude. When a file
 export const clearStaged = (dataDir: string): Promise<void> =>
   fs.rm(path.join(dataDir, STAGED), { recursive: true, force: true });
 
-/** Claude Code's own settings are never a dream's to change: they name hooks and what an agent may do. */
-const isClaudeSettings = (rel: string): boolean =>
-  /(^|\/)\.claude\/settings[^/]*\.json$/i.test(rel);
-
 /** The deepest folder of `abs` that exists, by its real path. */
 async function realParent(abs: string): Promise<string> {
   let dir = path.dirname(abs);
@@ -169,8 +170,7 @@ export async function placeStaged(o: DreamFolders): Promise<void> {
     if (
       !parts.slice(0, -1).includes('.claude') ||
       parts.some((s) => s.toLowerCase() === '.git') ||
-      isProtectedPath(rel) ||
-      isClaudeSettings(rel)
+      isProtectedPath(rel)
     )
       continue;
     const to = path.join(root, ...parts);

@@ -1,3 +1,5 @@
+import { withSettings } from '../../test-helpers/writeGuard';
+import { rulesIn } from '../../test-helpers/opencodeRules';
 import { skillAsked } from '../../test-helpers/skillAsked';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -137,7 +139,6 @@ function setup(
     runner: () => runner,
     changed: (id) => changed.push(id),
     now: () => NOW,
-    opencodeConfigs: () => [],
   });
   const calls: {
     args: string[];
@@ -159,7 +160,7 @@ function setup(
         env: {},
       }),
     },
-    run: (async (cmd, o) => {
+    run: withSettings((async (cmd, o) => {
       const input = skillAsked(o.input);
       calls.push({ args: cmd.args, input, env: o.env });
       const result = await agent(input, calls.length);
@@ -169,7 +170,7 @@ function setup(
         result,
         session_id: 's1',
       });
-    }) as BrainJobDeps['run'],
+    }) as BrainJobDeps['run']),
     env: () => ({}),
     usedToday: () => 0,
     cap: () => 500_000,
@@ -306,11 +307,7 @@ describe('a link pass with a stand-in agent', () => {
     const t = setup(async () => answer(GOOD), { agent: () => 'opencode' });
     await t.start();
     await t.done(1);
-    const p = (
-      JSON.parse(t.calls[0].env?.OPENCODE_CONFIG_CONTENT ?? '{}') as {
-        permission: Record<string, unknown>;
-      }
-    ).permission;
+    const p = rulesIn(t.calls[0].env?.OPENCODE_CONFIG_CONTENT);
     for (const k of [
       'read',
       'glob',
@@ -321,8 +318,8 @@ describe('a link pass with a stand-in agent', () => {
       'external_directory',
     ])
       expect(p[k], k).toBe('deny');
-    expect((p.edit as Record<string, string>)['*']).toBe('deny');
-    expect((p.bash as Record<string, string>)['*']).toBe('deny');
+    expect(p.edit).toBe('deny');
+    expect(p.bash).toBe('deny');
     // Over stdin: which skill, and its argument without the command's name.
     expect(t.calls[0].input).toMatch(
       /^Load the `link` skill .* The argument is: \{/,

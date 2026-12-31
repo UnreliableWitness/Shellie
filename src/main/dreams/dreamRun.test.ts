@@ -1,5 +1,7 @@
+import { rulesIn } from '../test-helpers/opencodeRules';
 import { describe, expect, it, vi } from 'vitest';
 import { testPlatform } from '../test-helpers/shell';
+import { loadsGuard } from '../test-helpers/writeGuard';
 import { dreamCall, DreamFailed, sessionOf, taskRef } from './dreamRun';
 
 describe('sessionOf', () => {
@@ -72,19 +74,18 @@ describe('dreamCall', () => {
     const d = {
       platform: {
         ...testPlatform(),
-        opencodeCommand: () => ({ command: 'opencode', args: [] }),
+        opencodeCommand: (_: unknown, args?: string[]) => ({
+          command: 'opencode',
+          args: args ?? [],
+        }),
       },
-      run: run as never,
+      run: loadsGuard(run as never),
       sessionModels: () => [],
     };
     await dreamCall(d, { ...o, brainWorktree: '/u/dreams/r1/d1/brain' });
     await dreamCall(d, o);
-    const [withBrain, without] = envs.map(
-      (e) =>
-        JSON.parse(e.OPENCODE_CONFIG_CONTENT).permission as {
-          edit: Record<string, string>;
-          external_directory: Record<string, string>;
-        },
+    const [withBrain, without] = envs.map((e) =>
+      rulesIn(e.OPENCODE_CONFIG_CONTENT),
     );
     expect(withBrain.edit['../brain/wiki/**']).toBe('allow');
     expect(withBrain.external_directory['/u/dreams/r1/d1/brain/**']).toBe(

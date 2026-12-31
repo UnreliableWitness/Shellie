@@ -139,7 +139,6 @@ describe('designing the live view', () => {
       event: (e) => void events.push(e),
       changed: () => undefined,
       now: () => new Date('2026-12-31T10:00:00.000Z'),
-      opencodeConfigs: () => [],
     };
     await put(service('shop', ['POST /orders', 'GET /cart']));
     await put(service('courier', ['GET /track']));

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { abortable, runReason, settledWithin } from './endRun';
+import { UnguardedRun } from './opencodeWriteGuard';
 import { ExitError } from './run';
 
 afterEach(() => vi.useRealTimers());
@@ -43,6 +44,9 @@ describe('runReason', () => {
     });
     expect(runReason(enoent, 1_800_000, 'OpenCode')).toBe(
       'OpenCode (opencode) was not found',
+    );
+    expect(runReason(new UnguardedRun(), 1_800_000, 'OpenCode')).toBe(
+      'OpenCode ran without Shellie’s guard, so it was ended',
     );
     expect(runReason(new ExitError('x', 127, ''), 1_800_000, 'OpenCode')).toBe(
       'OpenCode (opencode) was not found',

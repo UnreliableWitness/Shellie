@@ -19,7 +19,6 @@ import {
 import { NO_ANSWER, secretSentence } from '../../shared/projectRelations';
 import { PROJECT_PAGE } from '../../shared/shelliePages';
 import type { TelemetryProps } from '../../shared/telemetry';
-import { opencodeConfigFiles, opencodeRulePatterns } from '../brain/ask';
 import { TRAFFIC_DIR } from '../brain/azure/traffic/files';
 import { runningIn, type RunningHere } from '../brain/azure/traffic/disk';
 import {
@@ -83,8 +82,6 @@ export type LiveDesignDeps = {
   event: (props: TelemetryProps) => void;
   changed: (brainId: string) => void;
   now?: () => Date;
-  /** The OpenCode configs whose rule patterns a run's rules name; tests give none. */
-  opencodeConfigs?: (brainDir: string) => string[];
   /** What runs, as the live view read it last; read fresh when not given. */
   runningHere?: RunningReader['read'];
 };
@@ -186,7 +183,6 @@ async function inputOf(
 
 export function createLiveDesign(d: LiveDesignDeps) {
   const now = d.now ?? (() => new Date());
-  const configs = d.opencodeConfigs ?? ((dir) => opencodeConfigFiles(dir));
   const prepared = new Map<
     string,
     { rights: JobRights; known: ReadonlyMap<string, readonly string[]> }
@@ -329,9 +325,7 @@ export function createLiveDesign(d: LiveDesignDeps) {
           rights: {
             claudeTools: '',
             claudeFlags: [],
-            opencodePermission: linkOpencodePermission(
-              await opencodeRulePatterns(configs(b.path)),
-            ),
+            opencodePermission: linkOpencodePermission(),
           },
         });
         return `/steps ${await inputOf(b.path, here, services, job.input ?? '')}`;

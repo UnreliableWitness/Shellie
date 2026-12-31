@@ -76,13 +76,14 @@ describe('the rules of a Claude Code dream', () => {
     const { deny } = claudeDreamSettings(o).permissions;
     for (const folder of [o.worktree, o.dataDir])
       for (const f of rulePaths(folder))
-        for (const name of ['.git', 'hooks', '.opencode'])
-          expect(deny).toEqual(
-            expect.arrayContaining([
-              `Edit(${f}/**/${name})`,
-              `Edit(${f}/**/${name}/**)`,
-            ]),
-          );
+        for (const at of [
+          ...['.git', 'hooks', '.husky', '.opencode'].flatMap((n) => [
+            n,
+            `${n}/**`,
+          ]),
+          '.claude/settings*.json',
+        ])
+          expect(deny).toContain(`Edit(${f}/**/${at})`);
   });
 
   it('gives no shell, no web and no sub-agent, and refuses instead of asking', () => {

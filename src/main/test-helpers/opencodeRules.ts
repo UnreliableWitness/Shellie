@@ -1,5 +1,17 @@
 export type Rules = Record<string, unknown>;
 
+/** The rules of a run, by its inline config: those of the agent that it is. */
+export const rulesIn = (content: string | undefined) => {
+  const { agent, default_agent } = JSON.parse(content!) as {
+    agent: Record<string, { permission: Rules }>;
+    default_agent: string;
+  };
+  return agent[default_agent].permission as Record<
+    string,
+    string & Record<string, string>
+  >;
+};
+
 /**
  * OpenCode 1.19.3's own matching: `*` matches anything (slashes too), `?` one character, the last matching rule wins.
  * Case counts, but not on Windows.

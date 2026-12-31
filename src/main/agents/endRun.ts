@@ -1,5 +1,7 @@
 import { withTimeout } from '../async';
 import { ClaudeTooOld } from './claudeUnattended';
+import { SettingsRefusal } from './opencodePerson';
+import { UnguardedRun } from './opencodeWriteGuard';
 import { programMissing, timedOut } from './run';
 
 /** How long a stopped run may take to end before its folders are removed or rebuilt anyway. */
@@ -35,7 +37,12 @@ export function runReason(
   timeoutMs: number,
   agent: string,
 ): string {
-  if (e instanceof ClaudeTooOld) return e.message;
+  if (
+    e instanceof ClaudeTooOld ||
+    e instanceof SettingsRefusal ||
+    e instanceof UnguardedRun
+  )
+    return e.message;
   if (programMissing(e))
     return agent === 'OpenCode'
       ? 'OpenCode (opencode) was not found'

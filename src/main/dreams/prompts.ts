@@ -48,8 +48,8 @@ ${
     : `- Only in these allowed folders (a folder entry may also be a single file): ${folders.join(', ')}
 `
 }- And the report file ${dataDir}/report.json.
-- Never write opencode.json, opencode.jsonc or anything under .opencode/.
-- Never write a hook script, or anything in a folder named hooks: a hook runs by itself, with no one in between.
+- Never write opencode.json, opencode.jsonc, anything under .opencode/, or the settings files in .claude/.
+- Never write a hook script, or anything in a folder named hooks or .husky: a hook runs by itself, with no one in between.
 ${LINK_RULE}
 - Never run git or any shell command. Change nothing else.`;
 
@@ -266,8 +266,8 @@ ${brainRules(b)}
 - Never a file of another proposal, and nothing outside the allowed folders: such changes are undone.`
 }
 - And the note file ${o.dataDir}/adjust.json.
-- Never write opencode.json, opencode.jsonc or anything under .opencode/.
-- Never write a hook script, or anything in a folder named hooks: a hook runs by itself, with no one in between.
+- Never write opencode.json, opencode.jsonc, anything under .opencode/, or the settings files in .claude/.
+- Never write a hook script, or anything in a folder named hooks or .husky: a hook runs by itself, with no one in between.
 ${LINK_RULE}
 - Never run git or any shell command. Change nothing else.
 

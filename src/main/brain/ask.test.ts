@@ -1,7 +1,6 @@
+import { withSettings } from '../test-helpers/writeGuard';
+import { onlyTools } from '../agents/opencodeUnattended';
 import { CLAUDE_UNATTENDED } from '../agents/claudeUnattended';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BRAIN_JOB_TITLE } from '../../shared/brain';
 import { ASK_CAP_MESSAGE } from '../../shared/brainAsk';
@@ -13,11 +12,8 @@ import {
   askOpencodeArgs,
   askOpencodePermission,
   BrainAsks,
-  opencodeConfigFiles,
-  opencodeRulePatterns,
   type BrainAsksDeps,
 } from './ask';
-import { brainOpencodePermission } from './templates';
 
 const claudeOut = (result: string, id: string) =>
   JSON.stringify({
@@ -49,10 +45,10 @@ function asks(over: Partial<BrainAsksDeps> = {}) {
         args: args ?? [],
       }),
     },
-    run: (cmd, o) => {
+    run: withSettings((cmd, o) => {
       calls.push({ cmd, ...o });
       return run(cmd, o);
-    },
+    }),
     env: (id) => ({ SHELLIE_BRAIN_ID: id }),
     usedToday: () => 0,
     cap: () => 100,
@@ -64,7 +60,6 @@ function asks(over: Partial<BrainAsksDeps> = {}) {
     now: () => clock,
     heldReason: () => 'The skills are out of date',
     costOf: () => 0.03,
-    rulePatterns: async () => ({ edit: [], bash: [] }),
     snapshot: async () => 'same',
     // Nothing is given unless a test says so: the brain folders here are not on disk.
     given: async () => '',
@@ -107,70 +102,6 @@ describe('the ask flags', () => {
     expect(again[again.indexOf('--tools') + 1]).toBe('Read,Glob,Grep');
   });
 
-  it("denies every edit and command on OpenCode, the brain's own allowed git commands too", () => {
-    const p = askOpencodePermission();
-    expect(p.webfetch).toBe('deny');
-    expect(p.edit['*']).toBe('deny');
-    expect(p.bash['*']).toBe('deny');
-    // A rule in the brain's opencode.json for a narrower pattern would win over '*': each is denied by name.
-    for (const pattern of Object.keys(brainOpencodePermission().bash))
-      expect(p.bash[pattern]).toBe('deny');
-    for (const pattern of Object.keys(brainOpencodePermission().edit))
-      expect(p.edit[pattern]).toBe('deny');
-    expect(new Set(Object.values(p.bash))).toEqual(new Set(['deny']));
-    expect(new Set(Object.values(p.edit))).toEqual(new Set(['deny']));
-  });
-
-  it("denies the patterns the brain's own opencode.json names as well", () => {
-    const p = askOpencodePermission({
-      edit: ['wiki/**'],
-      bash: ['npm run *', 'git diff*'],
-    });
-    expect(p.edit['wiki/**']).toBe('deny');
-    expect(p.bash['npm run *']).toBe('deny');
-    expect(p.bash['git diff*']).toBe('deny');
-  });
-
-  it('reads the rule patterns of every config, with comments and trailing commas, agents included', async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), 'brain-ask-'));
-    const a = path.join(dir, 'opencode.json');
-    const b = path.join(dir, 'opencode.jsonc');
-    expect(await opencodeRulePatterns([a, b])).toEqual({ edit: [], bash: [] });
-    await writeFile(
-      a,
-      JSON.stringify({
-        permission: {
-          edit: { '*': 'allow', 'wiki/**': 'allow' },
-          bash: { 'npm run *': 'allow' },
-          webfetch: 'deny',
-        },
-      }),
-    );
-    await writeFile(
-      b,
-      `{
-  // the person's own rules, "//" inside a string stays: "http://x"
-  "permission": { "bash": { "git *": "allow", /* block */ "ls http://x": "allow", }, "edit": "allow" },
-  "agent": { "build": { "permission": { "bash": { "make *": "allow" }, "edit": { "*.md": "allow" } } } },
-}`,
-    );
-    expect(await opencodeRulePatterns([a, b])).toEqual({
-      edit: ['*', 'wiki/**', '*.md'],
-      bash: ['npm run *', 'git *', 'ls http://x', 'make *'],
-    });
-    await rm(dir, { recursive: true, force: true });
-  });
-
-  it('refuses rules it cannot read rather than guess', async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), 'brain-ask-'));
-    const a = path.join(dir, 'opencode.json');
-    await writeFile(a, '{ not json');
-    await expect(opencodeRulePatterns([a])).rejects.toThrow(
-      `Shellie could not read ${a}, so it cannot make sure a question only reads. Fix the file, or ask in the brain's terminal.`,
-    );
-    await rm(dir, { recursive: true, force: true });
-  });
-
   it('sends OpenCode a plain message, never a command whose template runs shell snippets', () => {
     const a = askOpencodeArgs('p/m', 's9');
     expect(a[0]).toBe('run');
@@ -183,32 +114,15 @@ describe('the ask flags', () => {
     expect(askOpencodeArgs(null, null)).not.toContain('-m');
   });
 
-  it('takes the web search, code search and subagent tools away on OpenCode', () => {
-    const p = askOpencodePermission();
-    expect(p.websearch).toBe('deny');
-    expect(p.codesearch).toBe('deny');
-    expect(p.task).toBe('deny');
-  });
-
-  it("lists every OpenCode config a run loads: the brain's and the person's own", () => {
-    expect(
-      opencodeConfigFiles(
-        '/b',
-        { OPENCODE_CONFIG: '/x/custom.json' },
-        '/home/me',
-      ),
-    ).toEqual([
-      path.join('/b', 'opencode.json'),
-      path.join('/b', 'opencode.jsonc'),
-      path.join('/b', '.opencode', 'opencode.json'),
-      path.join('/b', '.opencode', 'opencode.jsonc'),
-      path.join('/home/me', '.config', 'opencode', 'opencode.json'),
-      path.join('/home/me', '.config', 'opencode', 'opencode.jsonc'),
-      '/x/custom.json',
-    ]);
-    expect(
-      opencodeConfigFiles('/b', { XDG_CONFIG_HOME: '/cfg' }, '/home/me'),
-    ).toContain(path.join('/cfg', 'opencode', 'opencode.jsonc'));
+  it('takes every tool that writes, runs or goes outside away on OpenCode', () => {
+    expect(askOpencodePermission()).toEqual({
+      edit: 'deny',
+      bash: 'deny',
+      webfetch: 'deny',
+      websearch: 'deny',
+      codesearch: 'deny',
+      task: 'deny',
+    });
   });
 });
 
@@ -263,21 +177,6 @@ describe('BrainAsks', () => {
     expect(blind.ok && blind.answer.changed).toBe(true);
   });
 
-  it('refuses an OpenCode question when its rules cannot be read', async () => {
-    const out = await asks({
-      agent: () => 'opencode',
-      rulePatterns: async () => {
-        throw new Error('Shellie could not read /b/opencode.json');
-      },
-    }).ask('t1', 'b1', 'Why?', null);
-    expect(out).toEqual({
-      ok: false,
-      refused: null,
-      message: 'Shellie could not read /b/opencode.json',
-    });
-    expect(calls).toHaveLength(0);
-  });
-
   it('leaves the cost out when it cannot be read', async () => {
     const out = await asks({
       costOf: () => {
@@ -308,7 +207,6 @@ describe('BrainAsks', () => {
     const a = asks({
       agent: () => 'opencode',
       opencodeModel: () => 'p/m',
-      rulePatterns: async () => ({ edit: [], bash: ['make *'] }),
     });
     await a.ask('t1', 'b1', 'Why? (ctx)', 's1');
     const c = calls[0];
@@ -317,17 +215,9 @@ describe('BrainAsks', () => {
     expect(c.input).toBe(
       'Load the ask skill and answer from this brain, reading only: Why? (ctx)',
     );
-    expect(JSON.parse(c.env?.OPENCODE_CONFIG_CONTENT ?? '{}')).toEqual({
-      permission: askOpencodePermission({ edit: [], bash: ['make *'] }),
-      snapshot: false,
-      lsp: false,
-      formatter: false,
-    });
-    expect(
-      JSON.parse(c.env?.OPENCODE_CONFIG_CONTENT ?? '{}').permission.bash[
-        'make *'
-      ],
-    ).toBe('deny');
+    expect(JSON.parse(c.env?.OPENCODE_CONFIG_CONTENT ?? '{}')).toEqual(
+      onlyTools(askOpencodePermission()),
+    );
     expect(c.env?.SHELLIE_BRAIN_ID).toBe('b1');
   });
 

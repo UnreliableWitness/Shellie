@@ -341,6 +341,8 @@ describe('Shellie’s guard in OpenCode', () => {
         '*** Begin Patch\n*** Update File: a.ts\n*** Move to: .opencode/b.ts\n*** End Patch',
     };
     expect(await tries('apply_patch', move)).toContain(OWN);
+    for (const args of [{}, { patchText: '*** Rename File: a.ts' }])
+      expect(await tries('apply_patch', args)).toContain('cannot be read');
     for (const f of ['.OpenCode/x/a.js', 'in/opencode.JSON', 'opencode.jsonc'])
       expect(await tries('write', { filePath: f }), f).toContain(OWN);
     for (const f of ['opencode.md', 'src/opencode/a.ts'])
