@@ -92,7 +92,7 @@ A server on this computer (MCP over HTTP), one per run, with a secret of its own
 | `read_file` | A text file or a part of it; a picture comes as a picture |
 | `list_files`, `search_files` | Find files by name pattern, and lines by text |
 | `write_file`, `edit_file` | Write a whole file; replace one exact text |
-| `git_read` | `status`, `diff`, `log`, `show`, `rev-parse`, for the brain's work only |
+| `git_read` | `diff` (two commits), `log`, `show`, `rev-parse`, for the brain's work only. Not `status`: no option of git stops the filters that a repository's settings name |
 
 - Each run gives one set of rules: folders to read, folders to write, and what is closed inside them. They say the same as the
   Claude Code rules of that work (`claudeBotSettings`, `claudeDreamSettings`, `brainOpencodePermission`), and where possible both

@@ -54,7 +54,7 @@ export const RELATE_TOOLS = 'Read,Glob,Grep';
  * Files in a repository the pass never reads: settings that hold secrets, keys, and git's own folder (a remote URL may
  * carry a token). As gitignore-style patterns under the folder.
  */
-const SECRET_PATHS = [
+export const SECRET_PATHS = [
   '.git/**',
   '**/.git/**',
   '**/.env',
@@ -117,6 +117,9 @@ export function relateOpencodePermission(input: RelateInput) {
         ].map((g) => [g, 'deny' as const]),
       ),
     },
+    glob: 'allow' as const,
+    grep: 'allow' as const,
+    list: 'allow' as const,
     external_directory: {
       '*': 'deny' as const,
       ...Object.fromEntries(

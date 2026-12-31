@@ -47,13 +47,16 @@ const lineOf = (raw: string): CodexLine => {
 };
 
 /** What an item says that a closed run may not do; null for all else. */
-function brokenBy(item: NonNullable<CodexLine>['item']): string | null {
+function brokenBy(
+  item: NonNullable<CodexLine>['item'],
+  hasTools: boolean,
+): string | null {
   if (OWN_TOOLS.includes(String(item?.type)))
     return `${NAME} used a tool of its own, so Shellie stopped it`;
   // A computer can have settings for everyone on it, and those can name servers.
   if (
     item?.type === 'mcp_tool_call' &&
-    item.server !== 'shellie' &&
+    !(item.server === 'shellie' && hasTools) &&
     !(item.server === 'codex' && LISTS.includes(String(item.tool)))
   )
     return `${NAME} used a tool that is not Shellie’s, so Shellie stopped it`;
@@ -75,8 +78,8 @@ export type CodexListener = {
   readonly broke: string | null;
 };
 
-/** Follows what `codex exec --json` prints, line by line. */
-export function codexListener(): CodexListener {
+/** Follows what `codex exec --json` prints, line by line. `hasTools`: the run was given Shellie's tools. */
+export function codexListener(hasTools: boolean): CodexListener {
   let session: string | null = null;
   let text = '';
   let isDone = false;
@@ -90,7 +93,7 @@ export function codexListener(): CodexListener {
       if (!e) return;
       if (e.type === 'thread.started' && typeof e.thread_id === 'string')
         session = e.thread_id;
-      broke ??= brokenBy(e.item);
+      broke ??= brokenBy(e.item, hasTools);
       // An item of type `error` is only a warning: the turn goes on after it.
       if (
         e.type === 'item.completed' &&

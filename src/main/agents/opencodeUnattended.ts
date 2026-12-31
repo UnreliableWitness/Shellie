@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,9 +23,12 @@ export const UNATTENDED = {
 
 /**
  * The agent that such a run is on OpenCode. Its rules come last, after what the person's settings say for every agent and
- * for OpenCode's own.
+ * for OpenCode's own. No person can have one of that name, or a server: it is new each time Shellie starts.
  */
-const AGENT = 'shellie';
+export const AGENT = `shellie-${randomBytes(4).toString('hex')}`;
+/** The agent of any time that Shellie started. */
+export const isOwnAgent = (name: string): boolean =>
+  /^shellie-[\da-f]{8}$/.test(name);
 
 /** Named in the command too: a person's plugin can set another default agent as it loads. */
 export const AS_AGENT = ['--agent', AGENT];
@@ -39,12 +43,21 @@ export const asAgent = (permission: Record<string, unknown>, more = {}) => ({
   agent: { [AGENT]: { mode: 'primary', permission, ...more } },
 });
 
+/** The rules in such a config. */
+export const rulesOf = (config: Pick<ReturnType<typeof asAgent>, 'agent'>) =>
+  config.agent[AGENT]!.permission;
+
 /**
  * The inline config of a run that has only the tools `permission` opens, beside those to read, load a skill and keep a list
  * of what to do: a tool that is not named, of the person's own servers and folders too, is not offered. What the person
  * closes in their own settings stays closed.
  */
-export function onlyTools(permission: object, person: PersonRules = {}) {
+export function onlyTools(
+  permission: object,
+  person: PersonRules = {},
+  /** Shellie's own tools for this run: no rule of the person is about those. */
+  ours: string[] = [],
+) {
   const { read = {} } = permission as { read?: unknown };
   const tools: Record<string, unknown> = {
     glob: 'allow',
@@ -74,6 +87,7 @@ export function onlyTools(permission: object, person: PersonRules = {}) {
         narrowed(tool, rule, person, { whole: true }),
       ]),
     ),
+    ...Object.fromEntries(ours.map((tool) => [tool, 'allow'])),
   };
   if (opens(tools.edit) && opens(tools.read) && !opens(only.read))
     throw new SettingsRefusal(

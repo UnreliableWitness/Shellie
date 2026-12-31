@@ -1,8 +1,9 @@
+import { AGENT } from './opencodeUnattended';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { opencodeJobEnv } from '../brain/jobs';
+import { opencodeJobConfig } from '../brain/jobTools';
 import { dreamEnv } from '../dreams/opencodeDream';
 import { isWindows } from '../test-helpers/shell';
 import { loadWriteGuard } from '../test-helpers/writeGuard';
@@ -54,7 +55,9 @@ async function inRun<T>(
   );
   return got as T;
 }
-const job = () => opencodeJobEnv(dir, {});
+const job = (): Record<string, string> => ({
+  OPENCODE_CONFIG_CONTENT: JSON.stringify(opencodeJobConfig(null)),
+});
 const dream = (over: Partial<Parameters<typeof dreamEnv>[1]> = {}) =>
   dreamEnv({}, { model: 'lab/m1', worktree: dir, dataDir: data, ...over });
 
@@ -246,7 +249,7 @@ describe('a run with the guard', () => {
         const before = JSON.parse(cmd.env!.OPENCODE_CONFIG_CONTENT);
         home = path.dirname(before.plugin[0]);
         expect(
-          Object.entries(before.agent.shellie.permission.edit).at(-1),
+          Object.entries(before.agent[AGENT].permission.edit).at(-1),
         ).toEqual(['***', 'deny']);
         const { config, exported } = await loadWriteGuard(cmd.env!, dir);
         // OpenCode refuses a module that exports anything else.

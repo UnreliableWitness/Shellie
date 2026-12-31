@@ -1,9 +1,12 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { compareVersions } from '../../shared/projectNeeds';
 import { parseJsonc } from '../jsonc';
 import { checkoutTop, mainCheckout } from './checkout';
 import { rulePaths } from './claudeOutput';
+import { claudeConfigDir } from '../services/claudeSessions';
+import { closedOf, type FolderRules } from './folderRules';
 import type { runWithInput } from './run';
 
 /**
@@ -81,6 +84,97 @@ export async function denyRulesIn(folder: string): Promise<string[]> {
     ),
   );
   return [...new Set(rules.flat())];
+}
+
+/** Where a company has its settings for Claude Code. */
+const MANAGED: Partial<Record<NodeJS.Platform, string>> = {
+  darwin: '/Library/Application Support/ClaudeCode',
+  win32: 'C:\\Program Files\\ClaudeCode',
+  linux: '/etc/claude-code',
+};
+
+/** One name of a rule's pattern, as `FolderRules.closed` has it: what that does not know closes more, and never less. */
+const asName = (name: string): string =>
+  name
+    .replace(/\\.|\[[^\]]*\]/g, '?')
+    .replace(/\{([^{},]*)\}/g, '?$1?')
+    .replace(/[[\]\\]/g, '?');
+
+const isPattern = (folder: string, pattern: string): boolean => {
+  try {
+    return (
+      closedOf({
+        base: folder,
+        read: [],
+        write: [],
+        closed: [{ folder, read: [pattern] }],
+      }).length > 0
+    );
+  } catch {
+    return false;
+  }
+};
+
+/** What a rule for files closes; null for a rule about something else. A path from `/` starts in `from`. */
+function placeOf(
+  rule: string,
+  folder: string,
+  from: string,
+): NonNullable<FolderRules['closed']>[number] | null {
+  const [, tool, said = '**'] =
+    /^(Read|Edit|Write|MultiEdit|NotebookEdit)(?:\((.*)\))?$/s.exec(rule) ?? [];
+  if (!tool || said.startsWith('!')) return null;
+  let start = folder;
+  let names = said;
+  const drive = /^\/\/([A-Za-z]):?(\/.*)$/.exec(said);
+  if (path.sep === '\\' && drive) {
+    start = `${drive[1]}:\\`;
+    names = drive[2]!;
+  } else if (said.startsWith('//')) start = path.parse(folder).root;
+  else if (/^~(\/|$)/.test(said)) {
+    start = os.homedir();
+    names = said.slice(1);
+  } else if (said.startsWith('/')) start = from;
+  // A name alone is one at any depth.
+  else if (!/\/./.test(said)) names = `**/${said}`;
+  const parts = path.posix
+    .normalize(names)
+    .split('/')
+    .filter((n) => n !== '' && n !== '.');
+  while (parts[0] === '..') {
+    start = path.dirname(start);
+    parts.shift();
+  }
+  const pattern = parts.map(asName).join('/');
+  const patterns = [pattern, pattern.replace(/[{},]/g, '*'), '**']
+    .filter((p) => isPattern(folder, p))
+    .slice(0, 1);
+  return tool === 'Read'
+    ? { folder: start, read: patterns }
+    : { folder: start, write: patterns };
+}
+
+/**
+ * The places that the settings of the person, their company and the folder close on Claude Code, for Shellie's own tools:
+ * those are not held to these rules by Claude Code itself.
+ */
+export async function closedInClaude(
+  folder: string,
+  /** That of the run. */
+  env: Record<string, string> = {},
+): Promise<NonNullable<FolderRules['closed']>> {
+  const own = claudeConfigDir({ ...process.env, ...env });
+  const managed = MANAGED[process.platform];
+  const [theirs, companys, folders] = await Promise.all([
+    closedBy(path.join(own, 'settings.json')),
+    managed ? closedBy(path.join(managed, 'managed-settings.json')) : [],
+    denyRulesIn(folder),
+  ]);
+  return [
+    ...theirs.map((r) => placeOf(r, folder, own)),
+    ...companys.map((r) => placeOf(r, folder, managed ?? folder)),
+    ...folders.map((r) => placeOf(r, folder, folder)),
+  ].filter((p) => p !== null);
 }
 
 /**

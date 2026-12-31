@@ -284,6 +284,8 @@ export class GitClient {
       input?: string;
       /** Only without `timeoutMs`: `latin1` gives the output and takes `input` byte for byte, up to 32 MB. */
       encoding?: 'latin1';
+      /** Only with `timeoutMs` and without `ownGroup`: cuts the output at this many bytes and ends git there. */
+      outputMax?: number;
     } = {},
   ): Promise<string> {
     const ask = () =>
@@ -296,7 +298,13 @@ export class GitClient {
             opts.expected,
           );
     // A call with its own environment, input or output form is its own question.
-    if (opts.env || opts.input !== undefined || opts.encoding || opts.onStderr)
+    if (
+      opts.env ||
+      opts.input !== undefined ||
+      opts.encoding ||
+      opts.onStderr ||
+      opts.outputMax !== undefined
+    )
       return ask();
     const alone = opts.timeoutMs !== undefined || opts.signal !== undefined;
     return this.answers.get(cwd, args, ask, alone);
@@ -314,6 +322,7 @@ export class GitClient {
       signal?: AbortSignal;
       input?: string;
       encoding?: 'latin1';
+      outputMax?: number;
     },
   ): Promise<string> {
     try {
@@ -331,6 +340,7 @@ export class GitClient {
           ownGroup: opts.ownGroup,
           input: opts.input,
           encoding: opts.encoding,
+          outputMax: opts.outputMax,
         },
         { onStderr: opts.onStderr, signal: opts.signal },
       );

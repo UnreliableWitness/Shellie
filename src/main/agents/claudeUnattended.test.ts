@@ -6,11 +6,13 @@ import { git } from '../test-helpers/gitRepo';
 import { rulePaths } from './claudeOutput';
 import {
   CLAUDE_TOO_OLD,
+  closedInClaude,
   denyRulesIn,
   needsClaude,
   PERSON_SETTINGS,
 } from './claudeUnattended';
 import { runReason } from './endRun';
+import { judge, type Use } from './folderRules';
 
 let root: string;
 beforeEach(() => {
@@ -65,6 +67,67 @@ describe('the rules of a folder', () => {
       ...rulePaths(main).map((r) => `Read(${r}/x)`),
       'Read(y)',
     ]);
+  });
+});
+
+describe('the places that Claude Code’s rules close, for Shellie’s own tools', () => {
+  const decides = async (use: Use, file: string) => {
+    const env = { CLAUDE_CONFIG_DIR: path.join(root, 'own') };
+    const at = path.join(root, 'brain');
+    fs.mkdirSync(at, { recursive: true });
+    const rules = {
+      base: at,
+      read: [at],
+      write: [at],
+      canRemove: true as const,
+      closed: await closedInClaude(at, env),
+    };
+    return (await judge(rules, use, file)).ok;
+  };
+  const settings = (permissions: object) => {
+    fs.mkdirSync(path.join(root, 'own'), { recursive: true });
+    fs.writeFileSync(
+      path.join(root, 'own', 'settings.json'),
+      JSON.stringify({ permissions }),
+    );
+  };
+  const absolute = () => rulePaths(path.join(root, 'brain'))[0];
+
+  it.each<[string, () => string, string[], string[]]>([
+    ['a name', () => 'Read(.env)', ['.env', 'a/.env', '.ENV'], ['a.env']],
+    ['a pattern', () => 'Read(*.key)', ['x.key', 'a/b.key'], ['key']],
+    ['a folder', () => 'Read(./hr/**)', ['hr/a', 'hr/b/c'], ['a/hr/x', 'h']],
+    ['any depth', () => 'Read(**/hr/**)', ['hr/a', 'a/hr/x'], ['a']],
+    ['a whole path', () => `Read(${absolute()}/hr/**)`, ['hr/a'], ['a']],
+    ['a path from above', () => 'Read(../brain/hr)', ['hr/a'], ['a']],
+    ['a choice', () => 'Read(hr/*.{md,txt})', ['hr/a.md'], ['hr/a.js']],
+    [
+      'one of some letters',
+      () => 'Read(hr/[ab].md)',
+      ['hr/a.md'],
+      ['hr/aa.md'],
+    ],
+    ['a mark that is not closed', () => 'Read(hr/{a)', ['hr/{a'], ['b']],
+    ['all', () => 'Read', ['a', 'b/c'], []],
+    ['another tool', () => 'Bash(git log:*)', [], ['a']],
+  ])('%s', async (_, rule, closed, open) => {
+    for (const list of ['deny', 'ask']) {
+      settings({ [list]: [rule()] });
+      for (const f of closed)
+        for (const use of ['read', 'remove'] as const)
+          expect(await decides(use, f), f).toBe(false);
+      for (const f of open) expect(await decides('read', f), f).toBe(true);
+    }
+  });
+
+  it('holds a rule for writing to what is changed only', async () => {
+    settings({ deny: ['Edit(kept/**)'] });
+    put(path.join(root, 'brain'), 'settings.json', { ask: ['Write(/b/**)'] });
+    for (const f of ['kept/a', 'b/a']) {
+      expect(await decides('read', f)).toBe(true);
+      expect(await decides('remove', f)).toBe(false);
+    }
+    expect(await decides('remove', 'c/a')).toBe(true);
   });
 });
 

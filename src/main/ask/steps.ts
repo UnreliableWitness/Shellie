@@ -54,7 +54,17 @@ function stepOf(
   const pattern = text(i.pattern) ?? text(i.query);
   // A file in a folder the surface keeps to itself (Shellie's own note of a dream ask): no step.
   if (file && quiet.some((dir) => inside(file, dir, cwd) !== null)) return null;
-  switch (tool.toLowerCase()) {
+  // Shellie's own tools, as Claude Code and OpenCode name them.
+  switch (
+    tool.toLowerCase().replace(/^(mcp__shellie__|shellie(-[\da-f]{8})?_)/, '')
+  ) {
+    case 'git_read':
+      return { kind: 'read', label: 'Read the history' };
+    case 'remove_file':
+      return {
+        kind: 'edit',
+        label: `Removed ${file ? shown(file, cwd) : 'a file'}`,
+      };
     case 'read':
       return {
         kind: 'read',

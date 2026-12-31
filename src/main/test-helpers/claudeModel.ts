@@ -1,3 +1,4 @@
+import { STAND_IN_ONLY } from './opencodeHome';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -111,6 +112,7 @@ export function ownClaudeHome(
   const dir = path.join(root, 'claude-home');
   fs.mkdirSync(dir, { recursive: true });
   return {
+    ...STAND_IN_ONLY,
     CLAUDE_CONFIG_DIR: dir,
     ANTHROPIC_BASE_URL: `http://127.0.0.1:${port}`,
     ANTHROPIC_API_KEY: 'made-up',

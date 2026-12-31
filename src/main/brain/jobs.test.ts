@@ -6,6 +6,7 @@ import {
   mkdtemp,
   readFile,
   rm,
+  symlink,
   utimes,
   writeFile,
 } from 'node:fs/promises';
@@ -15,27 +16,27 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BRAIN_JOB_KINDS } from '../../shared/brain';
 import type { BudgetStop } from '../../shared/unattended';
 import type { Command } from '../platform/Platform';
-import {
-  BRAIN_CLAUDE_PERMISSIONS,
-  brainOpencodePermission,
-  opencodeAsk,
-} from './templates';
 import { decide } from '../test-helpers/opencodeRules';
-import { loadsGuard } from '../test-helpers/writeGuard';
-import { onlyTools, unattendedEnv } from '../agents/opencodeUnattended';
+import { loadsGuard, withSettings } from '../test-helpers/writeGuard';
+import { AGENT, unattendedEnv } from '../agents/opencodeUnattended';
 import { ExitError } from '../agents/run';
 import {
   BrainJobRunner,
   brainJobEnv,
   claudeSkillInput,
-  JOB_CLOSED,
   opencodeJobArgs,
-  opencodeJobEnv,
   sweepSettingsFolders,
   type BrainJobDeps,
   type JobRights,
 } from './jobs';
+import {
+  claudeJobSettings,
+  claudeServers,
+  jobNote,
+  opencodeJobConfig,
+} from './jobTools';
 import { acquireLock, readState } from './state';
+import { opencodeAsk } from './templates';
 
 const ok = (id: string) =>
   JSON.stringify({
@@ -52,6 +53,7 @@ let calls: {
   input: string;
   env?: Record<string, string>;
 }[];
+let contexts: (string | null)[];
 let tokens: number;
 let commits: [string, string][];
 let runners: BrainJobRunner[];
@@ -64,17 +66,20 @@ async function mk(name: string) {
   const d = await mkdtemp(path.join(tmpdir(), `brain-jobs-${name}-`));
   await mkdir(path.join(d, 'brain'));
   await writeFile(path.join(d, 'brain', 'state.json'), '{"schemaVersion":1}');
+  // As much of a git folder as tells that it is one: a sync asks for it.
+  await mkdir(path.join(d, '.git', 'objects'), { recursive: true });
+  await mkdir(path.join(d, '.git', 'refs'));
+  await writeFile(path.join(d, '.git', 'HEAD'), 'ref: refs/heads/main\n');
   return d;
 }
 
 function runner(over: Partial<BrainJobDeps> = {}) {
   const r = new BrainJobRunner({
     platform: {
-      claudeCommand: (_c, flags) => ({
-        command: 'claude',
-        args: flags ?? [],
-        env: {},
-      }),
+      claudeCommand: (context, flags) => {
+        contexts.push(context);
+        return { command: 'claude', args: flags ?? [], env: {} };
+      },
       opencodeCommand: (_b, args) => ({
         command: 'opencode',
         args: args ?? [],
@@ -105,6 +110,14 @@ function runner(over: Partial<BrainJobDeps> = {}) {
   return r;
 }
 
+/** What an ordinary job on Claude Code gets in its environment. */
+const JOB_ENV = {
+  BRAIN: 'b1',
+  NO_PROXY: expect.stringContaining('127.0.0.1'),
+  no_proxy: expect.stringContaining('127.0.0.1'),
+  SHELLIE_TOOLS_TOKEN: expect.stringMatching(/^\S{20,}$/),
+};
+
 // More than waitFor's 1 s: 55 jobs in a row (each takes and frees the brain's lock) passed it on a loaded CI runner.
 const idle = (r: BrainJobRunner, id: string) =>
   vi.waitFor(
@@ -122,6 +135,7 @@ const idle = (r: BrainJobRunner, id: string) =>
 beforeEach(async () => {
   dirs = { b1: await mk('1'), b2: await mk('2') };
   calls = [];
+  contexts = [];
   commits = [];
   tokens = 0;
   runners = [];
@@ -157,17 +171,20 @@ describe('BrainJobRunner', () => {
       'sonnet',
       '--permission-mode',
       'acceptEdits',
-      // The six tools a skill uses, not Claude Code's whole set.
+      // The tools for files, not Claude Code's whole set, and Shellie's own from a file.
       '--tools',
-      'Read,Glob,Grep,Write,Edit,Bash',
+      'Read,Glob,Grep,Write,Edit',
       '--strict-mcp-config',
       '--setting-sources',
       'user',
       '--settings',
-      expect.any(String),
+      expect.stringMatching(/settings\.json$/),
+      '--mcp-config',
+      expect.stringMatching(/mcp-config\.json$/),
     ]);
+    expect(contexts[0]).toBe(jobNote('claude'));
     expect(calls[0].cwd).toBe(dirs.b1);
-    expect(calls[0].env).toEqual({ BRAIN: 'b1', ...CLAUDE_UNATTENDED });
+    expect(calls[0].env).toEqual({ ...JOB_ENV, ...CLAUDE_UNATTENDED });
     expect(
       (await readState(dirs.b1)).state?.captured['sources/a.md']?.sessionId,
     ).toBe('sess-1');
@@ -960,21 +977,18 @@ const oc = (text: string, id = 'ses_1') =>
   ]
     .map((e) => JSON.stringify(e))
     .join('\n');
-const RULES = (() => {
-  const p = brainOpencodePermission();
-  return JSON.stringify(
-    onlyTools({ ...p, edit: { ...p.edit, ...JOB_CLOSED }, task: 'deny' }),
-  );
-})();
+/** What an ordinary job on OpenCode is asked. */
+const asked = (kind: string, argument: string) =>
+  `${jobNote('opencode')}\n\n${opencodeAsk(kind, argument)}`;
 
-describe('opencodeJobArgs and opencodeJobEnv', () => {
+describe('opencodeJobArgs', () => {
   it('runs headless with json events, a job title, and the model only when one is set', () => {
     expect(opencodeJobArgs('capture', 'opencode/big-pickle')).toEqual([
       'run',
       '--format',
       'json',
       '--agent',
-      'shellie',
+      AGENT,
       '--title',
       'Shellie brain job: capture',
       '-m',
@@ -985,7 +999,7 @@ describe('opencodeJobArgs and opencodeJobEnv', () => {
       '--format',
       'json',
       '--agent',
-      'shellie',
+      AGENT,
       '--title',
       'Shellie brain job: lint',
     ]);
@@ -993,19 +1007,6 @@ describe('opencodeJobArgs and opencodeJobEnv', () => {
     expect(opencodeJobArgs('lint', 'a/b" & calc')).toEqual(
       opencodeJobArgs('lint', null),
     );
-  });
-
-  it("sets the brain's rules as the inline config, replacing an inherited one", () => {
-    expect(
-      opencodeJobEnv('/b', {
-        A: '1',
-        OPENCODE_CONFIG_CONTENT: '{"permission":{"edit":"allow"}}',
-      }),
-    ).toEqual({
-      ...unattendedEnv('/b'),
-      A: '1',
-      OPENCODE_CONFIG_CONTENT: RULES,
-    });
   });
 });
 
@@ -1058,10 +1059,10 @@ describe('jobs on the brain agent', () => {
     await idle(r, 'b1');
     const { deny } = JSON.parse(settings).permissions;
     for (const n of names)
-      for (const t of ['Edit', 'Write'])
-        for (const at of [n, `${n}/**`, `**/${n}`, `**/${n}/**`])
-          expect(deny).toContain(`${t}(${at})`);
-    const { edit } = rulesIn(opencodeJobEnv('/b', {}).OPENCODE_CONFIG_CONTENT);
+      // `Edit` is the rule for every tool that changes a file.
+      for (const at of [`**/${n}`, `**/${n}/**`])
+        expect(deny).toContain(`Edit(${at})`);
+    const { edit } = rulesIn(JSON.stringify(opencodeJobConfig(null)));
     // OpenCode looks at the case, where a disk may not.
     for (const p of [
       '.opencode/plugin/x.js',
@@ -1115,7 +1116,7 @@ describe('jobs on the brain agent', () => {
     await idle(r, 'b1');
     expect(calls[0].cmd.command).toBe('claude');
     expect(calls[0].input).toBe('/capture sources/x.md');
-    expect(calls[0].env).toEqual({ BRAIN: 'b1', ...CLAUDE_UNATTENDED });
+    expect(calls[0].env).toEqual({ ...JOB_ENV, ...CLAUDE_UNATTENDED });
   });
 
   it('an OpenCode brain runs opencode with a plain message on stdin and its rules in the env', async () => {
@@ -1136,23 +1137,34 @@ describe('jobs on the brain agent', () => {
       command: 'opencode',
       args: opencodeJobArgs('capture', 'opencode/big-pickle'),
     });
+    expect(calls[0].input).toBe(asked('capture', 'sources/x.md'));
     // Shellie's guard holds it to the same rules (`opencodeWriteGuard.ts`).
     const { plugin, ...config } = JSON.parse(
       calls[0].cmd.env!.OPENCODE_CONFIG_CONTENT,
-    );
+    ) as {
+      plugin: string[];
+      mcp: Record<string, { url: string; headers: { authorization: string } }>;
+    };
     expect(plugin).toHaveLength(1);
-    expect(JSON.stringify(config)).toBe(RULES);
-    expect(calls[0].input).toBe(opencodeAsk('capture', 'sources/x.md'));
+    const { url, headers } = config.mcp[AGENT]!;
+    expect(config).toEqual(
+      opencodeJobConfig({
+        url,
+        token: headers.authorization.replace('Bearer ', ''),
+      }),
+    );
+    // Its config holds the secret of the tools, so no variable of its own does.
+    const { SHELLIE_TOOLS_TOKEN: _, ...rest } = JOB_ENV;
     expect(calls[0].env).toEqual({
       ...unattendedEnv(dirs.b1),
-      BRAIN: 'b1',
-      OPENCODE_CONFIG_CONTENT: RULES,
+      ...rest,
+      OPENCODE_CONFIG_CONTENT: expect.any(String),
     });
     // The auto lint takes no argument.
     expect(calls[1].cmd.args).toEqual(
       opencodeJobArgs('lint', 'opencode/big-pickle'),
     );
-    expect(calls[1].input).toBe(opencodeAsk('lint', ''));
+    expect(calls[1].input).toBe(asked('lint', ''));
     const capture = r.jobs('b1').find((j) => j.kind === 'capture');
     expect(capture).toMatchObject({
       status: 'done',
@@ -1292,7 +1304,7 @@ describe('jobs on the brain agent', () => {
     r.enqueue('b1', 'write', null, { target: 'chapter:Orders' });
     await idle(r, 'b1');
     expect(calls.map((c) => c.input)).toEqual([
-      opencodeAsk('write', 'chapter Orders'),
+      asked('write', 'chapter Orders'),
     ]);
     expect(calls[0].cmd.args).toEqual(opencodeJobArgs('write', null));
   });
@@ -1305,8 +1317,8 @@ describe('jobs on the brain agent', () => {
     r.enqueue('b1', 'sync', null, { background: true });
     await idle(r, 'b1');
     expect(calls.map((c) => c.input)).toEqual([
-      opencodeAsk('sync', ''),
-      opencodeAsk('sync', 'book'),
+      asked('sync', ''),
+      asked('sync', 'book'),
     ]);
   });
 
@@ -1341,7 +1353,7 @@ describe('jobs on the brain agent', () => {
     await idle(r, 'b1');
     expect(calls).toHaveLength(1);
     expect(calls[0].cmd.args).toEqual(opencodeJobArgs('pictures', null));
-    expect(calls[0].input).toBe(opencodeAsk('pictures', arg));
+    expect(calls[0].input).toBe(asked('pictures', arg));
   });
 
   it('holds the queue of an OpenCode brain on old skills: no run, no timer, no failure, until release', async () => {
@@ -1639,16 +1651,14 @@ describe('a job’s own rights', () => {
     const r = runner({ rights: () => rights({ claudeSettings: settings }) });
     r.enqueue('b1', 'sync');
     await idle(r, 'b1');
+    // And no skill of any job runs something as it is loaded.
     expect(seen).toEqual({
-      permissions: {
-        allow: BRAIN_CLAUDE_PERMISSIONS.allow,
-        deny: expect.arrayContaining([
-          ...BRAIN_CLAUDE_PERMISSIONS.deny,
-          ...settings.permissions.deny,
-        ]),
-      },
+      ...(await claudeJobSettings(dirs.b1, settings)),
       env: CLAUDE_UNATTENDED,
     });
+    expect((seen as typeof settings).permissions.deny).toEqual(
+      expect.arrayContaining(settings.permissions.deny),
+    );
     expect(path.dirname(path.dirname(file))).toBe(path.resolve(tmpdir()));
     expect(existsSync(path.dirname(file))).toBe(false);
   });
@@ -1941,7 +1951,7 @@ describe('stopJob', () => {
     expect(calls[0].cmd.args).toEqual(
       expect.arrayContaining(['Shellie brain job: ontology']),
     );
-    expect(calls[0].input).toBe(opencodeAsk('ontology', 'apply ["wiki/a.md"]'));
+    expect(calls[0].input).toBe(asked('ontology', 'apply ["wiki/a.md"]'));
   });
 
   it('an ontology job that fails after its agent started is put back, as a tidy is', async () => {
@@ -2088,5 +2098,315 @@ describe('stopJob', () => {
       r.stopJob('b', j.id);
     }
     expect(r.jobs('b').length).toBeLessThanOrEqual(50);
+  });
+});
+
+describe('what a job has', () => {
+  const OWN = ['relate', 'link', 'ways', 'steps'] as const;
+  const ORDINARY = BRAIN_JOB_KINDS.filter(
+    (k) => !(OWN as readonly string[]).includes(k),
+  );
+  /** The tools of the server while a job runs, and whether it still answers after. */
+  let found: { tools: string[]; url: string; files: string[] }[];
+  const look = async (cmd: Command, env: Record<string, string>) => {
+    const at = cmd.args.indexOf('--mcp-config');
+    const files = ['--settings', '--mcp-config'].flatMap((f) =>
+      cmd.args.includes(f) ? [cmd.args[cmd.args.indexOf(f) + 1]] : [],
+    );
+    const said =
+      cmd.command === 'claude'
+        ? at < 0
+          ? null
+          : (
+              JSON.parse(await readFile(cmd.args[at + 1], 'utf8')) as {
+                mcpServers: { shellie: { url: string } };
+              }
+            ).mcpServers.shellie
+        : (
+            JSON.parse(env.OPENCODE_CONFIG_CONTENT) as {
+              mcp?: Record<
+                string,
+                { url: string; headers: Record<string, string> }
+              >;
+            }
+          ).mcp?.[AGENT];
+    if (!said) return void found.push({ tools: [], url: '', files });
+    const headers =
+      'headers' in said && cmd.command === 'opencode'
+        ? (said.headers as Record<string, string>)
+        : { authorization: `Bearer ${env.SHELLIE_TOOLS_TOKEN}` };
+    const res = await fetch(said.url, {
+      method: 'POST',
+      headers,
+      body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}',
+    });
+    const { result } = (await res.json()) as {
+      result: { tools: { name: string }[] };
+    };
+    found.push({
+      tools: result.tools.map((t) => t.name),
+      url: said.url,
+      files,
+    });
+  };
+  beforeEach(() => {
+    found = [];
+  });
+
+  it.each([
+    ...ORDINARY.map((k) => [k, 'claude'] as const),
+    ...ORDINARY.map((k) => [k, 'opencode'] as const),
+    ...OWN.map((k) => [k, 'claude'] as const),
+    ...OWN.map((k) => [k, 'opencode'] as const),
+  ])('%s on %s', async (kind, agent) => {
+    const isOwn = (OWN as readonly string[]).includes(kind);
+    run = async (cmd, o) => {
+      await look(cmd, o.env!);
+      return agent === 'claude' ? ok('s') : oc('ok');
+    };
+    const r = runner({
+      agent: () => agent,
+      rights: (j) =>
+        (OWN as readonly string[]).includes(j.kind)
+          ? {
+              claudeTools: 'Read,Glob,Grep',
+              claudeFlags: [],
+              opencodePermission: { read: 'allow', edit: { '*': 'deny' } },
+            }
+          : undefined,
+    });
+    r.enqueue(
+      'b1',
+      kind,
+      ['capture', 'retract', 'pictures', 'lessons'].includes(kind)
+        ? 'sources/a.md'
+        : null,
+    );
+    await idle(r, 'b1');
+    expect(r.jobs('b1').at(-1)).toMatchObject({ status: 'done' });
+    expect(found[0].tools).toEqual(isOwn ? [] : ['git_read', 'remove_file']);
+    if (agent === 'claude') {
+      const { args } = calls[0].cmd;
+      expect(args[args.indexOf('--tools') + 1]).toBe(
+        isOwn ? 'Read,Glob,Grep' : 'Read,Glob,Grep,Write,Edit',
+      );
+      expect(contexts[0]).toBe(isOwn ? null : jobNote('claude'));
+    } else {
+      const permission: Record<string, unknown> = rulesIn(
+        calls[0].env!.OPENCODE_CONFIG_CONTENT,
+      );
+      expect(Object.keys(permission)[0]).toBe('*');
+      const open = Object.keys(permission).filter(
+        (k) => permission[k] !== 'deny',
+      );
+      expect(open.sort()).toEqual(
+        isOwn
+          ? ['glob', 'grep', 'list', 'read', 'skill', 'todowrite']
+          : [
+              'edit',
+              'glob',
+              'grep',
+              'list',
+              'read',
+              `${AGENT}_git_read`,
+              `${AGENT}_remove_file`,
+              'skill',
+              'todowrite',
+            ],
+      );
+    }
+    // Gone with the run: the server, and the files that name it.
+    if (found[0].url) await expect(fetch(found[0].url)).rejects.toThrow();
+    expect(found[0].files.filter((f) => existsSync(f))).toEqual([]);
+  });
+
+  it('removes nothing the person closes on OpenCode, in a brain below the top of a repository', async () => {
+    const brain = path.join(dirs.b1, 'notes', 'brain');
+    for (const d of ['brain', 'hr', 'wiki'])
+      await mkdir(path.join(brain, d), { recursive: true });
+    await writeFile(
+      path.join(brain, 'brain', 'state.json'),
+      '{"schemaVersion":1}',
+    );
+    const pages = ['hr/a.md', 'wiki/a.md'].map((p) => path.join(brain, p));
+    for (const p of pages) await writeFile(p, 'x');
+    const r = runner({
+      agent: () => 'opencode',
+      brainDir: () => brain,
+      run: withSettings(
+        loadsGuard(async (cmd, o) => {
+          const { mcp } = JSON.parse(
+            { ...o.env, ...cmd.env }.OPENCODE_CONFIG_CONTENT,
+          ) as {
+            mcp: Record<
+              string,
+              { url: string; headers: Record<string, string> }
+            >;
+          };
+          for (const p of ['hr/a.md', 'wiki/a.md'])
+            await fetch(mcp[AGENT].url, {
+              method: 'POST',
+              headers: mcp[AGENT].headers,
+              body: JSON.stringify({
+                jsonrpc: '2.0',
+                id: 1,
+                method: 'tools/call',
+                params: { name: 'remove_file', arguments: { path: p } },
+              }),
+            });
+          return oc('ok');
+        }),
+        { permission: { edit: { 'notes/brain/hr/**': 'deny' } } },
+      ),
+    });
+    r.enqueue('b1', 'lint');
+    await idle(r, 'b1');
+    expect(r.jobs('b1').at(-1)).toMatchObject({ status: 'done' });
+    expect(pages.map((p) => existsSync(p))).toEqual([true, false]);
+  });
+
+  it('keeps the secret of the tools out of the arguments and the files', async () => {
+    let text = '';
+    run = async (cmd) => {
+      for (const f of ['--settings', '--mcp-config'])
+        text += await readFile(cmd.args[cmd.args.indexOf(f) + 1], 'utf8');
+      return ok('s');
+    };
+    const r = runner();
+    r.enqueue('b1', 'digest');
+    await idle(r, 'b1');
+    const secret = calls[0].env!.SHELLIE_TOOLS_TOKEN;
+    expect(secret).toBeTruthy();
+    expect(text).not.toContain(secret);
+    expect(calls[0].cmd.args.join(' ')).not.toContain(secret);
+    const url = /"url":"([^"]+)"/.exec(text)![1];
+    expect(text).toBe(
+      JSON.stringify({
+        ...(await claudeJobSettings(dirs.b1)),
+        env: CLAUDE_UNATTENDED,
+      }) + JSON.stringify(claudeServers({ url })),
+    );
+  });
+
+  it('closes the tools when the run fails or is stopped', async () => {
+    const urls: string[] = [];
+    run = async (cmd) => {
+      const f = cmd.args[cmd.args.indexOf('--mcp-config') + 1];
+      urls.push(/"url":"([^"]+)"/.exec(await readFile(f, 'utf8'))![1]);
+      throw new Error('boom');
+    };
+    const r = runner();
+    r.enqueue('b1', 'digest');
+    await idle(r, 'b1');
+    expect(r.jobs('b1')[0].error).toBe('boom');
+    await expect(fetch(urls[0])).rejects.toThrow();
+  });
+
+  it.each([
+    [
+      'claude',
+      JSON.stringify({
+        type: 'system',
+        subtype: 'init',
+        mcp_servers: [{ name: 'shellie', status: 'failed' }],
+      }),
+    ],
+    ['opencode', JSON.stringify({ type: 'step_start' })],
+  ] as const)(
+    'fails on %s when the agent begins without the tools, and puts back what it wrote',
+    async (agent, line) => {
+      run = ((
+        _cmd: unknown,
+        o: { onLine: (l: string) => void; signal: AbortSignal },
+      ) => {
+        o.onLine(line);
+        return o.signal.aborted
+          ? Promise.reject(new Error('aborted'))
+          : Promise.resolve(ok('s'));
+      }) as never;
+      const discard = vi.fn(async () => undefined);
+      const r = runner({ agent: () => agent, discard });
+      r.enqueue('b1', 'digest');
+      await idle(r, 'b1');
+      expect(r.jobs('b1')[0]).toMatchObject({
+        status: 'failed',
+        error:
+          'The agent could not reach Shellie’s tools for this job, so nothing was kept.',
+      });
+      expect(discard).toHaveBeenCalledOnce();
+      expect(commits).toEqual([]);
+    },
+  );
+
+  it.each(['sync', 'write'] as const)(
+    'does not begin a %s about what changed when the history cannot be read',
+    async (kind) => {
+      await rm(path.join(dirs.b1, '.git'), { recursive: true });
+      const prompts = { sync: '/sync', write: '/write update wiki/a.md' };
+      const r = runner({ promptFor: async () => prompts[kind] });
+      r.enqueue('b1', kind);
+      await idle(r, 'b1');
+      expect(calls).toEqual([]);
+      expect(r.jobs('b1')[0]).toMatchObject({
+        status: 'failed',
+        failedIn: 'start',
+        error: expect.stringMatching(/\.$/),
+      });
+    },
+  );
+
+  it('still writes a new page and fills the book without a history', async () => {
+    await rm(path.join(dirs.b1, '.git'), { recursive: true });
+    const r = runner({
+      promptFor: async (j) =>
+        j.kind === 'write' ? '/write chapter A' : undefined,
+    });
+    r.enqueue('b1', 'write');
+    r.enqueue('b1', 'sync', null, { background: true });
+    await idle(r, 'b1');
+    expect(r.jobs('b1').map((j) => j.status)).toEqual(['done', 'done']);
+  });
+
+  it('keeps no sync that moved on without having looked at what changed', async () => {
+    run = async (_c, o) => {
+      await writeFile(
+        path.join(o.cwd, 'brain', 'state.json'),
+        '{"schemaVersion":1,"lastSyncCommit":"abc"}',
+      );
+      return ok('s');
+    };
+    const discard = vi.fn(async () => undefined);
+    const r = runner({ discard });
+    r.enqueue('b1', 'sync');
+    await idle(r, 'b1');
+    expect(r.jobs('b1')[0]).toMatchObject({
+      status: 'failed',
+      error: 'The agent did not look at what changed, so nothing was kept.',
+    });
+    expect(discard).toHaveBeenCalledOnce();
+  });
+
+  it('holds up a writing job for a link that leads outside, and no job that only reads', async () => {
+    const out = await mk('out');
+    dirs.out = out;
+    await symlink(out, path.join(dirs.b1, 'notes'), 'junction');
+    const r = runner({
+      rights: (j) =>
+        j.kind === 'relate'
+          ? { claudeTools: 'Read', claudeFlags: [], opencodePermission: {} }
+          : undefined,
+    });
+    r.enqueue('b1', 'digest');
+    r.enqueue('b1', 'relate');
+    await idle(r, 'b1');
+    const [relate, digest] = r.jobs('b1');
+    expect(relate.status).toBe('done');
+    expect(digest).toMatchObject({
+      status: 'failed',
+      failedIn: 'start',
+      error:
+        'This brain has a link that leads outside it: notes. Remove it, and the job can run.',
+    });
+    expect(calls).toHaveLength(1);
   });
 });

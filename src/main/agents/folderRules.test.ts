@@ -3,6 +3,7 @@ import { promises as fs, mkdtempSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SECRET_PATHS } from '../brain/project/relateAgent';
 import {
   isWindowsTrick,
   judge,
@@ -222,6 +223,267 @@ describe('judge', () => {
   });
 });
 
+describe('closed places', () => {
+  const ONLY_SHELLIE = { ok: false, why: 'Only Shellie changes this file.' };
+  const brain = at('brain');
+  const CLOSED = ['sources/**', 'wiki/way-*.md', 'brain/conflicts.json'];
+  const r: FolderRules = {
+    base: brain,
+    read: [brain],
+    write: [brain],
+    neverWrite: ['.git'],
+    closed: [{ folder: brain, write: CLOSED }],
+  };
+  beforeAll(async () => {
+    for (const dir of ['sources', 'wiki/sources', 'brain', 'plain'])
+      await fs.mkdir(path.join(brain, dir), { recursive: true });
+    await fs.writeFile(path.join(brain, 'sources', 'a.md'), 's');
+    await fs.symlink(
+      path.join(brain, 'sources'),
+      path.join(brain, 'wiki', 'link'),
+      'junction',
+    );
+    // Closed by its own name, though it leads to an open folder; and a link to that link.
+    await fs.symlink(
+      path.join(brain, 'plain'),
+      path.join(brain, 'wiki', 'way-link.md'),
+      'junction',
+    );
+    await fs.symlink(
+      path.join(brain, 'wiki', 'way-link.md'),
+      path.join(brain, 'wiki', 'two'),
+      'junction',
+    );
+    await fs.symlink(brain, at('alias'), 'junction');
+  });
+
+  const REFUSED = [
+    'sources/a.md',
+    'sources/new.md',
+    'sources',
+    'SOURCES/a.md',
+    'SOURCES/new.md',
+    'wiki/../sources/a.md',
+    'wiki/way-x.md',
+    // Not on the disk yet, so the disk cannot tell that it is the same name.
+    'wiki/WAY-new.md',
+    'wiki/wa\u200cy-x.md',
+    'wiki/way-a\uff0fb.md',
+    'brain/Conflicts.json',
+    // It would put a folder where Shellie keeps a file.
+    'brain/conflicts.json/x.md',
+    path.join(real, 'brain', 'sources', 'a.md'),
+    // Links.
+    'wiki/link/a.md',
+    'wiki/way-link.md/x.md',
+    'wiki/two/x.md',
+  ];
+  it.each(REFUSED)('does not write or remove %s', async (asked) => {
+    expect(await judge(r, 'write', asked)).toEqual(ONLY_SHELLIE);
+    expect((await judge(r, 'remove', asked)).ok).toBe(false);
+  });
+  it.each(REFUSED)('reads %s', async (asked) => {
+    expect((await judge(r, 'read', asked)).ok).toBe(true);
+  });
+
+  it.each([
+    'wiki/sources/a.md',
+    'wiki/ways.md',
+    'wiki/x/way-x.md',
+    'brain/state.json',
+    'sources2/a.md',
+    'plain/x.md',
+  ])('writes, removes and reads %s', async (asked) => {
+    for (const use of ['write', 'remove', 'read'] as const)
+      expect(await judge(r, use, asked)).toEqual({
+        ok: true,
+        file: path.join(real, 'brain', ...asked.split('/')),
+      });
+  });
+
+  // A link to a file needs rights on Windows.
+  it.runIf(process.platform !== 'win32')(
+    'does not write by a link to a closed file',
+    async () => {
+      await fs.symlink('../sources/a.md', path.join(brain, 'wiki', 'l.md'));
+      expect(await judge(r, 'write', 'wiki/l.md')).toEqual(ONLY_SHELLIE);
+    },
+  );
+
+  // Windows takes `..` out of a target before it is followed, so only here is a path cut there.
+  it.runIf(process.platform !== 'win32')(
+    'writes by a relative link out of a folder with something closed in it',
+    async () => {
+      const link = (to: string, name: string) =>
+        fs.symlink(to, path.join(brain, 'wiki', name));
+      await fs.writeFile(path.join(brain, 'plain/a.md'), 'a');
+      await link('../plain/a.md', 'rel.md');
+      expect(await judge(r, 'write', 'wiki/rel.md')).toEqual({
+        ok: true,
+        file: path.join(real, 'brain', 'plain', 'a.md'),
+      });
+      // What such a link passes or leads to stays closed.
+      await link('../plain/a.md', 'way-rel.md');
+      await link('../wiki/way-x.md', 'round.md');
+      await link('way-link.md/../plain/a.md', 'by.md');
+      await link('../sources/a.md', 'closed.md');
+      for (const name of ['way-rel.md', 'round.md', 'by.md', 'closed.md'])
+        for (const use of ['write', 'remove'] as const)
+          expect((await judge(r, use, `wiki/${name}`)).ok, name).toBe(false);
+      await link('../wiki', 'self');
+      expect((await judge(r, 'write', 'wiki/self')).ok).toBe(false);
+    },
+  );
+
+  it('knows the closed folder when it is named another way than the run’s', async () => {
+    const alias: FolderRules = {
+      ...r,
+      base: at('alias'),
+      read: [at('alias')],
+      write: [at('alias')],
+      closed: [{ folder: path.join(real, 'brain'), write: CLOSED }],
+    };
+    for (const asked of ['sources/a.md', 'wiki/way-link.md/x', 'wiki/way-n.md'])
+      expect(await judge(alias, 'write', asked)).toEqual(ONLY_SHELLIE);
+  });
+
+  it('closes for writing what is closed for reading, and says so', async () => {
+    const closed = [{ folder: brain, read: ['**/.env'], write: ['**/*'] }];
+    const both = { ...r, closed };
+    expect(await judge(both, 'read', 'a/.env')).toEqual({
+      ok: false,
+      why: 'This file may not be read.',
+    });
+    expect((await judge(both, 'read', 'a/b')).ok).toBe(true);
+    for (const use of ['write', 'remove'] as const)
+      expect(await judge(both, use, 'a/.env')).toEqual({
+        ok: false,
+        why: 'This file may not be read or changed.',
+      });
+  });
+
+  it('keeps the words of a protected name', async () => {
+    const all = { ...r, closed: [{ folder: brain, write: ['**'] }] };
+    for (const use of ['write', 'remove'] as const)
+      expect(await judge(all, use, '.git/config')).toEqual({
+        ok: false,
+        why: 'This file may not be changed: .git is protected.',
+      });
+  });
+
+  it('opens nothing when it cannot tell where a closed folder is', async () => {
+    const closed = [{ folder: at('out/link-gone'), read: ['**'] }];
+    expect(await judge({ ...r, closed }, 'read', 'wiki/a.md')).toEqual({
+      ok: false,
+      why: 'Shellie cannot tell what is closed here.',
+    });
+  });
+
+  it.each([
+    '/a',
+    'a/',
+    '../a',
+    './a',
+    'a//b',
+    '',
+    'a\\b',
+    '{a,b}'.repeat(50),
+    '{a/,b}',
+    '{../a,b}',
+    '{,a}',
+    '{a}',
+    '*.[pk]em',
+    '!a',
+    // Full-width: `/`, `{`, `,`, `*` and `?`, and a name that is only a character that is not shown.
+    'a\uff0fb',
+    '\uff5ba,b}',
+    '{a\uff0cb}',
+    '\uff0a.md',
+    'a\uff1f',
+    'a/\u200c',
+  ])(
+    'does not take the pattern %j, which would close nothing',
+    async (pattern) => {
+      const closed = [{ folder: brain, write: [pattern] }];
+      await expect(judge({ ...r, closed }, 'read', 'x')).rejects.toThrow(
+        'Not a pattern',
+      );
+    },
+  );
+  it('does not let a file stand where a closed path needs a folder', async () => {
+    const closed = [
+      { folder: brain, write: ['new/deep/x.json', 'way/*/y', '**/z'] },
+      { folder: path.join(brain, 'none', 'repo'), read: ['.env'] },
+    ];
+    const no = {
+      ok: false,
+      why: 'That has to stay a folder: something closed belongs in it.',
+    };
+    const all = { ...r, closed };
+    for (const asked of ['new', 'NEW/deep', 'way', 'none', 'none/repo', '.'])
+      expect(await judge(all, 'write', asked), asked).toEqual(no);
+    for (const asked of ['new/a', 'way/a', 'a', 'none/a', 'none/repo/a'])
+      expect((await judge(all, 'write', asked)).ok, asked).toBe(true);
+    // A file that is there already is in the way: it may be read and may go.
+    expect((await judge(all, 'read', 'new')).ok).toBe(true);
+    expect((await judge(all, 'remove', 'new')).ok).toBe(true);
+  });
+
+  it('closes a place in a link that is a folder of the run too', async () => {
+    await fs.mkdir(at('far/keep'), { recursive: true });
+    await fs.symlink(at('far'), path.join(brain, 'pub'), 'junction');
+    await fs.symlink(
+      path.join(brain, 'pub'),
+      path.join(brain, 'via'),
+      'junction',
+    );
+    const two: FolderRules = {
+      ...r,
+      write: [brain, path.join(brain, 'pub')],
+      closed: [{ folder: brain, write: ['pub/keep/**', 'pub/*.pem'] }],
+    };
+    for (const folder of ['pub', 'via', at('far'), path.join(real, 'far')])
+      for (const name of ['keep/a', 'x.pem'])
+        expect(
+          (await judge(two, 'write', path.join(folder, name))).ok,
+          `${folder} ${name}`,
+        ).toBe(false);
+    expect((await judge(two, 'write', 'via/open')).ok).toBe(true);
+    expect(
+      await judge(two, 'write', path.join(real, 'far', 'keep', 'a')),
+    ).toEqual(ONLY_SHELLIE);
+  });
+
+  // Windows makes one path of a link's target before it looks at the disk; the others go name by name.
+  it.runIf(process.platform !== 'win32')(
+    'goes up from where a link leads, as the system does',
+    async () => {
+      await fs.mkdir(path.join(brain, 'deep/er'), { recursive: true });
+      await fs.writeFile(path.join(brain, 'deep/t.md'), 'deep');
+      await fs.writeFile(path.join(brain, 'wiki/t.md'), 'wiki');
+      await fs.symlink('../deep/er', path.join(brain, 'wiki/er'));
+      await fs.symlink('er/../t.md', path.join(brain, 'wiki/up'));
+      const link = path.join(brain, 'wiki/up');
+      expect(await fs.readFile(link, 'utf8')).toBe('deep');
+      expect(await judge(r, 'read', 'wiki/up')).toEqual({
+        ok: true,
+        file: await fs.realpath(link),
+      });
+      const closed = [{ folder: brain, read: ['deep/t.md'] }];
+      expect((await judge({ ...r, closed }, 'read', 'wiki/up')).ok).toBe(false);
+      await fs.symlink('gone/../t.md', path.join(brain, 'wiki/none'));
+      expect((await judge(r, 'read', 'wiki/none')).ok).toBe(false);
+    },
+  );
+
+  it('does not take a closed folder that is not absolute', async () => {
+    const closed = [{ folder: 'brain', write: ['**'] }];
+    await expect(judge({ ...r, closed }, 'read', 'x')).rejects.toThrow(
+      'absolute',
+    );
+  });
+});
+
 /**
  * A disk as Windows shows it: `Z:` is mapped to a share, `C:\\code` is the person's own link to that share, and the
  * share holds links. `contacted` has what was asked of `\\\\evil`: that is what gives the sign-in away.
@@ -313,6 +575,78 @@ describe('judge on a Windows share', () => {
     expect(await judge(r, 'read', 'near', disk)).toEqual({ ok: true, file });
     const round = windowsDisk({ [`${work}x`]: 'y', [`${work}y`]: 'x' });
     expect((await judge(r, 'read', 'x', round)).ok).toBe(false);
+  });
+});
+
+describe('closed places on a Windows share', () => {
+  const work = '\\\\nas\\code\\work\\';
+  const r: FolderRules = {
+    base: 'Z:\\work',
+    read: ['Z:\\work'],
+    write: ['Z:\\work'],
+    canRemove: true,
+    closed: [{ folder: 'Z:\\work', write: ['sources/**', 'a.txt', '*.md'] }],
+  };
+  const no = { ok: false, why: 'Only Shellie changes this file.' };
+
+  it.each([
+    'A.TXT',
+    'Sources\\new.txt',
+    'x/../SOURCES/new.txt',
+    'Z:\\work\\a.txt',
+    `${work}a.txt`,
+    'near',
+  ])('refuses %s', async (asked) => {
+    const disk = windowsDisk({ [`${work}near`]: 'a.txt' });
+    for (const use of ['write', 'remove'] as const)
+      expect((await judge(r, use, asked, disk)).ok, use).toBe(false);
+    expect(await judge(r, 'write', asked, disk)).toEqual(no);
+    expect((await judge(r, 'read', 'a.txt', disk)).ok).toBe(true);
+  });
+
+  it('refuses a closed name that is a link, by each name of its folder', async () => {
+    const open = { ...r, closed: [{ folder: 'Z:\\work', write: ['*.md'] }] };
+    const disk = windowsDisk({
+      [`${work}x.md`]: 'a.txt',
+      [`${work}two`]: 'x.md',
+      [`${work}ok`]: 'a.txt',
+    });
+    for (const base of ['Z:\\work\\', work, ''])
+      for (const name of ['x.md', 'two'])
+        expect(await judge(open, 'write', base + name, disk)).toEqual(no);
+    expect((await judge(open, 'write', 'ok', disk)).ok).toBe(true);
+    expect((await judge(open, 'remove', 'ok', disk)).ok).toBe(false);
+  });
+
+  it('is quick with the deepest path and many patterns', async () => {
+    const deep = `${'a/'.repeat(1990)}a`;
+    const closed = Array.from({ length: 5 }, () => ({
+      folder: 'Z:\\work',
+      read: SECRET_PATHS,
+    }));
+    const took = [];
+    for (let i = 0; i < 3; i++) {
+      const start = performance.now();
+      const j = await judge({ ...r, closed }, 'read', deep, windowsDisk({}));
+      took.push(performance.now() - start);
+      expect(j.ok).toBe(true);
+    }
+    // About 25 ms here; it was 12 seconds when each folder on the way was matched by itself.
+    expect(Math.min(...took)).toBeLessThan(1000);
+    const secret = `${'a/'.repeat(1990)}.env`;
+    expect(
+      (await judge({ ...r, closed }, 'read', secret, windowsDisk({}))).ok,
+    ).toBe(false);
+  });
+
+  it('refuses by the long name of a short one', async () => {
+    const disk = windowsDisk({});
+    const short: Disk = {
+      ...disk,
+      realpath: (file) => disk.realpath(file.replace(/A~1\.TXT$/, 'a.txt')),
+      lstat: (file) => disk.lstat(file.replace(/A~1\.TXT$/, 'a.txt')),
+    };
+    expect(await judge(r, 'write', 'A~1.TXT', short)).toEqual(no);
   });
 });
 

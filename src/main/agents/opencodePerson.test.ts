@@ -3,7 +3,12 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { decide } from '../test-helpers/opencodeRules';
 import { testPlatform } from '../test-helpers/shell';
-import { narrowed, personRules, SettingsRefusal } from './opencodePerson';
+import {
+  closedIn,
+  narrowed,
+  personRules,
+  SettingsRefusal,
+} from './opencodePerson';
 import { ExitError, type runWithInput } from './run';
 
 type Run = typeof runWithInput;
@@ -131,7 +136,6 @@ describe('the person’s rules, as OpenCode says them', () => {
 const RULES: Record<string, unknown> = {
   read: { '*': 'allow', '*.env': 'deny', '*.env.example': 'allow' },
   edit: { '*': 'allow', 'sources/**': 'deny' },
-  bash: { '*': 'deny', 'git log*': 'allow', 'git status*': 'allow' },
   external_directory: { '*': 'deny', '/repo/**': 'allow' },
   grep: 'allow',
 };
@@ -191,41 +195,6 @@ const CASES: [string, unknown, Level[], string, string[], string[]][] = [
   ],
   ['edit', 'ask', both, 'an ask for the tool', ['a'], ['sources/a']],
   ['edit', 'deny', ['every'], 'the tool', ['a'], ['sources/a']],
-  ['bash', 'deny', both, 'the tool', [], ['git log']],
-  ['bash', 'ask', ['every'], 'an ask for the tool', ['git log'], ['ls']],
-  ['bash', 'ask', ['own'], 'an ask for the tool', [], ['git log']],
-  [
-    'bash',
-    { '*': 'ask', 'git log*': 'allow', 'git log -p*': 'deny' },
-    ['every'],
-    'a command',
-    ['git log -1', 'git status'],
-    ['git log -p', 'ls'],
-  ],
-  [
-    'bash',
-    { ls: 'allow', 'git log*': 'ask' },
-    both,
-    'a command',
-    ['git status'],
-    ['git log', 'ls'],
-  ],
-  [
-    'bash',
-    { '*': 'deny', ls: 'allow', 'git log*': 'allow' },
-    both,
-    'a list',
-    ['git log'],
-    ['git status', 'ls'],
-  ],
-  [
-    'bash',
-    { '*': 'ask', 'git *': 'allow', 'git status*': 'ask' },
-    ['own'],
-    'a wider list',
-    ['git log'],
-    ['git status', 'git push', 'ls'],
-  ],
   [
     'external_directory',
     { '*': 'ask', '~/x/**': 'allow' },
@@ -340,4 +309,32 @@ describe('what a run may do with what the person closes', () => {
       [`${os.homedir()}/a/**`]: 'deny',
       [`${os.homedir()}/b/**`]: 'deny',
     }));
+});
+
+it('tells Shellie’s own tools what the rules of a run close, in any letter case', () => {
+  const isClosed = closedIn({
+    '*': 'deny',
+    read: { '*': 'allow', 'hr/**': 'deny', 'hr/open.md': 'allow' },
+    edit: { '*': 'allow', 'sources/**': 'deny' },
+  });
+  expect(isClosed('read', 'HR/a.md')).toBe(true);
+  expect(isClosed('read', 'hr/open.md')).toBe(false);
+  expect(isClosed('remove', 'hr/a.md')).toBe(true);
+  expect(isClosed('read', 'Sources/a.md')).toBe(false);
+  expect(isClosed('remove', 'Sources/a.md')).toBe(true);
+  expect(isClosed('remove', 'wiki/a.md')).toBe(false);
+  expect(closedIn({ '*': 'deny' })('read', 'a')).toBe(true);
+});
+
+it('takes a file by its name from the top of the repository too', () => {
+  const isClosed = closedIn(
+    {
+      read: 'allow',
+      edit: { '*': 'allow', 'notes/brain/hr/**': 'deny', 'wiki/x.md': 'deny' },
+    },
+    'notes/brain',
+  );
+  expect(isClosed('remove', 'hr/a.md')).toBe(true);
+  expect(isClosed('remove', 'wiki/x.md')).toBe(true);
+  expect(isClosed('remove', 'wiki/a.md')).toBe(false);
 });

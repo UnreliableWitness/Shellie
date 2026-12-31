@@ -12,8 +12,8 @@ const recorded = (name: string) =>
   )
     .trim()
     .split('\n');
-const heard = (lines: string[]) => {
-  const l = codexListener();
+const heard = (lines: string[], hasTools = true) => {
+  const l = codexListener(hasTools);
   for (const line of lines) l.take(line);
   return l;
 };
@@ -26,6 +26,17 @@ describe('codexListener', () => {
     expect(l.session).toMatch(/^[0-9a-f-]{36}$/);
     expect(l.text).toBe('DONE');
     expect([l.failed, l.limit, l.broke]).toEqual([null, false, null]);
+  });
+
+  it('knows no server of Shellie in a run without tools', () => {
+    const line = JSON.stringify({
+      type: 'item.started',
+      item: { type: 'mcp_tool_call', server: 'shellie', tool: 'read_file' },
+    });
+    expect(heard([line]).broke).toBeNull();
+    expect(heard([line], false).broke).toBe(
+      'Codex used a tool that is not Shellie’s, so Shellie stopped it',
+    );
   });
 
   it('takes the last of several answers', () => {

@@ -20,6 +20,8 @@ export type GitJob = {
   timeoutMs?: number;
   /** Only with `timeoutMs`. */
   ownGroup?: boolean;
+  /** Only with `timeoutMs` and without `ownGroup`: the output is cut at this many bytes and git is ended there. */
+  outputMax?: number;
   /** Only without `timeoutMs`. */
   input?: string;
   /** Only without `timeoutMs`. */
@@ -62,7 +64,15 @@ export const runGitHere: GitRun = async (job, { onStderr, signal } = {}) => {
   }
   return job.ownGroup && ownGroupSpawn
     ? spawnInGroup(command, args, options, timeoutMs, onStderr, signal)
-    : execWithTimeout(command, args, options, timeoutMs, onStderr, signal);
+    : execWithTimeout(
+        command,
+        args,
+        options,
+        timeoutMs,
+        onStderr,
+        signal,
+        job.outputMax,
+      );
 };
 
 let runner: GitRun = runGitHere;
@@ -85,6 +95,7 @@ function execWithTimeout(
   timeoutMs: number,
   onStderr?: (text: string) => void,
   signal?: AbortSignal,
+  outputMax?: number,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(aborted(args));
@@ -92,12 +103,21 @@ function execWithTimeout(
     const child = execFile(
       command,
       args,
-      { ...options, windowsHide: true },
+      {
+        ...options,
+        windowsHide: true,
+        ...(outputMax !== undefined && { maxBuffer: outputMax }),
+      },
       (err, stdout, stderr) => {
         clearTimeout(timer);
         signal?.removeEventListener('abort', onAbort);
         if (killed) return;
-        if (err) reject(Object.assign(err, { stderr: String(stderr) }));
+        const isCut =
+          outputMax !== undefined &&
+          err?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' &&
+          err.message.startsWith('stdout');
+        if (err && !isCut)
+          reject(Object.assign(err, { stderr: String(stderr) }));
         else resolve(String(stdout));
       },
     );

@@ -78,21 +78,6 @@ describe('isOwnWorktree', () => {
     });
   });
 
-  it('reads such a path with either separator on Windows, and only as git writes one', () => {
-    const own = 'C:\\r\\.git\\worktrees\\wt';
-    for (const said of ['../..\n', '..\\..\r\n', 'C:/r/.git', 'C:\\r\\.git\n'])
-      expect(leadsTo(own, said, path.win32), said).toBe('C:\\r\\.git');
-    for (const said of ['a\\..\\..\\..', '../a/..', 'C:\\x\\..\\r', '', '\n'])
-      expect(leadsTo(own, said, path.win32), said).toBeNull();
-    expect(leadsTo('/r/.git/worktrees/wt', '../..\n', path.posix)).toBe(
-      '/r/.git',
-    );
-    expect(leadsTo('/r', '/r/.git', path.posix)).toBe('/r/.git');
-    // Here a backslash is a letter of a name.
-    expect(leadsTo('/r', '..\\..', path.posix)).toBe('/r/..\\..');
-    expect(leadsTo('/r', '/x/../r', path.posix)).toBeNull();
-  });
-
   describe('settings of its own', () => {
     const at = (name: string) =>
       path.join(repo, '.git', 'worktrees', name, 'config.worktree');
@@ -123,5 +108,55 @@ describe('isOwnWorktree', () => {
   it('names the repository a worktree is of', async () => {
     expect(await worktreeOwner(wt)).toBe(path.join(repo, '.git'));
     expect(await worktreeOwner(repo)).toBeNull();
+  });
+});
+
+describe('a path in one of git’s own files', () => {
+  it.each([
+    ['../..', '/r/.git'],
+    ['../../../w/.git', '/r/w/.git'],
+    ['/r/.git', '/r/.git'],
+    ['name', '/r/.git/worktrees/w/name'],
+    ['x/../..', null],
+    ['../x/../..', null],
+    ['/r/x/../.git', null],
+    ['/..', null],
+    ['', null],
+    ['\n', null],
+    // Git ends the line.
+    ['../..\n', '/r/.git'],
+    // Here a backslash is a letter of a name.
+    ['..\\..', '/r/.git/worktrees/w/..\\..'],
+  ])('on a Mac: %s', (said, to) => {
+    expect(leadsTo('/r/.git/worktrees/w', said, path.posix)).toBe(to);
+  });
+  it.each([
+    ['../..', 'C:\\r\\.git'],
+    ['..\\..', 'C:\\r\\.git'],
+    ['C:/r/.git', 'C:\\r\\.git'],
+    ['..\\..\r\n', 'C:\\r\\.git'],
+    ['x/../..', null],
+    ['x\\..\\..', null],
+    ['C:/r/x/../.git', null],
+    ['C:\\r\\x\\..\\.git', null],
+    // Where these start depends on who asks.
+    ['C:r', null],
+    ['\\r\\.git', null],
+    // Asking another computer already sends it the sign-in.
+    ['//evil/share/.git', null],
+    ['\\\\evil\\share\\.git', null],
+  ])('on Windows: %s', (said, to) => {
+    expect(leadsTo('C:\\r\\.git\\worktrees\\w', said, path.win32)).toBe(to);
+  });
+  it('on Windows: on the share that the folder is on', () => {
+    expect(leadsTo('\\\\nas\\code\\w', '//NAS/code/r/.git', path.win32)).toBe(
+      '\\\\NAS\\code\\r\\.git',
+    );
+  });
+  it('on Windows: on the share that the repository is known to be on, and on no other', () => {
+    const from = (said: string) =>
+      leadsTo('C:\\bot\\w', said, path.win32, '\\\\nas\\code\\r');
+    expect(from('//nas/code/r/.git')).toBe('\\\\nas\\code\\r\\.git');
+    expect(from('//evil/code/r/.git')).toBeNull();
   });
 });

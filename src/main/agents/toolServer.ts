@@ -15,6 +15,8 @@ export type ToolServer = {
   url: string;
   /** What the agent sends along as `authorization: Bearer <token>`; new for each server. */
   token: string;
+  /** Whether an agent has asked which tools there are. */
+  wasFound: () => boolean;
   close: () => Promise<void>;
 };
 
@@ -42,6 +44,7 @@ export async function startToolServer(o: {
   const secret = Buffer.from(`Bearer ${token}`);
   const stop = new AbortController();
   const running = new Set<Promise<unknown>>();
+  let wasFound = false;
 
   const run = async (tool: Tool, args: unknown) => {
     const answer = tool.call(args, stop.signal);
@@ -103,6 +106,7 @@ export async function startToolServer(o: {
       case 'ping':
         return ok({});
       case 'tools/list':
+        wasFound = true;
         return ok({
           tools: o.tools.map(({ name, description, inputSchema }) => ({
             name,
@@ -156,6 +160,8 @@ export async function startToolServer(o: {
       res.end(body === undefined ? undefined : JSON.stringify(body));
     };
     if (!isAllowed(req)) return refuse(401, 'Not allowed.');
+    // A whole answer, on a line that stays: OpenCode drops the server's tools when this one is cut off.
+    if (req.method === 'GET') return end(405);
     if (req.method !== 'POST') return refuse(405, 'Only POST.');
     let parts: Buffer[] = [];
     let size = 0;
@@ -198,5 +204,5 @@ export async function startToolServer(o: {
   if (o.signal?.aborted) await close();
   else o.signal?.addEventListener('abort', close);
 
-  return { url, token, close };
+  return { url, token, wasFound: () => wasFound, close };
 }

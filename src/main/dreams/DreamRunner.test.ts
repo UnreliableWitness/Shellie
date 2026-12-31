@@ -1,3 +1,4 @@
+import { AGENT } from '../agents/opencodeUnattended';
 import { withSettings } from '../test-helpers/writeGuard';
 import { rulesIn } from '../test-helpers/opencodeRules';
 import { execFileSync } from 'node:child_process';
@@ -263,7 +264,7 @@ describe('DreamRunner', () => {
         '--format',
         'json',
         '--agent',
-        'shellie',
+        AGENT,
         '--title',
         'Shellie dream p1: propose',
         '-m',
@@ -274,7 +275,7 @@ describe('DreamRunner', () => {
         '--format',
         'json',
         '--agent',
-        'shellie',
+        AGENT,
         '--title',
         'Shellie dream p1: check',
         '-m',

@@ -1,3 +1,5 @@
+import { devNull } from 'node:os';
+import path from 'node:path';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import { TimedSequencer } from './tools/ci/timedSequencer.mjs';
@@ -46,6 +48,12 @@ export default defineConfig({
             GIT_CONFIG_VALUE_0: 'false',
             GIT_CONFIG_KEY_1: 'gc.auto',
             GIT_CONFIG_VALUE_1: '0',
+            // Nobody's own settings of Claude Code: a place that cannot be there. The real runs sign in with them.
+            ...(Object.keys(process.env).some((k) =>
+              k.startsWith('SHELLIE_REAL'),
+            )
+              ? {}
+              : { CLAUDE_CONFIG_DIR: path.join(devNull, 'none') }),
           },
         },
       },

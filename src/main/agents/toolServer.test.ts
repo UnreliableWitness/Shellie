@@ -76,6 +76,23 @@ describe('the tool server', () => {
     expect(s.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
   });
 
+  it('says no to a GET without hanging up', async () => {
+    // OpenCode asks with one whether the server also sends by itself, and drops all tools when the line is cut.
+    const { s, auth } = await start();
+    const res = await fetch(s.url, { headers: auth });
+    expect(res.status).toBe(405);
+    expect(res.headers.get('connection')).not.toBe('close');
+    expect(await res.text()).toBe('');
+  });
+
+  it('knows whether an agent asked for the tools', async () => {
+    const { s, send } = await start();
+    await send('ping');
+    expect(s.wasFound()).toBe(false);
+    await send('tools/list');
+    expect(s.wasFound()).toBe(true);
+  });
+
   it('speaks MCP', async () => {
     const { send, result, post } = await start();
     expect(
@@ -282,7 +299,7 @@ describe('the tool server', () => {
 describe('the look server', () => {
   it('takes no more than 64 KiB', async () => {
     const look = await startLookServer({ logs: ['shop'], read: () => '' });
-    servers.push({ ...look, token: '' });
+    servers.push({ ...look, token: '', wasFound: () => false });
     const res = await fetch(look.url, {
       method: 'POST',
       headers: look.headers,
