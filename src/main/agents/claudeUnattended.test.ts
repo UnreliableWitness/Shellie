@@ -53,6 +53,8 @@ describe('the rules of a folder', () => {
     const tree = path.join(root, 'tree');
     fs.mkdirSync(main);
     git(main, 'init', '-q', '-b', 'main');
+    git(main, 'config', 'user.email', 'tests@shellie.local');
+    git(main, 'config', 'user.name', 'Shellie tests');
     git(main, 'commit', '-q', '--allow-empty', '-m', 'a');
     git(main, 'worktree', 'add', '-q', tree);
     put(main, 'settings.local.json', { deny: ['Read(/x)'], ask: ['Read(y)'] });
