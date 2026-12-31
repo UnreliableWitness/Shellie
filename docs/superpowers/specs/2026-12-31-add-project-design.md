@@ -85,12 +85,76 @@ shows it, as after a join. When all is done the page goes to Home by itself.
   the page says so. In another project: it says which one, with "Open". It is not moved.
 - **Something fails:** the line says what and offers "Try again". What was done stays. A project without its brain gets
   the offer that Home has; a failed download has Try again on Home as well.
-- **An empty repository** cannot be downloaded as there is nothing in it. The project is added all the same and the line
-  says "kwito is empty. Push a first commit, then try again."
+- **An empty repository** has nothing to work on yet. The download has to notice that itself (git reports success). The
+  project is added all the same and the line says "kwito is empty. Push a first commit, then try again."
 
-**The repository's setup:** it goes into the brain as a repository the team works on, without commands. Tasks use
-Shellie's defaults, as for "Keep these defaults in Shellie only" today. What Shellie proposes beyond those stays on the
-repository's card, where a person says yes, because nobody has seen the commands yet.
+**The commands wait for a yes.** The repository was never on this computer, so nobody has seen what it runs. When the
+download is in, the page (and the Needs you list, for who has left) says it:
+
+```
+Each task in kwito starts with:   npm ci        because there is a package-lock.json
+                                  [ Use this ]  Change…
+```
+
+It shows what Add repository proposes today, or what the repository's own `.shellie.yml` says. "Use this" puts it in the
+brain and accepts it on this computer. Until then a task in it starts without running anything and says so. This is
+stricter than today for `npm ci` and for a `.shellie.yml`, and holds only for repositories added on this page.
+
+**The download does not wait for the brain.** It starts once the project is there. The project knows its repositories,
+so a brain that is made later gets them, and Try again works without one. A brain that is joined and does not list the
+repository is the team's: the person is asked before it is added there.
+
+## Getting a token right
+
+The owner, 2026-12-31: "Teach the user how to get a pat as well so they get it right?" The same guide stands wherever a
+token is asked: this page, Fix sign-in and the join.
+
+**GitHub:** "Sign in with GitHub" stays the first choice and needs no token. The guide is for "or use a token", which a
+company may require.
+
+**Azure DevOps** always needs one:
+
+```
+Make a token for contoso                                      about 2 minutes
+
+1  Open the tokens page                       [ Open Azure DevOps ↗ ]
+2  Choose + New Token. Fill in:
+     Name           Shellie                                    [ Copy ]
+     Organization   contoso      not "All accessible organizations"
+     Expiration     the latest date your company allows
+3  Tick these, and nothing else:
+     Work Items         Read & write     to read items and move them on
+     Code               Read & write     to download, push and open pull requests
+     Project and Team   Read             to list your projects
+     Wiki               Read             to read the team's wiki into the brain
+4  Choose Create and copy the token. Azure DevOps shows it only once.
+
+Paste it here   [ ••••••••••••••••        ]   [ Check ]
+```
+
+- **The organization comes first**, from the link or a field, so that step 1 opens the right page.
+- **GitHub's guide** has the same form: a button that opens GitHub's page for a *classic* token with the name and scopes
+  filled in, the scopes to compare (`repo`, `project`, `read:org`, `workflow`) with what each is for, and Generate token.
+  GitHub does not document that filled-in address, so the list has to be enough without it.
+- **Check says what is right and what is not**, one line per permission, before anything is saved:
+
+```
+  ✓ Signed in as Dries          ✓ Work Items          ✓ Code
+  ✗ Project and Team: Read is missing. Edit the token, tick it, save, then Check again.   [ Open Azure DevOps ↗ ]
+```
+
+- What goes wrong most is named in words, each with the way out: a token of another organization; one that expired (an
+  expired one cannot be renewed: make a new one); a fine-grained GitHub token; an organization that blocks tokens (ask
+  its administrator); single sign-on that still has to be authorised for the token.
+- **What cannot be checked is said.** Azure DevOps does not tell a token's permissions, so Shellie tries a read of each.
+  Whether it may also *write* shows only when it is used. The line then says "can read; writing is not checked".
+- A text that is clearly no token (an address, spaces in it) is refused before it is sent.
+- The guide is open for a person's first token and folded after that. A token is never shown back or logged.
+- **When a token ends**, the project's line has Fix sign-in, which opens this guide. When GitHub says the end date, the
+  line warns a week before.
+
+The steps were read in Microsoft's and GitHub's own guides on 2026-12-31. The labels are compared with the real pages
+before release A.
 
 ## Settings › Projects
 
@@ -105,8 +169,10 @@ MIAC              Azure DevOps · unreliablewitness      Sign-in rejected   [ Fi
 
 - A name opens the project's settings, as today. The line says why a project does not work, with the button that helps:
   "Fix sign-in" for a rejected one, "Try again" for one that cannot be reached.
-- **Fix sign-in** opens the sign-in in that row. A new one goes to every project of the same account (GitHub) or
-  organization (Azure DevOps, as today) that it can reach. The row says for how many: "Fixes 3 projects".
+- **Fix sign-in** opens the sign-in in that row, with the guide. It repairs that project and every other *rejected* one
+  of the same account (the GitHub login, or the Azure DevOps organization) that the new sign-in reaches, and then says
+  "3 projects fixed". One that cannot be reached is named and skipped. A sign-in that works is never replaced. Signing in
+  as somebody else than before repairs only this project, after the page has said so.
 - With no projects: "No projects yet" and the button. Someone who chose to work without one reads "You work without a
   project. Tasks start blank on a branch."
 - Every other place that opens the connect page opens this one. A board is changed, or added later, in
@@ -127,17 +193,21 @@ the page and does what "No tracker" does today.
 - **Several repositories stay possible.** "Add repository" on Home still adds one of the same owner. The field says what
   the project was made from; which issues, pull requests and builds it shows comes from its repositories, as today.
 - **Linking a repository** to a project by its remote prefers the project made from it, then asks as today.
-- **The brain says it too:** `tracker.repository` on the project's page and `repository` in `origin.json`. A project
-  and a brain that both name one match only when it is the same. When one side names none, today's comparison holds.
+- **The brain says it too:** `tracker.repository` on the project's page, `repository` in `origin.json` and in the marker
+  of a Teams folder. A project and a brain that both name one match only when it is the same.
+- **A brain from before this** names no repository, so it could be any of that owner's. For a project made from a
+  repository it is offered only when it has a page for that repository. Joining one goes to the project it fits; when
+  several fit, the person is asked which.
 - **Sign-ins stay per project**, encrypted, and are copied in main. No token is sent to the window.
 - **Reused:** the GitHub sign-in, the token check, the fetch queue, making a brain, the search for a team's brain.
-- **An older Shellie** drops the field when it saves. The project then acts as one without a board: it keeps working with
-  its repositories. It is not asked to do more.
+- **An older Shellie** drops the field when it saves. The project then acts as one without a board and keeps working with
+  its repositories. Back on a newer version the field is taken from the brain's page. "Already connected" is asked only
+  of a new project, so two that look the same can still be repaired.
 
 ## Order
 
-- **Release A:** the field, the page for GitHub, Settings › Projects with Fix sign-in. For Azure DevOps the page goes on
-  to today's form.
+- **Release A:** the field, the page for GitHub, Settings › Projects with Fix sign-in, the token guide for both, as an
+  Azure DevOps token is what is rejected now. To add an Azure DevOps project the page goes on to today's form.
 - **Release B:** Azure DevOps on the page, and Get started.
 
 Each release removes what it replaces.
@@ -149,6 +219,16 @@ Each release removes what it replaces.
 - The app walked on the GitHub test account at 960 × 600 and larger, light and dark: signed out, signed in, a pasted
   link, a second repository of the same owner, a repository already here, a cut connection, a rejected sign-in.
 - Existing projects on both trackers opened before and after, with their tasks, sprint and cost unchanged.
+
+- The guide followed to the letter on both sites, and with each mistake it names that can be made there.
+- A repository whose `.shellie.yml` has a command: nothing of it runs before the yes.
+
+## Calls made while writing, for the owner to check
+
+- Nothing a repository brings runs before a person said yes, `npm ci` included.
+- An older team brain is offered only when it knows the repository.
+- Fix sign-in repairs rejected projects only, and never swaps an account without saying so.
+- A repository that is in another project already is not moved.
 
 ## Left to the builder
 
