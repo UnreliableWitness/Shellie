@@ -227,6 +227,34 @@ export type GithubAuth =
   | { pat: string }
   | { connectionId: string };
 
+/** One permission of a token. `read-only-checked`: it reads; whether it writes shows only when it is used. */
+export type TokenLine = {
+  permission: string;
+  state: 'ok' | 'read-only-checked' | 'missing' | 'unknown';
+  /** What to add after its name; empty when all is well. */
+  say: string;
+};
+export type TokenCheckInput =
+  | {
+      host: 'azure-devops';
+      organizationUrl: string;
+      pat: string;
+      project?: string;
+    }
+  | { host: 'github'; pat: string; owner?: string };
+export type TokenCheck = {
+  user: string | null;
+  lines: TokenLine[];
+  /** Why the token cannot be used at all, else null. */
+  problem: string | null;
+  ok: boolean;
+};
+
+/** What a new sign-in repaired (project names), or that it is another account's and nothing was saved. */
+export type FixedSignIns =
+  | { fixed: string[]; skipped: { name: string; why: string }[] }
+  | { otherAccount: { was: string; now: string } };
+
 export type GithubOwner = { login: string; kind: 'organization' | 'user' };
 
 /** How the connect screen's sign-in stands. Never carries the token. */
@@ -458,6 +486,20 @@ export type Channels = {
    * Connecting a GitHub project. `start` asks GitHub a code for the device flow (scopes repo, project, workflow)
    * and opens nothing; how it goes arrives as `github:connect:state` events. The token stays in main.
    */
+  /** What a pasted token can do, before anything is saved. */
+  'token:check': { args: [input: TokenCheckInput]; result: TokenCheck };
+  /**
+   * A new sign-in for this project and every other rejected one of the same account. Another account answers
+   * `otherAccount` and saves nothing until told to; it then repairs only this project.
+   */
+  'connections:fixSignIn': {
+    args: [
+      connectionId: string,
+      auth: GithubAuth,
+      o?: { otherAccount?: boolean },
+    ];
+    result: FixedSignIns;
+  };
   /** One stored GitHub sign-in per account, for the Add project page's list. Only the id of a project that has it. */
   'addProject:sources': {
     args: [];
