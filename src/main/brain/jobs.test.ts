@@ -1,3 +1,4 @@
+import { CLAUDE_UNATTENDED } from '../agents/claudeUnattended';
 import { existsSync } from 'node:fs';
 import {
   mkdir,
@@ -13,12 +14,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BRAIN_JOB_KINDS } from '../../shared/brain';
 import type { BudgetStop } from '../../shared/unattended';
 import type { Command } from '../platform/Platform';
-import { brainOpencodePermission, opencodeAsk } from './templates';
-import { DENY_GIT } from '../agents/opencodeUnattended';
+import {
+  BRAIN_CLAUDE_PERMISSIONS,
+  brainOpencodePermission,
+  opencodeAsk,
+} from './templates';
+import { decide } from '../test-helpers/opencodeRules';
+import { unattendedEnv } from '../agents/opencodeUnattended';
 import { ExitError } from '../agents/run';
 import {
   BrainJobRunner,
   brainJobEnv,
+  claudeSkillInput,
+  JOB_CLOSED,
   opencodeJobArgs,
   opencodeJobEnv,
   sweepSettingsFolders,
@@ -151,9 +159,13 @@ describe('BrainJobRunner', () => {
       '--tools',
       'Read,Glob,Grep,Write,Edit,Bash',
       '--strict-mcp-config',
+      '--setting-sources',
+      'user',
+      '--settings',
+      expect.any(String),
     ]);
     expect(calls[0].cwd).toBe(dirs.b1);
-    expect(calls[0].env).toEqual({ BRAIN: 'b1' });
+    expect(calls[0].env).toEqual({ BRAIN: 'b1', ...CLAUDE_UNATTENDED });
     expect(
       (await readState(dirs.b1)).state?.captured['sources/a.md']?.sessionId,
     ).toBe('sess-1');
@@ -949,7 +961,7 @@ const oc = (text: string, id = 'ses_1') =>
 const RULES = (() => {
   const p = brainOpencodePermission();
   return JSON.stringify({
-    permission: { ...p, edit: { ...p.edit, ...DENY_GIT } },
+    permission: { ...p, edit: { ...p.edit, ...JOB_CLOSED }, task: 'deny' },
     snapshot: false,
     lsp: false,
     formatter: false,
@@ -982,15 +994,119 @@ describe('opencodeJobArgs and opencodeJobEnv', () => {
 
   it("sets the brain's rules as the inline config, replacing an inherited one", () => {
     expect(
-      opencodeJobEnv({
+      opencodeJobEnv('/b', {
         A: '1',
         OPENCODE_CONFIG_CONTENT: '{"permission":{"edit":"allow"}}',
       }),
-    ).toEqual({ A: '1', OPENCODE_CONFIG_CONTENT: RULES });
+    ).toEqual({
+      ...unattendedEnv('/b'),
+      A: '1',
+      OPENCODE_CONFIG_CONTENT: RULES,
+    });
   });
 });
 
 describe('jobs on the brain agent', () => {
+  it('gives Claude Code the text of the skill, then the argument', async () => {
+    const at = path.join(dirs.b1, '.claude', 'skills', 'capture');
+    await mkdir(at, { recursive: true });
+    await writeFile(
+      path.join(at, 'SKILL.md'),
+      '---\nname: capture\n---\nRead the source.\n',
+    );
+    const r = runner();
+    r.enqueue('b1', 'capture', 'sources/x.md');
+    await idle(r, 'b1');
+    expect(calls[0].input).toBe(
+      `Follow the \`capture\` skill of this brain exactly. Base directory for this skill: ${at}\n\nRead the source.\n\nARGUMENTS: sources/x.md`,
+    );
+    expect(calls[1].input).toBe('/lint');
+  });
+
+  it('puts the argument where a skill asks for it', async () => {
+    const at = path.join(dirs.b1, '.claude', 'skills', 'capture');
+    await mkdir(at, { recursive: true });
+    await writeFile(
+      path.join(at, 'SKILL.md'),
+      '---\nname: capture\n---\nRead $ARGUMENTS, then list $ARGUMENTS.\n',
+    );
+    const given = async (argument: string) =>
+      (await claudeSkillInput(dirs.b1, `/capture${argument}`)).split('\n\n')[1];
+    expect(await given(' a $& b')).toBe('Read a $& b, then list a $& b.');
+    expect(await given(' $ARGUMENTS')).toBe(
+      'Read $ARGUMENTS, then list $ARGUMENTS.',
+    );
+    expect(await given('')).toBe('Read , then list .');
+    expect(await claudeSkillInput(dirs.b1, '/capture x')).not.toContain(
+      'ARGUMENTS:',
+    );
+  });
+
+  it('closes the files of the agents themselves, on both agents', async () => {
+    const names = ['.opencode', '.claude', '.mcp.json', 'opencode.json'];
+    let settings = '';
+    run = async (cmd) => {
+      const at = cmd.args[cmd.args.indexOf('--settings') + 1];
+      settings = await readFile(at, 'utf8');
+      return ok('DONE');
+    };
+    const r = runner();
+    r.enqueue('b1', 'sync');
+    await idle(r, 'b1');
+    const { deny } = JSON.parse(settings).permissions;
+    for (const n of names)
+      for (const t of ['Edit', 'Write'])
+        for (const at of [n, `${n}/**`, `**/${n}`, `**/${n}/**`])
+          expect(deny).toContain(`${t}(${at})`);
+    const { edit } = JSON.parse(
+      opencodeJobEnv('/b', {}).OPENCODE_CONFIG_CONTENT,
+    ).permission;
+    // OpenCode looks at the case, where a disk may not.
+    for (const p of [
+      '.opencode/plugin/x.js',
+      '.claude/x.md',
+      '.mcp.json',
+      'opencode.json',
+      'opencode.jsonc',
+      '.OpenCode/plugin/x.js',
+      'a/.CLAUDE/x.md',
+      'OpenCode.JSON',
+      '.MCP.json',
+    ])
+      expect(decide({ edit }, 'edit', p), p).toBe('deny');
+    // Each refused write puts all of them in the conversation.
+    expect(Object.keys(edit).length).toBeLessThan(95);
+    // A page about one stays a page.
+    for (const p of ['wiki/opencode.md', 'wiki/claude.md'])
+      expect(decide({ edit }, 'edit', p), p).toBe('allow');
+  });
+
+  it('says that OpenCode does not have the chosen model', async () => {
+    let list = 'lab/m1\n';
+    run = async (cmd) => {
+      if (cmd.args.includes('models')) return list;
+      throw new ExitError(
+        'exit 1',
+        1,
+        '{"type":"error","error":{"data":{"message":"Unexpected server error. Check server logs for details."}}}',
+      );
+    };
+    const r = runner({
+      agent: () => 'opencode',
+      opencodeModel: () => 'lab/gone',
+    });
+    const job = r.enqueue('b1', 'sync');
+    await idle(r, 'b1');
+    expect(job.error).toContain('Model not found: lab/gone.');
+    expect(job.reason).toBe('model-not-offered');
+    // The model is there, or the list is not: what OpenCode said stands.
+    for (list of ['lab/gone', '']) {
+      const other = r.enqueue('b1', 'sync');
+      await idle(r, 'b1');
+      expect(other.error).toContain('Unexpected server error');
+    }
+  });
+
   it('a Claude brain runs as before and the job says claude', async () => {
     const r = runner();
     const job = r.enqueue('b1', 'capture', 'sources/x.md');
@@ -998,7 +1114,7 @@ describe('jobs on the brain agent', () => {
     await idle(r, 'b1');
     expect(calls[0].cmd.command).toBe('claude');
     expect(calls[0].input).toBe('/capture sources/x.md');
-    expect(calls[0].env).toEqual({ BRAIN: 'b1' });
+    expect(calls[0].env).toEqual({ BRAIN: 'b1', ...CLAUDE_UNATTENDED });
   });
 
   it('an OpenCode brain runs opencode with a plain message on stdin and its rules in the env', async () => {
@@ -1022,6 +1138,7 @@ describe('jobs on the brain agent', () => {
     });
     expect(calls[0].input).toBe(opencodeAsk('capture', 'sources/x.md'));
     expect(calls[0].env).toEqual({
+      ...unattendedEnv(dirs.b1),
       BRAIN: 'b1',
       OPENCODE_CONFIG_CONTENT: RULES,
     });
@@ -1516,7 +1633,16 @@ describe('a job’s own rights', () => {
     const r = runner({ rights: () => rights({ claudeSettings: settings }) });
     r.enqueue('b1', 'sync');
     await idle(r, 'b1');
-    expect(seen).toEqual(settings);
+    expect(seen).toEqual({
+      permissions: {
+        allow: BRAIN_CLAUDE_PERMISSIONS.allow,
+        deny: expect.arrayContaining([
+          ...BRAIN_CLAUDE_PERMISSIONS.deny,
+          ...settings.permissions.deny,
+        ]),
+      },
+      env: CLAUDE_UNATTENDED,
+    });
     expect(path.dirname(path.dirname(file))).toBe(path.resolve(tmpdir()));
     expect(existsSync(path.dirname(file))).toBe(false);
   });
@@ -1545,7 +1671,7 @@ describe('a job’s own rights', () => {
       throw new ExitError('boom', 1, '');
     };
     const r = runner({
-      rights: () => rights({ claudeSettings: { permissions: {} } }),
+      rights: () => rights({ claudeSettings: { permissions: { deny: [] } } }),
     });
     r.enqueue('b1', 'sync');
     await idle(r, 'b1');

@@ -3239,7 +3239,7 @@ describe('asking for a change to a proposal', () => {
     await expect(a.handlers['dream:openAsTask']('r1')).rejects.toThrow(busy);
     expect(send).not.toHaveBeenCalled();
     expect(result().adjusting).toMatchObject({ proposalId: 'p2' });
-    expect(run).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(run).toHaveBeenCalledOnce());
 
     await a.handlers['dream:discard']('r1');
     expect(run.mock.calls[0][1].signal.aborted).toBe(true);

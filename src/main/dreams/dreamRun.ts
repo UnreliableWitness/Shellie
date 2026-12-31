@@ -26,6 +26,7 @@ import {
 } from './claudeDream';
 import type { TaskSessions } from './material';
 import { dreamArgs, dreamEnv, otherModels } from './opencodeDream';
+import { pluginRefusal } from '../bots/implement/opencodePlugins';
 import {
   abortable,
   RUN_GRACE_MS,
@@ -33,7 +34,7 @@ import {
   settledWithin,
 } from '../agents/endRun';
 
-/** A dream failed for this reason: a fixed phrase, never session text, a path or a program's output. */
+/** A dream failed for this reason: a fixed phrase, which can name a file by its path in the folder; never session text or a program's output. */
 export class DreamFailed extends Error {
   constructor(readonly reason: string) {
     super(reason);
@@ -148,6 +149,8 @@ export const dreamCall = (d: DreamCallDeps, o: DreamCall): Promise<string[]> =>
 
 /** On OpenCode: its environment is applied last, as spawning spreads process.env, then the env given, then the command's own. */
 async function opencodeCall(d: DreamCallDeps, o: DreamCall): Promise<string[]> {
+  const refusal = await pluginRefusal(o.worktree);
+  if (refusal) throw new DreamFailed(refusal);
   const cmd = d.platform.opencodeCommand(
     undefined,
     dreamArgs(o.model, o.what, o.project),

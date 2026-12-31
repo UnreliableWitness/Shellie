@@ -2,7 +2,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { CLAUDE_PROTECTED } from '../../shared/claudeProtected';
+import {
+  CLAUDE_PROTECTED,
+  CLAUDE_PROTECTED_FOLDERS,
+} from '../../shared/claudeProtected';
 import { runWithInput } from '../agents/run';
 import { fakeOpencode } from '../test-helpers/fakeOpencode';
 import { decide, type Rules } from '../test-helpers/opencodeRules';
@@ -164,12 +167,20 @@ describe('a run that may change its worktree', () => {
   it('never writes what Claude Code protects, and may read it', async () => {
     const rules = await rulesOf(true);
     for (const name of CLAUDE_PROTECTED)
-      for (const p of [name, `${name}/x`, `a/b/${name}`, `a/b/${name}/c/x`]) {
+      for (const p of [
+        name,
+        `a/b/${name}`,
+        ...(CLAUDE_PROTECTED_FOLDERS.includes(name)
+          ? [`${name}/x`, `a/b/${name}/c/x`]
+          : []),
+      ]) {
         expect([p, decide(rules, 'edit', p)]).toEqual([p, 'deny']);
         const windows = p.toUpperCase().replaceAll('/', '\\');
         expect([p, decide(rules, 'edit', windows, true)]).toEqual([p, 'deny']);
         expect([p, decide(rules, 'read', p)]).toEqual([p, 'allow']);
       }
+    // Each refused write puts all of them in the conversation.
+    expect(Object.keys(rules.edit as object).length).toBeLessThan(180);
   });
 
   it.each([

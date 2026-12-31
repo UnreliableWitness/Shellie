@@ -4,7 +4,14 @@ import { OWN_WORK_SHARE } from '../../shared/brain';
 import { WORK_OF, type BrainWork } from '../../shared/brainWork';
 import { MIRROR_SOURCE } from './pictures';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { errorMessage } from '../../shared/errors';
@@ -20,6 +27,7 @@ import {
   type BrainJobKind,
   type BrainModel,
   isBrainModel,
+  isOpencodeModel,
   opencodeModelArg,
 } from '../../shared/brain';
 import type { Platform } from '../platform/Platform';
@@ -36,12 +44,32 @@ import {
   opencodeStep,
   progressLog,
 } from '../ask/steps';
-import { DENY_GIT, UNATTENDED } from '../agents/opencodeUnattended';
+import {
+  CLAUDE_UNATTENDED,
+  denyRulesIn,
+  PERSON_SETTINGS,
+} from '../agents/claudeUnattended';
+import { pluginRefusal } from '../bots/implement/opencodePlugins';
+import {
+  DENY_GIT,
+  DENY_OPENCODE,
+  denyFiles,
+  denyFolders,
+  denyNames,
+  inEveryCase,
+  UNATTENDED,
+  unattendedEnv,
+} from '../agents/opencodeUnattended';
 import { jobSubject } from './brainCommits';
 import { brainJobReason } from './jobReason';
 import { opencodeResultWithSession } from './opencodeResult';
 import { acquireLock, releaseLock, writeState } from './state';
-import { brainOpencodePermission, opencodeAsk } from './templates';
+import {
+  AGENT_FILES,
+  BRAIN_CLAUDE_PERMISSIONS,
+  brainOpencodePermission,
+  opencodeAsk,
+} from './templates';
 
 const MAX_JOBS = 50;
 const JOB_TIMEOUT_MS = 600_000;
@@ -69,6 +97,7 @@ function brainJobFlags(model: BrainModel, tools = JOB_TOOLS): string[] {
     // shim's PowerShell command line (checked with the real CLI on 2026-12-22: `--tools=` gives none).
     ...(tools === '' ? ['--tools='] : ['--tools', tools]),
     '--strict-mcp-config',
+    ...PERSON_SETTINGS,
   ];
 }
 
@@ -138,20 +167,35 @@ export function opencodeTerminalEnv(
   };
 }
 
+/** What no job on OpenCode writes, after the rules of its brain: in every letter case (`DENY_OPENCODE`). */
+export const JOB_CLOSED: Record<string, 'deny'> = {
+  // Claude Code's: `.claude` and `.mcp.json`.
+  ...denyFolders(inEveryCase('.c????e')),
+  ...denyFiles(inEveryCase('.m??.????')),
+  ...DENY_OPENCODE,
+  ...DENY_GIT,
+};
+
 /** An OpenCode job's env: the same rules, and what every run without a person gets (`opencodeUnattended.ts`). */
 export function opencodeJobEnv(
+  /** The brain's folder. */
+  dir: string,
   base: Record<string, string>,
   /** A job's own permissions in place of the brain's (a relate job's); left out, the brain's. */
   permission: JobRights['opencodePermission'] = brainOpencodePermission(),
 ): Record<string, string> {
   const { edit } = permission as { edit?: unknown };
   return {
-    ...base,
+    ...unattendedEnv(dir, base),
     OPENCODE_CONFIG_CONTENT: JSON.stringify({
-      permission:
-        edit !== null && typeof edit === 'object'
-          ? { ...permission, edit: { ...edit, ...DENY_GIT } }
-          : permission,
+      permission: {
+        ...permission,
+        ...(edit !== null && typeof edit === 'object'
+          ? { edit: { ...edit, ...JOB_CLOSED } }
+          : {}),
+        // No job works with helpers.
+        task: 'deny',
+      },
       ...UNATTENDED,
     }),
   };
@@ -179,6 +223,35 @@ export function opencodeFailure(e: unknown): Error {
     }
   }
   return failure(`OpenCode stopped (${errorMessage(e)})`);
+}
+
+/**
+ * The same, and that the chosen model is not there: OpenCode (1.19.3) then says no more than "Unexpected server error", so
+ * its list is asked.
+ */
+export async function opencodeFailureOf(
+  d: Pick<BrainJobDeps, 'platform' | 'run'>,
+  dir: string,
+  model: string | null,
+  e: unknown,
+): Promise<Error> {
+  const failure = opencodeFailure(e);
+  if (!model || !failure.message.includes('Unexpected server error'))
+    return failure;
+  const list = await d
+    .run(d.platform.opencodeCommand(undefined, ['models']), {
+      cwd: dir,
+      input: '',
+      timeoutMs: 15_000,
+      env: unattendedEnv(dir),
+    })
+    .catch(() => '');
+  const models = list.split(/\r?\n/).map((l) => l.trim());
+  return !models.some(isOpencodeModel) || models.includes(model)
+    ? failure
+    : new Error(
+        `Model not found: ${model}. Add it to your own OpenCode settings: those of the brain's folder do not count here.`,
+      );
 }
 
 /**
@@ -215,7 +288,7 @@ export type JobRights = {
    * line stays short however many rules there are: Windows cuts a command line through a `.cmd` shim at 8,191
    * characters. The file is in a temporary folder of its own, removed after the run.
    */
-  claudeSettings?: object;
+  claudeSettings?: { permissions: { deny: string[] } };
   opencodePermission: object;
 };
 
@@ -242,21 +315,74 @@ export async function sweepSettingsFolders(base = tmpdir()): Promise<void> {
   );
 }
 
-/** Runs `use` with a settings file holding `settings` (none when undefined); the file's folder is removed after. */
-async function withSettingsFile<T>(
-  settings: object | undefined,
-  use: (file: string | null) => Promise<T>,
+/**
+ * Runs `use` with a settings file holding `settings` and what every run without a person gets; the file's folder is
+ * removed after.
+ */
+export async function withSettingsFile<T>(
+  settings: object,
+  use: (file: string) => Promise<T>,
 ): Promise<T> {
-  if (!settings) return use(null);
   await sweepSettingsFolders();
   const dir = await mkdtemp(path.join(tmpdir(), SETTINGS_PREFIX));
   try {
     const file = path.join(dir, 'settings.json');
-    await writeFile(file, JSON.stringify(settings));
+    await writeFile(
+      file,
+      JSON.stringify({ ...settings, env: CLAUDE_UNATTENDED }),
+    );
     return await use(file);
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }
+}
+
+/**
+ * What Claude Code gets on stdin for a brain's skill, given as `/<skill> <argument>`: the skill's own text, then the
+ * argument, as Claude Code itself gives them. The run does not load what the brain's folder has for Claude Code
+ * (`PERSON_SETTINGS`), and the skills are a part of that.
+ */
+export async function claudeSkillInput(
+  dir: string,
+  input: string,
+): Promise<string> {
+  const [, kind, argument] = /^\/([a-z]+)(?: ([^]*))?$/.exec(input) ?? [];
+  if (!kind) return input;
+  const file = path.join(dir, '.claude', 'skills', kind, 'SKILL.md');
+  const skill = await readFile(file, 'utf8').catch(() => null);
+  // Jobs wait while a brain's skills are not there: Claude Code says it when one is gone all the same.
+  if (skill === null) return input;
+  const text = skill.replace(/^---\r?\n[^]*?\r?\n---\r?\n/, '').trim();
+  const filled = text.replaceAll('$ARGUMENTS', () => argument ?? '');
+  const after =
+    argument && !text.includes('$ARGUMENTS')
+      ? `\n\nARGUMENTS: ${argument}`
+      : '';
+  return `Follow the \`${kind}\` skill of this brain exactly. Base directory for this skill: ${path.dirname(file)}\n\n${filled}${after}`;
+}
+
+/** The settings of a brain job on Claude Code: the brain's rules, the rules its folder adds, and the job's own. */
+async function jobSettings(
+  dir: string,
+  own?: JobRights['claudeSettings'],
+): Promise<object> {
+  const { allow, deny } = BRAIN_CLAUDE_PERMISSIONS;
+  return {
+    permissions: {
+      allow,
+      deny: [
+        ...new Set([
+          ...deny,
+          ...Object.keys(denyNames(AGENT_FILES)).flatMap((p) => [
+            `Edit(${p})`,
+            `Write(${p})`,
+          ]),
+          ...(await denyRulesIn(dir)),
+          ...(own?.permissions.deny ?? []),
+        ]),
+      ],
+    },
+  };
 }
 
 /** What a hook's `promptFor` answers: the default prompt (undefined), its own, or a text for a job with nothing to do. */
@@ -981,6 +1107,8 @@ export class BrainJobRunner {
           opencodeModelArg(job.instead?.by ?? job.model) ??
           d.opencodeModel(brainId, work);
         if (model) job.ranOn = model;
+        const refusal = await pluginRefusal(dir);
+        if (refusal) throw new Error(refusal);
         const stdout = await d
           .run(
             d.platform.opencodeCommand(
@@ -992,6 +1120,7 @@ export class BrainJobRunner {
               input: opencodeInput(job.kind, input),
               timeoutMs,
               env: opencodeJobEnv(
+                dir,
                 d.env(brainId),
                 // A job with rights of its own (a relate job: reading only) runs on those.
                 ownRights?.opencodePermission,
@@ -1004,8 +1133,8 @@ export class BrainJobRunner {
               },
             },
           )
-          .catch((e: unknown) => {
-            throw opencodeFailure(e);
+          .catch(async (e: unknown) => {
+            throw await opencodeFailureOf(d, dir, model, e);
           });
         ({ result, sessionId } = opencodeResultWithSession(stdout));
       } else {
@@ -1017,21 +1146,23 @@ export class BrainJobRunner {
             ? job.model
             : own;
         job.ranOn = model;
+        const asked = await claudeSkillInput(dir, input);
         const stdout = await withSettingsFile(
-          ownRights?.claudeSettings,
+          await jobSettings(dir, ownRights?.claudeSettings),
           (settings) =>
             d
               .run(
                 d.platform.claudeCommand(null, [
                   ...brainJobFlags(model, ownRights?.claudeTools),
                   ...(ownRights?.claudeFlags ?? []),
-                  ...(settings ? ['--settings', settings] : []),
+                  '--settings',
+                  settings,
                 ]),
                 {
                   cwd: dir,
-                  input,
+                  input: asked,
                   timeoutMs,
-                  env: d.env(brainId),
+                  env: { ...d.env(brainId), ...CLAUDE_UNATTENDED },
                   signal,
                   agent: { tool: 'claude-code' },
                   onLine: (line) => {

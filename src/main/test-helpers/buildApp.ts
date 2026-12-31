@@ -181,6 +181,11 @@ export async function buildApp(o: {
         handlers: app.h,
         usage: app.usage,
         sessionExists: claudeSessionExists,
+        probeClaude: async () => ({
+          found: true,
+          version: '2.1.358',
+          path: '/bin/claude',
+        }),
         probeOpencode: async () => ({
           found: true,
           version: '1.19.3',

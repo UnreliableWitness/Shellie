@@ -3,12 +3,16 @@
  * command line and pins it in the inline config, and afterwards the models that answered are compared with it.
  */
 
-import { realpathSync } from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { isOpencodeModel } from '../../shared/brain';
 import { DREAM_JOB_TITLE, DREAM_PROTECTED } from '../../shared/dreams';
-import { DENY_GIT, denyNames, UNATTENDED } from '../agents/opencodeUnattended';
+import {
+  DENY_GIT,
+  DENY_OPENCODE,
+  denyNames,
+  real,
+  UNATTENDED,
+  unattendedEnv,
+} from '../agents/opencodeUnattended';
 import { pathFor, slashes } from '../attention/opencodePlugin';
 
 const checkedModel = (model: string): string => {
@@ -60,26 +64,6 @@ const AGENTS = [
 /** Switched off: the two subagents, and title generation. */
 const DISABLED = new Set<string>(['general', 'explore', 'title']);
 
-/**
- * The global config folder as OpenCode 1.19.3 computes it on every platform (`xdg-basedir`): `$XDG_CONFIG_HOME`, or
- * `~/.config` when that is unset or empty, joined with `opencode`.
- */
-function opencodeConfigDir(env: NodeJS.ProcessEnv): string {
-  return path.join(
-    env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'),
-    'opencode',
-  );
-}
-
-/** The real path (OpenCode and git report real paths; `/tmp` is `/private/tmp` on macOS), or `p` when it does not exist yet. */
-const real = (p: string): string => {
-  try {
-    return realpathSync(p);
-  } catch {
-    return p;
-  }
-};
-
 const inside = (parent: string, child: string): boolean => {
   const p = pathFor(parent);
   const r = p.relative(parent, child);
@@ -100,8 +84,8 @@ function dreamPermission(
   brainPagesOnly = false,
   /** The data folder as a plain folder's run sees it; see `plainFolder`. */
   fromRoot: string[] = [],
-  /** More names of files and folders that are never written, beside `DREAM_PROTECTED`. */
-  neverWrite: readonly string[] = [],
+  /** More rules for what is never written, beside `DREAM_PROTECTED`. */
+  neverWrite: Record<string, 'deny'> = {},
 ) {
   const rel = (to: string) => slashes(pathFor(worktree).relative(worktree, to));
   // The path from the disk's root, as `path.relative('/', file)` gives it: without the leading slash, and on Windows
@@ -146,9 +130,11 @@ function dreamPermission(
       ...rootRules,
       ...brainRules,
       // Last, so they win everywhere: OpenCode's own config and hook folders, at the root and at any depth.
-      // They do not hold everything: another case is refused on Windows only (seen in 1.19.3; git's own files are
-      // named in every case). Whoever gives `neverWrite` has to look again after the run.
-      ...denyNames([...DREAM_PROTECTED, ...neverWrite]),
+      // They do not hold everything: another case is refused on Windows only (seen in 1.19.3; git's and
+      // OpenCode's own files are named in every case). Whoever gives `neverWrite` has to look again after the run.
+      ...denyNames(DREAM_PROTECTED.filter((n) => !n.includes('opencode'))),
+      ...neverWrite,
+      ...DENY_OPENCODE,
       ...DENY_GIT,
     },
     external_directory: {
@@ -238,8 +224,8 @@ export function dreamEnv(
      * `brainWorktree` the worktree is the brain's own, and its `wiki/` is what may be written.
      */
     brainPagesOnly?: boolean;
-    /** Names of files and folders the run never writes, at any depth. */
-    neverWrite?: readonly string[];
+    /** Rules for what the run never writes (`denyNames`). */
+    neverWrite?: Record<string, 'deny'>;
   },
 ): Record<string, string> {
   const model = checkedModel(o.model);
@@ -271,19 +257,7 @@ export function dreamEnv(
     o.neverWrite,
   );
   return {
-    ...base,
-    // `opencode run` takes its folder from PWD before the process folder (checked live): an inherited PWD would run
-    // the dream elsewhere.
-    PWD: worktree,
-    OPENCODE_DISABLE_PROJECT_CONFIG: '1',
-    // Each of these would add to or override the config below. The spawn helpers spread process.env under this env,
-    // so they cannot be left out. OpenCode 1.19.3 reads OPENCODE_PERMISSION and OPENCODE_CONFIG only for truthiness
-    // (every read checked), so empty is unset for them. Not for OPENCODE_CONFIG_DIR: its `?? Global.config` keeps an
-    // empty value, and the process folder (the worktree) would become the global config folder, its AGENTS.md the
-    // global instructions. It is set to the real global folder instead.
-    OPENCODE_PERMISSION: '',
-    OPENCODE_CONFIG_DIR: opencodeConfigDir({ ...process.env, ...base }),
-    OPENCODE_CONFIG: '',
+    ...unattendedEnv(worktree, base),
     OPENCODE_CONFIG_CONTENT: JSON.stringify({
       model,
       small_model: model,

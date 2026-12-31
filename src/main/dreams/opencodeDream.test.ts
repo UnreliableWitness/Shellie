@@ -236,9 +236,18 @@ describe('dreamEnv', () => {
       'packages/a/.opencode/plugin/x.ts',
       '../data/opencode.json',
       '../data/.opencode/plugin/x.ts',
+      '.OpenCode/plugin/x.ts',
+      'packages/a/OPENCODE.json',
+      '../data/opencode.JSONC',
     ])
       expect(decide(permission, 'edit', p), p).toBe('deny');
     expect(decide(permission, 'edit', 'docs/opencode.json.md')).toBe('allow');
+  });
+
+  it('has few rules: each refused write puts all of them in the conversation', () => {
+    expect(Object.keys(config().permission.edit as object).length).toBeLessThan(
+      70,
+    );
   });
 
   it('never lets an edit write a hook script, at any depth', () => {
@@ -305,7 +314,7 @@ describe('dreamEnv', () => {
       keys.indexOf('../**'),
     );
     expect(keys.indexOf('../brain/wiki/**')).toBeLessThan(
-      keys.indexOf('opencode.json'),
+      keys.indexOf('hooks'),
     );
     expect(edit).not.toHaveProperty(['../brain/**']);
     for (const p of [

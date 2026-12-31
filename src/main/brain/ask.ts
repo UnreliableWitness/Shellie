@@ -26,9 +26,20 @@ import {
 } from '../ask/steps';
 import { parseJsonc } from '../jsonc';
 import { programMissing } from '../agents/run';
-import { UNATTENDED } from '../agents/opencodeUnattended';
+import {
+  CLAUDE_UNATTENDED,
+  denyRulesIn,
+  PERSON_SETTINGS,
+} from '../agents/claudeUnattended';
+import { UNATTENDED, unattendedEnv } from '../agents/opencodeUnattended';
+import { pluginRefusal } from '../bots/implement/opencodePlugins';
 import { askGiven } from './askGiven';
-import { opencodeFailure, type BrainJobDeps } from './jobs';
+import {
+  claudeSkillInput,
+  opencodeFailureOf,
+  withSettingsFile,
+  type BrainJobDeps,
+} from './jobs';
 import { opencodeResultWithSession } from './opencodeResult';
 import { recordRun, type RunRecorder } from './runRecorder';
 import { brainOpencodePermission } from './templates';
@@ -56,6 +67,7 @@ export function askClaudeFlags(
     '--tools',
     ASK_TOOLS,
     '--strict-mcp-config',
+    ...PERSON_SETTINGS,
     ...(resume ? ['--resume', resume] : []),
   ];
 }
@@ -327,6 +339,8 @@ export class BrainAsks {
       };
       let found: { result: string; sessionId: string | null };
       if (opencode) {
+        const refusal = await pluginRefusal(cwd);
+        if (refusal) throw new Error(refusal);
         const stdout = await d
           .run(
             d.platform.opencodeCommand(
@@ -337,7 +351,7 @@ export class BrainAsks {
               ...o,
               input: askPrompt('opencode', asked),
               env: {
-                ...d.env(brainId),
+                ...unattendedEnv(cwd, d.env(brainId)),
                 OPENCODE_CONFIG_CONTENT: JSON.stringify({
                   permission: askOpencodePermission(own ?? undefined),
                   ...UNATTENDED,
@@ -345,18 +359,33 @@ export class BrainAsks {
               },
             },
           )
-          .catch((e: unknown) => {
+          .catch(async (e: unknown) => {
             if (stop.signal.aborted) throw e;
-            throw opencodeFailure(e);
+            throw await opencodeFailureOf(
+              d,
+              cwd,
+              d.opencodeModel(brainId, 'questions'),
+              e,
+            );
           });
         found = opencodeResultWithSession(stdout);
       } else {
-        const stdout = await d.run(
-          d.platform.claudeCommand(
-            null,
-            askClaudeFlags(d.model(brainId, 'questions'), resume),
-          ),
-          { ...o, input: askPrompt('claude', asked), env: d.env(brainId) },
+        const input = await claudeSkillInput(cwd, askPrompt('claude', asked));
+        const stdout = await withSettingsFile(
+          { permissions: { deny: await denyRulesIn(cwd) } },
+          (settings) =>
+            d.run(
+              d.platform.claudeCommand(null, [
+                ...askClaudeFlags(d.model(brainId, 'questions'), resume),
+                '--settings',
+                settings,
+              ]),
+              {
+                ...o,
+                input,
+                env: { ...d.env(brainId), ...CLAUDE_UNATTENDED },
+              },
+            ),
         );
         found = claudeStreamResult(
           resultLine === null ? stdout : `${stdout}\n${resultLine}`,

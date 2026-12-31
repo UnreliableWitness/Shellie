@@ -1,7 +1,8 @@
+import { CLAUDE_UNATTENDED, PERSON_SETTINGS } from '../agents/claudeUnattended';
 import { COMMENT_WORDS } from '../../shared/commentWords';
 import { PR_JOB_TITLE, type PrSummaryModel } from '../../shared/prDraft';
 import { clip } from '../../shared/text';
-import { UNATTENDED } from '../agents/opencodeUnattended';
+import { UNATTENDED, unattendedEnv } from '../agents/opencodeUnattended';
 import type { Turn } from '../sessions/sessionDigest';
 import { opencodePermission } from '../secrets/deny';
 
@@ -115,20 +116,24 @@ export function prOpencodeArgs(): string[] {
 }
 
 /**
- * The OpenCode writer only reads: editing, shell commands and fetching are denied in its inline config, and so is
+ * The OpenCode writer only reads: editing, shell commands, fetching and helpers are denied in its inline config, and so is
  * reading `denyRead` (the worktree's secret files, as patterns relative to it).
  */
 export function prOpencodeEnv(
+  /** The worktree it runs in. */
+  folder: string,
   base: Record<string, string> = {},
   denyRead: readonly string[] = [],
 ): Record<string, string> {
   return {
-    ...base,
+    ...unattendedEnv(folder, base),
     OPENCODE_CONFIG_CONTENT: JSON.stringify({
       permission: {
         edit: 'deny',
         bash: 'deny',
         webfetch: 'deny',
+        // A description needs no helper.
+        task: 'deny',
         // The last matching rule wins: everything may be read but the secret files.
         ...(denyRead.length > 0
           ? {
@@ -158,14 +163,16 @@ export function prSummaryFlags(model: PrSummaryModel = 'sonnet'): string[] {
     '--tools',
     'Read,Grep,Glob',
     '--strict-mcp-config',
+    ...PERSON_SETTINGS,
     '--no-session-persistence',
     '--max-budget-usd',
     '0.50',
   ];
 }
 
-/** Leaves the repo's and the user's CLAUDE.md out: the prompt has what the description needs. */
+/** Also leaves the repo's and the user's CLAUDE.md out: the prompt has what the description needs. */
 export const PR_SUMMARY_ENV: Record<string, string> = {
+  ...CLAUDE_UNATTENDED,
   CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
 };
 

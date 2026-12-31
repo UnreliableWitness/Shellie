@@ -1,13 +1,16 @@
+import { realpathSync } from 'node:fs';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { botAgentOf } from '../../../shared/bots';
+import { GitClient } from '../../services/GitClient';
 import { parseJsonc } from '../../jsonc';
 import { obj } from '../report';
 
 /**
  * The OpenCode plugins of a repository itself. OpenCode runs them inside its own process whatever it is told (1.19.3:
  * neither `OPENCODE_DISABLE_PROJECT_CONFIG` nor `OPENCODE_PURE` keeps them out), where they can change the rules it
- * holds an agent to. So OpenCode does not build in such a repository.
+ * holds an agent to. So OpenCode does no work without a person in such a repository.
  */
 const FOLDERS = ['.opencode/plugin', '.opencode/plugins'];
 const FILES = ['', '.opencode/'].flatMap((d) => [
@@ -21,7 +24,15 @@ const HARMLESS = ['.gitkeep', '.DS_Store', 'README.md'];
 const isFilled = (v: unknown): boolean =>
   Array.isArray(v) ? v.length > 0 : v !== undefined && v !== null;
 
-/** The first file that brings a plugin, by its path in the repository; null when none does. */
+/** Whether `references` has one that is no local folder: OpenCode fetches it with git, also when it is told not to read the file. */
+const hasAddress = (references: unknown): boolean =>
+  Object.values(obj(references) ?? {}).some((r) =>
+    typeof r === 'string'
+      ? !/^[./~]/.test(r)
+      : !obj(r) || 'repository' in obj(r)! || !('path' in obj(r)!),
+  );
+
+/** The first file that brings a plugin or such an address, by its path in the folder; null when none does. */
 export async function pluginIn(folder: string): Promise<string | null> {
   for (const at of FOLDERS) {
     let names: string[];
@@ -43,10 +54,58 @@ export async function pluginIn(folder: string): Promise<string | null> {
     try {
       const config = obj(parseJsonc(text || '{}'));
       if (isFilled(config?.plugin) || isFilled(config?.plugins)) return at;
+      // The second is its older name.
+      if (hasAddress(config?.references) || hasAddress(config?.reference))
+        return at;
     } catch {
       // OpenCode may read what Shellie cannot.
-      if (/plugin/i.test(text)) return at;
+      if (/plugin|reference|\\u/i.test(text)) return at;
     }
+  }
+  return null;
+}
+
+/** As git gives it: with the letter case of the disk, and on Windows no short name (`RUNNER~1`). */
+const real = (p: string): string => {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    return p;
+  }
+};
+
+const whatIs = (file: string): string =>
+  /(^|\/)opencode\.jsonc?$/.test(file) && !/\/plugins?\//.test(file)
+    ? `names a plugin or a git address for OpenCode in ${file}`
+    : `has an OpenCode plugin of its own (${file})`;
+
+/**
+ * Why a run without a person does not start OpenCode in `folder`; null when it may. OpenCode looks there and in the
+ * folders above, up to the top that git gives. Where git gives none it can go up to the top of the disk (1.19.3, with
+ * a `.git` that leads nowhere). The person's own, in their home folder, are theirs.
+ */
+export async function pluginRefusal(
+  folder: string,
+  /** What the person can do beside removing it. */
+  instead = 'choose Claude Code',
+): Promise<string | null> {
+  const start = real(path.resolve(folder));
+  const home = real(os.homedir());
+  const top = await new GitClient()
+    .run(start, ['-c', 'core.longpaths=true', 'rev-parse', '--show-toplevel'], {
+      expected: ['not-a-repo'],
+    })
+    .then(
+      (out) => real(path.resolve(out.trim())),
+      () => null,
+    );
+  for (let at = start; at !== home; at = path.dirname(at)) {
+    const file = await pluginIn(at);
+    if (file) {
+      const from = path.relative(start, path.join(at, file));
+      return `OpenCode was not started: this folder ${whatIs(from.replaceAll('\\', '/'))}. Remove it, or ${instead}.`;
+    }
+    if (at === top || path.dirname(at) === at) break;
   }
   return null;
 }
@@ -79,7 +138,7 @@ export async function pluginBlock(
   for (const r of repositories) {
     const file = await pluginIn(r.path);
     if (file && (await counts(r.path, file)))
-      return `${r.name} has an OpenCode plugin of its own (${file}), which could undo the limits Shellie sets. Choose Claude Code for this bot, or remove the plugin from the repository.`;
+      return `${r.name} ${whatIs(file)}, which could undo the limits Shellie sets. Choose Claude Code for this bot, or remove it from the repository.`;
   }
   return null;
 }

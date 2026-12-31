@@ -2634,7 +2634,6 @@ export function createHandlers(s: Services): Handlers {
     usageDir: s.usageDir,
     attention: s.attention,
     tabActivity: () => s.tabActivity,
-    claudeSettings: (o) => s.claudeThemeSettings?.(o) ?? null,
     opencodeLatestSession: s.opencodeLatestSession,
     opencodeTurnsSince: s.opencodeTurnsSince,
     claudeFound: () => agentsCache?.agents.claude.found,

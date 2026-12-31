@@ -410,13 +410,7 @@ describe('handlers: finish with a pull request', () => {
     });
 
     it('denies Claude the secret files and masks stored values in the prompt and the text', async () => {
-      const deny: string[][] = [];
-      const hx = await prHarness(undefined, undefined, {
-        claudeThemeSettings: ({ deny: d }) => {
-          deny.push(d ?? []);
-          return '/settings/claude-deny.json';
-        },
-      });
+      const hx = await prHarness();
       const value = 'sk_live_abcdefghijkl0b3d';
       await hx.services.secrets.save({
         scope: { repoId: hx.added.id },
@@ -434,9 +428,11 @@ describe('handlers: finish with a pull request', () => {
         path.join(hx.t.worktreePath, '.env'),
         `STRIPE_KEY=${value}\n`,
       );
-      let call: { args: string[]; input: string } | null = null;
+      let call: { settings: string; input: string } | null = null;
       hx.services.runAgent = async (cmd, o) => {
-        call = { args: cmd.args, input: o.input };
+        // Quoted for the platform's shell. The file is there while Claude Code runs.
+        const [file] = /[^\s'"]+settings\.json/.exec(cmd.args.join(' '))!;
+        call = { settings: readFileSync(file, 'utf8'), input: o.input };
         return result(`## What changed\n- Uses ${value}`);
       };
       const r = await hx.h['prDrafts:write'](hx.t.id, 'home');
@@ -444,11 +440,9 @@ describe('handlers: finish with a pull request', () => {
       expect(call!.input).toContain('[STRIPE_KEY]');
       expect(r.text).not.toContain(value);
       expect(r.text).toContain('[STRIPE_KEY]');
-      // Quoted for the platform's shell: only the order is checked.
-      expect(call!.args.join(' ')).toMatch(
-        /--settings\W+\/settings\/claude-deny\.json/,
+      expect(JSON.parse(call!.settings).permissions.deny).toContain(
+        'Read(./.env)',
       );
-      expect(deny.at(-1)).toContain('Read(./.env)');
     });
 
     it("adds the repo's style file to the prompt", async () => {

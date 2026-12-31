@@ -98,6 +98,33 @@ describe('Shellie’s guard in OpenCode', () => {
     expect(await tries('read', { filePath: '.environment' })).toBe('allowed');
   });
 
+  it('gives a helper its prompt as text: a file is named without an @', async () => {
+    const { tries } = await guard();
+    fs.writeFileSync(path.join(wt, 'a.txt'), 'x');
+    fs.mkdirSync(path.join(wt, 'b'));
+    fs.writeFileSync(path.join(wt, 'b', 'b.txt'), 'x');
+    fs.writeFileSync(path.join(root, 'elsewhere', 'o.txt'), 'x');
+    const no =
+      'Shellie does not allow this: name a file in a prompt without an @ before it';
+    for (const prompt of [
+      'Look at @a.txt.',
+      'Look (@b/b.txt, then go on)',
+      `Read @${root}/elsewhere/o.txt`,
+      '@../elsewhere/o.txt',
+      'x@!@a.txt',
+      'All of @b',
+    ])
+      expect(await tries('task', { prompt }), prompt).toBe(no);
+    for (const prompt of [
+      'Look at a.txt and b/b.txt',
+      'npm install @types/node, for @nobody or me@example.invalid',
+      'import x from "@/not/there"',
+      'An @ alone',
+      undefined,
+    ])
+      expect(await tries('task', { prompt }), prompt).toBe('allowed');
+  });
+
   it('refuses a command that names one, or that pushes', async () => {
     const { tries } = await guard();
     const no = 'Shellie does not allow this: Shellie does the pushing';
@@ -306,6 +333,18 @@ describe('Shellie’s guard in OpenCode', () => {
       expect(await tries(tool, args)).toContain('outside the folders');
     expect(await tries('apply_patch', patch('.env'))).toBe(SECRET);
     expect(await tries('write', { filePath: '.git' })).toContain('not yours');
+    // OpenCode's own files, in every letter case and at any depth.
+    const OWN =
+      "OpenCode's own files cannot be changed in this build. Leave them and say so in your report.";
+    const move = {
+      patchText:
+        '*** Begin Patch\n*** Update File: a.ts\n*** Move to: .opencode/b.ts\n*** End Patch',
+    };
+    expect(await tries('apply_patch', move)).toContain(OWN);
+    for (const f of ['.OpenCode/x/a.js', 'in/opencode.JSON', 'opencode.jsonc'])
+      expect(await tries('write', { filePath: f }), f).toContain(OWN);
+    for (const f of ['opencode.md', 'src/opencode/a.ts'])
+      expect(await tries('write', { filePath: f }), f).toBe('allowed');
   });
 
   it('reads only in the folders of a review', async () => {

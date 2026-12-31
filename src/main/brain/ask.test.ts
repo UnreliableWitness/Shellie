@@ -1,3 +1,4 @@
+import { CLAUDE_UNATTENDED } from '../agents/claudeUnattended';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -218,8 +219,15 @@ describe('BrainAsks', () => {
     expect(calls[0].cwd).toBe('/brains/b1');
     expect(calls[0].input).toBe('/ask Why? (ctx)');
     expect(calls[0].timeoutMs).toBe(180_000);
-    expect(calls[0].env).toEqual({ SHELLIE_BRAIN_ID: 'b1' });
-    expect(calls[0].cmd.args).toEqual(askClaudeFlags('sonnet', null));
+    expect(calls[0].env).toEqual({
+      SHELLIE_BRAIN_ID: 'b1',
+      ...CLAUDE_UNATTENDED,
+    });
+    expect(calls[0].cmd.args).toEqual([
+      ...askClaudeFlags('sonnet', null),
+      '--settings',
+      expect.any(String),
+    ]);
   });
 
   it('returns the answer, the session, the duration and the cost', async () => {
@@ -281,7 +289,11 @@ describe('BrainAsks', () => {
 
   it('resumes the session on a follow-up', async () => {
     await asks().ask('t1', 'b1', 'And then?', 's1');
-    expect(calls[0].cmd.args).toEqual(askClaudeFlags('sonnet', 's1'));
+    expect(calls[0].cmd.args).toEqual([
+      ...askClaudeFlags('sonnet', 's1'),
+      '--settings',
+      expect.any(String),
+    ]);
   });
 
   it('denies every edit and command on OpenCode, on a follow-up too', async () => {
@@ -564,8 +576,7 @@ describe('BrainAsks', () => {
     await expect(a.ask('t1', 'b1', 'Again?', null)).rejects.toThrow(
       'A question is already running',
     );
-    // The first one's agent has started by now.
-    await new Promise((r) => setTimeout(r, 0));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
     finish(claudeOut('ok', 's1'));
     expect((await first).ok).toBe(true);
   });

@@ -26,6 +26,11 @@ import {
   usedOf,
   type ClaudeLine,
 } from '../../agents/claudeOutput';
+import {
+  CLAUDE_UNATTENDED,
+  claudeUnattendedBuild,
+} from '../../agents/claudeUnattended';
+import { mainCheckout } from '../../agents/checkout';
 import { obj, saidIn } from '../report';
 import {
   lastReport,
@@ -81,23 +86,6 @@ const headless = (model: BrainModel, mode: string): string[] => [
   mode,
 ];
 
-/** The main checkout of a worktree; null when `folder` is no worktree of one. */
-async function mainCheckout(folder: string): Promise<string | null> {
-  try {
-    const file = await fs.readFile(path.join(folder, '.git'), 'utf8');
-    const named = /^gitdir:\s*(.+?)\s*$/m.exec(file)?.[1];
-    if (!named) return null;
-    const gitDir = path.resolve(folder, named);
-    const common = path.resolve(
-      gitDir,
-      (await fs.readFile(path.join(gitDir, 'commondir'), 'utf8')).trim(),
-    );
-    return path.basename(common) === '.git' ? path.dirname(common) : null;
-  } catch {
-    return null;
-  }
-}
-
 /** `env` of the settings files Claude Code reads for a tab in `folder`: it lays them over its environment. */
 async function settingsEnvs(
   folder: string,
@@ -135,6 +123,7 @@ function reviewSettings(o: {
 }) {
   const inside = (folder: string) => rulePaths(folder).map((p) => `${p}/**`);
   return {
+    env: CLAUDE_UNATTENDED,
     disableAllHooks: true,
     permissions: {
       allow: [
@@ -280,6 +269,8 @@ export function claudeCli(d: {
   /** The names of the remotes in the task's worktrees. */
   remotes: (task: Task) => Promise<string[]>;
   newId: () => string;
+  /** The version of the Claude Code of this computer; null when it is not known. */
+  version: () => Promise<string | null>;
   env: NodeJS.ProcessEnv;
 }): BuildCli {
   const processEnv = d.env;
@@ -302,6 +293,8 @@ export function claudeCli(d: {
       processEnv,
       ...(await settingsEnvs(folder, processEnv)),
     );
+    // Looked up for each build: Claude Code updates itself.
+    const asText = claudeUnattendedBuild(await d.version().catch(() => null));
     const start = d.launch.build(o.task, def, prepared, {
       resume: o.resume !== null,
       claude: {
@@ -309,7 +302,11 @@ export function claudeCli(d: {
         flags: headless(model, 'bypassPermissions'),
         deny: BUILDER_DENY,
         start: START,
-        env: { ...noPush, ...(o.practising ? NO_ACTIVE_TIME : {}) },
+        env: {
+          ...noPush,
+          ...asText,
+          ...(o.practising ? NO_ACTIVE_TIME : {}),
+        },
       },
     });
     return {
@@ -322,6 +319,7 @@ export function claudeCli(d: {
         MIAC_TASK_ID: o.task.id,
         SHELLIE_TERMINAL_ID: '',
         ...noPush,
+        ...asText,
       },
     };
   }
@@ -385,6 +383,7 @@ export function claudeCli(d: {
       env: {
         ...env,
         ...cmd.env,
+        ...CLAUDE_UNATTENDED,
         // The repository's instructions are for it to read, not to follow: the builder may have changed them.
         CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
       },

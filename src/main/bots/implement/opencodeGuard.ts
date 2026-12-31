@@ -54,7 +54,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-export const ShellieGuard = async ({ directory }) => {
+export const ShellieGuard = async ({ directory, worktree }) => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const o = JSON.parse(fs.readFileSync(path.join(here, 'guard.json'), 'utf8'));
   const same = (p) => p.normalize('NFC').toLowerCase();
@@ -127,10 +127,24 @@ export const ShellieGuard = async ({ directory }) => {
     if (isSecret(p)) no('the file holds a secret');
     if (read && isOutside(read, p)) no('it is outside the folders of this review');
   };
+  // OpenCode's own files are not changed during a run.
+  const OWN = /(^|[\\/])(\.opencode|opencode\.jsonc?)([\\/]|$)/i;
+  const isOwn = (f) => write.some((w) => within(w, f) && OWN.test(path.relative(w, f)));
   const mayWrite = (p) => {
     if (isSecret(p)) no('the file holds a secret');
     if (isOutside(write, p)) no('it is outside the folders you may write in');
     if (keep.some((k) => both(path.resolve(directory, p)).some((f) => within(k, f)))) no('this file is not yours to change');
+    if (both(path.resolve(directory, p)).some(isOwn)) no("OpenCode's own files cannot be changed in this build. Leave them and say so in your report.");
+  };
+  // A file is named without an @ in a helper's prompt.
+  const attaches = (prompt) => {
+    for (let i = prompt.indexOf('@'); i >= 0; i = prompt.indexOf('@', i + 1)) {
+      const name = /^\.?[^\s\x60,.]*(?:\.[^\s\x60,.]+)*/.exec(prompt.slice(i + 1))[0];
+      if (!name) continue;
+      const at = name.startsWith('~/') ? [path.join(os.homedir(), name.slice(2))] : [directory, worktree ?? directory].map((d) => path.resolve(d, name));
+      if (at.some((p) => fs.existsSync(p))) return true;
+    }
+    return false;
   };
   const patched = (text) => [...String(text ?? '').matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm)].map((m) => m[1].trim());
   // What a command names, as the shell would: a program or script that opens a file by itself is not seen.
@@ -320,6 +334,7 @@ export const ShellieGuard = async ({ directory }) => {
         if (typeof file === 'string') mayWrite(file);
       } else if (typeof file === 'string') mayRead(file);
       if (tool === 'glob' && read && /(^|[\/,{])\.\.([\/,}]|$)|^[\/~]|^[A-Za-z]:/.test(String(args?.pattern ?? ''))) no('search inside the folders of this review');
+      if (tool === 'task' && attaches(String(args?.prompt ?? ''))) no('name a file in a prompt without an @ before it');
       if (tool === 'bash') {
         const c = String(args?.command ?? '');
         const from = path.resolve(directory, args.workdir ?? '.');

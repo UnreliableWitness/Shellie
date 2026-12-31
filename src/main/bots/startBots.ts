@@ -132,6 +132,8 @@ export type BuildNeeds = {
   handlers: Parameters<typeof createLaneTasks>[0];
   usage: Pick<UsageStore, 'setBillable'>;
   sessionExists: (id: string) => boolean;
+  /** Looks for the Claude Code of this computer. */
+  probeClaude: () => Promise<AgentProbe>;
   /** Looks for the OpenCode of this computer. */
   probeOpencode: () => Promise<AgentProbe>;
   /** Each line an agent of a build prints, without secrets. */
@@ -666,6 +668,7 @@ export async function startBots(d: StartBotsDeps): Promise<
           endMarked,
           remotes: (folder) => d.git.remotes(folder),
           sessionExists: b.sessionExists,
+          claudeVersion: async () => (await b.probeClaude()).version,
           opencode: {
             launch: b.services.launch,
             platform: d.platform,

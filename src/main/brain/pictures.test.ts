@@ -1,3 +1,4 @@
+import { skillAsked } from '../test-helpers/skillAsked';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -1063,9 +1064,10 @@ describe('createPictureHooks', () => {
         opencodeCommand: () => ({ command: 'opencode', args: [] }),
       },
       run: (async (_cmd: unknown, o: { input: string }) => {
-        runs.push(o.input);
-        if (o.input === '/lint' && holdLint) await holdLint;
-        const m = /^\/pictures (\S+) (\[.*\])$/.exec(o.input);
+        const input = skillAsked(o.input);
+        runs.push(input);
+        if (input === '/lint' && holdLint) await holdLint;
+        const m = /^\/pictures (\S+) (\[.*\])$/.exec(input);
         if (m && pictureRun === 'fail') throw new Error('Claude failed');
         if (m && pictureRun === 'describe') {
           const files = JSON.parse(m[2]) as string[];

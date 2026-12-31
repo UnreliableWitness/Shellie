@@ -1,3 +1,4 @@
+import { CLAUDE_UNATTENDED } from '../agents/claudeUnattended';
 import fs from 'node:fs';
 import path from 'node:path';
 import { BOT_AGENT_LABELS } from '../../shared/bots';
@@ -24,10 +25,14 @@ export function claudeBotSettings(
   out: string,
   /** The run may change the files in `work` too (a fix in a worktree): all but git's own and Claude Code's. */
   edit = false,
-): { permissions: { allow: string[]; deny?: string[] } } {
+): {
+  env: Record<string, string>;
+  permissions: { allow: string[]; deny?: string[] };
+} {
   const outs = rulePaths(out);
   const works = rulePaths(work);
   return {
+    env: CLAUDE_UNATTENDED,
     permissions: {
       allow: [
         ...[...works, ...outs].map((p) => `Read(${p}/**)`),
@@ -148,7 +153,8 @@ export async function claudeBotCall(
   const meter = messageMeter();
   let stdout: string;
   try {
-    stdout = await botProcess(d.run, cmd, cmd.env ?? {}, 'claude', {
+    const env = { ...cmd.env, ...CLAUDE_UNATTENDED };
+    stdout = await botProcess(d.run, cmd, env, 'claude', {
       ...o,
       onLine: (line) => {
         if (line.includes('"assistant"')) {

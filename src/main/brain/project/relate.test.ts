@@ -1,3 +1,4 @@
+import { skillAsked } from '../../test-helpers/skillAsked';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -164,7 +165,7 @@ function setup(
       const at = cmd.args.indexOf('--settings');
       calls.push({
         args: cmd.args,
-        input: o.input,
+        input: skillAsked(o.input),
         env: o.env,
         settings:
           at < 0
@@ -314,7 +315,8 @@ describe('a relate pass with a stand-in agent', () => {
     expect(t.calls[0].args).not.toContain('--disallowedTools');
     const deny = (t.calls[0].settings as { permissions: { deny: string[] } })
       .permissions.deny;
-    expect(deny).toHaveLength(20 * 2 * 18);
+    // Beside the brain's own rules, which are all for writing.
+    expect(deny.filter((r) => r.startsWith('Read('))).toHaveLength(20 * 2 * 18);
   });
 
   it('runs OpenCode with a question’s rights: nothing edited, no command, secrets not read', async () => {
