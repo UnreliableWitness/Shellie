@@ -429,6 +429,50 @@ describe('the feed check before Update.exe (Windows)', () => {
     expect(checks(updater)).toBe(1);
   });
 
+  // The updater's own check answers "nothing new" for an update it already has, and then refuses to install it.
+  it.each(['win32', 'darwin'] as const)(
+    'on %s: leaves an update that waits for its restart alone, also when the feed cannot be asked',
+    async (platform) => {
+      const probeFeed = vi.fn(
+        async (): Promise<{ upToDate: boolean; version: string | null }> => ({
+          upToDate: false,
+          version: '1.3.0',
+        }),
+      );
+      const s = setup({ platform, inApplicationsFolder: true, probeFeed });
+      s.tick();
+      await settle();
+      s.emit('update-downloaded', {}, '', 'Shellie v1.3.0');
+      s.tick();
+      await settle();
+      probeFeed.mockRejectedValueOnce(new Error('offline'));
+      s.tick();
+      await settle();
+      probeFeed.mockResolvedValueOnce({ upToDate: false, version: null });
+      s.tick();
+      await settle();
+      expect(probeFeed).toHaveBeenCalledTimes(4);
+      expect(s.updater.checkForUpdates).toHaveBeenCalledTimes(1);
+      expect(s.handle?.install()).toBe(true);
+    },
+  );
+
+  it('an update the updater let go of is not installed but fetched again', () => {
+    const { deps, updater, handle, emit, tick } = setup();
+    tick();
+    emit('update-downloaded', {}, '', 'Shellie v1.3.0');
+    tick();
+    emit('update-not-available');
+    expect(handle?.install()).toBe(false);
+    expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    // A new feed makes the updater forget what it downloaded, so that it does not answer "nothing new" again.
+    expect(updater.setFeedURL).toHaveBeenCalledTimes(2);
+    tick();
+    emit('update-downloaded', {}, '', 'Shellie v1.3.0');
+    expect(deps.onReady).toHaveBeenCalledTimes(2);
+    expect(handle?.install()).toBe(true);
+  });
+
   it('falls back to the full check when the feed cannot be asked', async () => {
     const { updater, tick } = launch(async () => {
       throw new Error('offline');

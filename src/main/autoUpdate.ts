@@ -20,6 +20,10 @@
  * 22 s measured), freezing the whole window. So `probeFeed` asks the feed first, and Update.exe starts only when
  * there is something to fetch. Whenever the answer is unclear the full check runs, so a bad answer cannot stop updates.
  *
+ * On macOS the probe keeps a downloaded update installable. Squirrel.Mac answers "nothing new" for an update it already
+ * has, and Electron takes that for "no update": from then on `quitAndInstall` closes the windows and does nothing else.
+ * So while one waits for its restart, only a version known to be another one starts the updater.
+ *
  * Everything Electron-specific is injected, so this module is testable without Electron.
  */
 
@@ -85,7 +89,7 @@ export type AutoUpdateDeps = {
   updater: UpdaterLike;
   /** A downloaded update is ready; `version` is parsed from the release name, null when it has none. */
   onReady(version: string | null): void;
-  /** Asks the feed what it offers before a check; without it (macOS) every check goes to the updater. */
+  /** Asks the feed what it offers before a check; without it every check goes to the updater. */
   probeFeed?(feedUrl: string): Promise<FeedState>;
   /** The first failed check of this launch (later ones are only logged). */
   onCheckFailed?(): void;
@@ -174,17 +178,28 @@ export function startAutoUpdate(d: AutoUpdateDeps): AutoUpdate | null {
   let lastCheckAt = -Infinity;
 
   const feedUrl = updateFeedUrl(d.platform, d.arch, d.version);
-  try {
-    d.updater.setFeedURL({ url: feedUrl });
-  } catch (e) {
-    d.log('[update] could not set the feed URL', e);
-    return null;
-  }
+  const setFeed = () => {
+    try {
+      d.updater.setFeedURL({ url: feedUrl });
+      return true;
+    } catch (e) {
+      d.log('[update] could not set the feed URL', e);
+      return false;
+    }
+  };
+  if (!setFeed()) return null;
 
   const finished = () => {
     runningSince = null;
   };
-  d.updater.on('update-not-available', finished);
+  d.updater.on('update-not-available', () => {
+    finished();
+    if (stopped || readyVersion === undefined) return;
+    // The updater no longer installs what it downloaded. With its feed set anew it fetches that again at the next check.
+    d.log('[update] the updater let go of the downloaded update');
+    readyVersion = undefined;
+    setFeed();
+  });
   d.updater.on('error', (e) => {
     finished();
     d.log('[update] check failed', e);
@@ -228,15 +243,16 @@ export function startAutoUpdate(d: AutoUpdateDeps): AutoUpdate | null {
     }
     d.probeFeed(feedUrl).then(
       (state) => {
-        const nothingNew =
-          state.upToDate ||
-          (state.version !== null && state.version === readyVersion);
-        if (nothingNew) finished();
+        const waits =
+          readyVersion !== undefined &&
+          (state.version === null || state.version === readyVersion);
+        if (state.upToDate || waits) finished();
         else startUpdater();
       },
       (e) => {
-        d.log('[update] could not ask the feed; checking anyway', e);
-        startUpdater();
+        d.log('[update] could not ask the feed', e);
+        if (readyVersion !== undefined) finished();
+        else startUpdater();
       },
     );
   };

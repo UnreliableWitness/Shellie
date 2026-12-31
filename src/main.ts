@@ -3816,14 +3816,11 @@ async function boot(): Promise<void> {
       enabled: settings.get().autoUpdate,
       inApplicationsFolder: inApplicationsFolder(),
       updater: autoUpdater,
-      probeFeed:
-        process.platform === 'win32'
-          ? (url) =>
-              fetchFeedState(
-                (u) => net.fetch(u, { signal: AbortSignal.timeout(20_000) }),
-                url,
-              )
-          : undefined,
+      probeFeed: (url) =>
+        fetchFeedState(
+          (u) => net.fetch(u, { signal: AbortSignal.timeout(20_000) }),
+          url,
+        ),
       onReady: (version) => {
         pendingUpdate = { version };
         telemetry.event('update.ready');
