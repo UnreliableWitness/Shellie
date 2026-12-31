@@ -134,6 +134,8 @@ type AgentCall = (o: {
   timeoutMs: number;
   signal: AbortSignal;
   onLine?: (line: string) => void;
+  /** The session, from an agent that names it while it goes. */
+  onSession?: (id: string) => void;
   /** `work` is a worktree the run may change (a fix). */
   edit?: boolean;
   /** The run's second call: its log goes on after the first one's. */
@@ -446,6 +448,12 @@ async function work<T, F extends Folder, M extends Made>(
         said = reportSaid(line, path.isReport) ?? said;
         d.onLine?.(runId, line);
       },
+      // Kept at once: when the call fails, its cost is still known as this run's.
+      onSession: (id) => {
+        void d.store
+          .finish(job.project, runId, keep(id))
+          .catch(() => undefined);
+      },
     });
     await d.store.finish(job.project, runId, keep(called.sessionId));
     if (called.others.length > 0) throw new AgentFailure(WRONG_MODEL);
@@ -600,6 +608,7 @@ export async function tryBot<T, F extends Folder, M extends Made>(
   const run: BotRun = {
     ...newRun(d, job, path.about(target)),
     ...(job.shadow ? {} : { try: true }),
+    unbilledUntilPosted: true,
   };
   try {
     await d.store.start(job.project, run);

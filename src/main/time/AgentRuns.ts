@@ -103,6 +103,9 @@ const SLEPT_MS = 5 * 60_000;
 
 /** Claude Code's and OpenCode's name for it, in the events they print. Inside a text the quotes would be escaped. */
 const SESSION = /"(?:session_id|sessionID)":\s?"([^"\\]+)"/;
+/** The session a line of Claude Code's or OpenCode's output names; null when it names none. */
+export const sessionIn = (line: string): string | null =>
+  SESSION.exec(line)?.[1] ?? null;
 
 type Run = typeof runWithInput;
 
@@ -155,7 +158,7 @@ export function agentClock(d: {
     return {
       end,
       hear: (text: string) => {
-        heard ??= SESSION.exec(text)?.[1] ?? null;
+        heard ??= sessionIn(text);
       },
     };
   };

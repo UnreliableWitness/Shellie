@@ -176,6 +176,7 @@ describe('a run, in the one order', () => {
       tokens: 10,
       itemTitle: 'The note',
     });
+    expect(store.run('c1', 'run-1')?.unbilledUntilPosted).toBeUndefined();
   });
 
   it('another computer first: nothing is run or kept', async () => {
@@ -429,6 +430,19 @@ describe('one rule when it goes wrong', () => {
     expect(steps).toContain('decide');
     expect(steps).not.toContain('post Late');
     expect(steps.slice(-1)).toEqual(['release']);
+  });
+
+  it('a session the agent named is kept though the call fails: its cost is that run’s', async () => {
+    const d = deps();
+    d.call = async (o) => {
+      o.onSession?.('ses-early');
+      throw new BotCallFailed('stopped');
+    };
+    await runBot(d, toy(), job());
+    expect(store.run('c1', 'run-1')).toMatchObject({
+      outcome: 'stopped',
+      sessionId: 'ses-early',
+    });
   });
 
   it('this computer’s failure gives the claim back and counts nothing against the target', async () => {
@@ -708,7 +722,11 @@ describe('a try, and posting it', () => {
       runId: 'run-1',
     });
     // Its record says it was a try: a failure alone would not.
-    expect(store.runs('c1')[0]).toMatchObject({ outcome: 'failed', try: true });
+    expect(store.runs('c1')[0]).toMatchObject({
+      outcome: 'failed',
+      try: true,
+      unbilledUntilPosted: true,
+    });
     expect(await tryBot(deps(), toy(), job({ itemId: 8 }))).toEqual({
       outcome: 'failed',
       reason: 'The note is gone',
@@ -740,6 +758,7 @@ describe('a try, and posting it', () => {
       comment: 'Hello',
     });
     expect(store.run('c1', r.runId!)?.try).toBeUndefined();
+    expect(store.run('c1', r.runId!)?.unbilledUntilPosted).toBe(true);
     agent = {};
     expect(await tryBot(deps(), toy(), job({ shadow: true }))).toEqual({
       outcome: 'failed',

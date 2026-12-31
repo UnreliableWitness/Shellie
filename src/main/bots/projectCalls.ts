@@ -5,11 +5,13 @@ import {
   ownLimitOf,
   type BotsAll,
 } from '../../shared/bots';
+import { isUnpostedTry } from '../../shared/botFigures';
 import { addUsed, type Used } from '../../shared/dayLimit';
 import type { OpenCodeAsk } from '../budget/openCodeRemote';
 import { dayWindow } from '../dreams/limit';
 import type { Platform } from '../platform/Platform';
 import type { runWithInput } from '../agents/run';
+import { sessionIn } from '../time/AgentRuns';
 import { agentCall } from './agentCall';
 import { hideSecrets, secretsOf } from './audit/report';
 import type { BotStore } from './BotStore';
@@ -140,6 +142,10 @@ export function projectCalls(
         const today = apart ? null : await limit.usage(project);
         const onComputer = apart ? null : await limit.computerUsage();
         const bot = await botRoom(o.runId);
+        // A try is not billed, also when it fails: its session has to be known before that. Only a try's is told, so
+        // that what a failed real run costs a customer stays as it was.
+        const run = store.run(project, o.runId);
+        let untold = run !== null && isUnpostedTry(run);
         const r = await withCeiling({
           // The limit as it is set, also for a try on a computer whose bots are not switched on.
           room: today && roomLeft(settings().limit, today),
@@ -175,6 +181,11 @@ export function projectCalls(
                 ...o,
                 signal,
                 onLine: (line) => {
+                  const session = untold ? sessionIn(line) : null;
+                  if (session !== null) {
+                    untold = false;
+                    o.onSession?.(session);
+                  }
                   logs.add(project, o.runId, line);
                   o.onLine?.(line);
                 },

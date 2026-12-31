@@ -11,6 +11,7 @@ import { dayKey } from '../../shared/time';
 import { beforeReview, moveTidySetting } from '../brain/ways/beforeReview';
 import path from 'node:path';
 import { isAuditKey } from '../../shared/botAudit';
+import { isUnpostedTry } from '../../shared/botFigures';
 import { isBuildKey } from '../../shared/botFix';
 import { isPrKey } from '../../shared/botPr';
 import { botItemKey } from '../../shared/botTracker';
@@ -46,7 +47,7 @@ import type { runWithInput } from '../agents/run';
 import { parseGithubRemote } from '../trackers/github/remote';
 import type { Tracker } from '../trackers/Tracker';
 import { createOutbound, guarded } from './outbound';
-import type { BotStore } from './BotStore';
+import type { BotRun, BotStore } from './BotStore';
 import { dayWindow } from '../dreams/limit';
 import { agentCall } from './agentCall';
 import type { AskCall } from './ask/askBot';
@@ -147,15 +148,34 @@ export const buildsDirOf = (userData: string): string =>
 export const botsDirOf = (userData: string): string =>
   path.join(userData, 'bots');
 
+/** Whether a run is a try nobody posted, as `BotRuns.triedOf` says it: null leaves what the ledger has. */
+function triedIn(run: BotRun): boolean | null {
+  if (!isUnpostedTry(run)) return false;
+  // These were never billed; the others are not since the runs say so themselves.
+  const known =
+    run.outcome === 'tried' ||
+    run.draft === true ||
+    run.unbilledUntilPosted === true;
+  return known ? true : null;
+}
+
 /** What the ledger asks about bot runs: the run of a session, else the project's run that is going now. */
 export function botRunsFor(store: BotStore, userData: string): BotRuns {
   return {
     dir: botsDirOf(userData),
-    // A try is not a customer's cost (owner, 2026-12-07); one that was posted after all became a run.
     triedOf: (sessionId) => {
       const run = store.bySession(sessionId)?.run;
-      return run ? run.outcome === 'tried' || run.draft === true : null;
+      return run ? triedIn(run) : null;
     },
+    triesKey: () =>
+      JSON.stringify(
+        store
+          .allRuns()
+          .filter((r) => triedIn(r) === true)
+          .map((r) => [r.sessionId, ...(r.sessions ?? [])])
+          // One without a session yet changes nothing that is stored.
+          .filter((ids) => ids.some((id) => id !== null)),
+      ),
     runOf: (connectionId, sessionId, ask = false) => {
       const known = store.bySession(sessionId);
       // Usage is read while the run goes, before its session is stored: one bot runs at a time, so it is that run's.

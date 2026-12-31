@@ -203,6 +203,27 @@ const make = (apart: boolean) => {
   };
 };
 
+describe('the session of a run that goes', () => {
+  const named = async () => {
+    answers = [{ tokens: 1000, fails: new Error('killed') }];
+    const ids: string[] = [];
+    await expect(
+      make(false).call({ onSession: (id) => ids.push(id) }),
+    ).rejects.toThrow();
+    return ids;
+  };
+  it.each(['try', 'draft', 'shadow'] as const)(
+    'is told once of a try (%s), also when it fails',
+    async (by) => {
+      await store.finish('c1', 'r1', { [by]: true });
+      expect(await named()).toEqual(['s-1']);
+    },
+  );
+  it('is not told of a real run: what a failed one costs a customer stays as it was', async () => {
+    expect(await named()).toEqual([]);
+  });
+});
+
 describe('what the calls of one run used', () => {
   it('is the sum of them, and counts for the project’s day', async () => {
     answers = [{ tokens: 1000 }, { tokens: 200 }];

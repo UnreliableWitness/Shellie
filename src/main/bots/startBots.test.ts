@@ -180,6 +180,46 @@ describe('starting bots', () => {
     expect(s.status('g1').wait).toBe('no-brain');
     expect(asked).toEqual(['brain']);
   });
+  it('has the ledger look again when a try got its session or was posted, not when one starts', async () => {
+    await store.load();
+    const key = botRunsFor(store, dir).triesKey!;
+    const none = key();
+    await store.start('c1', {
+      id: 'r1',
+      botId: 'triage',
+      itemId: 7,
+      itemTitle: 'Export fails',
+      startedAt: '2026-12-31T10:00:00.000Z',
+      endedAt: null,
+      outcome: 'running',
+      reason: null,
+      sessionId: null,
+      model: 'opencode/x',
+      tokens: null,
+      eur: null,
+      report: null,
+      comment: null,
+      notes: [],
+      read: [],
+      posted: false,
+      try: true,
+      unbilledUntilPosted: true,
+      feedback: null,
+    });
+    expect(key()).toBe(none);
+    await store.finish('c1', 'r1', { sessionId: 'ses_1' });
+    const one = key();
+    expect(one).not.toBe(none);
+    await store.finish('c1', 'r1', { sessions: ['ses_1', 'ses_2'] });
+    expect(key()).not.toBe(one);
+    // A first call that named no session leaves only the second one's.
+    await store.finish('c1', 'r1', { sessionId: null, sessions: ['ses_2'] });
+    expect(key()).not.toBe(none);
+    await store.finish('c1', 'r1', { sessions: [] });
+    expect(key()).toBe(none);
+    await store.finish('c1', 'r1', { sessionId: 'ses_1', outcome: 'posted' });
+    expect(key()).toBe(none);
+  });
   it('tells the ledger which run a session was, and the running one before its session is known', async () => {
     await store.load();
     const runs = botRunsFor(store, dir);
@@ -214,6 +254,21 @@ describe('starting bots', () => {
     expect(runs.triedOf!('ses_1')).toBeNull();
     await store.finish('c1', 'r1', { outcome: 'tried', sessionId: 'ses_1' });
     expect(runs.triedOf!('ses_1')).toBe(true);
+    for (const outcome of ['failed', 'stopped', 'running'] as const) {
+      await store.finish('c1', 'r1', { outcome });
+      expect(runs.triedOf!('ses_1')).toBe(false);
+      for (const by of ['try', 'shadow'] as const) {
+        // From before it was not billed: the ledger keeps what it has.
+        await store.finish('c1', 'r1', { [by]: true });
+        expect(runs.triedOf!('ses_1')).toBeNull();
+        await store.finish('c1', 'r1', { unbilledUntilPosted: true });
+        expect(runs.triedOf!('ses_1')).toBe(true);
+        await store.finish('c1', 'r1', {
+          [by]: undefined,
+          unbilledUntilPosted: undefined,
+        });
+      }
+    }
     await store.finish('c1', 'r1', { outcome: 'posted', sessionId: 'ses_1' });
     expect(runs.triedOf!('ses_1')).toBe(false);
     expect(runs.runOf('c1', 'ses_1')).toEqual(told);
