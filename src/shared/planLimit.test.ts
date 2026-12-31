@@ -55,6 +55,8 @@ it('is for the agent and the model it was said of', () => {
   expect(planLimitOf([fable], { agent: 'claude' })).toBeNull();
   expect(planLimitOf(both, { agent: 'opencode', model: 'x/y' })).toBeNull();
   expect(planLimitOfModel(both, 'claude-code:sonnet')).toBe(whole);
+  expect(planLimitOfModel(both, 'codex:gpt-6.3-astra')).toBe(codex);
+  expect(planLimitOfModel([whole], 'codex:gpt-6.3-astra')).toBeNull();
   // OpenCode with an Anthropic key does not run on the plan.
   expect(planLimitOfModel(both, 'anthropic/claude-opus')).toBeNull();
 });

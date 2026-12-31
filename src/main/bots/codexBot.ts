@@ -1,0 +1,163 @@
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { whyNoCodex } from '../../shared/agents';
+import { BOT_AGENT_LABELS } from '../../shared/bots';
+import type { Used } from '../../shared/dayLimit';
+import { usedOf } from '../agents/claudeOutput';
+import { closedCodex } from '../agents/closedCodex';
+import { codexListener } from '../agents/codexOutput';
+import type { FolderRules } from '../agents/folderRules';
+import type { runWithInput } from '../agents/run';
+import type { Platform } from '../platform/Platform';
+import type { CodexHere } from './codexHere';
+import { BotCallFailed } from './opencodeBot';
+
+const NAME = BOT_AGENT_LABELS.codex;
+
+type Deps = {
+  platform: Pick<Platform, 'codexCommand'>;
+  /** It MUST kill the process when `signal` aborts (`runWithInput` does). */
+  run: typeof runWithInput;
+  codex: CodexHere;
+  /** What the run used, said once when it ends, well or not. */
+  onUsed?: (used: Used) => void;
+  /** What the run used so far, said now and then. */
+  onUsing?: (used: Used) => void;
+};
+type Options = {
+  /** Codex's own name for the model. */
+  model: string;
+  work: string;
+  out: string;
+  prompt: string;
+  timeoutMs: number;
+  quietMs?: number;
+  signal: AbortSignal;
+  onLine?: (line: string) => void;
+  /** The session, as soon as Codex names it: a run that fails has a cost too. */
+  onSession?: (id: string) => void;
+  /** `work` is a worktree the run may change. */
+  edit?: boolean;
+};
+
+/** What a bot may touch on Codex: the same as on Claude Code (`claudeBotSettings`). */
+export const codexBotRules = (
+  work: string,
+  out: string,
+  edit: boolean,
+): FolderRules =>
+  edit
+    ? {
+        base: work,
+        read: [work],
+        write: [out, work],
+        // Git's own files say where the repository is, the others what an agent may do.
+        neverWrite: ['.git', '.claude', '.codex', '.opencode', '.agents'],
+      }
+    : { base: work, read: [work], write: [out] };
+
+async function call(d: Deps, o: Options) {
+  const why = whyNoCodex(await d.codex.find());
+  if (why !== null) throw new BotCallFailed(why);
+  if (o.signal.aborted) throw new BotCallFailed('stopped');
+  const heard = codexListener();
+  let isTold = false;
+  let used = usedOf([]);
+  try {
+    const r = await closedCodex(
+      { platform: d.platform, run: d.run, home: d.codex.home },
+      {
+        model: o.model,
+        rules: codexBotRules(o.work, o.out, o.edit === true),
+        cwd: o.work,
+        prompt: o.prompt,
+        timeoutMs: o.timeoutMs,
+        quietMs: o.quietMs,
+        signal: o.signal,
+        onLine: (line) => {
+          if (!isTold) {
+            heard.take(line);
+            if (heard.session !== null) {
+              isTold = true;
+              o.onSession?.(heard.session);
+            }
+          }
+          o.onLine?.(line);
+        },
+        // Also how a run that fails tells what it used.
+        onUsing: (requests) => {
+          used = usedOf(requests);
+          d.onUsing?.(used);
+        },
+      },
+    );
+    // Nobody can say then who answered or what it cost: not a run to post.
+    if (r.requests.length === 0)
+      throw new BotCallFailed(`${NAME} did not say which model answered`);
+    // The cheaper lane has prices of its own and is the same model.
+    const isAsked = (m: string) => m === o.model || m === `${o.model}-flex`;
+    const others = r.requests.map((q) => q.model).filter((m) => !isAsked(m));
+    return {
+      sessionId: r.sessionId,
+      text: r.text,
+      others: [...new Set(others)],
+    };
+  } finally {
+    d.onUsed?.(used);
+  }
+}
+
+/**
+ * One Codex run of a bot, held to what a Claude Code run of a bot is held to: it has only Shellie's file tools, reads
+ * the run's folder and writes only in `out`.
+ */
+export async function codexBotCall(
+  d: Deps,
+  o: Options,
+): Promise<{ sessionId: string | null; others: string[] }> {
+  const { sessionId, others } = await call(d, o);
+  return { sessionId, others };
+}
+
+/**
+ * One small call with the model in the setup a run gets: null when the chosen model alone answered and could read a
+ * file, else why not in plain words. `root` gets a `work` and an `out` folder of its own.
+ */
+export async function testCodexBot(
+  d: Deps,
+  model: string,
+  root: string,
+): Promise<{ message: string } | null> {
+  const work = path.join(root, 'work');
+  const out = path.join(root, 'out');
+  const word = randomBytes(6).toString('hex');
+  try {
+    await fs.mkdir(work, { recursive: true });
+    await fs.mkdir(out, { recursive: true });
+    await fs.writeFile(path.join(work, 'word.txt'), word);
+    const r = await call(d, {
+      model,
+      work,
+      out,
+      prompt:
+        'Read the file word.txt in your folder. Answer with the one word that is in it.',
+      timeoutMs: 120_000,
+      signal: new AbortController().signal,
+    });
+    if (r.others.length > 0)
+      return {
+        message: `Another model answered as well: ${r.others.join(', ')}`,
+      };
+    return r.text.includes(word)
+      ? null
+      : {
+          message: `${NAME} answered, but did not read a file with Shellie’s tools`,
+        };
+  } catch (e) {
+    return {
+      message:
+        e instanceof BotCallFailed ? e.reason : `${NAME} could not be started`,
+    };
+  }
+}

@@ -766,6 +766,14 @@ describe('bot records', () => {
       workItemTitle: 'Export fails',
     });
   });
+  it('a Codex record is the bot’s in the same way, by folder and session', () => {
+    const r = rec({
+      tool: 'codex',
+      sessionId: 'ses_bot',
+      cwd: '/data/bots/c1/work',
+    });
+    expect(attribute(r, ctx())).toMatchObject({ bot: 'triage', workItemId: 7 });
+  });
   it('the bots folder wins over a task or repo that has a path inside it', () => {
     const r = rec({
       tool: 'opencode',

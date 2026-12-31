@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultBots, type BotPage, type BotsAll } from '../../shared/bots';
+import { codexAnswer, codexBegin, codexRequest } from '../test-helpers/codex';
 import { fakeOpencode } from '../test-helpers/fakeOpencode';
 import { testPlatform } from '../test-helpers/shell';
 import { runWithInput } from '../agents/run';
@@ -20,9 +21,11 @@ import { createRunLogs } from './runLog';
 
 const CLAUDE = 'claude-code:haiku';
 const OPENCODE = 'opencode/glm-5.3';
+const CODEX = 'codex:gpt-6.3-astra';
 const TOKEN = `ghp_${'a1B2'.repeat(9)}`;
 
 let root: string;
+let codexCalls = 0;
 let store: BotStore;
 let bots: BotsAll;
 let fake: ReturnType<typeof fakeOpencode> | null;
@@ -123,10 +126,22 @@ const make = (apart: boolean) => {
       logs,
       onLine: (_project, _runId, line) => shown.push(line),
       platform: { ...testPlatform(), ...fake?.platform },
+      codex: {
+        home: root,
+        find: async () => ({ found: true, version: '0.180.0', path: '/codex' }),
+      },
       reader,
       run: fake
         ? runWithInput
         : async (_cmd, o) => {
+            if (o.agent?.tool === 'codex') {
+              codexRequest(root, `r${(codexCalls += 1)}`, 'gpt-6.3-astra');
+              const lines = [codexBegin, ...codexAnswer('done')].map((l) =>
+                JSON.stringify(l),
+              );
+              for (const l of lines) o.onLine?.(l);
+              return lines.join('\n');
+            }
             const a = answers.shift()!;
             if (a.goesOn)
               return new Promise((_, reject) =>
@@ -243,6 +258,27 @@ describe('an audit, counted apart', () => {
     expect(await c.limit.computerHasRoom()).toBe(false);
     await c.call({ goesOn: true });
     expect((await c.usage()).tokens).toBe(2_000_001);
+  });
+
+  it('on Codex too: its own use counts for it alone', async () => {
+    await store.start('c1', {
+      ...store.run('c1', 'r1')!,
+      id: 'r2',
+      botId: 'triage',
+      kind: 'triage',
+    });
+    const audit = make(true);
+    await audit.call({ model: CODEX });
+    const used = await audit.usage();
+    expect(used.tokens).toBe(110);
+    expect(used.eur).toBeGreaterThan(0);
+    expect(await audit.limit.usage('c1')).toMatchObject({ tokens: 0 });
+    fs.rmSync(path.join(root, 'sessions'), { recursive: true });
+    const triage = make(false);
+    await triage.call({ runId: 'r2', model: CODEX });
+    expect(await triage.usage()).toEqual(used);
+    // Once, and not again from the files Codex writes.
+    expect(await triage.limit.usage('c1')).toMatchObject({ tokens: 110 });
   });
 
   it('is held to its own limit, less what this run used before', async () => {

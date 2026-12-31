@@ -1,8 +1,4 @@
-import {
-  botAgentOf,
-  brainModelString,
-  isBotModel,
-} from '../../shared/agentModel';
+import { brainAgentOf, brainModelString } from '../../shared/agentModel';
 import { brainModelPatch, isBrainWork } from '../../shared/brainWork';
 import { NO_PRICE } from '../../shared/bots';
 import type { BrainRun } from '../../shared/brainRuns';
@@ -907,9 +903,10 @@ export function createBrainHandlers(
     model: unknown,
     o: { ownAgent?: boolean } = {},
   ): Promise<string | null> => {
-    if (typeof model !== 'string' || !isBotModel(model))
+    const agent = typeof model === 'string' ? brainAgentOf(model) : null;
+    if (typeof model !== 'string' || agent === null)
       return `${String(model)} is not a model a brain can run with`;
-    if (o.ownAgent && botAgentOf(model) !== b.options.agent)
+    if (o.ownAgent && agent !== b.options.agent)
       return `This brain runs on ${BRAIN_AGENT_LABELS[b.options.agent]}`;
     if (
       brainLimitOf(b.options).kind === 'eur' &&
@@ -1398,7 +1395,7 @@ export function createBrainHandlers(
       // An agent only a newer Shellie knows leaves no first: the second takes its place all the same.
       if (!o.secondModel || (!first && !o.newerAgent)) return;
       // A newer Shellie's model would read as OpenCode's own default, which nobody chose.
-      if (!isBotModel(o.secondModel)) return;
+      if (brainAgentOf(o.secondModel) === null) return;
       const n = (modelAsks += 1);
       modelKept.set(`${id} `, n);
       modelKept.set(`${id} second`, n);

@@ -16,6 +16,7 @@ import { botLimit } from './limit';
 import { agentCall } from './agentCall';
 import { prepareRun } from './prepare';
 import { triageItem } from './triage';
+import { realCodex } from '../test-helpers/codex';
 
 /**
  * One real Triage run: the real Azure DevOps test project, a real model, the engine as the app runs it.
@@ -159,6 +160,7 @@ describe.skipIf(!MODEL)('a real Triage run', () => {
                 {
                   platform: createPlatform(),
                   run: runWithInput,
+                  codex: realCodex(),
                   sessionModels: (sid) => reader.sessionModels(sid),
                   onUsed: (u) => {
                     used = u;

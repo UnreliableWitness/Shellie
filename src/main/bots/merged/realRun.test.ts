@@ -18,6 +18,7 @@ import { BotStore } from '../BotStore';
 import { botLimit } from '../limit';
 import { preparePr } from '../pr/prepare';
 import { lookMerged, mergedItem, wikiOf, type MergedDeps } from './merged';
+import { realCodex } from '../../test-helpers/codex';
 
 /**
  * One real run of a bot that keeps the wiki: the real Azure DevOps test project, a real model, the engine as the
@@ -263,6 +264,7 @@ describe.skipIf(!MODEL)('a real run of a bot that keeps the wiki', () => {
               {
                 platform: createPlatform(),
                 run: runWithInput,
+                codex: realCodex(),
                 sessionModels: (sid) => reader.sessionModels(sid),
                 onUsed: (u) => {
                   used = u;

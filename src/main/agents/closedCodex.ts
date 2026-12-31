@@ -156,11 +156,14 @@ export async function closedCodex(
     };
     let told = 0;
     looking = setInterval(() => {
-      void used().then((requests) => {
-        if (requests.length === told) return;
-        told = requests.length;
-        tell(requests);
-      });
+      void used()
+        .then((requests) => {
+          if (requests.length === told) return;
+          told = requests.length;
+          tell(requests);
+        })
+        // The next look, or the one at the end, reads it again.
+        .catch(() => undefined);
     }, USING_MS);
 
     let failure: unknown = null;

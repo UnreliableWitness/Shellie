@@ -174,6 +174,8 @@ import {
 import type { TaskServices } from './main/tasks/taskServices';
 import { BOT_REFUSALS } from './shared/botView';
 import { testClaudeBot } from './main/bots/claudeBot';
+import { testCodexBot } from './main/bots/codexBot';
+import { codexHere } from './main/bots/codexHere';
 import { testCodexModel } from './main/services/codexTest';
 import type { AgentId } from './shared/agents';
 import {
@@ -193,8 +195,10 @@ import { botLimit, botModelPriced } from './main/bots/limit';
 import { brainModelString } from './shared/agentModel';
 import { secondOf } from './main/brain/second';
 import {
+  botAgentOf,
   botsOf,
   claudeModelOf,
+  codexModelOf,
   computerLimitOf,
   withComputerLimit,
 } from './shared/bots';
@@ -2449,7 +2453,7 @@ async function boot(): Promise<void> {
     const botUse = botLimit({
       reader: openCodeLater,
       limit: (project) => botsOf(settings.get().bots, project).limit,
-      // What Claude Code runs reported themselves: without it the page showed none of their use.
+      // What the runs reported themselves (all but OpenCode's do): without it the page showed none of their use.
       reported: (project, day) => botStore.reportedOn(project, day),
       computer: {
         projects: () => Object.keys(settings.get().bots.projects),
@@ -2458,16 +2462,32 @@ async function boot(): Promise<void> {
       now: Date.now,
     });
     const botUsage = botUse.usage;
+    const codexOfBots = codexHere({
+      home: codexDir,
+      probe: () => probeAgent(platform, runProbe, 'codex'),
+      now: Date.now,
+    });
     /** One real call of an agent's model, for a bot's or a brain's choice. */
     const testAgentModel = (model: string, project: string) => {
-      const claude = claudeModelOf(model);
-      return claude
-        ? testClaudeBot(
-            { platform, run: agents.run },
-            claude,
-            path.join(botsDirOf(userData), project, 'test'),
-          )
-        : dreamApi.testModel(model, project);
+      const folder = path.join(botsDirOf(userData), project, 'test');
+      const run = agents.run;
+      // Who asks looked at the name already (`isBotModel`).
+      switch (botAgentOf(model)) {
+        case 'claude':
+          return testClaudeBot(
+            { platform, run },
+            claudeModelOf(model)!,
+            folder,
+          );
+        case 'codex':
+          return testCodexBot(
+            { platform, run, codex: codexOfBots },
+            codexModelOf(model)!,
+            folder,
+          );
+        case 'opencode':
+          return dreamApi.testModel(model, project);
+      }
     };
     /** The same for a task's agent; one test at a time per agent folder. */
     const testTaskModel = (agent: AgentId, model: string) => {
@@ -3611,6 +3631,7 @@ async function boot(): Promise<void> {
         git,
         platform,
         run: agents.run,
+        codex: codexOfBots,
         reader: openCodeLater,
         trackers: botTrackers,
         teamMembers: botTeamMembers,

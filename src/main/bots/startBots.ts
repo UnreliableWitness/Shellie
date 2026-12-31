@@ -22,6 +22,7 @@ import {
   botsOf,
   botsPlace,
   claudeModelOf,
+  codexModelOf,
   computerLimitOf,
   mayBuild,
   withoutBot,
@@ -49,6 +50,7 @@ import { createOutbound, guarded } from './outbound';
 import type { BotStore } from './BotStore';
 import { dayWindow } from '../dreams/limit';
 import { agentCall } from './agentCall';
+import type { CodexHere } from './codexHere';
 import type { AskCall } from './ask/askBot';
 import { dayRoom } from './ceiling';
 import { botLimit, botModelPriced } from './limit';
@@ -205,7 +207,11 @@ type StartBotsDeps = {
   git: GitClient;
   platform: Pick<
     Platform,
-    'opencodeCommand' | 'claudeCommand' | 'shellCommand' | 'toolCommand'
+    | 'opencodeCommand'
+    | 'claudeCommand'
+    | 'codexCommand'
+    | 'shellCommand'
+    | 'toolCommand'
   >;
   run: typeof runWithInput;
   reader: Pick<
@@ -234,6 +240,7 @@ type StartBotsDeps = {
   changed: () => void;
   /** Another command line than plain `claude` for a Claude Code run (a fake in tests). */
   claudeBase?: string;
+  codex: CodexHere;
   /** A line of a run's output, as the agent prints it. */
   onLine?: (project: string, runId: string, line: string) => void;
   /** The identity ids of the project's team members (cached); throws when they cannot be read. */
@@ -759,16 +766,24 @@ export async function startBots(d: StartBotsDeps): Promise<
       (await readTeamPause(d.git, brainDir)) !== null,
     tracker,
     modelKnown: (model) => {
-      // Claude Code's three are always there; whether Claude Code itself is shows when a run starts.
-      if (botAgentOf(model) === 'claude') return claudeModelOf(model) !== null;
-      const list = d.models.known();
-      if (list !== null) return list.includes(model);
-      // Not read yet in this session: ask, and say so once it is.
-      void d.models.get().then(
-        (read) => read && d.changed(),
-        () => undefined,
-      );
-      return null;
+      switch (botAgentOf(model)) {
+        // Claude Code's three are always there; whether Claude Code itself is shows when a run starts.
+        case 'claude':
+          return claudeModelOf(model) !== null;
+        // Codex too says when a run starts whether it is there and has the model.
+        case 'codex':
+          return codexModelOf(model) !== null;
+        case 'opencode': {
+          const list = d.models.known();
+          if (list !== null) return list.includes(model);
+          // Not read yet in this session: ask, and say so once it is.
+          void d.models.get().then(
+            (read) => read && d.changed(),
+            () => undefined,
+          );
+          return null;
+        }
+      }
     },
     readModels: () => d.models.get(),
     modelPriced: botModelPriced,
@@ -909,6 +924,7 @@ export async function startBots(d: StartBotsDeps): Promise<
           run: d.run,
           sessionModels: (id) => d.reader.sessionModels(id),
           claudeBase: d.claudeBase,
+          codex: d.codex,
           onUsed: (used) => {
             void d.store
               .addReported(project, dayWindow(Date.now()).day, used)

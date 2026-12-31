@@ -6,15 +6,16 @@ import {
   botAgentOf,
   botModelLabel,
   botModelName,
-  CLAUDE_BOT_MODELS,
+  brainAgentOf,
   isBotModel,
+  type BotAgent,
 } from '../../../shared/agentModel';
 import type { Vendor } from '../../../shared/budget';
 import type { BudgetToday } from '../../../shared/budgetToday';
 import { atLimitWords, type PlanLimit } from '../../../shared/planLimit';
 import { type BudgetStop, vendorOfModel } from '../../../shared/unattended';
 import { track } from '../../telemetry';
-import { failure } from '../models/ModelChoice';
+import { failure, modelsOf } from '../models/ModelChoice';
 import { Lane, type LaneCard } from './Lane';
 import { type Option, StepEditor } from './StepEditor';
 import type { CardState } from './taskRow';
@@ -96,7 +97,9 @@ export function WorkerLane({
 }) {
   const [open, setOpen] = useState<number | null>(null);
   /** The agent looked at while no model of it is picked. */
-  const [looking, setLooking] = useState<string | null>(null);
+  const [looking, setLooking] = useState<BotAgent | typeof DEFAULT | null>(
+    null,
+  );
   const [testing, setTesting] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -190,7 +193,8 @@ export function WorkerLane({
           },
         ]
       : []),
-    ...BOT_AGENTS.map((a) => ({
+    // Codex is not offered yet: Task 8 of the plan for bots on Codex lifts this.
+    ...BOT_AGENTS.filter((a) => a !== 'codex').map((a) => ({
       value: a,
       label: BOT_AGENT_LABELS[a],
       ...(detected && !detected.agents[a].found
@@ -198,7 +202,8 @@ export function WorkerLane({
         : {}),
     })),
   ];
-  const known = agent === 'claude' ? CLAUDE_BOT_MODELS : (listed ?? []);
+  const known =
+    agent === null || agent === DEFAULT ? [] : modelsOf(agent, listed);
   const mine = cur !== null && botAgentOf(cur) === agent ? cur : null;
   const models =
     agent === null || agent === DEFAULT
@@ -255,7 +260,7 @@ export function WorkerLane({
             if (a === DEFAULT)
               return void run('default', null, () => standard!.choose());
             setProblem(null);
-            setLooking(a);
+            setLooking(a as BotAgent);
           }}
           models={models}
           model={mine}
@@ -266,7 +271,9 @@ export function WorkerLane({
           onEarlier={
             open === 1 &&
             second !== null &&
-            isBotModel(second) &&
+            (work === 'brain'
+              ? brainAgentOf(second) !== null
+              : isBotModel(second)) &&
             (first !== null || unnamed?.swaps)
               ? () =>
                   void run('move', null, onSwap).then((ok) => ok && setOpen(0))

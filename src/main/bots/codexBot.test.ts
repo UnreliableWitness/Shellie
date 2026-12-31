@@ -1,0 +1,331 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AgentProbe } from '../../shared/agents';
+import { TOOLS_TOKEN } from '../agents/closedCodex';
+import type { runWithInput } from '../agents/run';
+import {
+  codexAnswer as answer,
+  codexBegin as begin,
+  CODEX_SESSION as SESSION,
+  codexRequest,
+} from '../test-helpers/codex';
+import { testPlatform } from '../test-helpers/shell';
+import { agentCall } from './agentCall';
+import { codexBotCall, codexBotRules, testCodexBot } from './codexBot';
+import { BotCallFailed } from './opencodeBot';
+
+const MODEL = 'gpt-6.3-astra';
+type Options = Parameters<typeof runWithInput>[1];
+/** The run as the stand-in Codex sees it. */
+type Seen = {
+  args: string[];
+  o: Options;
+  tool: (name: string, args: object) => Promise<string>;
+  say: (...lines: object[]) => string;
+};
+
+let root: string;
+let home: string;
+let work: string;
+let out: string;
+let found: AgentProbe;
+let started: number;
+beforeEach(() => {
+  root = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'shellie-codexbot-')),
+  );
+  [home, work, out] = ['home', 'work', 'out'].map((d) =>
+    path.join(root, d),
+  ) as [string, string, string];
+  for (const d of [home, work, out]) fs.mkdirSync(d);
+  found = { found: true, version: '0.180.0', path: '/bin/codex' };
+  started = 0;
+});
+afterEach(() => {
+  fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
+});
+
+const request = (id: string, model = MODEL) => codexRequest(home, id, model);
+
+const deps = (codex: (s: Seen) => Promise<string>) => ({
+  platform: {
+    ...testPlatform(),
+    codexCommand: (_base?: string, args: string[] = []) => ({
+      command: 'codex',
+      args,
+    }),
+  },
+  run: (async (cmd, o) => {
+    started += 1;
+    const url = /url='([^']+)'/.exec(cmd.args.join(' '))![1]!;
+    return codex({
+      args: cmd.args,
+      o,
+      tool: async (name, args) => {
+        const r = await fetch(url, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${cmd.env![TOOLS_TOKEN]}` },
+          body: JSON.stringify({
+            id: 1,
+            method: 'tools/call',
+            params: { name, arguments: args },
+          }),
+        });
+        return JSON.stringify(await r.json());
+      },
+      say: (...lines) => {
+        const text = lines.map((l) => JSON.stringify(l));
+        for (const l of text) o.onLine?.(l);
+        return text.join('\n');
+      },
+    });
+  }) as typeof runWithInput,
+  codex: { home, find: async () => found },
+});
+const options = () => ({
+  model: MODEL,
+  work,
+  out,
+  prompt: 'Triage it.',
+  timeoutMs: 20_000,
+  signal: new AbortController().signal,
+});
+const good = async (s: Seen) => {
+  const begun = s.say(begin);
+  request('r1');
+  return `${begun}\n${s.say(...answer('Done.'))}`;
+};
+
+describe('what a bot may do on Codex', () => {
+  it('is what it may on Claude Code: read its folder, write in out', () => {
+    expect(codexBotRules('/w', '/o', false)).toEqual({
+      base: '/w',
+      read: ['/w'],
+      write: ['/o'],
+    });
+  });
+  it('and for a fix its worktree, all but git’s own and the agents’ settings', () => {
+    expect(codexBotRules('/w', '/o', true)).toEqual({
+      base: '/w',
+      read: ['/w'],
+      write: ['/o', '/w'],
+      neverWrite: ['.git', '.claude', '.codex', '.opencode', '.agents'],
+    });
+  });
+  it.each([false, true])(
+    'holds for the run’s tools (edit %s)',
+    async (edit) => {
+      let said: string[] = [];
+      await codexBotCall(
+        deps(async (s) => {
+          said = [
+            await s.tool('write_file', {
+              path: path.join(out, 'report.json'),
+              content: '{}',
+            }),
+            await s.tool('write_file', { path: 'a.txt', content: 'x' }),
+            await s.tool('write_file', { path: '.git', content: 'x' }),
+            await s.tool('read_file', { path: path.join(root, 'x.txt') }),
+          ];
+          return good(s);
+        }),
+        { ...options(), edit },
+      );
+      expect(fs.existsSync(path.join(out, 'report.json'))).toBe(true);
+      expect(fs.existsSync(path.join(work, 'a.txt'))).toBe(edit);
+      expect(fs.existsSync(path.join(work, '.git'))).toBe(false);
+      expect(said[3]).toContain('outside the folders');
+    },
+  );
+});
+
+describe('a Codex bot call', () => {
+  it('runs in the work folder, and tells its session as soon as it is known', async () => {
+    const onSession = vi.fn();
+    let options_: Options | null = null;
+    const r = await codexBotCall(
+      deps(async (s) => {
+        options_ = s.o;
+        s.say(begin);
+        expect(onSession).toHaveBeenCalledWith(SESSION);
+        return good(s);
+      }),
+      { ...options(), onSession },
+    );
+    expect(r).toEqual({ sessionId: SESSION, others: [] });
+    expect(options_).toMatchObject({ cwd: work, input: 'Triage it.' });
+    expect(onSession).toHaveBeenCalledTimes(1);
+  });
+
+  it('names a model that took part beside the chosen one', async () => {
+    const r = await codexBotCall(
+      deps(async (s) => {
+        request('r0', 'gpt-5.6-luna');
+        request('r2', 'gpt-5.6-luna');
+        // The same model, in its cheaper lane.
+        request('r3', `${MODEL}-flex`);
+        return good(s);
+      }),
+      options(),
+    );
+    expect(r.others).toEqual(['gpt-5.6-luna']);
+  });
+
+  it('starts nothing without a Codex that keeps to the limits', async () => {
+    const onUsed = vi.fn();
+    const call = () =>
+      codexBotCall({ ...deps(good), onUsed }, options()).catch(
+        (e: BotCallFailed) => e.reason,
+      );
+    found = { found: true, version: '0.179.2', path: '/bin/codex' };
+    expect(await call()).toBe(
+      'This needs Codex 0.180.0 or later, and this computer has 0.179.2.',
+    );
+    found = { found: false, version: null, path: null };
+    expect(await call()).toBe('Codex is not on this computer.');
+    expect(started).toBe(0);
+    expect(onUsed).not.toHaveBeenCalled();
+  });
+
+  it('starts nothing when it was stopped while Codex was looked for', async () => {
+    const stop = new AbortController();
+    const d = deps(good);
+    const going = codexBotCall(
+      {
+        ...d,
+        codex: {
+          home,
+          find: async () => {
+            stop.abort();
+            return found;
+          },
+        },
+      },
+      { ...options(), signal: stop.signal },
+    );
+    await expect(going).rejects.toMatchObject({ reason: 'stopped' });
+    expect(started).toBe(0);
+  });
+
+  it('fails when nothing says which model answered: its cost would be on no bill', async () => {
+    await expect(
+      codexBotCall(
+        deps(async (s) => s.say(begin, ...answer('Done.'))),
+        options(),
+      ),
+    ).rejects.toMatchObject({
+      reason: 'Codex did not say which model answered',
+    });
+  });
+});
+
+describe('what a Codex run used', () => {
+  const run = (codex: (s: Seen) => Promise<string>, signal?: AbortSignal) => {
+    const onUsed = vi.fn();
+    const onUsing = vi.fn();
+    const going = agentCall(
+      { ...deps(codex), sessionModels: () => [], onUsed, onUsing },
+      {
+        ...options(),
+        project: 'c1',
+        model: `codex:${MODEL}`,
+        ...(signal ? { signal } : {}),
+      },
+    );
+    return { going, onUsed, onUsing };
+  };
+  // 60 new, 40 cached and 10 out.
+  const once = (onUsed: ReturnType<typeof vi.fn>) => {
+    expect(onUsed).toHaveBeenCalledTimes(1);
+    const used = onUsed.mock.calls[0]![0] as { tokens: number; eur: number };
+    expect(used.tokens).toBe(110);
+    expect(used.eur).toBeGreaterThan(0);
+  };
+
+  it('is told once when it ends well', async () => {
+    const { going, onUsed, onUsing } = run(good);
+    await going;
+    once(onUsed);
+    expect(onUsing).toHaveBeenLastCalledWith(onUsed.mock.calls[0]![0]);
+  });
+  it('and when it fails', async () => {
+    const { going, onUsed } = run(async (s) => {
+      s.say(begin);
+      request('r1');
+      return s.say({ type: 'turn.failed', error: { message: 'no luck' } });
+    });
+    await expect(going).rejects.toMatchObject({
+      reason: 'Codex stopped: no luck',
+    });
+    once(onUsed);
+  });
+  it('and when it is stopped', async () => {
+    const stop = new AbortController();
+    const { going, onUsed } = run(async (s) => {
+      s.say(begin);
+      request('r1');
+      return new Promise((_, reject) => {
+        s.o.signal!.addEventListener('abort', () => reject(new Error('gone')));
+        stop.abort();
+      });
+    }, stop.signal);
+    await expect(going).rejects.toMatchObject({ reason: 'stopped' });
+    once(onUsed);
+  });
+  it('has no euros when a model has no price', async () => {
+    const { going, onUsed } = run(async (s) => {
+      request('r0', 'gpt-nobody-knows');
+      return good(s);
+    });
+    await going;
+    expect(onUsed).toHaveBeenCalledWith({ tokens: 220, eur: null });
+  });
+});
+
+it('a name that is no Codex model starts nothing', async () => {
+  await expect(
+    agentCall(
+      { ...deps(good), sessionModels: () => [] },
+      { ...options(), project: 'c1', model: 'codex:gpt 6' },
+    ),
+  ).rejects.toMatchObject({ reason: 'Not a Codex model' });
+  expect(started).toBe(0);
+});
+
+describe('trying a model', () => {
+  it('is good when the answer holds the word of the file', async () => {
+    const r = await testCodexBot(
+      deps(async (s) => {
+        const read = await s.tool('read_file', { path: 'word.txt' });
+        const word = /[\da-f]{12}/.exec(read)![0];
+        // The word itself is not in what it was asked.
+        expect(s.o.input).not.toContain(word);
+        s.say(begin);
+        request('r1');
+        return s.say(...answer(`It is ${word}.`));
+      }),
+      MODEL,
+      path.join(root, 'test'),
+    );
+    expect(r).toBeNull();
+  });
+  it('is not good without it, with another model, or without Codex', async () => {
+    const test = (codex: (s: Seen) => Promise<string>) =>
+      testCodexBot(deps(codex), MODEL, path.join(root, 'test'));
+    expect(await test(good)).toEqual({
+      message: 'Codex answered, but did not read a file with Shellie’s tools',
+    });
+    expect(
+      await test(async (s) => {
+        request('r0', 'gpt-5.6-luna');
+        return good(s);
+      }),
+    ).toEqual({ message: 'Another model answered as well: gpt-5.6-luna' });
+    found = { found: false, version: null, path: null };
+    expect(await test(good)).toEqual({
+      message: 'Codex is not on this computer.',
+    });
+  });
+});

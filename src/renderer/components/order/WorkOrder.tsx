@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { botAgentOf, brainModelString } from '../../../shared/agentModel';
+import { brainAgentOf, brainModelString } from '../../../shared/agentModel';
 import {
   agentReady,
   NEWER_AGENT_WORDS,
@@ -106,6 +106,7 @@ function BrainLane({
 }) {
   const o = brain.options;
   const limit = brainLimitOf(o);
+  const second = o.secondModel ? brainAgentOf(o.secondModel) : null;
   const notReady = o.newerAgent ? NEWER_AGENT_WORDS : OLD_SKILLS;
   return (
     <WorkerLane
@@ -133,13 +134,13 @@ function BrainLane({
             : null
       }
       secondHeld={
-        o.secondModel &&
-        !agentReady({
-          ...brain,
-          options: { ...o, agent: botAgentOf(o.secondModel) },
-        })
-          ? notReady
-          : null
+        !o.secondModel
+          ? null
+          : !second
+            ? NEWER_AGENT_WORDS
+            : agentReady({ ...brain, options: { ...o, agent: second } })
+              ? null
+              : notReady
       }
       onSwap={() =>
         api()

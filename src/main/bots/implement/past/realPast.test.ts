@@ -12,6 +12,7 @@ import { runWithInput } from '../../../agents/run';
 import { cleanupTempRepos, makeRepo } from '../../../test-helpers/gitRepo';
 import { agentCall } from '../../agentCall';
 import { createPast } from './past';
+import { realCodex } from '../../../test-helpers/codex';
 
 /**
  * The test on the past for real, on closed issues of this repository: a real model and this checkout's history. It
@@ -145,6 +146,7 @@ describe.skipIf(!MODEL || ISSUES.length === 0)(
                   {
                     platform,
                     run: runWithInput,
+                    codex: realCodex(),
                     sessionModels: (sid) => reader.sessionModels(sid),
                     onUsed: (u) => {
                       used = u;

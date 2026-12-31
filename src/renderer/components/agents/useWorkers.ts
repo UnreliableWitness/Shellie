@@ -46,5 +46,9 @@ export function useWorkers(active: boolean): Record<BotAgent, string[]> {
   const of = (agent: BotAgent) => [
     ...new Set(all.filter((x) => x.agent === agent).map((x) => x.name)),
   ];
-  return { claude: of('claude'), opencode: of('opencode') };
+  return {
+    claude: of('claude'),
+    opencode: of('opencode'),
+    codex: of('codex'),
+  };
 }

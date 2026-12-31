@@ -4,7 +4,7 @@ import { AppSettingsSchema } from './usage';
 
 describe('AppSettingsSchema', () => {
   it('keeps bots with a model this Shellie cannot run', () => {
-    const model = 'codex:gpt-6.3-astra';
+    const model = 'agent-next:gpt-6.3-astra';
     const s = AppSettingsSchema.parse({
       version: 1,
       receiverPort: 4318,

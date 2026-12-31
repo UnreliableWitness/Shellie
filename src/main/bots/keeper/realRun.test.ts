@@ -23,6 +23,7 @@ import { botLimit } from '../limit';
 import { prepareRun } from '../prepare';
 import { keeperItem, lookClosed } from './keeper';
 import { noteRun, readKeeper } from './store';
+import { realCodex } from '../../test-helpers/codex';
 
 /**
  * One real Brain keeper run: the real Azure DevOps test project, a real model, the engine as the app runs it.
@@ -227,6 +228,7 @@ describe.skipIf(!MODEL)('a real Brain keeper run', () => {
             {
               platform: createPlatform(),
               run: runWithInput,
+              codex: realCodex(),
               sessionModels: (sid) => reader.sessionModels(sid),
               onUsed: (u) => {
                 used = u;

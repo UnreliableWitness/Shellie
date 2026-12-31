@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OUT_OF_USAGE } from '../brain/jobReason';
 import { BotCallFailed, BotWentQuiet } from '../bots/opencodeBot';
+import { CodexSessionReader } from '../budget/codexSessions';
 import { closedCodex, closedCodexArgs, TOOLS_TOKEN } from './closedCodex';
 import { setupReason } from '../bots/run/driver';
 import { ExitError, type runWithInput } from './run';
@@ -454,6 +455,29 @@ describe('closedCodex', () => {
     );
     expect(onUsing.mock.calls).toEqual([[[ONE]], [[ONE, ONE]]]);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('goes on when what it used cannot be read for once', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const lost = vi.fn();
+    process.on('unhandledRejection', lost);
+    try {
+      const read = vi
+        .spyOn(CodexSessionReader.prototype, 'read')
+        .mockRejectedValueOnce(new Error('EIO'));
+      const r = await call(async (s) => {
+        say(s, [started]);
+        used('r1');
+        await vi.advanceTimersByTimeAsync(5000);
+        await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+        await sleep(20);
+        return say(s, recorded('good').slice(1));
+      });
+      expect(r.requests).toEqual([ONE]);
+      expect(lost).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', lost);
+    }
   });
 
   it('leaves out what a session used before it went on', async () => {

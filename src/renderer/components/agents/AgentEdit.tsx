@@ -180,7 +180,12 @@ export function AgentEdit({
       )}
       <Fact name="Bots and brains">
         {workers === null ? (
-          `Not with ${tab}: they run on ${BOT_AGENTS.map((a) => BOT_AGENT_LABELS[a]).join(' or ')}.`
+          // Codex is not offered yet: Task 8 of the plan for bots on Codex lifts this.
+          `Not with ${tab}: they run on ${BOT_AGENTS.filter(
+            (a) => a !== 'codex',
+          )
+            .map((a) => BOT_AGENT_LABELS[a])
+            .join(' or ')}.`
         ) : (
           <>
             {workers.length > 0 ? `${words(workers)}. ` : 'None on it now. '}

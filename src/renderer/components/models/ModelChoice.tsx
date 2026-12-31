@@ -45,6 +45,21 @@ export function useAgents(): {
   return { listed, detected };
 }
 
+/** The models a person can pick for an agent. */
+export function modelsOf(
+  agent: BotAgent,
+  listed: string[] | null | undefined,
+): string[] {
+  switch (agent) {
+    case 'claude':
+      return CLAUDE_BOT_MODELS;
+    case 'opencode':
+      return listed ?? [];
+    case 'codex':
+      return [];
+  }
+}
+
 /** Why a model was not kept, naming it once: Try again tests that one, while the selects show the saved one. */
 export function failure(model: string, reason: string): string {
   const name = botModelLabel(model);
@@ -122,7 +137,7 @@ export function ModelChoice({
   // What "Test again" tests: the model that is shown, or the default a bot follows.
   const inUse = agent === DEFAULT ? (follow?.model ?? null) : ofAgent(saved);
   const shown = ofAgent(settled);
-  const list = agent === 'claude' ? CLAUDE_BOT_MODELS : (listed ?? []);
+  const list = agent === DEFAULT ? [] : modelsOf(agent, listed);
   const notListed = (m: string) =>
     agent === 'opencode' && !!listed && !listed.includes(m);
   const models =
@@ -218,7 +233,8 @@ export function ModelChoice({
                 )
               </option>
             )}
-            {BOT_AGENTS.map((a) => {
+            {/* Codex is not offered yet: Task 8 of the plan for bots on Codex lifts this. */}
+            {BOT_AGENTS.filter((a) => a !== 'codex').map((a) => {
               const missing = !!detected && !detected.agents[a].found;
               return (
                 // One that is not installed cannot be picked; the one in use stays shown.
