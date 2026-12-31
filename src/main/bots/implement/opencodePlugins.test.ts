@@ -139,6 +139,16 @@ describe('the OpenCode plugins of a repository', () => {
     );
   });
 
+  it.runIf(process.platform === 'darwin')(
+    'knows the top of the repository in another letter case',
+    async () => {
+      put('.opencode/plugin/x.js');
+      fs.mkdirSync(path.join(folder, 'shop/b'), { recursive: true });
+      git(path.join(folder, 'shop'), 'init', '-q');
+      expect(await pluginRefusal(path.join(folder, 'SHOP/b'))).toBeNull();
+    },
+  );
+
   it.skipIf(isWindows)('looks above the real folder of a link', async () => {
     put('real/.opencode/plugin/x.js');
     fs.mkdirSync(path.join(folder, 'real/a'));

@@ -1,8 +1,8 @@
+import { realpathSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { botAgentOf } from '../../../shared/bots';
-import { real } from '../../agents/opencodeUnattended';
 import { GitClient } from '../../services/GitClient';
 import { parseJsonc } from '../../jsonc';
 import { obj } from '../report';
@@ -64,6 +64,15 @@ export async function pluginIn(folder: string): Promise<string | null> {
   }
   return null;
 }
+
+/** As git gives it: with the letter case of the disk, and on Windows no short name (`RUNNER~1`). */
+const real = (p: string): string => {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    return p;
+  }
+};
 
 const whatIs = (file: string): string =>
   /(^|\/)opencode\.jsonc?$/.test(file) && !/\/plugins?\//.test(file)
