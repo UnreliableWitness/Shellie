@@ -1014,10 +1014,10 @@ describe('git_read stays in its own repository', () => {
         );
       });
       it('reads it when the two name each other from where they are', async () => {
-        writeFileSync(
-          path.join(linked, '.git'),
-          'gitdir: ../mine/.git/worktrees/linked\n',
-        );
+        const file = path.join(linked, '.git');
+        // Windows does not write over a hidden file, and git hides this one.
+        rmSync(file);
+        writeFileSync(file, 'gitdir: ../mine/.git/worktrees/linked\n');
         writeFileSync(path.join(own, 'gitdir'), '../../../../linked/.git\n');
         expect(await gives(rulesOf(linked), 'log')).toContain(
           'in the worktree',
@@ -1058,6 +1058,8 @@ describe('git_read stays in its own repository', () => {
           }[name]!;
           const before = name === '.git' ? 'gitdir: ' : '';
           for (const line of [`x/${to}`, `${posix(from!)}/x/${to}`]) {
+            // As above.
+            rmSync(file, { force: true });
             writeFileSync(file, `${before}${line}\n`);
             await refused(ELSEWHERE, linked);
           }
