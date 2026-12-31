@@ -216,10 +216,12 @@ describe('the guard for what an OpenCode run writes', () => {
 
   it.runIf(isWindows)('refuses a name that Windows would change', () =>
     inRun(job(), async (tries) => {
-      for (const to of ['sources./a.md', 'wiki/way-a.md ', 'wiki/a.md:x'])
-        expect(await tries('apply_patch', move(to))).toBe(
+      for (const filePath of ['sources./a.md', 'wiki/way-a.md ', 'wiki/a.md:x'])
+        expect(await tries('write', { filePath }), filePath).toBe(
           'Shellie does not allow this: this name cannot be used',
         );
+      // OpenCode leaves out the space at the end of a name in a patch.
+      expect(await tries('apply_patch', move('wiki/way-a.md '))).toBe(CLOSED);
     }),
   );
 });
