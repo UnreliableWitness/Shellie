@@ -2576,8 +2576,10 @@ describe('asking for a change to a proposal', () => {
         const r = await dreamWithThree();
         agent((wt) => touch(wt));
         const rmdir = fsp.rmdir;
+        // As `removeTree` names it: on Windows with a prefix.
+        const removed = path.toNamespacedPath(path.resolve(r.worktreePath));
         const spy = vi.spyOn(fsp, 'rmdir').mockImplementation((p) =>
-          String(p) === r.worktreePath
+          String(p) === removed
             ? Promise.reject(
                 Object.assign(new Error('EIO: rmdir private-plan'), {
                   code: 'EIO',
