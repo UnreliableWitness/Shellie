@@ -3,7 +3,11 @@ import { taskLine } from '../../../shared/agentRoles';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { BrainOptionsSchema, type BrainView } from '../../../shared/brain';
+import {
+  BrainOptionsSchema,
+  type BrainView,
+  NEWER_AGENT_WORDS,
+} from '../../../shared/brain';
 import type { BotsSettings } from '../../../shared/bots';
 import type { BotCard } from '../../../shared/botView';
 import type { RoomToday } from '../../../shared/roomToday';
@@ -457,3 +461,60 @@ describe('the row of tasks without an order', () => {
     expect(row.own).toBe(false);
   });
 });
+
+it('says that the brain is held for an agent this Shellie does not know', async () => {
+  show({ brain: { agent: 'codex-next', secondModel: 'claude-code:haiku' } });
+  const l = await lane('Brain Shop');
+  expect(l).toHaveTextContent(NEWER_AGENT_WORDS);
+  expect(l).not.toHaveTextContent('skills first');
+});
+
+it('names no model for a held brain, and picking Sonnet frees it', async () => {
+  const picked: unknown[][] = [];
+  show({
+    brain: { agent: 'codex-next' },
+    api: {
+      'brain:model': (...args) => {
+        picked.push(args);
+        return { ok: true };
+      },
+    },
+  });
+  const l = await lane('Brain Shop');
+  expect(cards(l)[0]).toContain('Unknown agent');
+  expect(cards(l)[0]).not.toContain('Sonnet');
+  expect(l).not.toHaveTextContent('A model for each kind of work');
+  await userEvent.click(inLane(l, /^Brain Shop, 1/));
+  await userEvent.click(inLane(l, 'Claude Code'));
+  await userEvent.click(inLane(l, 'Sonnet'));
+  await waitFor(() =>
+    expect(picked).toEqual([['b1', null, 'claude-code:sonnet']]),
+  );
+});
+
+it('puts the second model of a held brain first', async () => {
+  const swapped: unknown[] = [];
+  show({
+    brain: { agent: 'codex-next', secondModel: 'claude-code:haiku' },
+    api: { 'brain:swap': (id) => void swapped.push(id) },
+  });
+  const l = await lane('Brain Shop');
+  await userEvent.click(inLane(l, /^Brain Shop, 2/));
+  await userEvent.click(inLane(l, 'Move earlier'));
+  await waitFor(() => expect(swapped).toEqual(['b1']));
+});
+
+it.each([
+  ['a held brain', { agent: 'codex-next' }],
+  ['a brain on a known agent', {}],
+])(
+  'does not offer to put a second model it cannot run first, for %s',
+  async (_of, options) => {
+    show({ brain: { ...options, secondModel: 'codex:gpt-6.3-astra' } });
+    const l = await lane('Brain Shop');
+    await userEvent.click(inLane(l, /^Brain Shop, 2/));
+    expect(
+      within(l).queryByRole('button', { name: 'Move earlier' }),
+    ).not.toBeInTheDocument();
+  },
+);

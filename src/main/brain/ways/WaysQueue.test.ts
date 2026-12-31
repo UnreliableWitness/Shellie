@@ -1088,3 +1088,34 @@ describe('what a finished task taught', () => {
     expect(next.pending()).toHaveLength(1);
   });
 });
+
+describe('sessions of an agent only a newer Shellie knows', () => {
+  it('leaves them out and keeps the rest of the file', async () => {
+    const theirs = { agent: 'x', id: 's2' };
+    await fs.writeFile(
+      file,
+      JSON.stringify({
+        format: 1,
+        pending: [
+          {
+            ...work({ sessions: [{ agent: 'claude', id: 's1' }] }),
+            sessions: [{ agent: 'claude', id: 's1' }, theirs],
+            failures: 0,
+          },
+          // Nothing of this one can be read here: there is nothing to run.
+          { ...work({ work: 'item-8' }), sessions: [theirs], failures: 0 },
+        ],
+        givenUp: [{ ...work({ work: 'item-9' }), sessions: [theirs] }],
+        read: { b1: ['s0'] },
+        staged: {},
+      }),
+    );
+    const q = new WaysQueue(file);
+    await q.load();
+    expect(q.pending().map((w) => [w.work, w.sessions])).toEqual([
+      ['item-7', [{ agent: 'claude', id: 's1' }]],
+    ]);
+    expect(q.givenUp('b1')).toEqual([]);
+    expect(await fs.readdir(dir)).toEqual(['ways.json']);
+  });
+});

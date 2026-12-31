@@ -3,7 +3,11 @@ import userEvent from '@testing-library/user-event';
 import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentsDetected } from '../../../shared/agents';
-import type { AdoWiki, BrainView } from '../../../shared/brain';
+import {
+  type AdoWiki,
+  type BrainView,
+  NEWER_AGENT_WORDS,
+} from '../../../shared/brain';
 import type { Connection } from '../../../shared/types';
 import { useStore } from '../../store';
 import { installFakeApi } from '../../test-helpers/fakeApi';
@@ -556,6 +560,22 @@ describe('archiving', () => {
     });
     render(<BrainsForConnection connection={conn} />);
     expect(await screen.findByText('Update skills first')).toBeInTheDocument();
+  });
+
+  it('says that a brain runs on an agent this Shellie does not know', async () => {
+    installFakeApi({
+      'brain:list': () => [
+        {
+          ...brain,
+          options: { ...brain.options, newerAgent: 'codex-next' },
+        } as unknown as BrainView,
+      ],
+    });
+    render(<BrainsForConnection connection={conn} />);
+    expect(await screen.findByText(NEWER_AGENT_WORDS)).toBeInTheDocument();
+    expect(screen.queryByText('Update skills first')).not.toBeInTheDocument();
+    expect(screen.getByText('an unknown agent')).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('Claude Code · Sonnet');
   });
 
   it('has no hint for a ready OpenCode brain or a Claude one below version 7', async () => {

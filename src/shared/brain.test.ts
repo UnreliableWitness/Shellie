@@ -3,6 +3,8 @@ import {
   BRAIN_AGENT_LABELS,
   BrainOptionsSchema,
   BrainSchema,
+  BrainsFileSchema,
+  agentReady,
   BrainStateSchema,
   BRAIN_JOB_KINDS,
   findingKey,
@@ -20,6 +22,7 @@ import {
   isLongRead,
   SourceTypeSchema,
 } from './brain';
+import { brainModelPatch, brainModels } from './brainWork';
 
 describe('brain shared types', () => {
   it('knows the ontology from templates v18', () => {
@@ -162,5 +165,82 @@ describe('tidy', () => {
       'stale',
     ]);
     expect(BRAIN_JOB_KINDS).toContain('tidy');
+  });
+});
+
+describe('a brain from a newer Shellie', () => {
+  const stored = {
+    id: 'b1',
+    name: 'Acme',
+    connectionId: 'c1',
+    project: 'Acme',
+    path: '/x',
+    createdAt: 't',
+  };
+  const tab = { id: 't', label: 'Brain' };
+  const newer = () =>
+    BrainSchema.parse({
+      ...stored,
+      options: { agent: 'codex-next', dailyTokenCap: 7 },
+    });
+
+  it('keeps a brain whose agent only a newer Shellie knows, and holds its jobs', () => {
+    const b = newer();
+    expect(b.options).toMatchObject({
+      agent: 'claude',
+      newerAgent: 'codex-next',
+      dailyTokenCap: 7,
+    });
+    expect(agentReady(b)).toBe(false);
+  });
+
+  it('still holds it after a save', () => {
+    const saved = JSON.stringify({ brains: [newer()] });
+    const [b] = BrainsFileSchema.parse(JSON.parse(saved)).brains;
+    expect(b!.options.newerAgent).toBe('codex-next');
+    expect(agentReady(b!)).toBe(false);
+  });
+
+  it('goes back to that agent once this Shellie knows it', () => {
+    const o = BrainOptionsSchema.parse({
+      agent: 'claude',
+      newerAgent: 'opencode',
+    });
+    expect(o.agent).toBe('opencode');
+    expect(o.newerAgent).toBeUndefined();
+  });
+
+  it('has no model for any work meanwhile', () => {
+    const o = {
+      ...newer().options,
+      workModels: { reading: 'claude-code:opus' },
+    };
+    expect(brainModels(o)).toEqual([null]);
+  });
+
+  it('forgets it when a person picks another model', () => {
+    const o = newer().options;
+    for (const model of ['claude-code:opus', 'zai/glm-5']) {
+      const picked = BrainOptionsSchema.parse({
+        ...o,
+        ...brainModelPatch(o, null, model),
+      });
+      expect(picked.newerAgent).toBeUndefined();
+    }
+    // A model for one kind of work does not say what the brain runs on.
+    expect(
+      brainModelPatch(o, 'reading', 'claude-code:opus'),
+    ).not.toHaveProperty('newerAgent');
+  });
+
+  it('leaves out a brain terminal of an unknown agent', () => {
+    expect(
+      BrainSchema.parse({ ...stored, terminal: { ...tab, kind: 'x' } })
+        .terminal,
+    ).toBeNull();
+    expect(
+      BrainSchema.parse({ ...stored, terminal: { ...tab, kind: 'claude' } })
+        .terminal,
+    ).toMatchObject({ kind: 'claude' });
   });
 });

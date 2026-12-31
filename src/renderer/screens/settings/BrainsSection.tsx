@@ -5,6 +5,7 @@ import { useEffect, useId, useState, type ReactNode } from 'react';
 import type { AgentsDetected } from '../../../shared/agents';
 import {
   agentReady,
+  NEWER_AGENT_WORDS,
   BRAIN_AGENT_LABELS,
   writeReady,
   type Brain,
@@ -52,6 +53,7 @@ const TOGGLES: {
     | 'model'
     | 'secondModel'
     | 'agent'
+    | 'newerAgent'
     | 'opencodeModel'
     | 'workModels'
   >;
@@ -414,7 +416,11 @@ function BrainCard({ brain }: { brain: BrainView }) {
           </button>
         </span>
         {!agentReady(brain) ? (
-          <span className="small muted">Update skills first</span>
+          <span className="small muted">
+            {brain.options.newerAgent
+              ? NEWER_AGENT_WORDS
+              : 'Update skills first'}
+          </span>
         ) : null}
       </div>
       <div className="actions">

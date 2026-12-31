@@ -53,7 +53,7 @@ const task = (over: Partial<TaskView> = {}) =>
 const onTerminal = vi.fn();
 const brain = brainView({ id: 'b1', name: 'Acme' });
 
-function show(handlers: FakeHandlers = {}, t: TaskView = task()) {
+function show(handlers: FakeHandlers = {}, t: TaskView = task(), of = brain) {
   const a = installFakeApi({
     'brain:pages': () => pages,
     'brain:relevant': () => ['wiki/scope.md'],
@@ -66,7 +66,7 @@ function show(handlers: FakeHandlers = {}, t: TaskView = task()) {
     reading: [],
   });
   render(
-    <BrainTab brain={brain} taskId="t1" hasAgentTab onTerminal={onTerminal} />,
+    <BrainTab brain={of} taskId="t1" hasAgentTab onTerminal={onTerminal} />,
   );
   return a;
 }
@@ -75,6 +75,16 @@ beforeEach(() => onTerminal.mockReset());
 afterEach(cleanup);
 
 describe('BrainTab', () => {
+  it('does not name Claude Code for a brain on an agent only a newer Shellie knows', () => {
+    show({}, task(), {
+      ...brain,
+      options: { ...brain.options, newerAgent: 'codex-next' },
+    });
+    const ask = screen.getByRole('region', { name: '1 · Ask' });
+    expect(ask).toHaveTextContent("brain's agent (an unknown agent)");
+    expect(ask).not.toHaveTextContent('Claude Code');
+  });
+
   it('says what the brain is and names the work item', async () => {
     show();
     expect(

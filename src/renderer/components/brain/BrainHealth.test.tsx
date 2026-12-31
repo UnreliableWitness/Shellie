@@ -1,3 +1,4 @@
+import { NEWER_AGENT_WORDS } from '../../../shared/brain';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -154,6 +155,15 @@ describe('BrainHealth', () => {
       screen.getByRole('button', { name: 'Update skills and tidy' }),
     );
     await waitFor(() => expect(calls(a, 'brain:tidy')).toEqual([['b1']]));
+  });
+
+  it('a brain held for a newer agent does not ask for a skills update', () => {
+    installFakeApi({});
+    const b = brainWith({});
+    b.health!.queueHeld = NEWER_AGENT_WORDS;
+    render(<BrainHealth brain={b} />);
+    expect(health()).toHaveTextContent(NEWER_AGENT_WORDS);
+    expect(health()).not.toHaveTextContent('Update skills');
   });
 
   it('a brain whose skills a newer Shellie wrote offers no update', () => {

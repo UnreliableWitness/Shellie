@@ -64,6 +64,7 @@ import { brainAskKey, brainJobKey, dreamAskKey } from './shared/askProgress';
 import { AskThreadStore } from './main/brain/askThreads';
 import {
   agentReady,
+  NEWER_AGENT_WORDS,
   brainTaskId,
   projectReady,
   type Brain,
@@ -2093,8 +2094,9 @@ async function boot(): Promise<void> {
       now: () => Date.now(),
       heldReason: (id) => {
         const b = brains.get(id);
-        return b && shellieOutdated(b)
-          ? newerShellieWords(b)
+        if (b && shellieOutdated(b)) return newerShellieWords(b);
+        return b?.options.newerAgent
+          ? NEWER_AGENT_WORDS
           : "The brain's skills are out of date. Update them on the brain's page first.";
       },
       costOf: (id, _sessionId, since) =>

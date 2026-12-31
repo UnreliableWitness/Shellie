@@ -150,6 +150,44 @@ describe('TaskStore', () => {
     expect(t.reopenAgent).toBeUndefined();
   });
 
+  it('leaves out the agent of a build it does not know and keeps the task', async () => {
+    const file = tmp();
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        repos: [],
+        tasks: [
+          {
+            id: 't1',
+            repoId: 'r1',
+            name: 'From a newer Shellie',
+            workItem: null,
+            slug: 'newer',
+            branch: 'task/newer',
+            worktreePath: '/wt/newer',
+            baseRef: 'origin/main',
+            status: 'ready',
+            setup: {
+              copy: false,
+              commands: [],
+              startClaude: false,
+              openShell: false,
+            },
+            terminals: [],
+            botAgent: 'x',
+            createdAt: '2026-10-01T00:00:00.000Z',
+            finishedAt: null,
+          },
+        ],
+      }),
+    );
+    const store = new TaskStore(file);
+    expect(await store.load()).toEqual({ recovered: false });
+    expect(store.state.tasks[0]!.botAgent).toBeUndefined();
+  });
+
   it('still takes a tab without a kind for a damaged file', async () => {
     const file = tmp();
     const store = new TaskStore(file);
