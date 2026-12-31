@@ -361,6 +361,16 @@ describe('a run from before a failed try was not billed', () => {
     },
   );
 
+  it('a failed try that stands as not billable stays that, and is not sent again', async () => {
+    const { before, sentAgain } = await updated(
+      [old('r1', { try: true })],
+      'tried',
+    );
+    expect(before.map((r) => r.billable)).toEqual([false]);
+    expect(kept.all()).toEqual(before);
+    expect(sentAgain).toEqual([]);
+  });
+
   it('one that ended well, a draft’s, or one that was posted follows the rule there was, at once', async () => {
     const { sentAgain } = await updated(
       [
