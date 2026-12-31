@@ -25,7 +25,7 @@ import type { Platform } from '../platform/Platform';
 import { PageSettingsUnread } from '../services/effectiveConfig';
 import { GitError, type GitClient } from '../services/GitClient';
 import { GIT_TOUCHED, isOwnWorktree } from '../services/gitFiles';
-import { changedLinks } from '../services/links';
+import { changedLinks, removeLinks } from '../services/links';
 import type { runWithInput } from '../agents/run';
 import type { DreamStore } from './DreamStore';
 import {
@@ -384,10 +384,11 @@ export class DreamRunner {
       );
     m.folders = open;
     /** An end without a result still says what it met. */
-    const nothing = (links: string[], brainLinks: string[]): DreamOutcome => {
+    const nothing = (
+      links: NonNullable<DreamResult['links']>,
+    ): DreamOutcome => {
       const note = linkNotes({
         links,
-        brainLinks,
         linkedFolders: m.material.mode === 'brain-only' ? [] : linked,
       }).join(' ');
       return { outcome: 'nothing', ...(note ? { note } : {}) };
@@ -466,8 +467,13 @@ export class DreamRunner {
           });
     await writeRuleWays(m.dataDir, ways, new Date(m.startedAt).toISOString());
     const brainConfig = brainGitConfig(config);
+    // The links its runs made, by worktree: removed before git looks at it.
+    const made = new Map<string, Set<string>>();
     const changesOf = (worktree: string, reason: string, c = config) =>
       step(reason, async () => {
+        const links = made.get(worktree) ?? new Set();
+        for (const l of await removeLinks(worktree)) links.add(l);
+        made.set(worktree, links);
         const paths = await changedPaths(git, worktree, c);
         return { paths, snap: await snapshot(worktree, paths) };
       });
@@ -487,7 +493,7 @@ export class DreamRunner {
     await this.run(m, 'propose', proposePrompt(prompt));
     const proposed = await this.report(m);
     m.sightings = proposed.sightings;
-    if (proposed.proposals.length === 0) return nothing([], []);
+    if (proposed.proposals.length === 0) return nothing([]);
     const before = await changes();
     const brainBefore = await brainChanges();
     // What the propose run changed, for the check run: the worktree already holds it, the sources as they were are
@@ -534,7 +540,7 @@ export class DreamRunner {
     const moved = await step(REASON.changes, () =>
       changedLinks(
         runIn(git, m.worktree, config),
-        m.worktree,
+        [...(made.get(m.worktree) ?? [])],
         baseSha,
         after.paths,
       ),
@@ -543,12 +549,16 @@ export class DreamRunner {
       brainAfter
         ? changedLinks(
             runIn(git, m.brainWorktree, brainConfig),
-            m.brainWorktree,
+            [...(made.get(m.brainWorktree) ?? [])],
             brainBase,
             brainAfter.paths,
           )
         : { links: [], paths: [] },
     );
+    const links = [
+      ...moved.links,
+      ...brainMoved.links.map((l) => ({ ...l, brain: true })),
+    ];
     const others = (paths: string[], links: { paths: string[] }) =>
       paths.filter((p) => !links.paths.includes(p));
     const { allowed, outside } = splitAllowed(
@@ -717,8 +727,7 @@ export class DreamRunner {
           brainConfig,
         ),
       );
-    if (groups.length === 0 && brainGroups.length === 0)
-      return nothing(moved.links, brainMoved.links);
+    if (groups.length === 0 && brainGroups.length === 0) return nothing(links);
 
     const proposals: DreamProposal[] = [];
     for (const [i, g] of groups.entries()) {
@@ -803,10 +812,7 @@ export class DreamRunner {
         ...(brainSplit.outside.length > 0
           ? { brainReverted: brainSplit.outside }
           : {}),
-        ...(moved.links.length > 0 ? { links: moved.links } : {}),
-        ...(brainMoved.links.length > 0
-          ? { brainLinks: brainMoved.links }
-          : {}),
+        ...(links.length > 0 ? { links } : {}),
         ...(linked.length > 0 && m.material.mode !== 'brain-only'
           ? { linkedFolders: linked }
           : {}),

@@ -67,6 +67,7 @@ import { ASK_LEFT_BY_QUIT } from './startDreams';
 realGitFor(
   // The in-memory git keeps no links.
   'a link',
+  'a proposal of an older dream that changes a link',
   'a dream result',
   'dream:diff and dream:file',
   'sending a dream (Create pull request)',
@@ -500,6 +501,27 @@ describe('dream:save', () => {
   const wider = (d: DreamingSettings): DreamingSettings => ({
     ...d,
     repos: { r1: { on: true, folders: ['.apm', 'AGENTS.md'], brain: false } },
+  });
+
+  it('forgets why a repo failed when its folders change, and only then', async () => {
+    await setDreaming(ready({ enabled: true }));
+    for (let i = 0; i < 3; i++) await store.failed('r1', 'a is a link to b.');
+    const save = (over: Partial<DreamingSettings>) =>
+      api().handlers['dream:save'](
+        P,
+        { ...ready({ enabled: true }), ...over },
+        true,
+      );
+    await save({ idleMinutes: 45 });
+    expect(store.repo('r1')).toMatchObject({ failures: 3 });
+    await save({
+      repos: { r1: { on: true, folders: ['AGENTS.md'], brain: false } },
+    });
+    expect(store.repo('r1')).toMatchObject({
+      failures: 0,
+      lastFailureAt: null,
+      lastFailure: null,
+    });
   });
 
   it('applies a narrowing change while on without the tick', async () => {
@@ -1942,6 +1964,47 @@ describe('before the old setup is split over the projects', () => {
   });
 });
 
+describe('a proposal of an older dream that changes a link', () => {
+  /** The second proposal changes a link of the repository, as a dream of an earlier version could. */
+  const older = async () => {
+    git(repoPath, 'config', 'core.symlinks', 'false');
+    mkdirSync(path.join(repoPath, '.apm', 'rules'), { recursive: true });
+    commitLink(repoPath, '.apm/rules/b.md', 'a.md');
+    return dreamWithThree();
+  };
+  const WORDS =
+    '“Rule 2” changes a link, and a dream may not change a link. Drop it, then try again.';
+
+  it('is not opened as a task or sent, and the rest is once it is dropped', async () => {
+    const r = await older();
+    const a = api();
+    const send = vi.fn(async () => ({ as: 'pushed' as const }));
+    await expect(a.handlers['dream:openAsTask']('r1')).rejects.toThrow(WORDS);
+    await expect(a.publish('r1', send)).rejects.toThrow(WORDS);
+    expect(send).not.toHaveBeenCalled();
+    expect(store.repo('r1').result).toMatchObject({ repoDone: null });
+    expect(existsSync(r.worktreePath)).toBe(true);
+    await a.handlers['dream:drop']('r1', 'p2', true);
+    await a.publish('r1', send);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it('is not opened when it renamed one', async () => {
+    const r = await older();
+    const wt = r.worktreePath;
+    git(wt, 'reset', '-q', '--hard', r.baseSha);
+    git(wt, 'mv', '.apm/rules/b.md', '.apm/rules/z.md');
+    git(wt, 'commit', '-q', '-m', 'dream: Rule 2');
+    const commit = git(wt, 'rev-parse', 'HEAD').trim();
+    await store.updateResult('r1', r.id, (x) => {
+      x.proposals[1].commit = commit;
+    });
+    await expect(api().handlers['dream:openAsTask']('r1')).rejects.toThrow(
+      WORDS,
+    );
+  });
+});
+
 describe('sending a dream (Create pull request)', () => {
   const pr = { id: 7, url: 'https://example.invalid/pullrequest/7' };
   const subjects = (from: string, to: string) =>
@@ -2483,10 +2546,10 @@ describe('asking for a change to a proposal', () => {
       note(data, { note: 'An answer.' });
     });
     await ask(a);
-    // For git's own files, and for links before it is put back.
-    expect(walks()).toBe(during[0] + 2);
+    // For git's own files, for links before git runs, and for links before it is put back.
+    expect(walks()).toBe(during[0] + 3);
     await a.handlers['dream:diff']('r1', 'p2');
-    expect(walks()).toBe(during[0] + 2);
+    expect(walks()).toBe(during[0] + 3);
   });
 
   it.each(['stopped', 'timed out'])(

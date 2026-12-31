@@ -658,18 +658,24 @@ describe('DreamScreen', () => {
   it('names the links it put back, what it put back in the brain, and allowed folders that are links', async () => {
     fakeMain(
       twoProposals({
-        links: ['CLAUDE.md'],
-        brainLinks: ['wiki/a.md'],
+        links: [
+          { path: 'CLAUDE.md' },
+          { path: 'new.md', made: true },
+          { path: 'wiki/a.md', brain: true },
+        ],
         brainReverted: ['index.md'],
         linkedFolders: [
           { folder: '.claude/skills', to: '.agents/skills' },
           { folder: 'away', to: null },
+          { folder: 'rules', to: '.apm/rules', allowed: true },
         ],
       }),
     );
     render(<DreamScreen repoId="r1" />);
     for (const words of [
       'Links it changed were put back: CLAUDE.md, wiki/a.md in the brain. A dream changes the file a link leads to, never the link.',
+      'Links it made were removed: new.md. A dream may not make one.',
+      'rules is a link to .apm/rules, which is allowed already. Remove rules.',
       'Changes in the brain outside its pages were removed: index.md',
       '.claude/skills is a link to .agents/skills. Allow .agents/skills instead.',
       'away is a link to a place that a dream may not change. Choose another folder.',

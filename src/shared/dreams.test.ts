@@ -17,6 +17,7 @@ import {
   DreamEvidenceSchema,
   DreamRepoStateSchema,
   isBrainKind,
+  linkNotes,
   widens,
   widenings,
   type DreamingSettings,
@@ -637,5 +638,19 @@ describe('isTaken', () => {
     expect(isTaken(open, { ...brain, skipped: true })).toBe(false);
     expect(isTaken(open, { ...brain, skipped: false })).toBe(true);
     expect(isTaken(done, brain)).toBe(true);
+  });
+});
+
+describe('linkNotes', () => {
+  it('says first what a person has to do: the folders', () => {
+    expect(
+      linkNotes({
+        links: [{ path: 'a.md' }],
+        linkedFolders: [{ folder: 'b', to: 'c' }],
+      }),
+    ).toEqual([
+      'b is a link to c. Allow c instead.',
+      'Links it changed were put back: a.md. A dream changes the file a link leads to, never the link.',
+    ]);
   });
 });

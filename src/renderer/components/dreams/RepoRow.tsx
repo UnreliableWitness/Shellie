@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  isAllowed,
   linkedWords,
   type DreamingSettings,
   type DreamView,
@@ -45,7 +46,13 @@ export function RepoRow({
         .invoke('dream:folderExists', repo.id, value)
         .catch(() => true);
       if (typeof exists === 'object') {
-        setProblem(linkedWords(exists.link));
+        setProblem(
+          linkedWords(
+            exists.link,
+            undefined,
+            exists.link !== null && isAllowed(folders, exists.link),
+          ),
+        );
         return;
       }
       if (!exists) {

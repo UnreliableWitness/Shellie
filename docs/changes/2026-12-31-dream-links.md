@@ -15,14 +15,18 @@ did not: a dream's worktree had real links, so a dream could also change files o
   has it too.
 - **A dream never changes a link.** When it edits such a small file, or puts something in its place, Shellie puts the link back
   and names it on the dream's page, for the repository and for the brain. The same goes for an ask: the link is under "Left as
-  they were". When a link was all the dream changed, the journal says so. A dream is now told to change the file a link leads
-  to instead, if it may. Before this, a rule added to `CLAUDE.md` could break that file where it is a link to `AGENTS.md`.
-- **Add to the brain refuses a changed link too**, and asks you to drop that proposal first.
+  they were". A link the dream made is removed. When links were all it changed, the journal says so. A dream is now told to
+  change the file a link leads to instead, if it may. Before this, a rule added to `CLAUDE.md` could break that file where it
+  is a link to `AGENTS.md`.
+- **A proposal that changes a link goes nowhere.** An older dream can still have one. Add to the brain, sending the dream and
+  opening it as a task refuse it, name the proposal and ask you to drop it.
 - **What a dream put back in the brain is now named on its page**, as it already was for the repository.
 - **An allowed folder that is a link is said so**: "This is a link to .agents/skills. Allow .agents/skills instead." You see it
   when you add the folder, and with the result of a dream. Shellie never follows the link unasked. A dream with other
   allowed folders goes on without this one; with none left it does not start, and says why. An ask does the same. `.apm` is
-  no longer suggested when it is a link.
+  no longer suggested when it is a link. When the folder it leads to is allowed already, it says so, and asks you to remove
+  the link from the list.
+- **A repository forgets its earlier failures when you change its folders**, whatever they were, so it dreams again by itself.
 - **Dreams that are already open are put right.** Before an ask about a dream starts, after it ends, and on undo and redo, the
   links in the worktrees are removed, never what they lead to, and git writes them again as small files. Proposals, undo and
   redo are commits, so they stay as they were. A worktree that is made again after an ask has small files from the start.
@@ -39,15 +43,16 @@ Your own checkout, your tasks and terminals, and the brain's own folder are not 
 
 ## Known gaps
 
+- **With only linked folders left, a dream does not start**, also when it may update the brain. It says so on the Dreams page.
 - **A folder that was allowed before and is a link is only said at the next dream**, not on the setup page.
-- **Undo, redo and the end of an ask look through the worktree once more** than before.
+- **Undo and redo look through the worktree once more than before**, the end of an ask twice, and a dream once after each run.
 
 ## What was verified
 
 - With real git: links to a file and to a folder outside, in the repository and in the brain, for a dream, for an ask about a
   dream that was open already (with undo and redo), for an ask about a brain page, and for a worktree made again. What they lead
   to was unchanged each time, and the commits still hold links. The tests failed before the change.
-- Also with real git: a link that a dream, an ask or a repair edited or made a folder of, and allowed folders that lead to another
+- Also with real git: a link that was edited, deleted, renamed, or replaced by a file or a folder, and a file or folder made a link; and allowed folders that lead to another
   folder, by way of a second link, outside the repository, to a closed folder, and in a circle.
 - The real OpenCode 1.19.3 on macOS with a stand-in for the model, so without an account or cost
   (`src/main/bots/opencodeLimits.test.ts`): what a dream wrote stayed in its worktree.

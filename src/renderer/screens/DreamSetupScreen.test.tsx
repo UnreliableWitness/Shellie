@@ -544,6 +544,23 @@ describe('DreamSetupScreen: steps', () => {
     },
   );
 
+  it('says so when the folder a link leads to is allowed already', async () => {
+    open(viewOf(ready()), {
+      'dream:folderExists': () => ({ link: '.apm/skills' }),
+    });
+    render(<DreamSetupScreen />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Add folder for portal' }),
+    );
+    await userEvent.type(
+      screen.getByLabelText('Folder for portal'),
+      '.claude/skills{Enter}',
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /^This is a link to \.apm\/skills, which is allowed already\.$/,
+    );
+  });
+
   it('accepts minutes from 1 to 120 only', async () => {
     const a = open(viewOf(ready()));
     render(<DreamSetupScreen />);

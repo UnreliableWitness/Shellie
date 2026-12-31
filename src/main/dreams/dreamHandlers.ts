@@ -75,6 +75,8 @@ import {
   unattendedConfig,
   brainGitConfig,
   dropWorktree,
+  changesLink,
+  changesLinkWords,
   folderLink,
   openFolders,
   runIn,
@@ -989,6 +991,24 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       ? (await brainLive(r, dir)) === 'live'
       : repoWorktree === 'live';
 
+  /** Refuses what is about to leave the dream while one of its proposals changes a link, naming that one. */
+  const refuseLinks = async (
+    repo: Repo,
+    kept: DreamProposal[],
+    dir: string,
+    failed: string,
+  ) => {
+    if (kept.some((p) => !FULL_SHA.test(p.commit))) throw refuse(MISMATCH);
+    const p = await changesLink(
+      runIn(d.git, repo.path, unattendedConfig(path.join(dir, 'hooks'))),
+      kept,
+    ).catch((e: unknown) => {
+      console.error('[dreams] the proposals could not be read', e);
+      throw refuse(failed);
+    });
+    if (p) throw refuse(changesLinkWords(p));
+  };
+
   /** The repo's kept proposals: what its worktree and branch are built from. */
   const keptOf = (r: DreamResult) => keptOn(r, 'repo');
 
@@ -1045,11 +1065,13 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     const said = await readNote(r.dataDir);
     // Allowed at the start and still at the end, as in a dream.
     const still = new Set(a.brain ? brainFoldersOf(repo) : foldersOf(repo));
+    // The links it made are removed before git looks at the worktree.
+    const madeLinks = await removeLinks(wt);
     const changed = await changedPaths(d.git, wt, config);
     // A link is never an ask's to move, as in a dream.
     const moved = await changedLinks(
       runIn(d.git, wt, config),
-      wt,
+      madeLinks,
       'HEAD',
       changed,
     );
@@ -1065,7 +1087,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     const mine = allowed.filter((f) => !theirs.has(f));
     // Not undone one by one: only `mine` goes into the commit, and the rebuild below leaves nothing else.
     const reverted = [
-      ...moved.links,
+      ...moved.links.map((l) => l.path),
       ...outside,
       ...allowed.filter((f) => theirs.has(f)),
     ]
@@ -1605,6 +1627,19 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           // While dreaming is off nothing is sent: switching on is confirmed with every tick in its sentence.
           return narrowed(confirmedBrains(merged));
         });
+        // What a repo failed for says nothing of its new folders: it dreams again by itself. (Its state is loaded once
+        // the scheduler started.)
+        if (d.scheduler())
+          for (const [id, r] of Object.entries(saved.repos)) {
+            const was = before.repos[id]?.folders;
+            if (
+              was &&
+              d.store.repo(id).failures > 0 &&
+              (was.length !== r.folders.length ||
+                was.some((f) => !r.folders.includes(f)))
+            )
+              await d.store.forgetFailures(id);
+          }
         const wasOn = before.enabled;
         // As `dream:switchOff`: no more calls once dreaming is off or the running dream's repo is unticked.
         const running = status(project)?.running ?? null;
@@ -1983,6 +2018,9 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
             if (!brainOpen(r)) await discard(repoId, r, dir);
             throw refuse('Nothing left to open');
           }
+          const from = repoOf(repoId);
+          if (!from) throw refuse(OPEN_FAILED);
+          await refuseLinks(from, kept, dir, OPEN_FAILED);
           // A second call after a failed removal finds the branch built already. Without a live worktree there is
           // nothing to build in: it goes on only when the branch is built.
           if (!(await built(r, kept, dir))) {
@@ -2229,6 +2267,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
         const kept = keptOf(r);
         const dropped = r.proposals.filter((p) => p.dropped);
         if (kept.length === 0) throw refuse('Nothing left to push');
+        await refuseLinks(repo, kept, dir, PUBLISH_FAILED);
         if (!(await built(r, kept, dir)))
           await rebuild(repoTree(r), kept, PUBLISH_FAILED);
         const sent = await send({

@@ -2,7 +2,8 @@
  * Add to the brain (spec section 5): the kept brain proposals of a dream go onto the brain's HEAD in one
  * `Brain: dream:` commit, with the dream note, the raised conflicts, the index and one log line.
  *
- * Messages are fixed phrases (`TO_BRAIN`): never git's own errors, a path or any brain or session text.
+ * Messages are fixed phrases (`TO_BRAIN`), or name a proposal by its title (`changesLinkWords`): never git's own errors,
+ * a path or any brain or session text.
  */
 
 import fs from 'node:fs/promises';
@@ -39,10 +40,11 @@ import {
 import { withBrainLock, writeState } from '../brain/state';
 import { pathExists } from '../fsRetry';
 import { configFlags, type GitClient } from '../services/GitClient';
-import { linksAt } from '../services/links';
 import {
   authorConfig,
   brainGitConfig,
+  changesLink,
+  changesLinkWords,
   commitSubject,
   unattendedConfig,
 } from './dreamGit';
@@ -57,13 +59,11 @@ export const TO_BRAIN = {
   shelliePages: SHELLIE_PAGES_REFUSAL,
   /** A page proposal that would change or add the page of a way of working: nothing is added. */
   ways: WAYS_REFUSAL,
-  /** A page proposal that would change a link, or a page the brain has as one by now: nothing is added. */
-  link: 'One of these pages is a link, and a dream may not change a link. Drop that proposal, then add the rest.',
   /** The line a skipped proposal shows. */
   changed: 'The page changed since; ask for a change or drop it',
 } as const;
 
-/** A refusal of Add to the brain; its message is one of `TO_BRAIN`. */
+/** A refusal of Add to the brain; its message is one of `TO_BRAIN`, or `changesLinkWords`. */
 export class ToBrainRefused extends Error {}
 
 const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -222,6 +222,14 @@ export async function addToBrain(
         }
         // A proposal that reaches one of Shellie's own pages (by path, or by the page's type in the brain or in the
         // proposal) or a way of working refuses the whole add, before anything is written: a person drops it, then adds the rest.
+        // A link, or a page the brain has as one by now.
+        const link = await changesLink(g, pages, ['HEAD']).catch(
+          (e: unknown) => {
+            console.error('[dreams] the proposals could not be read', e);
+            throw new ToBrainRefused(TO_BRAIN.failed);
+          },
+        );
+        if (link) throw new ToBrainRefused(changesLinkWords(link));
         const refused = await refusedPage(g, pages);
         if (refused) throw new ToBrainRefused(TO_BRAIN[refused]);
         const touched = new Set([
@@ -386,24 +394,20 @@ export async function addToBrain(
 async function refusedPage(
   g: (args: string[]) => Promise<string>,
   pages: DreamProposal[],
-): Promise<'shelliePages' | 'ways' | 'link' | null> {
+): Promise<'shelliePages' | 'ways' | null> {
   const textAt = (rev: string, f: string) =>
     g(['show', `${rev}:${f}`]).catch(() => null);
   try {
-    for (const p of pages) {
-      const files = (
+    for (const p of pages)
+      for (const f of (
         await g(['diff', '--name-only', '-z', `${p.commit}^`, p.commit])
       )
         .split('\0')
-        .filter(Boolean);
-      for (const rev of ['HEAD', `${p.commit}^`, p.commit])
-        if ((await linksAt(g, rev, files)).size > 0) return 'link';
-      for (const f of files.filter((x) => x.startsWith('wiki/'))) {
+        .filter((x) => x.startsWith('wiki/'))) {
         const texts = [await textAt('HEAD', f), await textAt(p.commit, f)];
         if (isShellieTarget(f, ...texts)) return 'shelliePages';
         if (isWayTarget(f, ...texts)) return 'ways';
       }
-    }
   } catch (e) {
     console.error('[dreams] the proposals could not be read', e);
     throw new ToBrainRefused(TO_BRAIN.failed);

@@ -598,7 +598,7 @@ describe('addToBrain', () => {
       if (when === 'since')
         commitLink(brainDir, 'wiki/linked.md', 'billing.md');
       await expect(addToBrain(deps(), r, 'Portal')).rejects.toThrow(
-        'One of these pages is a link, and a dream may not change a link. Drop that proposal, then add the rest.',
+        '“Linked” changes a link, and a dream may not change a link. Drop it, then try again.',
       );
       // A person's own edits go in first; nothing of the dream does.
       expect(git(brainDir, 'log', '--format=%s')).not.toContain('dream:');

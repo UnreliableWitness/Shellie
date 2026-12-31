@@ -8,12 +8,18 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathExists, removeTree } from '../fsRetry';
 import { dayKey } from '../../shared/budget';
-import { DreamRepoSchema } from '../../shared/dreams';
+import {
+  DreamRepoSchema,
+  isAllowed,
+  type DreamProposal,
+  type DreamResult,
+} from '../../shared/dreams';
+import { oneLine } from '../../shared/text';
 import { DREAM_PREFIX } from '../brain/brainCommits';
 import { statusPaths } from '../brain/share/gitUtil';
 import { configFlags, type GitClient } from '../services/GitClient';
 import { isOwnWorktree } from '../services/gitFiles';
-import { linkedTo } from '../services/links';
+import { linkedTo, linksAt } from '../services/links';
 
 /**
  * The setup test call's folders inside the dreams folder (`<dreamsDir>/.test-<random>/{wt,data}`): there the ledger
@@ -72,7 +78,7 @@ export async function openFolders(
   folders: string[],
 ): Promise<{
   open: string[];
-  linked: { folder: string; to: string | null }[];
+  linked: NonNullable<DreamResult['linkedFolders']>;
 }> {
   const open: string[] = [];
   const linked: { folder: string; to: string | null }[] = [];
@@ -81,8 +87,39 @@ export async function openFolders(
     if (to === undefined) open.push(folder);
     else linked.push({ folder, to });
   }
-  return { open, linked };
+  return {
+    open,
+    linked: linked.map((l) =>
+      l.to !== null && isAllowed(open, l.to) ? { ...l, allowed: true } : l,
+    ),
+  };
 }
+
+/**
+ * The first of `proposals` whose commit changes a link, or a path that is one in the commit `now`; null when none does.
+ * A dream makes none since 2026-12-31, so it is one of an earlier version.
+ */
+export async function changesLink(
+  run: (args: string[]) => Promise<string>,
+  proposals: DreamProposal[],
+  now: string[] = [],
+): Promise<DreamProposal | null> {
+  for (const p of proposals) {
+    const from = `${p.commit}^`;
+    const files = (
+      await run(['diff', '--name-only', '--no-renames', '-z', from, p.commit])
+    )
+      .split('\0')
+      .filter(Boolean);
+    for (const rev of [...now, from, p.commit])
+      if ((await linksAt(run, rev, files)).size > 0) return p;
+  }
+  return null;
+}
+
+/** Why a proposal that changes a link goes nowhere, and what to do. */
+export const changesLinkWords = (p: Pick<DreamProposal, 'title'>): string =>
+  `“${oneLine(p.title)}” changes a link, and a dream may not change a link. Drop it, then try again.`;
 
 /**
  * The same settings for a git call in the brain or its dream worktree. The brain's pages stay byte-identical (the diff

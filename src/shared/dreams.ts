@@ -529,12 +529,27 @@ const DreamResultSchema = z.object({
   reverted: z.array(z.string()),
   /** Paths of the brain changed outside its pages. */
   brainReverted: z.array(z.string()).optional(),
-  /** Links of the repository, and of the brain, that the run changed and Shellie put back. */
-  links: z.array(z.string()).optional(),
-  brainLinks: z.array(z.string()).optional(),
+  /** Links the run changed, which Shellie put back, or `made`, which it removed; of the repository or of the `brain`. */
+  links: z
+    .array(
+      z.object({
+        path: z.string(),
+        made: z.boolean().optional(),
+        brain: z.boolean().optional(),
+      }),
+    )
+    .optional(),
   /** Allowed folders that are a link, so the dream had to leave them out. */
   linkedFolders: z
-    .array(z.object({ folder: z.string(), to: z.string().nullable() }))
+    .array(
+      z.object({
+        folder: z.string(),
+        /** Where it leads; null for a place a dream may not change. */
+        to: z.string().nullable(),
+        /** That place is allowed already. */
+        allowed: z.boolean().optional(),
+      }),
+    )
     .optional(),
   removedByCheck: z.number(),
   /** Null when the dream proposed nothing for a brain, and in a result of before brain proposals. */
@@ -572,30 +587,63 @@ const DreamResultSchema = z.object({
 });
 export type DreamResult = z.infer<typeof DreamResultSchema>;
 
-/** That an allowed folder is a link, and what to allow instead; `to` is null when a dream may not change that place. */
-export const linkedWords = (to: string | null, folder = 'This'): string =>
-  to === null
-    ? `${folder} is a link to a place that a dream may not change. Choose another folder.`
-    : `${folder} is a link to ${to}. Allow ${to} instead.`;
+/** Whether a path is one of the allowed `folders` or lies in one. */
+export const isAllowed = (folders: readonly string[], p: string): boolean =>
+  folders.some((f) => p === f || p.startsWith(`${f}/`));
+
+/**
+ * That an allowed folder is a link, and what to do. `to` is null when a dream may not change that place, `allowed` when
+ * it is allowed already. Without `folder` it is said where the folder is being added, so there is nothing to remove.
+ */
+export function linkedWords(
+  to: string | null,
+  folder?: string,
+  allowed = false,
+): string {
+  const is = `${folder ?? 'This'} is a link to`;
+  if (to === null)
+    return `${is} a place that a dream may not change. Choose another folder.`;
+  if (allowed)
+    return `${is} ${to}, which is allowed already.${folder ? ` Remove ${folder}.` : ''}`;
+  return `${is} ${to}. Allow ${to} instead.`;
+}
+
+/** Whether a dream failed because its allowed folders are links (`linkedWords`): that tells what to do by itself. */
+export const failedOnLinks = (reason: string): boolean =>
+  / is a link to .+(Choose another folder|Remove .+| instead)\.$/.test(reason);
 
 const LINKS_NAMED = 10;
 
-/** What a person is told of the links a dream met: those it changed, and the allowed folders that are one. */
+/**
+ * What a person is told of the links a dream met: first the allowed folders that are one, which they can do something
+ * about, then those it changed or made.
+ */
 export function linkNotes(
-  r: Pick<DreamResult, 'links' | 'brainLinks' | 'linkedFolders'>,
+  r: Pick<DreamResult, 'links' | 'linkedFolders'>,
 ): string[] {
-  const names = [
-    ...(r.links ?? []),
-    ...(r.brainLinks ?? []).map((p) => `${p} in the brain`),
-  ];
-  const more = names.length - LINKS_NAMED;
+  const named = (made: boolean) => {
+    const names = (r.links ?? [])
+      .filter((l) => (l.made ?? false) === made)
+      .map((l) => (l.brain ? `${l.path} in the brain` : l.path));
+    const more = names.length - LINKS_NAMED;
+    return names.length === 0
+      ? null
+      : `${names.slice(0, LINKS_NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}`;
+  };
+  const changed = named(false);
+  const made = named(true);
   return [
-    ...(names.length > 0
+    ...(r.linkedFolders ?? []).map((f) =>
+      linkedWords(f.to, f.folder, f.allowed),
+    ),
+    ...(changed
       ? [
-          `Links it changed were put back: ${names.slice(0, LINKS_NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}. A dream changes the file a link leads to, never the link.`,
+          `Links it changed were put back: ${changed}. A dream changes the file a link leads to, never the link.`,
         ]
       : []),
-    ...(r.linkedFolders ?? []).map((f) => linkedWords(f.to, f.folder)),
+    ...(made
+      ? [`Links it made were removed: ${made}. A dream may not make one.`]
+      : []),
   ];
 }
 

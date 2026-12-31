@@ -41,18 +41,24 @@ type Run = (args: string[]) => Promise<string>;
 /** How many characters of paths go on one command line: Windows takes 32,767 in all. */
 const PATHS_MAX = 20_000;
 
-/** The links the commit `rev` holds among `paths` and the folders on their way, each with the id of its text. */
-export async function linksAt(
-  run: Run,
-  rev: string,
-  paths: string[],
-): Promise<Map<string, string>> {
+/** These paths and every folder on their way, a folder before what is in it. */
+function withFolders(paths: string[]): Set<string> {
   const all = new Set<string>();
   for (const p of paths) {
     const names = p.split('/').filter((n) => n !== '');
     for (let n = 1; n <= names.length; n++)
       all.add(names.slice(0, n).join('/'));
   }
+  return all;
+}
+
+/** The links the commit `rev` holds among `paths` and the folders on their way, each with the id of its text. */
+export async function linksAt(
+  run: Run,
+  rev: string,
+  paths: string[],
+): Promise<Map<string, string>> {
+  const all = withFolders(paths);
   const parts: string[][] = [];
   let room = 0;
   for (const p of all) {
@@ -82,26 +88,30 @@ export async function linksAt(
   return found;
 }
 
+/** A link a run changed; `made`: the commit it started from has none there. */
+type ChangedLink = { path: string; made?: true };
+
 /**
- * What of the changed `paths` of the worktree `work` is a link: one that `rev`, the commit it started from, holds, with
- * whatever was put in its place, and one that is there now. Such a change is never kept: git makes a link of the text
- * an agent wrote in the small file. `links` names each once; `paths` are the changed ones, what lies in one first.
+ * What of the changed `paths` of a worktree is a link: one that `rev`, the commit it started from, holds, with whatever
+ * was put in its place, and one the run `made`, which `removeLinks` took away, with whatever that took the place of.
+ * Such a change is never kept: git makes a link of the text an agent wrote in the small file. `links` names each once;
+ * `paths` are the changed ones, what lies in one first.
  */
 export async function changedLinks(
   run: Run,
-  work: string,
+  made: string[],
   rev: string,
   paths: string[],
-): Promise<{ links: string[]; paths: string[] }> {
-  const links = new Set((await linksAt(run, rev, paths)).keys());
-  for (const p of paths) {
-    const st = await fsp.lstat(path.join(work, p)).catch(() => null);
-    if (st?.isSymbolicLink()) links.add(p);
-  }
+): Promise<{ links: ChangedLink[]; paths: string[] }> {
+  const links = new Map<string, ChangedLink>(
+    made.map((path) => [path, { path, made: true }]),
+  );
+  for (const path of (await linksAt(run, rev, [...paths, ...made])).keys())
+    links.set(path, { path });
   return {
-    links: [...links].sort(),
+    links: [...links.values()].sort((a, b) => (a.path < b.path ? -1 : 1)),
     paths: paths
-      .filter((p) => [...links].some((l) => atOrIn(l, p)))
+      .filter((p) => [...links.keys()].some((l) => atOrIn(l, p)))
       .sort()
       .reverse(),
   };

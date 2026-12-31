@@ -7,7 +7,9 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
@@ -1332,7 +1334,7 @@ describe('a link the repository holds', () => {
       expect(lstatSync(path.join(r.worktreePath, at)).isFile()).toBe(true);
     expect(r.proposals.map((p) => p.files)).toEqual([['.apm/rules/a.md']]);
     expect(r.reverted).toEqual([]);
-    expect(r.links).toEqual([edited]);
+    expect(r.links).toEqual([{ path: edited }]);
     expect(keptAs(repo, r.branch, edited)).toEqual(['120000', out.file]);
     expect(keptAs(repo, r.branch, still)).toEqual(['120000', out.file]);
     expect(keptAs(repo, r.branch, folder)).toEqual(['120000', out.dir]);
@@ -1367,7 +1369,10 @@ describe('a link the repository holds', () => {
     ).dream(repoArg(), opts());
     expect(done.outcome).toBe('proposed');
     const r = store.repo('r1').result!;
-    expect(r.links).toEqual([out.links.folder, 'src/linked']);
+    expect(r.links).toEqual([
+      { path: out.links.folder },
+      { path: 'src/linked' },
+    ]);
     expect(r.reverted).toEqual([]);
     expect(keptAs(repo, r.branch, 'src/linked')).toEqual(['120000', out.dir]);
     expect(
@@ -1393,6 +1398,93 @@ describe('a link the repository holds', () => {
     });
   });
 
+  /** What the run does beside a good change, given the worktree, a link in it and a folder outside. */
+  const made = (at: string, to: string) => {
+    rmSync(at, { recursive: true, force: true });
+    // A junction needs no rights on Windows; elsewhere the kind is ignored.
+    symlinkSync(to, at, 'junction');
+  };
+  const STILL = '.apm/rules/still.md';
+  it.each<
+    [string, (at: (rel: string) => string, dir: string) => void, object[]]
+  >([
+    ['deleted', (at) => rmSync(at(STILL)), [{ path: STILL }]],
+    [
+      'renamed',
+      (at) => renameSync(at(STILL), at('.apm/rules/moved.md')),
+      [{ path: STILL }],
+    ],
+    [
+      'replaced by a file',
+      (at) => {
+        rmSync(at(STILL));
+        writeFileSync(at(STILL), 'a page\n');
+      },
+      [{ path: STILL }],
+    ],
+    [
+      'replaced by a folder',
+      (at) => {
+        rmSync(at(STILL));
+        mkdirSync(at(STILL));
+        writeFileSync(at(`${STILL}/x.md`), 'x\n');
+      },
+      [{ path: STILL }],
+    ],
+    [
+      'made of a file',
+      (at, dir) => made(at('.apm/rules/b.md'), dir),
+      [{ path: '.apm/rules/b.md', made: true }],
+    ],
+    [
+      'made of a folder',
+      (at, dir) => made(at('src'), dir),
+      [{ path: 'src', made: true }],
+    ],
+    [
+      'made anew',
+      (at, dir) => made(at('.apm/rules/new'), dir),
+      [{ path: '.apm/rules/new', made: true }],
+    ],
+  ])(
+    '%s: undone and named, and a good change beside it is kept',
+    async (_how, change, links) => {
+      const out = outsideOf(repo, '.apm/rules');
+      let first = true;
+      const done = await runner(
+        [
+          {
+            sessionId: 'ses_p',
+            edits: { '.apm/rules/a.md': 'A\n' },
+            report: report(proposal('Rule A', '.apm/rules/a.md')),
+          },
+          { sessionId: 'ses_c', verdicts: ['pass'] },
+        ],
+        {
+          run: async (cmd, o) => {
+            if (first) change((rel) => path.join(o.cwd, rel), out.dir);
+            first = false;
+            return runWithInput(cmd, o);
+          },
+        },
+      ).dream(repoArg(), opts());
+      expect(done.outcome).toBe('proposed');
+      const r = store.repo('r1').result!;
+      expect(r.links).toEqual(links);
+      expect(r.proposals.map((p) => p.files)).toEqual([['.apm/rules/a.md']]);
+      expect(git(repo, 'diff', '--name-only', r.baseSha, r.branch).trim()).toBe(
+        '.apm/rules/a.md',
+      );
+      expect(
+        git(r.worktreePath, '-c', 'core.symlinks=false', 'status', '-s'),
+      ).toBe('');
+      expect(
+        readFileSync(path.join(r.worktreePath, 'src/app.ts'), 'utf8'),
+      ).toBe('base\n');
+      out.asItWas();
+    },
+  );
+
   describe('as a folder a dream may change', () => {
     const allow = (...folders: string[]) => ({
       opts: { ...opts(), folders },
@@ -1412,7 +1504,7 @@ describe('a link the repository holds', () => {
       );
       expect(done.outcome).toBe('proposed');
       expect(store.repo('r1').result!.linkedFolders).toEqual([
-        { folder: 'linked', to: '.apm/rules' },
+        { folder: 'linked', to: '.apm/rules', allowed: true },
       ]);
       expect(fake!.calls()[0].input).toContain(
         'may also be a single file): .apm\n',
@@ -1427,7 +1519,8 @@ describe('a link the repository holds', () => {
       );
       expect(store.journal()[0]).toMatchObject({
         outcome: 'nothing',
-        reason: 'linked is a link to .apm/rules. Allow .apm/rules instead.',
+        reason:
+          'linked is a link to .apm/rules, which is allowed already. Remove linked.',
       });
     });
 
@@ -1562,7 +1655,7 @@ describe('DreamRunner with a brain', () => {
     expect(result.proposals.map((p) => p.files)).toEqual([['wiki/billing.md']]);
     expect(result).toMatchObject({
       reverted: [],
-      brainLinks: [edited],
+      links: [{ path: edited, brain: true }],
       brainReverted: ['index.md'],
     });
     const { branch, worktreePath } = result.brain!;
