@@ -183,6 +183,26 @@ describe('the list', () => {
     ).toHaveTextContent('Reading');
   });
 
+  it('has one GitHub sign-in open at a time', async () => {
+    open(
+      {
+        'addProject:repositories': () => {
+          throw new Error('GitHub rejected the token. Sign in again.');
+        },
+      },
+      [project({ status: 'unauthorized' })],
+    );
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Fix sign-in' }),
+    );
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Sign in to GitHub' }),
+    );
+    expect(
+      screen.getAllByRole('button', { name: 'Sign in with GitHub' }),
+    ).toHaveLength(1);
+  });
+
   it('tries an account again that could not be reached', async () => {
     let n = 0;
     open({

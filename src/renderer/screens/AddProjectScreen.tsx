@@ -18,6 +18,7 @@ import {
 import { useAccounts } from '../components/addProject/useAccounts';
 import { BusyBar } from '../components/brain/BusyBar';
 import { GithubSignInStep } from '../components/connect/GithubSignInStep';
+import { useGithubForm } from '../components/connect/useGithubForm';
 import { PageHeader } from '../components/ui';
 import { useStore } from '../store';
 
@@ -44,7 +45,8 @@ export function AddProjectScreen() {
   /** The repository of a link no sign-in here reaches. */
   const [unreached, setUnreached] = useState<Wanted | null>(null);
   const [finding, setFinding] = useState<Wanted | null>(null);
-  const [signing, setSigning] = useState(false);
+  // Main holds one sign-in: this one and a Fix sign-in in the list close each other.
+  const [signing, setSigning] = useGithubForm('add-project');
   const latest = useRef(0);
 
   // Leaving drops a sign-in under way, or one no project was made with; main ignores it when there is none.

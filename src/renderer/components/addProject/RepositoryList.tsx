@@ -1,10 +1,10 @@
-import { useState } from 'react';
 import type { RepositoryChoice } from '../../../shared/addProject';
 import type { GithubAuth } from '../../../shared/ipc';
 import { sameGithubProject } from '../../../shared/trackers';
 import type { Connection } from '../../../shared/types';
 import { useStore } from '../../store';
 import { FixSignIn } from '../connect/FixSignIn';
+import { useGithubForm } from '../connect/useGithubForm';
 import type { Account } from './useAccounts';
 
 /** The project made from a repository, if there is one. */
@@ -93,7 +93,7 @@ function AccountPart({
   onAgain: (a: Account) => void;
   onFixed: (said: string) => void;
 }) {
-  const [fixing, setFixing] = useState(false);
+  const [fixing, setFixing] = useGithubForm(`fix:${a.key}`);
   const stored = connections.find((c) => c.id === a.connectionId);
   /** The sign-in itself is the trouble, not the way to GitHub. */
   const rejected =
