@@ -49,6 +49,10 @@ describe('journalLine', () => {
     ],
     [j({ outcome: 'nothing', proposals: 0 }), 'Nothing to propose'],
     [
+      j({ outcome: 'nothing', proposals: 0, reason: 'a is a link to b.' }),
+      'Nothing to propose. a is a link to b.',
+    ],
+    [
       j({
         proposals: 3,
         closed: { as: 'task', kept: 2, dropped: 1, taskName: 'Dream 18 Nov' },

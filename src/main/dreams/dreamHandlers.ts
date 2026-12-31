@@ -44,6 +44,7 @@ import {
   endAsk,
   brainWaiting,
   keptOn,
+  linkNotes,
 } from '../../shared/dreams';
 import type { BrainStore } from '../brain/BrainStore';
 import type { Handlers } from '../../shared/ipc';
@@ -55,7 +56,7 @@ import type { Platform } from '../platform/Platform';
 import { samePath } from '../paths';
 import { configFlags, type GitClient } from '../services/GitClient';
 import { GIT_TOUCHED, isOwnWorktree } from '../services/gitFiles';
-import { removeLinks } from '../services/links';
+import { changedLinks, removeLinks } from '../services/links';
 import { programMissing, timedOut, type runWithInput } from '../agents/run';
 import type { DreamStore } from './DreamStore';
 import { DREAM_READ_TIMEOUT_MS, proposalDiff, proposalFile } from './dreamDiff';
@@ -74,6 +75,9 @@ import {
   unattendedConfig,
   brainGitConfig,
   dropWorktree,
+  folderLink,
+  openFolders,
+  runIn,
 } from './dreamGit';
 import {
   dreamCall,
@@ -1041,8 +1045,16 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     const said = await readNote(r.dataDir);
     // Allowed at the start and still at the end, as in a dream.
     const still = new Set(a.brain ? brainFoldersOf(repo) : foldersOf(repo));
+    const changed = await changedPaths(d.git, wt, config);
+    // A link is never an ask's to move, as in a dream.
+    const moved = await changedLinks(
+      runIn(d.git, wt, config),
+      wt,
+      'HEAD',
+      changed,
+    );
     const { allowed, outside } = splitAllowed(
-      await changedPaths(d.git, wt, config),
+      changed.filter((f) => !moved.paths.includes(f)),
       a.folders.filter((f) => still.has(f)),
     );
     const theirs = new Set(
@@ -1052,7 +1064,11 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     );
     const mine = allowed.filter((f) => !theirs.has(f));
     // Not undone one by one: only `mine` goes into the commit, and the rebuild below leaves nothing else.
-    const reverted = [...outside, ...allowed.filter((f) => theirs.has(f))]
+    const reverted = [
+      ...moved.links,
+      ...outside,
+      ...allowed.filter((f) => theirs.has(f)),
+    ]
       .sort()
       .slice(0, REVERTED_MAX)
       .map((f) => f.slice(0, REVERTED_PATH_MAX));
@@ -1523,7 +1539,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
             name: r.name,
             ...(orphan ? { orphan } : {}),
             suggestedFolders: (await fs
-              .stat(path.join(r.path, '.apm'))
+              .lstat(path.join(r.path, '.apm'))
               .then((x) => x.isDirectory())
               .catch(() => false))
               ? ['.apm']
@@ -1705,7 +1721,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
             repo.connectionId === null
               ? null
               : dreamingOf(d.settings.get().dreaming, repo.connectionId);
-          const folders = brain ? brainFoldersOf(repo) : foldersOf(repo);
+          let folders = brain ? brainFoldersOf(repo) : foldersOf(repo);
           if (!s || repo.connectionId === null || folders.length === 0)
             throw refuse(ASK.notSetUp);
           if (d.store.switchedOff(repo.connectionId))
@@ -1724,6 +1740,21 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
               ? r.brain.worktreePath
               : r.worktreePath;
           if (!FULL_SHA.test(p.commit)) throw refuse(MISMATCH);
+          if (!brain) {
+            // As in a dream: a folder that is a link is not its to change.
+            const { open, linked } = await openFolders(
+              runIn(
+                d.git,
+                repo.path,
+                unattendedConfig(path.join(dir, 'hooks')),
+              ),
+              r.baseSha,
+              folders,
+            );
+            if (open.length === 0)
+              throw refuse(linkNotes({ linkedFolders: linked }).join(' '));
+            folders = open;
+          }
           // The agent reads every kept proposal as it stands, and nothing an earlier run left.
           await putBack(r, p, ASK.start);
           await fs.rm(path.join(r.dataDir, 'adjust.json'), { force: true });
@@ -2031,6 +2062,15 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           ...unattendedConfig(path.join(d.dreamsDir, '.no-hooks')),
           'core.ignorecase=false',
         ]);
+        const to = await folderLink(
+          (args) =>
+            d.git.run(repo.path, [...c, ...args], {
+              timeoutMs: DREAM_READ_TIMEOUT_MS,
+            }),
+          'HEAD',
+          folder,
+        ).catch(() => undefined);
+        if (to !== undefined) return { link: to };
         const out = await d.git
           .run(
             repo.path,

@@ -527,6 +527,15 @@ const DreamResultSchema = z.object({
   proposals: z.array(DreamProposalSchema),
   /** Paths changed outside the allowed folders. */
   reverted: z.array(z.string()),
+  /** Paths of the brain changed outside its pages. */
+  brainReverted: z.array(z.string()).optional(),
+  /** Links of the repository, and of the brain, that the run changed and Shellie put back. */
+  links: z.array(z.string()).optional(),
+  brainLinks: z.array(z.string()).optional(),
+  /** Allowed folders that are a link, so the dream had to leave them out. */
+  linkedFolders: z
+    .array(z.object({ folder: z.string(), to: z.string().nullable() }))
+    .optional(),
   removedByCheck: z.number(),
   /** Null when the dream proposed nothing for a brain, and in a result of before brain proposals. */
   brain: DreamBrainPartSchema.nullable().default(null),
@@ -562,6 +571,33 @@ const DreamResultSchema = z.object({
     .optional(),
 });
 export type DreamResult = z.infer<typeof DreamResultSchema>;
+
+/** That an allowed folder is a link, and what to allow instead; `to` is null when a dream may not change that place. */
+export const linkedWords = (to: string | null, folder = 'This'): string =>
+  to === null
+    ? `${folder} is a link to a place that a dream may not change. Choose another folder.`
+    : `${folder} is a link to ${to}. Allow ${to} instead.`;
+
+const LINKS_NAMED = 10;
+
+/** What a person is told of the links a dream met: those it changed, and the allowed folders that are one. */
+export function linkNotes(
+  r: Pick<DreamResult, 'links' | 'brainLinks' | 'linkedFolders'>,
+): string[] {
+  const names = [
+    ...(r.links ?? []),
+    ...(r.brainLinks ?? []).map((p) => `${p} in the brain`),
+  ];
+  const more = names.length - LINKS_NAMED;
+  return [
+    ...(names.length > 0
+      ? [
+          `Links it changed were put back: ${names.slice(0, LINKS_NAMED).join(', ')}${more > 0 ? ` and ${more} more` : ''}. A dream changes the file a link leads to, never the link.`,
+        ]
+      : []),
+    ...(r.linkedFolders ?? []).map((f) => linkedWords(f.to, f.folder)),
+  ];
+}
 
 /** Whether a proposal was taken already: its repo side was sent, opened as a task or closed, or the brain has it. */
 export const isTaken = (
@@ -631,7 +667,7 @@ export const DreamJournalEntrySchema = z.object({
     'wrong-model',
     'failed',
   ]),
-  /** Why it was interrupted or failed. */
+  /** Why it was interrupted or failed; for one with nothing to propose, what it says of links (`linkNotes`). */
   reason: z.string().nullable(),
   proposals: z.number(),
   removedByCheck: z.number(),

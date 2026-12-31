@@ -20,6 +20,7 @@ import {
   addOrigin,
   cleanupTempRepos,
   commitFile,
+  commitLink,
   git,
   makeRepo,
 } from '../../test-helpers/gitRepo';
@@ -605,6 +606,63 @@ describe('a run on a failed build', () => {
     });
   });
 
+  describe('a link of the repository that it changed', () => {
+    let work = '';
+    const move = (at: string) => {
+      work = at;
+      fs.writeFileSync(path.join(at, 'README.link'), 'more words\n');
+      fs.rmSync(path.join(at, 'guide'));
+      fs.mkdirSync(path.join(at, 'guide'));
+      fs.writeFileSync(path.join(at, 'guide', 'new.md'), 'x\n');
+    };
+    beforeEach(() => {
+      git(repo, 'checkout', '-q', 'feature/retry');
+      fs.mkdirSync(path.join(repo, 'docs'));
+      commitFile(repo, 'docs/a.md', 'a\n');
+      commitLink(repo, 'README.link', 'docs/a.md');
+      commitLink(repo, 'guide', 'docs');
+      git(repo, 'push', '-q', 'origin', 'feature/retry');
+      git(repo, 'checkout', '-q', 'main');
+      builds = [
+        build({ commit: git(repo, 'rev-parse', 'feature/retry').trim() }),
+      ];
+    });
+
+    it('is put back and named', async () => {
+      agent = (at, out) => {
+        fixes(at, out);
+        move(at);
+      };
+      expect(await fixItem(deps(), job())).toMatchObject({ outcome: 'posted' });
+      const { fix, notes } = store.runs('c1')[0];
+      expect(fix).toMatchObject({
+        files: ['upload.ts'],
+        left: ['README.link', 'guide'],
+      });
+      expect(notes).toContain(
+        'Links it changed were put back: README.link, guide (a fix changes the file a link leads to, never the link)',
+      );
+      expect(notes?.join('\n')).not.toContain('Left as they were');
+      const text = (f: string) => fs.readFileSync(path.join(work, f), 'utf8');
+      expect([text('README.link'), text('guide')]).toEqual([
+        'docs/a.md',
+        'docs',
+      ]);
+    });
+
+    it('is all it changed: the run fails and names it', async () => {
+      agent = (at, out) => {
+        move(at);
+        report(out, { why: 'Moved the guide.' });
+      };
+      expect(await fixItem(deps(), job())).toMatchObject({
+        outcome: 'failed',
+        reason:
+          'All it changed are links, which a fix may not hold or change. It changed README.link, guide. Its reason: Moved the guide.',
+      });
+    });
+  });
+
   it('puts back a file whose folder was made a file', async () => {
     git(repo, 'checkout', '-q', 'feature/retry');
     fs.mkdirSync(path.join(repo, 'sub'));
@@ -807,7 +865,7 @@ describe('a run on a failed build', () => {
       expect(await fixItem(deps(), job())).toMatchObject({
         outcome: 'failed',
         reason:
-          'All it made are links, which a fix may not hold. It changed docs. Its reason: Linked the docs.',
+          'All it changed are links, which a fix may not hold or change. It changed docs. Its reason: Linked the docs.',
       });
       kept();
     });

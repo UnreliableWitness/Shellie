@@ -655,6 +655,28 @@ describe('DreamScreen', () => {
     ).toBeInTheDocument();
   });
 
+  it('names the links it put back, what it put back in the brain, and allowed folders that are links', async () => {
+    fakeMain(
+      twoProposals({
+        links: ['CLAUDE.md'],
+        brainLinks: ['wiki/a.md'],
+        brainReverted: ['index.md'],
+        linkedFolders: [
+          { folder: '.claude/skills', to: '.agents/skills' },
+          { folder: 'away', to: null },
+        ],
+      }),
+    );
+    render(<DreamScreen repoId="r1" />);
+    for (const words of [
+      'Links it changed were put back: CLAUDE.md, wiki/a.md in the brain. A dream changes the file a link leads to, never the link.',
+      'Changes in the brain outside its pages were removed: index.md',
+      '.claude/skills is a link to .agents/skills. Allow .agents/skills instead.',
+      'away is a link to a place that a dream may not change. Choose another folder.',
+    ])
+      expect(await screen.findByText(words)).toBeInTheDocument();
+  });
+
   it('says how many ideas the check removed', async () => {
     fakeMain(twoProposals({ removedByCheck: 1 }));
     render(<DreamScreen repoId="r1" />);

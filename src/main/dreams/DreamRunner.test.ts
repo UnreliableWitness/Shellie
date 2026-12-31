@@ -1308,16 +1308,20 @@ const keptAs = (home: string, rev: string, at: string) => [
 ];
 
 describe('a link the repository holds', () => {
-  it('is a small file in the dream’s worktree: what it leads to stays as it is, and the commit keeps it a link', async () => {
+  it('that a dream changed is put back and named: what it leads to stays as it is, and so does the link', async () => {
     const out = outsideOf(repo, '.apm/rules');
     const { edited, still, folder } = out.links;
     const done = await runner([
       {
         sessionId: 'ses_p',
-        edits: { [edited]: 'elsewhere.md', '.apm/rules/a.md': 'A\n' },
-        report: report(proposal('Rule A', edited), {
-          ...proposal('Rule B', '.apm/rules/a.md'),
-        }),
+        edits: {
+          [edited]: 'old\n\nA rule of two kilobytes.\n',
+          '.apm/rules/a.md': 'A\n',
+        },
+        report: report(
+          proposal('Rule A', edited),
+          proposal('Rule B', '.apm/rules/a.md'),
+        ),
       },
       { sessionId: 'ses_c', verdicts: ['pass', 'pass'] },
     ]).dream(repoArg(), opts());
@@ -1326,37 +1330,121 @@ describe('a link the repository holds', () => {
     const r = store.repo('r1').result!;
     for (const at of [edited, still, folder])
       expect(lstatSync(path.join(r.worktreePath, at)).isFile()).toBe(true);
-    expect(r.proposals.map((p) => p.files)).toEqual([
-      [edited],
-      ['.apm/rules/a.md'],
-    ]);
+    expect(r.proposals.map((p) => p.files)).toEqual([['.apm/rules/a.md']]);
     expect(r.reverted).toEqual([]);
-    // The one it wrote in is a link still, with what it wrote as the place it leads to.
-    expect(keptAs(repo, r.branch, edited)).toEqual(['120000', 'elsewhere.md']);
+    expect(r.links).toEqual([edited]);
+    expect(keptAs(repo, r.branch, edited)).toEqual(['120000', out.file]);
     expect(keptAs(repo, r.branch, still)).toEqual(['120000', out.file]);
     expect(keptAs(repo, r.branch, folder)).toEqual(['120000', out.dir]);
-  });
-
-  it('is put back as a small file when the dream may not change it', async () => {
-    const out = outsideOf(repo, 'src');
-    const done = await runner([
-      {
-        sessionId: 'ses_p',
-        edits: { [out.links.edited]: 'x', '.apm/rules/a.md': 'A\n' },
-        report: report(proposal('Rule A', '.apm/rules/a.md')),
-      },
-      { sessionId: 'ses_c', verdicts: ['pass'] },
-    ]).dream(repoArg(), opts());
-    expect(done.outcome).toBe('proposed');
-    out.asItWas();
-    const r = store.repo('r1').result!;
-    expect(r.reverted).toEqual([out.links.edited]);
-    expect(
-      lstatSync(path.join(r.worktreePath, out.links.edited)).isFile(),
-    ).toBe(true);
     expect(
       git(r.worktreePath, '-c', 'core.symlinks=false', 'status', '-s'),
     ).toBe('');
+  });
+
+  it('that a dream made a folder of is put back as a whole and named once, also outside the allowed folders', async () => {
+    const out = outsideOf(repo, '.apm/rules');
+    commitLink(repo, 'src/linked', out.dir);
+    git(repo, 'push', '-q', 'origin', 'main');
+    const done = await runner(
+      [
+        {
+          sessionId: 'ses_p',
+          edits: { '.apm/rules/a.md': 'A\n' },
+          report: report(proposal('Rule A', '.apm/rules/a.md')),
+        },
+        { sessionId: 'ses_c', verdicts: ['pass'] },
+      ],
+      {
+        run: async (cmd, o) => {
+          for (const at of [out.links.folder, 'src/linked']) {
+            rmSync(path.join(o.cwd, at), { force: true, recursive: true });
+            mkdirSync(path.join(o.cwd, at, 'deep'), { recursive: true });
+            writeFileSync(path.join(o.cwd, at, 'deep', 'x.md'), 'x\n');
+          }
+          return runWithInput(cmd, o);
+        },
+      },
+    ).dream(repoArg(), opts());
+    expect(done.outcome).toBe('proposed');
+    const r = store.repo('r1').result!;
+    expect(r.links).toEqual([out.links.folder, 'src/linked']);
+    expect(r.reverted).toEqual([]);
+    expect(keptAs(repo, r.branch, 'src/linked')).toEqual(['120000', out.dir]);
+    expect(
+      git(r.worktreePath, '-c', 'core.symlinks=false', 'status', '-s'),
+    ).toBe('');
+    out.asItWas();
+  });
+
+  it('is named in the journal when changing it is all the dream did', async () => {
+    const { edited } = outsideOf(repo, '.apm/rules').links;
+    const done = await runner([
+      {
+        sessionId: 'ses_p',
+        edits: { [edited]: 'x\n' },
+        report: report(proposal('Rule A', edited)),
+      },
+      { sessionId: 'ses_c', verdicts: ['pass'] },
+    ]).dream(repoArg(), opts());
+    expect(done.outcome).toBe('nothing');
+    expect(store.journal()[0]).toMatchObject({
+      outcome: 'nothing',
+      reason: `Links it changed were put back: ${edited}. A dream changes the file a link leads to, never the link.`,
+    });
+  });
+
+  describe('as a folder a dream may change', () => {
+    const allow = (...folders: string[]) => ({
+      opts: { ...opts(), folders },
+      over: { folders: () => folders },
+    });
+    beforeEach(() => {
+      commitLink(repo, 'linked', '.apm/rules');
+      commitLink(repo, 'away', '../elsewhere');
+      git(repo, 'push', '-q', 'origin', 'main');
+    });
+
+    it('is left out, and the words come with the result', async () => {
+      const a = allow('linked', '.apm');
+      const done = await runner(twoProposals(), a.over).dream(
+        repoArg(),
+        a.opts,
+      );
+      expect(done.outcome).toBe('proposed');
+      expect(store.repo('r1').result!.linkedFolders).toEqual([
+        { folder: 'linked', to: '.apm/rules' },
+      ]);
+      expect(fake!.calls()[0].input).toContain(
+        'may also be a single file): .apm\n',
+      );
+    });
+
+    it('comes with a dream that had nothing to propose', async () => {
+      const a = allow('linked', '.apm');
+      await runner([{ sessionId: 'ses_p', report: report() }], a.over).dream(
+        repoArg(),
+        a.opts,
+      );
+      expect(store.journal()[0]).toMatchObject({
+        outcome: 'nothing',
+        reason: 'linked is a link to .apm/rules. Allow .apm/rules instead.',
+      });
+    });
+
+    it('is the reason that no dream starts when it is all there is', async () => {
+      const a = allow('linked', 'away');
+      const done = await runner(twoProposals(), a.over).dream(
+        repoArg(),
+        a.opts,
+      );
+      expect(done).toEqual({
+        outcome: 'failed',
+        reason:
+          'linked is a link to .apm/rules. Allow .apm/rules instead. away is a link to a place that a dream may not change. Choose another folder.',
+      });
+      expect(fake!.calls()).toEqual([]);
+      expectNothingLeft();
+    });
   });
 });
 
@@ -1450,23 +1538,37 @@ describe('DreamRunner with a brain', () => {
     },
   );
 
-  it('a link the brain holds is a small file in the dream’s worktree of it, and what it leads to stays as it is', async () => {
+  it('a link the brain holds is put back when a dream changed it, and named with what else was put back there', async () => {
     const out = outsideOf(brain, 'wiki');
     const { edited, still } = out.links;
     const r = await withBrain([
       {
         sessionId: 'ses_p',
-        edits: { [`../brain/${edited}`]: PAGE },
-        report: report(page('Billing', edited)),
+        edits: {
+          [`../brain/${edited}`]: PAGE,
+          '../brain/index.md': 'mine\n',
+          '../brain/wiki/billing.md': PAGE,
+        },
+        report: report(
+          page('Linked', edited),
+          page('Billing', 'wiki/billing.md'),
+        ),
       },
-      { sessionId: 'ses_c', verdicts: ['pass'] },
+      { sessionId: 'ses_c', verdicts: ['pass', 'pass'] },
     ]).dream(repoArg(), opts());
     expect(r.outcome).toBe('proposed');
     out.asItWas();
-    const { branch, worktreePath } = store.repo('r1').result!.brain!;
+    const result = store.repo('r1').result!;
+    expect(result.proposals.map((p) => p.files)).toEqual([['wiki/billing.md']]);
+    expect(result).toMatchObject({
+      reverted: [],
+      brainLinks: [edited],
+      brainReverted: ['index.md'],
+    });
+    const { branch, worktreePath } = result.brain!;
     expect(lstatSync(path.join(worktreePath, still)).isFile()).toBe(true);
     expect(keptAs(brain, branch, still)).toEqual(['120000', out.file]);
-    expect(keptAs(brain, branch, edited)).toEqual(['120000', PAGE]);
+    expect(keptAs(brain, branch, edited)).toEqual(['120000', out.file]);
   });
 
   it('proposes a brain page and commits it on the brain dream branch', async () => {

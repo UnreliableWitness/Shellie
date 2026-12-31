@@ -513,6 +513,37 @@ describe('DreamSetupScreen: steps', () => {
     );
   });
 
+  it.each([
+    [
+      '.agents/skills',
+      'This is a link to .agents/skills. Allow .agents/skills instead.',
+    ],
+    [
+      null,
+      'This is a link to a place that a dream may not change. Choose another folder.',
+    ],
+  ])(
+    'refuses a folder that is a link to %s, also on a second Add',
+    async (link, words) => {
+      const a = open(viewOf(ready()), {
+        'dream:folderExists': () => ({ link }),
+      });
+      render(<DreamSetupScreen />);
+      await userEvent.click(
+        await screen.findByRole('button', { name: 'Add folder for portal' }),
+      );
+      const field = screen.getByLabelText('Folder for portal');
+      await userEvent.type(field, '.claude/skills{Enter}');
+      expect(await screen.findByRole('alert')).toHaveTextContent(words);
+      await userEvent.type(field, '{Enter}');
+      await waitFor(() =>
+        expect(callsOf(a.calls, 'dream:folderExists')).toHaveLength(2),
+      );
+      expect(screen.getByRole('alert')).toHaveTextContent(words);
+      expect(callsOf(a.calls, 'dream:save')).toHaveLength(0);
+    },
+  );
+
   it('accepts minutes from 1 to 120 only', async () => {
     const a = open(viewOf(ready()));
     render(<DreamSetupScreen />);

@@ -21,7 +21,7 @@ import {
   type BrainConflictSpec,
   type BrainPageSpec,
 } from '../test-helpers/brainDream';
-import { git } from '../test-helpers/gitRepo';
+import { commitLink, git } from '../test-helpers/gitRepo';
 import { addToBrain, TO_BRAIN } from './toBrain';
 
 const DREAM_ID = '2026-12-02-1';
@@ -582,6 +582,28 @@ describe('addToBrain', () => {
     const r = await result([{ id: 'p1', title: 'Ours', file, text: 'O\n' }]);
     await addToBrain(deps(), r, 'Portal');
     expect(existsSync(path.join(brainDir, file))).toBe(true);
+  });
+
+  it('refuses the whole add when a page proposal changes a link, or a page that is one in the brain by now', async () => {
+    for (const when of ['before', 'since']) {
+      rmSync(root, { recursive: true, force: true });
+      await makeBrain(brainDir);
+      git(brainDir, 'config', 'core.symlinks', 'false');
+      if (when === 'before')
+        commitLink(brainDir, 'wiki/linked.md', 'billing.md');
+      const r = await result([
+        { id: 'p1', title: 'Billing', file: 'wiki/billing.md', text: 'B\n' },
+        { id: 'p2', title: 'Linked', file: 'wiki/linked.md', text: 'x.md' },
+      ]);
+      if (when === 'since')
+        commitLink(brainDir, 'wiki/linked.md', 'billing.md');
+      await expect(addToBrain(deps(), r, 'Portal')).rejects.toThrow(
+        'One of these pages is a link, and a dream may not change a link. Drop that proposal, then add the rest.',
+      );
+      // A person's own edits go in first; nothing of the dream does.
+      expect(git(brainDir, 'log', '--format=%s')).not.toContain('dream:');
+      expect(existsSync(path.join(brainDir, 'wiki', 'billing.md'))).toBe(false);
+    }
   });
 
   it('refuses the whole add when the note holds a secret', async () => {

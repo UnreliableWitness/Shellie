@@ -59,6 +59,20 @@ describe('prompts', () => {
     expect(texts.check).toContain('word for word');
     expect(texts.check).toMatch(/fail it/i);
   });
+  it('propose, check and an ask say what to do with a link', () => {
+    const said =
+      'A file that holds only a path may be a link. Leave it as it is and change the file it leads to, if you may write there: a changed link is put back.';
+    expect(texts.propose).toContain(said);
+    expect(texts.check).toContain(said);
+    expect(
+      adjustPrompt({
+        dataDir: '/d',
+        folders: ['.apm'],
+        proposal: { title: 'T', why: 'W', files: ['a.md'] },
+        ask: 'x',
+      }),
+    ).toContain(said);
+  });
   it('check changes no source file and writes verdicts', () => {
     expect(texts.check).toContain('change no source file');
     expect(texts.check).toContain('verdict');

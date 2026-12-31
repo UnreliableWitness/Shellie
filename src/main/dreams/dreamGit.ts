@@ -8,10 +8,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathExists, removeTree } from '../fsRetry';
 import { dayKey } from '../../shared/budget';
+import { DreamRepoSchema } from '../../shared/dreams';
 import { DREAM_PREFIX } from '../brain/brainCommits';
 import { statusPaths } from '../brain/share/gitUtil';
 import { configFlags, type GitClient } from '../services/GitClient';
 import { isOwnWorktree } from '../services/gitFiles';
+import { linkedTo } from '../services/links';
 
 /**
  * The setup test call's folders inside the dreams folder (`<dreamsDir>/.test-<random>/{wt,data}`): there the ledger
@@ -43,6 +45,44 @@ export const unattendedConfig = (emptyHooksDir: string): string[] => [
   'core.longpaths=true',
   'core.symlinks=false',
 ];
+
+/** Runs git in `dir` with these settings, for what only needs a runner (`services/links.ts`). */
+export const runIn =
+  (git: Pick<GitClient, 'run'>, dir: string, config: string[]) =>
+  (args: string[]): Promise<string> =>
+    git.run(dir, [...configFlags(config), ...args]);
+
+/** The place an allowed folder is a link to in `rev`; null for one a dream may not change, undefined for no link. */
+export async function folderLink(
+  run: (args: string[]) => Promise<string>,
+  rev: string,
+  folder: string,
+): Promise<string | null | undefined> {
+  const to = await linkedTo(run, rev, folder);
+  return typeof to === 'string' &&
+    !DreamRepoSchema.shape.folders.element.safeParse(to).success
+    ? null
+    : to;
+}
+
+/** The allowed folders a dream can change, and those that are links: it never follows one unasked. */
+export async function openFolders(
+  run: (args: string[]) => Promise<string>,
+  rev: string,
+  folders: string[],
+): Promise<{
+  open: string[];
+  linked: { folder: string; to: string | null }[];
+}> {
+  const open: string[] = [];
+  const linked: { folder: string; to: string | null }[] = [];
+  for (const folder of folders) {
+    const to = await folderLink(run, rev, folder);
+    if (to === undefined) open.push(folder);
+    else linked.push({ folder, to });
+  }
+  return { open, linked };
+}
 
 /**
  * The same settings for a git call in the brain or its dream worktree. The brain's pages stay byte-identical (the diff

@@ -65,6 +65,8 @@ import { ASK_LEFT_BY_QUIT } from './startDreams';
 // Real git for these: a dream's proposals are commits that git picks, compares and applies as patches (dreamGit.ts,
 // tested with real git in dreamGit.test.ts and taskCode.test.ts).
 realGitFor(
+  // The in-memory git keeps no links.
+  'a link',
   'a dream result',
   'dream:diff and dream:file',
   'sending a dream (Create pull request)',
@@ -1177,6 +1179,39 @@ describe('dream:folderExists', () => {
     // Not on disk only: a file in the work tree that HEAD lacks does not count.
     writeFileSync(path.join(repoPath, 'loose.md'), 'x');
     expect(await h['dream:folderExists']('r1', 'loose.md')).toBe(false);
+  });
+
+  describe('a link', () => {
+    it('says where it leads: the folder to allow, or none when a dream may not change that', async () => {
+      mkdirSync(path.join(repoPath, '.agents', 'skills'), { recursive: true });
+      commitFile(repoPath, '.agents/skills/a.md', 'a\n', 'skills');
+      commitFile(repoPath, 'AGENTS.md', 'x\n', 'agents');
+      mkdirSync(path.join(repoPath, '.claude'));
+      commitLink(repoPath, '.claude/skills', '../.agents/skills');
+      commitLink(repoPath, 'CLAUDE.md', 'AGENTS.md');
+      // By way of another link, and a folder below one.
+      commitLink(repoPath, 'twice', '.claude/skills');
+      commitLink(repoPath, 'conf', '.agents');
+      for (const [at, to] of [
+        ['out', '../elsewhere'],
+        ['abs', '/etc'],
+        ['drive', 'C:\\Users'],
+        ['whole', '.'],
+        ['round', 'round'],
+        ['closed', '.apm/hooks'],
+      ])
+        commitLink(repoPath, at, to);
+      const h = api().handlers;
+      const said = async (f: string) => h['dream:folderExists']('r1', f);
+      const skills = { link: '.agents/skills' };
+      expect(await said('.claude/skills')).toEqual(skills);
+      expect(await said('CLAUDE.md')).toEqual({ link: 'AGENTS.md' });
+      expect(await said('twice')).toEqual(skills);
+      expect(await said('conf/skills')).toEqual(skills);
+      for (const f of ['out', 'abs', 'drive', 'whole', 'round', 'closed'])
+        expect(await said(f), f).toEqual({ link: null });
+      expect(await said('.agents/skills')).toBe(true);
+    });
   });
 
   it('refuses a folder the settings refuse, and an unknown repo, before any git', async () => {
@@ -2539,10 +2574,12 @@ describe('asking for a change to a proposal', () => {
       await ask(a);
       expect(before).toEqual([[true, true]]);
       asItWas();
-      expect(lastAsk()).toMatchObject({ outcome: 'changed' });
+      // The link it changed is put back and named.
+      expect(lastAsk()).toMatchObject({ outcome: 'changed', reverted: [LINK] });
+      expect(p2().files).toEqual(['.apm/rules/b.md']);
       expect(result().proposals.map((p) => p.id)).toEqual(['p1', 'p2', 'p3']);
       expect(show(`${BRANCH}:.apm/rules/b.md`)).toBe('shorter\n');
-      expect(show(`${BRANCH}:${LINK}`)).toBe('x.md');
+      expect(show(`${BRANCH}:${LINK}`)).toBe(path.join(outside, 'mine.md'));
       expect(kinds()).toEqual(['120000', '120000']);
 
       await a.handlers['dream:adjustUndo']('r1', 'p2');
@@ -2554,6 +2591,48 @@ describe('asking for a change to a proposal', () => {
       expect(areFiles(r.worktreePath)).toEqual([true, true]);
       expect(kinds()).toEqual(['120000', '120000']);
       asItWas();
+    });
+
+    it('that a proposal’s file was put in the place of stays: nothing of it is kept', async () => {
+      await linked();
+      agent((wt) => {
+        rmSync(path.join(wt, FOLDER));
+        mkdirSync(path.join(wt, FOLDER));
+        writeFileSync(path.join(wt, FOLDER, 'new.md'), 'x\n');
+      });
+      await ask(api());
+      expect(lastAsk()).toMatchObject({
+        outcome: 'answer',
+        reverted: [FOLDER],
+      });
+      expect(kinds()).toEqual(['120000', '120000']);
+      asItWas();
+    });
+
+    it('as an allowed folder is not given to an ask, and is why none starts when it is all there is', async () => {
+      await linked();
+      commitLink(repoPath, 'later', '.apm');
+      const folders = (...f: string[]) =>
+        setDreaming(
+          ready({
+            enabled: true,
+            repos: { r1: { on: true, folders: f, brain: false } },
+          }),
+        );
+      const inputs: string[] = [];
+      agent((_wt, data, o) => {
+        inputs.push(o.input);
+        note(data, { note: 'An answer.' });
+      });
+      await folders('.apm', FOLDER);
+      await ask(api());
+      expect(inputs[0]).toContain('may also be a single file): .apm\n');
+      await folders(FOLDER);
+      await expect(
+        api().handlers['dream:adjust']('r1', 'p2', 'make it shorter'),
+      ).rejects.toThrow(
+        '.apm/linked is a link to a place that a dream may not change. Choose another folder.',
+      );
     });
 
     it('is a small file in a worktree that is made again after an ask', async () => {
@@ -3549,8 +3628,13 @@ describe('the brain side of a dream', () => {
       await ask(api());
       expect(were).toEqual([true, true]);
       expect(readFileSync(outside, 'utf8')).toBe('mine\n');
-      expect(p4().adjustments!.at(-1)).toMatchObject({ outcome: 'changed' });
+      expect(p4().adjustments!.at(-1)).toMatchObject({
+        outcome: 'changed',
+        reverted: ['wiki/linked.md'],
+      });
+      expect(p4().files).toEqual(['wiki/billing.md']);
       expect(brainFile(r)).toBe(page('Per invoice'));
+      expect(git(brainDir, 'show', `${BRANCH}:wiki/linked.md`)).toBe(outside);
     });
 
     it('an ask on a brain proposal changes only wiki pages', async () => {

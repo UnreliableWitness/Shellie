@@ -10,7 +10,7 @@ import {
   useState,
 } from 'react';
 import type { DreamProposal, DreamResult } from '../../shared/dreams';
-import { brainWaiting, isTaken, keptOn } from '../../shared/dreams';
+import { brainWaiting, isTaken, keptOn, linkNotes } from '../../shared/dreams';
 import { errorMessage } from '../../shared/errors';
 
 const ELLIPSIS = String.fromCharCode(0x2026);
@@ -375,6 +375,16 @@ function Review({
           {`Changes outside the allowed folders were removed: ${result.reverted.join(', ')}`}
         </p>
       )}
+      {(result.brainReverted ?? []).length > 0 && (
+        <p className="text-warn small dream-review-note">
+          {`Changes in the brain outside its pages were removed: ${result.brainReverted?.join(', ')}`}
+        </p>
+      )}
+      {linkNotes(result).map((line) => (
+        <p key={line} className="text-warn small dream-review-note">
+          {line}
+        </p>
+      ))}
       <div className="dream-review-body">
         <nav aria-label="Proposal list" className="dream-review-list">
           {repoProposals.length > 0 && (

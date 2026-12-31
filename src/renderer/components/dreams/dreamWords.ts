@@ -180,7 +180,9 @@ export function journalLine(e: DreamJournalEntry): string {
       return `${n}, waiting for you${checked}`;
     }
     case 'nothing':
-      return 'Nothing to propose';
+      return e.reason
+        ? `Nothing to propose. ${e.reason}`
+        : 'Nothing to propose';
     case 'interrupted':
       return e.reason === 'suspend'
         ? 'Stopped: the machine went to sleep'
