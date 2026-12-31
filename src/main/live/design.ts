@@ -1,7 +1,12 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { botModelLabel } from '../../shared/agentModel';
-import { designReady, type Brain, type BrainJob } from '../../shared/brain';
+import {
+  designReady,
+  type Brain,
+  type BrainJob,
+  UNKNOWN_AGENT,
+} from '../../shared/brain';
 import type { AzureConfig } from '../../shared/brainAzure';
 import { workModel } from '../../shared/brainWork';
 import {
@@ -224,7 +229,11 @@ export function createLiveDesign(d: LiveDesignDeps) {
       const model = workModel(b.options, 'structure');
       return {
         ready: designReady(b),
-        runsOn: model ? botModelLabel(model) : 'OpenCode',
+        runsOn: b.options.newerAgent
+          ? UNKNOWN_AGENT
+          : model
+            ? botModelLabel(model)
+            : 'OpenCode',
         work: !job ? null : job.status === 'running' ? 'running' : 'waiting',
         problem: !job && last?.status === 'failed' ? last.error : null,
         kept,

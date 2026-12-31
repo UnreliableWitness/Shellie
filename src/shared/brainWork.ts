@@ -57,7 +57,7 @@ export const WORK_OF: Record<BrainJobKind, BrainWork> = {
 
 type Models = Pick<
   BrainOptions,
-  'agent' | 'model' | 'opencodeModel' | 'workModels'
+  'agent' | 'model' | 'opencodeModel' | 'newerAgent' | 'workModels'
 >;
 
 /** The model a person chose for this work; null when none, or one of the agent the brain no longer runs on. */
@@ -75,9 +75,14 @@ export const standardWorkModel = (o: Models, work: BrainWork): string | null =>
     ? 'claude-code:haiku'
     : brainModelString(o);
 
-/** The model the work runs on, as agent and model in one string; null leaves it to OpenCode. */
+/**
+ * The model the work runs on, as agent and model in one string; null leaves it to OpenCode, or there is none
+ * (`brainModelString`).
+ */
 export const workModel = (o: Models, work: BrainWork): string | null =>
-  chosenWorkModel(o, work) ?? standardWorkModel(o, work);
+  o.newerAgent
+    ? null
+    : (chosenWorkModel(o, work) ?? standardWorkModel(o, work));
 
 /** The same as Claude Code's `--model`; the brain's Claude model while the brain is on OpenCode. */
 export const claudeWorkModel = (o: Models, work: BrainWork): BrainModel =>

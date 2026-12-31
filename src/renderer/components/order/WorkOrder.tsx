@@ -118,9 +118,11 @@ function BrainLane({
       }
       first={brainModelString(o)}
       unnamed={
-        o.agent === 'opencode'
-          ? { agent: 'OpenCode', model: 'Its own model' }
-          : undefined
+        o.newerAgent
+          ? { agent: 'Unknown agent', model: 'Choose a model', swaps: true }
+          : o.agent === 'opencode'
+            ? { agent: 'OpenCode', model: 'Its own model' }
+            : undefined
       }
       second={o.secondModel ?? null}
       held={

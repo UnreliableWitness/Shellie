@@ -574,6 +574,8 @@ describe('archiving', () => {
     render(<BrainsForConnection connection={conn} />);
     expect(await screen.findByText(NEWER_AGENT_WORDS)).toBeInTheDocument();
     expect(screen.queryByText('Update skills first')).not.toBeInTheDocument();
+    expect(screen.getByText('an unknown agent')).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('Claude Code · Sonnet');
   });
 
   it('has no hint for a ready OpenCode brain or a Claude one below version 7', async () => {

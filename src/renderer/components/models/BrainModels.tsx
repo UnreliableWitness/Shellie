@@ -6,7 +6,7 @@ import {
   brainModelString,
   CLAUDE_BOT_MODELS,
 } from '../../../shared/agentModel';
-import type { BrainView } from '../../../shared/brain';
+import { UNKNOWN_AGENT, type BrainView } from '../../../shared/brain';
 import {
   BRAIN_WORK,
   BRAIN_WORK_LABELS,
@@ -25,6 +25,7 @@ const nameOf = (model: string | null): string =>
 
 /** What a brain runs on, as a person reads it. */
 export const brainRunsOn = (brain: Pick<BrainView, 'options'>): string => {
+  if (brain.options.newerAgent) return UNKNOWN_AGENT;
   const m = brainModelString(brain.options);
   return m ? botModelLabel(m) : 'OpenCode, its default model';
 };
@@ -120,6 +121,8 @@ export function BrainWorkModels({
   listed: string[] | null | undefined;
 }) {
   const o = brain.options;
+  // Each kind runs on a model of the brain's agent, so there is nothing to choose before that is known.
+  if (o.newerAgent) return null;
   const own = BRAIN_WORK.filter((w) => chosenWorkModel(o, w) !== null);
   return (
     <details className="work-models" open={own.length > 0 || undefined}>

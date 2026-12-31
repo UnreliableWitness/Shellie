@@ -319,6 +319,8 @@ export const agentReady = (
 /** Why a brain with `newerAgent` waits. */
 export const NEWER_AGENT_WORDS =
   'This brain runs on an agent that this Shellie does not know. Update Shellie, or choose another model.';
+/** What a brain with `newerAgent` is said to run on. */
+export const UNKNOWN_AGENT = 'an unknown agent';
 /** The brain's own model for its agent: OpenCode's `provider/model` (null: OpenCode's default), else the Claude model. */
 export const brainModel = (brain: Pick<Brain, 'options'>): string | null =>
   brain.options.agent === 'opencode'

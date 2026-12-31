@@ -1391,7 +1391,8 @@ export function createBrainHandlers(
     'brain:swap': async (id) => {
       const o = brainOf(id).options;
       const first = brainModelString(o);
-      if (!first || !o.secondModel) return;
+      // An agent only a newer Shellie knows leaves no first: the second takes its place all the same.
+      if (!o.secondModel || (!first && !o.newerAgent)) return;
       const n = (modelAsks += 1);
       modelKept.set(`${id} `, n);
       modelKept.set(`${id} second`, n);
@@ -1399,7 +1400,7 @@ export function createBrainHandlers(
         options: BrainOptionsSchema.parse({
           ...o,
           ...brainModelPatch(o, null, o.secondModel),
-          secondModel: first,
+          secondModel: first ?? undefined,
         }),
       });
       if (ranOnChanged(o, updated.options)) d.runner.release(id);

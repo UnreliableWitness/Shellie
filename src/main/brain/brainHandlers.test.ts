@@ -437,6 +437,8 @@ describe('brain handlers', () => {
       await h['brain:swap'](id);
       expect(brains.get(id)!.options).toMatchObject({ model: 'haiku' });
       expect(brains.get(id)!.options.newerAgent).toBeUndefined();
+      // The unknown one cannot be kept as the second.
+      expect(brains.get(id)!.options.secondModel).toBeUndefined();
       expect(released).toEqual([id, id]);
     });
 

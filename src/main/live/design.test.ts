@@ -171,6 +171,12 @@ describe('designing the live view', () => {
     expect(rights).toMatchObject({ claudeTools: '', claudeFlags: [] });
   });
 
+  it('names no model for a brain on an agent only a newer Shellie knows', async () => {
+    brain.options = { ...brain.options, newerAgent: 'codex-next' };
+    const v = await createLiveDesign(deps).view('c1');
+    expect(v!.runsOn).toBe('an unknown agent');
+  });
+
   it('lets a design wait outside the brain, until somebody keeps it', async () => {
     const { d, job } = await run(answer);
     expect(job.error).toBeUndefined();

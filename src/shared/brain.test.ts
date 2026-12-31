@@ -22,7 +22,7 @@ import {
   isLongRead,
   SourceTypeSchema,
 } from './brain';
-import { brainModelPatch } from './brainWork';
+import { brainModelPatch, brainModels } from './brainWork';
 
 describe('brain shared types', () => {
   it('knows the ontology from templates v18', () => {
@@ -208,6 +208,14 @@ describe('a brain from a newer Shellie', () => {
     });
     expect(o.agent).toBe('opencode');
     expect(o.newerAgent).toBeUndefined();
+  });
+
+  it('has no model for any work meanwhile', () => {
+    const o = {
+      ...newer().options,
+      workModels: { reading: 'claude-code:opus' },
+    };
+    expect(brainModels(o)).toEqual([null]);
   });
 
   it('forgets it when a person picks another model', () => {

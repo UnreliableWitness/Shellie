@@ -468,3 +468,38 @@ it('says that the brain is held for an agent this Shellie does not know', async 
   expect(l).toHaveTextContent(NEWER_AGENT_WORDS);
   expect(l).not.toHaveTextContent('skills first');
 });
+
+it('names no model for a held brain, and picking Sonnet frees it', async () => {
+  const picked: unknown[][] = [];
+  show({
+    brain: { agent: 'codex-next' },
+    api: {
+      'brain:model': (...args) => {
+        picked.push(args);
+        return { ok: true };
+      },
+    },
+  });
+  const l = await lane('Brain Shop');
+  expect(cards(l)[0]).toContain('Unknown agent');
+  expect(cards(l)[0]).not.toContain('Sonnet');
+  expect(l).not.toHaveTextContent('A model for each kind of work');
+  await userEvent.click(inLane(l, /^Brain Shop, 1/));
+  await userEvent.click(inLane(l, 'Claude Code'));
+  await userEvent.click(inLane(l, 'Sonnet'));
+  await waitFor(() =>
+    expect(picked).toEqual([['b1', null, 'claude-code:sonnet']]),
+  );
+});
+
+it('puts the second model of a held brain first', async () => {
+  const swapped: unknown[] = [];
+  show({
+    brain: { agent: 'codex-next', secondModel: 'claude-code:haiku' },
+    api: { 'brain:swap': (id) => void swapped.push(id) },
+  });
+  const l = await lane('Brain Shop');
+  await userEvent.click(inLane(l, /^Brain Shop, 2/));
+  await userEvent.click(inLane(l, 'Move earlier'));
+  await waitFor(() => expect(swapped).toEqual(['b1']));
+});

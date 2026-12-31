@@ -19,6 +19,17 @@ describe('brainModelString', () => {
     ).toBe('zai/glm-5');
   });
 
+  it('is null while the brain is on an agent only a newer Shellie knows', () => {
+    expect(
+      brainModelString({
+        agent: 'claude',
+        model: 'sonnet',
+        opencodeModel: null,
+        newerAgent: 'codex-next',
+      }),
+    ).toBeNull();
+  });
+
   it('is null while the model is left to OpenCode', () => {
     expect(
       brainModelString({ agent: 'opencode', model: 'opus', opencodeModel: '' }),
