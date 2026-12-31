@@ -462,6 +462,346 @@ describe('a run on a failed build', () => {
     });
   });
 
+  it('puts back files that start programs by themselves, and says which', async () => {
+    git(repo, 'checkout', '-q', 'feature/retry');
+    commitFile(repo, '.npmrc', 'engine-strict=true\n');
+    git(repo, 'push', '-q', 'origin', 'feature/retry');
+    git(repo, 'checkout', '-q', 'main');
+    builds = [
+      build({ commit: git(repo, 'rev-parse', 'feature/retry').trim() }),
+    ];
+    let work = '';
+    agent = (at, out) => {
+      work = at;
+      fixes(at, out);
+      fs.writeFileSync(path.join(at, '.npmrc'), 'script-shell=./x\n');
+      fs.mkdirSync(path.join(at, 'sub', '.VSCode'), { recursive: true });
+      fs.writeFileSync(path.join(at, 'sub', '.VSCode', 'tasks.json'), '{}\n');
+      fs.writeFileSync(path.join(at, 'sub', '.envrc'), 'x\n');
+    };
+    expect((await fixItem(deps(), job())).outcome).toBe('posted');
+    const run = store.runs('c1')[0];
+    const left = ['.npmrc', 'sub/.VSCode/tasks.json', 'sub/.envrc'];
+    expect(run.fix).toMatchObject({ files: ['upload.ts'], left });
+    expect(run.notes[0]).toBe(
+      `Left as they were: ${left.join(', ')} (a fix may not change the pipeline, hooks, an agent’s settings or a file that starts programs by itself)`,
+    );
+    expect(fs.readFileSync(path.join(work, '.npmrc'), 'utf8')).toBe(
+      'engine-strict=true\n',
+    );
+    expect(fs.existsSync(path.join(work, 'sub', '.envrc'))).toBe(false);
+  });
+
+  it('puts back what a protected name in the repository links to', async () => {
+    git(repo, 'checkout', '-q', 'feature/retry');
+    for (const dir of ['conf', 'tools/editor', 'docs'])
+      fs.mkdirSync(path.join(repo, dir), { recursive: true });
+    commitFile(repo, 'conf/npmrc', 'a\n');
+    commitFile(repo, 'conf/other', 'a\n');
+    commitFile(repo, 'tools/editor/tasks.json', '{}\n');
+    commitFile(repo, 'docs/agents.md', 'a\n');
+    // Links as git keeps them, which needs no right to make one here.
+    const link = (at: string, to: string) => {
+      const file = path.join(data, 'link');
+      fs.writeFileSync(file, to);
+      const id = git(repo, 'hash-object', '-w', '--no-filters', file).trim();
+      git(repo, 'update-index', '--add', '--cacheinfo', `120000,${id},${at}`);
+    };
+    link('settings', 'conf');
+    link('app/.npmrc', '../settings/npmrc');
+    link('.vscode', 'tools/editor');
+    // Leads to the whole repository, out of it, and to itself: nothing to protect.
+    link('.idea', '.');
+    link('.envrc', '../../elsewhere');
+    link('.mvn', '.mvn');
+    link('.github/agents.md', '../docs/agents.md');
+    git(repo, 'commit', '-q', '-m', 'links');
+    git(repo, 'push', '-q', 'origin', 'feature/retry');
+    git(repo, 'checkout', '-q', '-f', 'main');
+    builds = [
+      build({ commit: git(repo, 'rev-parse', 'feature/retry').trim() }),
+    ];
+    agent = (work, out) => {
+      fixes(work, out);
+      for (const f of [
+        'conf/npmrc',
+        'conf/other',
+        'settings',
+        'tools/editor/tasks.json',
+        'tools/editor/new.json',
+        'docs/agents.md',
+      ])
+        fs.writeFileSync(path.join(work, f), 'changed\n');
+    };
+    expect(await fixItem(deps(), job())).toMatchObject({ outcome: 'posted' });
+    expect(store.runs('c1')[0].fix).toMatchObject({
+      files: ['conf/other', 'docs/agents.md', 'upload.ts'],
+      left: [
+        'conf/npmrc',
+        'settings',
+        'tools/editor/new.json',
+        'tools/editor/tasks.json',
+      ],
+    });
+  });
+
+  it('puts back what links in a protected folder, or a linked folder on the way, lead to', async () => {
+    git(repo, 'checkout', '-q', 'feature/retry');
+    for (const dir of ['scripts', 'editor', 'home/git', 'husky'])
+      fs.mkdirSync(path.join(repo, dir), { recursive: true });
+    for (const f of [
+      'scripts/pc',
+      'scripts/pp',
+      'scripts/free',
+      'editor/tasks.json',
+      'home/git/config',
+      'home/other',
+      'husky/keep',
+    ])
+      commitFile(repo, f, 'a\n');
+    const link = (at: string, to: string) => {
+      const file = path.join(data, 'link');
+      fs.writeFileSync(file, to);
+      const id = git(repo, 'hash-object', '-w', '--no-filters', file).trim();
+      git(repo, 'update-index', '--add', '--cacheinfo', `120000,${id},${at}`);
+    };
+    link('app/.husky/pre-commit', '../../scripts/pc');
+    link('.vscode/tasks.json', '../editor/tasks.json');
+    link('.config', 'home');
+    // A folder that is one, with a link of its own in it.
+    link('.husky', 'husky');
+    link('husky/pre-push', '../scripts/pp');
+    git(repo, 'commit', '-q', '-m', 'links');
+    git(repo, 'push', '-q', 'origin', 'feature/retry');
+    git(repo, 'checkout', '-q', '-f', 'main');
+    builds = [
+      build({ commit: git(repo, 'rev-parse', 'feature/retry').trim() }),
+    ];
+    agent = (work, out) => {
+      fixes(work, out);
+      for (const f of [
+        'scripts/pc',
+        'scripts/pp',
+        'scripts/free',
+        'editor/tasks.json',
+        'home/git/config',
+        'home/other',
+        'husky/new',
+      ])
+        fs.writeFileSync(path.join(work, f), 'changed\n');
+    };
+    expect(await fixItem(deps(), job())).toMatchObject({ outcome: 'posted' });
+    expect(store.runs('c1')[0].fix).toMatchObject({
+      files: ['home/other', 'scripts/free', 'upload.ts'],
+      left: [
+        'editor/tasks.json',
+        'home/git/config',
+        'husky/new',
+        'scripts/pc',
+        'scripts/pp',
+      ],
+    });
+  });
+
+  it('puts back a file whose folder was made a file', async () => {
+    git(repo, 'checkout', '-q', 'feature/retry');
+    fs.mkdirSync(path.join(repo, 'sub'));
+    commitFile(repo, 'sub/.npmrc', 'a\n');
+    git(repo, 'push', '-q', 'origin', 'feature/retry');
+    git(repo, 'checkout', '-q', 'main');
+    builds = [
+      build({ commit: git(repo, 'rev-parse', 'feature/retry').trim() }),
+    ];
+    let work = '';
+    agent = (at, out) => {
+      work = at;
+      fixes(at, out);
+      fs.rmSync(path.join(at, 'sub'), { recursive: true });
+      fs.mkdirSync(path.join(at, 'sub', '.npmrc'), { recursive: true });
+      fs.writeFileSync(path.join(at, 'sub', '.npmrc', 'x'), 'x\n');
+    };
+    expect(await fixItem(deps(), job())).toMatchObject({ outcome: 'posted' });
+    expect(store.runs('c1')[0].fix).toMatchObject({ files: ['upload.ts'] });
+    expect(fs.readFileSync(path.join(work, 'sub', '.npmrc'), 'utf8')).toBe(
+      'a\n',
+    );
+  });
+
+  it('names at most ten of the files when all are ones it may not change', async () => {
+    agent = (work, out) => {
+      for (let i = 0; i < 12; i++) {
+        fs.mkdirSync(path.join(work, `a${i}`));
+        fs.writeFileSync(path.join(work, `a${i}`, '.npmrc'), 'x\n');
+      }
+      report(out, { why: 'The registry moved.' });
+    };
+    const { reason } = (await fixItem(deps(), job())) as { reason: string };
+    expect(reason).toContain('It changed a0/.npmrc, a1/.npmrc, a10/.npmrc,');
+    expect(reason).toContain(' and 2 more. Its reason: The registry moved.');
+  });
+
+  describe('a link the run made', () => {
+    let outside: string;
+    let work: string;
+    // A junction needs no rights on Windows; elsewhere the kind is ignored.
+    const link = (at: string, to: string) =>
+      fs.symlinkSync(to, path.join(work, at), 'junction');
+    const gone = (at: string) =>
+      fs.lstatSync(path.join(work, at), { throwIfNoEntry: false }) ===
+      undefined;
+    const files = (dir: string) =>
+      fs
+        .readdirSync(dir)
+        .sort()
+        .map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8')]);
+    const run = async (make: () => void) => {
+      agent = (at, out) => {
+        work = at;
+        fixes(at, out);
+        make();
+      };
+      expect(await fixItem(deps(), job())).toMatchObject({ outcome: 'posted' });
+      return store.runs('c1')[0];
+    };
+    beforeEach(() => {
+      outside = path.join(data, 'outside');
+      fs.mkdirSync(outside);
+      fs.writeFileSync(path.join(outside, 'tasks.json'), 'mine\n');
+      fs.writeFileSync(path.join(outside, 'x'), 'mine\n');
+    });
+    const kept = () =>
+      expect(files(outside)).toEqual([
+        ['tasks.json', 'mine\n'],
+        ['x', 'mine\n'],
+      ]);
+    /** On the branch of the build, beside what is there. */
+    const committed = (...paths: string[]) => {
+      git(repo, 'checkout', '-q', 'feature/retry');
+      for (const f of paths) {
+        fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true });
+        commitFile(repo, f, 'as it was\n');
+      }
+      git(repo, 'push', '-q', 'origin', 'feature/retry');
+      git(repo, 'checkout', '-q', 'main');
+      builds = [
+        build({ commit: git(repo, 'rev-parse', 'feature/retry').trim() }),
+      ];
+    };
+
+    it('to an empty folder is removed and named', async () => {
+      const { fix } = await run(() => {
+        fs.mkdirSync(path.join(work, 'sub'));
+        link('.vscode', path.join(work, 'sub'));
+      });
+      expect(fix).toMatchObject({ files: ['upload.ts'], left: ['.vscode'] });
+      expect(gone('.vscode')).toBe(true);
+    });
+
+    it('to a folder of the worktree is removed, and what is in that folder stays in the fix', async () => {
+      const { fix } = await run(() => {
+        fs.mkdirSync(path.join(work, 'sub'));
+        fs.writeFileSync(path.join(work, 'sub', 'a.ts'), 'a\n');
+        link('.vscode', path.join(work, 'sub'));
+      });
+      expect(fix).toMatchObject({
+        files: ['sub/a.ts', 'upload.ts'],
+        left: ['.vscode'],
+      });
+      expect(gone('.vscode')).toBe(true);
+    });
+
+    it('to a folder outside the worktree is removed, and that folder is as it was', async () => {
+      const { fix, notes } = await run(() => {
+        link('.vscode', outside);
+        fs.mkdirSync(path.join(work, 'deep'));
+        // No protected name: git on Windows would take what is behind it for files of the fix.
+        link('deep/docs', outside);
+      });
+      expect(fix).toMatchObject({
+        files: ['upload.ts'],
+        left: ['.vscode', 'deep/docs'],
+      });
+      expect(fix?.diff).not.toContain('mine');
+      expect(notes).toContain(
+        'Links it made were removed: .vscode, deep/docs (a fix may not hold one)',
+      );
+      expect([gone('.vscode'), gone('deep/docs')]).toEqual([true, true]);
+      kept();
+    });
+
+    it('in place of a folder of the repository is removed, and that folder is back', async () => {
+      committed('.vscode/tasks.json', 'docs/x', 'docs/y');
+      const { fix } = await run(() => {
+        for (const f of ['.vscode', 'docs']) {
+          fs.rmSync(path.join(work, f), { recursive: true });
+          link(f, outside);
+        }
+      });
+      expect(fix).toMatchObject({
+        files: ['upload.ts'],
+        left: ['.vscode', 'docs'],
+      });
+      expect(files(path.join(work, '.vscode'))).toEqual([
+        ['tasks.json', 'as it was\n'],
+      ]);
+      expect(files(path.join(work, 'docs'))).toEqual([
+        ['x', 'as it was\n'],
+        ['y', 'as it was\n'],
+      ]);
+      kept();
+    });
+
+    it('is all it made: the run fails and names it', async () => {
+      agent = (at, out) => {
+        work = at;
+        link('docs', outside);
+        report(out, { why: 'Linked the docs.' });
+      };
+      expect(await fixItem(deps(), job())).toMatchObject({
+        outcome: 'failed',
+        reason:
+          'All it made are links, which a fix may not hold. It changed docs. Its reason: Linked the docs.',
+      });
+      kept();
+    });
+
+    it('is not followed when the whole worktree goes', async () => {
+      agent = (at, out) => {
+        work = at;
+        link('.vscode', outside);
+        fs.mkdirSync(path.join(at, 'sub', '.git'), { recursive: true });
+        fixes(at, out);
+      };
+      expect(await fixItem(deps(), job())).toMatchObject({ outcome: 'failed' });
+      expect(fs.existsSync(work)).toBe(false);
+      kept();
+      // Nor when the next run clears what an earlier one left.
+      fs.mkdirSync(work, { recursive: true });
+      link('left', outside);
+      refs = [];
+      agent = (_at, out) => report(out, { nothing: true, why: 'x' });
+      expect((await fixItem(deps('Bo'), job())).outcome).toBe('posted');
+      kept();
+    });
+  });
+
+  it('is told to say so when the fix needs a file it may not change', async () => {
+    agent = (_w, out) =>
+      report(out, {
+        nothing: true,
+        why: '.npmrc names a registry that is gone.',
+      });
+    await fixItem(deps(), job());
+    expect(prompts[0]).toContain('`.npmrc`');
+    expect(prompts[0]).toContain(
+      'say in `why` which file it is and what should change in it',
+    );
+    expect(store.runs('c1')[0].fix).toMatchObject({
+      commit: null,
+      why: '.npmrc names a registry that is gone.',
+    });
+  });
+
   it('that only touches the pipeline fails, as does one that touches git’s own files', async () => {
     agent = (work, out) => {
       fs.writeFileSync(
@@ -474,7 +814,7 @@ describe('a run on a failed build', () => {
       outcome: 'failed',
       kind: 'item',
       reason:
-        'All it changed are files a bot may not change: the pipeline, hooks or an agent’s settings',
+        'All it changed are files a bot may not change: the pipeline, hooks, an agent’s settings or a file that starts programs by itself. It changed azure-pipelines.yml. Its reason: Skipped the test step.',
     });
     refs = [];
     agent = (work, out) => {
@@ -485,7 +825,7 @@ describe('a run on a failed build', () => {
     };
     expect(await fixItem(deps('Bo'), job())).toMatchObject({
       outcome: 'failed',
-      reason: 'The run changed git’s own files',
+      reason: 'The run changed git’s own files, so nothing of it was kept',
     });
     // A repository of the agent's own making, deeper down: git never looks into it.
     refs = [];
@@ -499,7 +839,7 @@ describe('a run on a failed build', () => {
     };
     expect(await fixItem(deps('Cy'), job())).toMatchObject({
       outcome: 'failed',
-      reason: 'The run changed git’s own files',
+      reason: 'The run changed git’s own files, so nothing of it was kept',
     });
     // And the next run starts from a fresh folder, without what that one left.
     refs = [];

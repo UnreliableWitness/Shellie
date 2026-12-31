@@ -1,6 +1,12 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { FIX_LIMITS, fixRef, isFixProtected } from '../../../shared/botFix';
+import {
+  FIX_LIMITS,
+  FIX_PROTECTED_WORDS,
+  fixRef,
+  isFixProtected,
+} from '../../../shared/botFix';
+import { CLAUDE_PROTECTED, sameName } from '../../../shared/claudeProtected';
 import type { BotRead } from '../../../shared/bots';
 import {
   changedPaths,
@@ -10,7 +16,9 @@ import {
 } from '../../dreams/dreamGit';
 import type { BotBuild } from '../../../shared/botTracker';
 import { oneLine } from '../../../shared/text';
+import { removeTree } from '../../fsRetry';
 import type { GitClient } from '../../services/GitClient';
+import { GIT_TOUCHED, isOwnWorktree } from '../../services/gitFiles';
 import { FetchFailed, fetchBranches, NOT_FETCHED } from '../pr/prepare';
 import { NO_BRAIN_FILES, placeBrain, type BrainFiles } from '../brainFolder';
 import { cfg, placeRepo, sha } from '../prepare';
@@ -30,8 +38,6 @@ export type FixStep = { name: string; issues: string[]; lines: string[] };
 export type FixFolder = {
   work: string;
   out: string;
-  /** What the worktree's `.git` file said before the agent ran. */
-  gitFile: string;
   config: string[];
   logs: string[];
   /** The logs were cut for the agent. */
@@ -115,7 +121,6 @@ export async function prepareFix(
   await fsp.rm(work, { recursive: true, force: true });
   await d.git.run(o.repoPath, ['worktree', 'prune']).catch(() => undefined);
   await placeRepo(d.git, config, o.repoPath, work, head);
-  const gitFile = await fsp.readFile(path.join(work, '.git'), 'utf8');
 
   const dir = path.join(work, BUILD_DIR);
   await fsp.mkdir(path.join(dir, 'logs'), { recursive: true });
@@ -167,13 +172,21 @@ ${o.steps
           prefix: `${BUILD_DIR}/brain/`,
         })
       : NO_BRAIN_FILES;
-  return { work, out, gitFile, config, logs, cut, brain };
+  return { work, out, config, logs, cut, brain };
 }
 
-/** The agent pointed the worktree at another repository: nothing of it is trusted, and git is not run in it. */
-export const GIT_TOUCHED = 'The run changed git’s own files';
-export const ONLY_PIPELINE =
-  'All it changed are files a bot may not change: the pipeline, hooks or an agent’s settings';
+/** Why the run gives no fix, which a person is told as it is. */
+export class NoFix extends Error {
+  constructor(
+    message: string,
+    /** The files it is about, when the person should know which. */
+    readonly files: string[] = [],
+  ) {
+    super(message);
+  }
+}
+export const ONLY_PROTECTED = `All it changed are files a bot may not change: ${FIX_PROTECTED_WORDS}`;
+const ONLY_LINKS = 'All it made are links, which a fix may not hold';
 /** A fix a person cannot read in full on its card is not one they can decide on. */
 export const TOO_LARGE = 'The fix is too large to show in full';
 
@@ -181,7 +194,10 @@ export type Collected = {
   /** Null when nothing was changed. */
   commit: string | null;
   files: string[];
+  /** What was put back or removed, `links` too. */
   left: string[];
+  /** The links the run made. */
+  links: string[];
   diff: string;
 };
 
@@ -202,26 +218,26 @@ export async function collectFix(
   },
 ): Promise<Collected> {
   const { work, config } = o.folder;
-  const gitPath = path.join(work, '.git');
-  const stat = await fsp.lstat(gitPath).catch(() => null);
-  if (
-    !stat?.isFile() ||
-    (await fsp.readFile(gitPath, 'utf8')) !== o.folder.gitFile
-  ) {
+  // Before any git call here.
+  if (!(await isOwnWorktree(o.repoPath, work))) {
     await fsp.rm(work, { recursive: true, force: true });
-    throw new Error(GIT_TOUCHED);
-  }
-  // A folder named `.git` deeper down would be a repository of the agent's making, with its own config: git must
-  // never look into one. Checked before any git call here.
-  if (await nestedGit(work)) {
-    await fsp.rm(work, { recursive: true, force: true });
-    throw new Error(GIT_TOUCHED);
+    throw new NoFix(GIT_TOUCHED);
   }
   await fsp.rm(path.join(work, BUILD_DIR), { recursive: true, force: true });
+  // Before git and before anything is put back: neither may go through a link to another folder.
+  const links = await removeLinks(work);
+  const inLink = (p: string) => links.some((l) => atOrIn(l, p));
   const changed = await changedPaths(d.git, work, config);
-  const left = changed.filter((p) => isFixProtected(p, o.pipelineFile));
-  for (const p of left) {
-    const back = await d.git
+  const behind =
+    changed.length > 0 ? await behindLinks(d.git, work, config) : [];
+  const back = changed.filter(
+    (p) =>
+      inLink(p) ||
+      isFixProtected(p, o.pipelineFile) ||
+      behind.some((b) => atOrIn(b, p)),
+  );
+  for (const p of back) {
+    const had = await d.git
       .run(work, [
         ...cfg(config),
         '--literal-pathspecs',
@@ -236,13 +252,28 @@ export async function collectFix(
         () => false,
       );
     // Not in the commit: a file the agent made.
-    if (!back)
-      await fsp.rm(path.join(work, p), { recursive: true, force: true });
+    if (!had)
+      await fsp
+        .rm(path.join(work, p), { recursive: true, force: true })
+        .catch((e: NodeJS.ErrnoException) => {
+          // A folder on its way is a file again: what was in it is gone.
+          if (e.code !== 'ENOTDIR') throw e;
+        });
   }
-  const files = changed.filter((p) => !left.includes(p));
+  // A folder that was made a link is named once, not by each file in it.
+  const left = [...links, ...back.filter((p) => !inLink(p))].sort();
+  const files = changed.filter((p) => !back.includes(p));
   if (files.length === 0) {
-    if (left.length > 0) throw new Error(ONLY_PIPELINE);
-    return { commit: null, files, left, diff: '' };
+    if (left.length > 0)
+      throw new NoFix(
+        left.every(
+          (p) => links.includes(p) && !isFixProtected(p, o.pipelineFile),
+        )
+          ? ONLY_LINKS
+          : ONLY_PROTECTED,
+        left,
+      );
+    return { commit: null, files, left, links, diff: '' };
   }
   const commit = await commitFiles(d.git, work, {
     files,
@@ -280,23 +311,129 @@ export async function collectFix(
     await d.git
       .run(o.repoPath, ['update-ref', '-d', fixRef(o.runId)])
       .catch(() => undefined);
-    throw new Error(TOO_LARGE);
+    throw new NoFix(TOO_LARGE);
   }
-  return { commit, files, left, diff };
+  return { commit, files, left, links, diff };
 }
 
-/** Whether anything below the worktree's root is named `.git`. Links are not followed. */
-async function nestedGit(root: string): Promise<boolean> {
-  const todo = [root];
+/**
+ * Removes every link in the worktree, a junction on Windows too, never what it leads to, and names them. All are the
+ * run's: the repository's own are laid down as plain files (`core.symlinks=false`). Git on Windows takes a junction
+ * for a folder, so left there it would read and write what is behind it.
+ */
+async function removeLinks(work: string): Promise<string[]> {
+  const found: string[] = [];
+  const todo = [''];
   while (todo.length > 0) {
     const dir = todo.pop() as string;
-    for (const e of await fsp.readdir(dir, { withFileTypes: true })) {
-      if (e.name.toLowerCase() === '.git') {
-        if (dir !== root) return true;
-        continue;
-      }
-      if (e.isDirectory()) todo.push(path.join(dir, e.name));
+    for (const e of await fsp.readdir(path.join(work, dir), {
+      withFileTypes: true,
+    })) {
+      const rel = dir ? `${dir}/${e.name}` : e.name;
+      if (e.isSymbolicLink()) {
+        await removeTree(path.join(work, rel));
+        found.push(rel);
+      } else if (e.isDirectory()) todo.push(rel);
     }
   }
-  return false;
+  return found.sort();
+}
+
+/** Whether the path `p` is `at` or lies in it, as a disk may read their names. */
+function atOrIn(at: string, p: string): boolean {
+  const names = p.split('/').map(sameName);
+  return at.split('/').every((name, i) => names[i] === sameName(name));
+}
+
+const LINKS_MAX = 40;
+
+/**
+ * Where the repository's own links with a protected name, or in a folder with one, lead, and the links on the way: who
+ * changes `conf/npmrc` changes `.npmrc` when that is a link to it. Read from git, not from the worktree the agent had.
+ */
+async function behindLinks(
+  git: FixGit,
+  work: string,
+  config: string[],
+): Promise<string[]> {
+  const linksOf = async (paths: string[]) => {
+    const rows = await git.run(
+      work,
+      [...cfg(config), 'ls-files', '-s', '-z', '--', ...paths],
+      limited,
+    );
+    return new Map(
+      rows.split('\0').flatMap((row): [string, string][] => {
+        const m = /^120000 (\S+) \d\t(.+)$/s.exec(row);
+        return m ? [[m[2], m[1]]] : [];
+      }),
+    );
+  };
+  const anywhere = (name: string) => `:(glob,icase)**/${name}`;
+  // Nearly no repository has one, and the list of all files can be long.
+  const todo = [
+    ...(
+      await linksOf(
+        CLAUDE_PROTECTED.flatMap((n) => [anywhere(n), anywhere(`${n}/**`)]),
+      )
+    ).keys(),
+  ];
+  // `.config` as a link: `.config/git` is then behind it.
+  for (const name of CLAUDE_PROTECTED) {
+    const parts = name.split('/');
+    for (let n = 1; n < parts.length; n++)
+      for (const link of (
+        await linksOf([anywhere(parts.slice(0, n).join('/'))])
+      ).keys())
+        todo.push([link, ...parts.slice(n)].join('/'));
+  }
+  if (todo.length === 0) return [];
+  const links = await linksOf([]);
+  const targets = new Map<string, string>();
+  const targetOf = async (id: string) => {
+    const to =
+      targets.get(id) ??
+      (await git.run(work, [...cfg(config), 'cat-file', 'blob', id]));
+    targets.set(id, to);
+    return to;
+  };
+  const found = new Set<string>();
+  const seen = new Set<string>();
+  for (let from = todo.pop(); from !== undefined; from = todo.pop()) {
+    if (seen.has(from)) continue;
+    seen.add(from);
+    const at = await follow(from.split('/'));
+    // Empty for the whole repository, or out of it: that would leave nothing to fix.
+    if (at.length === 0) continue;
+    const place = at.join('/');
+    found.add(place);
+    // What a link in there leads to is as protected.
+    for (const link of links.keys()) if (atOrIn(place, link)) todo.push(link);
+  }
+  return [...found];
+
+  /** Where a path of the repository really is; the links on the way go in `found`. Empty when it is outside. */
+  async function follow(path: string[]): Promise<string[]> {
+    let rest = path;
+    const at: string[] = [];
+    for (let followed = 0; rest.length > 0;) {
+      const [name, ...more] = rest;
+      rest = more;
+      if (name === '' || name === '.') continue;
+      if (name === '..') {
+        // Out of the repository.
+        if (at.pop() === undefined) return [];
+        continue;
+      }
+      at.push(name);
+      const id = links.get(at.join('/'));
+      if (id === undefined) continue;
+      found.add(at.join('/'));
+      const to = await targetOf(id);
+      if (to.startsWith('/') || ++followed > LINKS_MAX) return [];
+      at.pop();
+      rest = [...to.split('/'), ...rest];
+    }
+    return at;
+  }
 }

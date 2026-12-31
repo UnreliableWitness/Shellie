@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { nameIn } from '../../shared/claudeProtected';
 import { isInside } from '../paths';
 
 /** What a run may touch. The folders are absolute paths. */
@@ -132,14 +133,6 @@ async function withoutLinks(
   return null;
 }
 
-/** One form for the ways a disk may read the same name: case, look-alike letters, characters that are not shown. */
-const sameName = (name: string): string =>
-  name
-    .replace(/\p{Default_Ignorable_Code_Point}/gu, '')
-    .normalize('NFKC')
-    .toUpperCase()
-    .toLowerCase();
-
 /** The first of `names` that `file` has below one of `folders`; anywhere in it when it is in none of them. */
 function closedName(
   names: string[],
@@ -148,15 +141,13 @@ function closedName(
   p: typeof path,
 ): string | undefined {
   const around = folders.filter((folder) => isInside(folder, file, p));
-  const paths = (
-    around.length > 0 ? around.map((f) => p.relative(f, file)) : [file]
-  ).map((below) => below.split(p.sep).map(sameName));
-  return names.find((name) => {
-    const wanted = name.split('/').map(sameName);
-    return paths.some((parts) =>
-      parts.some((_, i) => wanted.every((w, j) => parts[i + j] === w)),
-    );
-  });
+  const paths =
+    around.length > 0 ? around.map((f) => p.relative(f, file)) : [file];
+  for (const below of paths) {
+    const name = nameIn(names, below.split(p.sep));
+    if (name !== undefined) return name;
+  }
+  return undefined;
 }
 
 /**

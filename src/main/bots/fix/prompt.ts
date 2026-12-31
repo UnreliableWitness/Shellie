@@ -49,6 +49,8 @@ You can read, search and edit files in the repository. You cannot run anything (
 - Find what made the step fail before you change anything: read the log, then the files it names.
 - Make the smallest change that fixes the cause. Do not tidy, rename, reformat or fix other things you notice.
 - Never make the failure go away without fixing it: do not delete, skip or weaken a test or a check, and do not touch the pipeline's own files (\`azure-pipelines*.yml\`, \`.azuredevops/\`, \`.github/\`), hooks, or anything in \`${BUILD_DIR}/\`. Shellie puts such files back.
+- The same goes for files that start programs by themselves or set up an editor, a shell, a package manager or an agent, such as \`.npmrc\`, \`.yarnrc.yml\`, \`.envrc\`, \`.vscode/\`, \`.devcontainer/\`, \`.mcp.json\` or \`gradle-wrapper.properties\`. A write to one is refused or put back: do not look for a way around that.
+- If the fix needs a file you may not change, leave it as it is, and say in \`why\` which file it is and what should change in it, so a person can do it.
 - If you cannot tell what is wrong, or the fix is not in this repository (a service that was down, a secret, a flaky network), change nothing and say so.
 ${COMMENT_WORDS}
 

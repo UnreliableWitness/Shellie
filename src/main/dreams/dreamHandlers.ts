@@ -54,6 +54,7 @@ import { pathExists, removeTree } from '../fsRetry';
 import type { Platform } from '../platform/Platform';
 import { samePath } from '../paths';
 import { configFlags, type GitClient } from '../services/GitClient';
+import { GIT_TOUCHED, isOwnWorktree } from '../services/gitFiles';
 import { programMissing, timedOut, type runWithInput } from '../agents/run';
 import type { DreamStore } from './DreamStore';
 import { DREAM_READ_TIMEOUT_MS, proposalDiff, proposalFile } from './dreamDiff';
@@ -71,6 +72,7 @@ import {
   removeDream,
   unattendedConfig,
   brainGitConfig,
+  dropWorktree,
 } from './dreamGit';
 import {
   dreamCall,
@@ -508,21 +510,42 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       throw refuse(MISMATCH);
     return {
       dir,
-      worktree: await liveness(r.worktreePath, r.branch, dir),
+      worktree: await liveness(
+        r.worktreePath,
+        repoOf(repoId)?.path,
+        r.branch,
+        dir,
+      ),
     };
   };
 
   /**
+   * The worktrees found whole since the last run that could write there: only an ask's run can, so a large one is not
+   * walked again on each action. `written`: those an ask's run has now. `askRuns` counts them: a walk that began
+   * before one started says nothing of after it.
+   */
+  const walked = new Set<string>();
+  const written = new Set<string>();
+  let askRuns = 0;
+
+  /**
    * Whether `wt` (a worktree of the dream's folder `dir`) is a git worktree of its own on `branch`: `gone` when it is
-   * not (removed, or half removed, where git would walk up into an enclosing repo; no git command then runs with
-   * `wt` as its folder). A real worktree on another branch is refused.
+   * not (removed, or half removed, where git would walk up into an enclosing repo; or git's own files in it are not
+   * as git made them for `home`; no git command then runs with `wt` as its folder). A real worktree on another branch
+   * is refused.
    */
   const liveness = async (
     wt: string,
+    /** The repository or brain it is a worktree of; undefined when Shellie no longer lists it. */
+    home: string | undefined,
     branch: string,
     dir: string,
   ): Promise<'live' | 'gone'> => {
-    if (!(await pathExists(wt))) return 'gone';
+    const walk = !walked.has(wt);
+    const at = askRuns;
+    if (home === undefined || !(await isOwnWorktree(home, wt, walk)))
+      return 'gone';
+    if (walk && at === askRuns && !written.has(wt)) walked.add(wt);
     const c = configFlags(unattendedConfig(path.join(dir, 'hooks')));
     // Read-only, to learn whether `wt` is a worktree of its own; nothing else runs there unless it is.
     const top = await d.git
@@ -550,8 +573,8 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
 
   /** The brain's worktree of a result `checked` passed (`dir` its folder): `gone` without one, or a brain not known. */
   const brainLive = async (r: DreamResult, dir: string) =>
-    r.brain && brainMade(r)
-      ? liveness(r.brain.worktreePath, r.brain.branch, dir)
+    r.brain
+      ? liveness(r.brain.worktreePath, brainMade(r)?.dir, r.brain.branch, dir)
       : 'gone';
 
   /**
@@ -815,6 +838,8 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
      * was opened as a task) the brain's own.
      */
     cwd: string;
+    /** The dream's worktrees that were there when the run started, each with the repository or brain it is of. */
+    trees: { wt: string; home: string; brain: boolean }[];
     stop: AbortController;
     startedAt: number;
     /** What the run did, as far as its events said; filled while it runs. */
@@ -934,6 +959,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     if (
       (await liveness(
         r.worktreePath,
+        repoOf(r.repoId)?.path,
         r.branch,
         path.dirname(r.worktreePath),
       )) === 'live'
@@ -1117,6 +1143,39 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     return { changed: made !== 'same' };
   };
 
+  /**
+   * Makes again each worktree the ask found live and its run left other than git made it: the folder goes without git,
+   * then the dream's branch, which holds the proposals, is checked out in a new one. Whether there was one.
+   */
+  const remadeTrees = async (a: Ask, r: DreamResult): Promise<boolean> => {
+    let touched = false;
+    for (const t of a.trees) {
+      const whole = await isOwnWorktree(t.home, t.wt);
+      written.delete(t.wt);
+      if (whole) {
+        walked.add(t.wt);
+        continue;
+      }
+      touched = true;
+      try {
+        await removeTree(t.wt);
+        const hooks = unattendedConfig(path.join(path.dirname(t.wt), 'hooks'));
+        await d.git.worktreePrune(t.home);
+        await d.git.run(t.home, [
+          ...configFlags(t.brain ? brainGitConfig(hooks) : hooks),
+          'worktree',
+          'add',
+          t.wt,
+          r.branch,
+        ]);
+      } catch (e) {
+        // Then it is gone, and nothing runs in it.
+        console.error('[dreams] a dream worktree could not be made again', e);
+      }
+    }
+    return touched;
+  };
+
   /** In the chain, once the run ended: the result says what came of the ask, and the worktree holds nothing of it. */
   const finishAsk = async (repo: Repo, a: Ask, end: RunEnd) => {
     let outcome: 'changed' | 'answered' | 'failed' | 'stopped' | null = null;
@@ -1125,6 +1184,9 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       // The dream closed meanwhile (its repo was removed): nothing to say.
       if (!r || r.id !== a.dreamId) return;
       let failed: string | null = 'failed' in end ? end.failed : null;
+      // However the run ended, and before any git in the folders it could write in.
+      if ((await remadeTrees(a, r)) && !('failed' in end && end.stopped))
+        failed = GIT_TOUCHED;
       if (!('failed' in end) && end.others.length > 0) {
         // The model rule, exactly as after a dream: every project on the model goes off, with the record.
         failed = ASK.wrongModel;
@@ -1653,6 +1715,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           // The agent reads every kept proposal as it stands, and nothing an earlier run left.
           await putBack(r, p, ASK.start);
           await fs.rm(path.join(r.dataDir, 'adjust.json'), { force: true });
+          const inBrain = brainMade(r);
           const a: Ask = {
             dreamId: r.id,
             proposalId: p.id,
@@ -1663,6 +1726,20 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
             folders,
             brain,
             cwd,
+            trees: [
+              ...(worktree === 'live'
+                ? [{ wt: r.worktreePath, home: repo.path, brain: false }]
+                : []),
+              ...(inBrain && r.brain && (await brainLive(r, dir)) === 'live'
+                ? [
+                    {
+                      wt: r.brain.worktreePath,
+                      home: inBrain.dir,
+                      brain: true,
+                    },
+                  ]
+                : []),
+            ],
             stop: new AbortController(),
             startedAt: now(),
             steps: [],
@@ -1705,6 +1782,11 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
               );
           });
           asks.set(repoId, a);
+          askRuns++;
+          for (const { wt } of a.trees) {
+            written.add(wt);
+            walked.delete(wt);
+          }
           a.done = runAsk(repo, r, a, prompt);
           d.broadcast();
         }),
@@ -1883,9 +1965,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
             // out. The rest goes when the dream closes.
             const repo = repoOf(repoId);
             if (!repo) throw refuse(OPEN_FAILED);
-            await d.git
-              .worktreeRemove(repo.path, r.worktreePath, true)
-              .catch(() => undefined);
+            await dropWorktree(d.git, repo.path, r.worktreePath);
             await d.git.worktreePrune(repo.path).catch(() => undefined);
             if (await pathExists(r.worktreePath)) throw refuse(OPEN_FAILED);
             await d.store.updateResult(repoId, r.id, (x) => {

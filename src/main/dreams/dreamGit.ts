@@ -11,6 +11,7 @@ import { dayKey } from '../../shared/budget';
 import { DREAM_PREFIX } from '../brain/brainCommits';
 import { statusPaths } from '../brain/share/gitUtil';
 import { configFlags, type GitClient } from '../services/GitClient';
+import { isOwnWorktree } from '../services/gitFiles';
 
 /**
  * The setup test call's folders inside the dreams folder (`<dreamsDir>/.test-<random>/{wt,data}`): there the ledger
@@ -498,6 +499,23 @@ export type DreamMade = {
 };
 
 /**
+ * Removes a worktree of a dream: by git when it is one as git made it, else only as a folder, since git then may not run
+ * in it. The caller lets `home` forget it (`worktreePrune`). Best effort.
+ */
+export async function dropWorktree(
+  git: Pick<GitClient, 'worktreeRemove'>,
+  home: string,
+  worktree: string,
+): Promise<void> {
+  const there = await pathExists(worktree);
+  await (
+    there && !(await isOwnWorktree(home, worktree))
+      ? removeTree(worktree)
+      : git.worktreeRemove(home, worktree, true)
+  ).catch(() => undefined);
+}
+
+/**
  * Removes what the dream made: its worktree (git's own removal first), its folder (worktree, data, hooks, the brain
  * worktree) and its branch, then the brain worktree's registration and the brain branch in the brain (all with
  * `config`, `unattendedConfig`); also after a half-made worktree. Never anything it did not make. Best effort; the
@@ -519,13 +537,8 @@ export async function removeDream(
   const brain =
     made.brain && (await pathExists(made.brain.dir)) ? made.brain : null;
   if (repoThere && made.worktree)
-    await git
-      .worktreeRemove(repoPath, made.worktree, true)
-      .catch(() => undefined);
-  if (brain?.worktree)
-    await git
-      .worktreeRemove(brain.dir, brain.worktree, true)
-      .catch(() => undefined);
+    await dropWorktree(git, repoPath, made.worktree);
+  if (brain?.worktree) await dropWorktree(git, brain.dir, brain.worktree);
   if (made.dir) await step(removeTree(made.dir));
   if (repoThere) {
     if (made.worktree) await step(git.worktreePrune(repoPath));

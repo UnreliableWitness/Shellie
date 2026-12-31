@@ -7,7 +7,9 @@ import type { ItemDetails } from '../../shared/tracker';
 import { unattendedConfig } from '../dreams/dreamGit';
 import type { BotItem, ItemPullRequest } from '../../shared/botTracker';
 import { PageSettingsUnread } from '../services/effectiveConfig';
+import { isInside } from '../paths';
 import type { GitClient } from '../services/GitClient';
+import { isOwnWorktree, worktreeOwner } from '../services/gitFiles';
 import {
   firstLines,
   NO_BRAIN_FILES,
@@ -113,13 +115,13 @@ export async function placeRepo(
     );
     await git.run(dir, [...cfg(config), 'clean', '-fdxq'], limited);
   };
-  if (fs.existsSync(path.join(dir, '.git')))
+  // An earlier run could write here: git runs in it only when it is this repo's worktree as git made it.
+  if (await isOwnWorktree(repoPath, dir))
     try {
-      // Only a worktree of this very repo knows the commit.
       await reuse();
       return;
     } catch {
-      /* a folder from another repo, or a broken one: made again below */
+      /* a broken one: made again below */
     }
   await fsp.rm(dir, { recursive: true, force: true });
   await git.run(repoPath, ['worktree', 'prune'], limited);
@@ -314,17 +316,15 @@ export async function placeRepos(
     }
   }
   // A repo that left the project leaves the folder, and its repo forgets the worktree.
+  const own = fs.realpathSync.native(path.resolve(reposDir, '..', '..'));
   for (const name of await fsp.readdir(reposDir))
     if (!placed.includes(name)) {
       const dir = path.join(reposDir, name);
-      const owner = await d.git
-        .run(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
-        .then(
-          (s) => path.dirname(s.trim()),
-          () => null,
-        );
+      // Read from its files, without git: an earlier run could write here. Never a repository among the bot's own
+      // folders: a run could have made that one.
+      const owner = await worktreeOwner(dir);
       await fsp.rm(dir, { recursive: true, force: true });
-      if (owner)
+      if (owner && !isInside(own, owner))
         await d.git.run(owner, ['worktree', 'prune']).catch(() => undefined);
     }
   return { placed, paths, commits, notes };

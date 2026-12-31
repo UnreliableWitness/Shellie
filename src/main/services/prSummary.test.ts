@@ -167,6 +167,9 @@ describe('the OpenCode writer', () => {
     expect(env.A).toBe('1');
     expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT)).toEqual({
       permission: { edit: 'deny', bash: 'deny', webfetch: 'deny' },
+      snapshot: false,
+      lsp: false,
+      formatter: false,
     });
     expect(
       JSON.parse(prOpencodeEnv({}, ['.env']).OPENCODE_CONFIG_CONTENT).permission

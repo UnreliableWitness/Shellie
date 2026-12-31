@@ -1,10 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { toItemDetails } from '../trackers/azure/details';
 import type { BotItem } from '../../shared/botTracker';
 import { PageSettingsUnread } from '../services/effectiveConfig';
 import { GitClient } from '../services/GitClient';
+import { isOwnWorktree } from '../services/gitFiles';
+import { gitInTouched, TOUCHES } from '../test-helpers/gitWatch';
 import {
   addOrigin,
   cleanupTempRepos,
@@ -88,7 +90,10 @@ beforeEach(() => {
   fs.writeFileSync(path.join(brain, 'brain', 'state.json'), '{}');
   root = path.join(path.dirname(repo), 'userdata', 'bots', 'c1');
 });
-afterEach(() => cleanupTempRepos());
+afterEach(() => {
+  vi.restoreAllMocks();
+  cleanupTempRepos();
+});
 
 describe('preparing a run folder', () => {
   it('lays out the item, the brain, the repos and the items', async () => {
@@ -216,6 +221,33 @@ relations:
     expect(fs.existsSync(path.join(wt, 'left-behind.txt'))).toBe(false);
     expect(fs.readdirSync(f.out)).toEqual([]);
     expect(fs.existsSync(path.join(f.work, 'stale.md'))).toBe(false);
+  });
+  it.each(Object.entries(TOUCHES))(
+    'a kept worktree that a run changed git’s own files in is laid down again, before git runs there: %s',
+    async (_name, touch) => {
+      const first = await prep();
+      const wt = path.join(first.work, 'repos', 'fenix-export');
+      fs.writeFileSync(path.join(wt, 'left-behind.txt'), 'x');
+      touch(wt);
+      const seen = gitInTouched(() => [wt]);
+      await prep();
+      expect(seen).toEqual([]);
+      expect(read(wt, 'upload.ts')).toBe('one\ntwo\nthree\n');
+      expect(fs.existsSync(path.join(wt, 'left-behind.txt'))).toBe(false);
+      expect(await isOwnWorktree(repo, wt)).toBe(true);
+      // Nor when its repo left the project.
+      touch(wt);
+      await prep({ repos: [] });
+      expect(seen).toEqual([]);
+      expect(fs.existsSync(wt)).toBe(false);
+    },
+  );
+  it('a repo that left the project forgets its worktree', async () => {
+    const f = await prep();
+    expect(git(repo, 'worktree', 'list').trim().split('\n')).toHaveLength(2);
+    await prep({ repos: [] });
+    expect(fs.readdirSync(path.join(f.work, 'repos'))).toEqual([]);
+    expect(git(repo, 'worktree', 'list').trim().split('\n')).toHaveLength(1);
   });
   it('a repo without origin is read at its local base branch, with a note', async () => {
     const local = makeRepo('local');

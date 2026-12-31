@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BudgetStop } from '../../shared/unattended';
 import type { Command } from '../platform/Platform';
 import { brainOpencodePermission } from './templates';
+import { DENY_GIT } from '../agents/opencodeUnattended';
 import { ExitError } from '../agents/run';
 import {
   BrainJobRunner,
@@ -944,7 +945,15 @@ const oc = (text: string, id = 'ses_1') =>
   ]
     .map((e) => JSON.stringify(e))
     .join('\n');
-const RULES = JSON.stringify({ permission: brainOpencodePermission() });
+const RULES = (() => {
+  const p = brainOpencodePermission();
+  return JSON.stringify({
+    permission: { ...p, edit: { ...p.edit, ...DENY_GIT } },
+    snapshot: false,
+    lsp: false,
+    formatter: false,
+  });
+})();
 
 describe('opencodeJobArgs and opencodeJobEnv', () => {
   it('runs the command headless with json events, a job title, and the model only when one is set', () => {
