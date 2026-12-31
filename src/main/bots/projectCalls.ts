@@ -147,8 +147,8 @@ export function projectCalls(
         const today = apart ? null : await limit.usage(project);
         const onComputer = apart ? null : await limit.computerUsage();
         const bot = await botRoom(o.runId);
-        // A try is not billed, also when it fails: its session has to be known before that. Only a try's is told, so
-        // that what a failed real run costs a customer stays as it was.
+        // A try is not billed, also when it fails: its session has to be known before that. Only a try's is told
+        // here, so that what a failed real run costs a customer stays as it was. Codex tells it of every run (`...o`).
         const run = store.run(project, o.runId);
         let untold = run !== null && isUnpostedTry(run);
         const r = await withCeiling({

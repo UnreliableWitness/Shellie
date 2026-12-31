@@ -9,6 +9,12 @@ import type { Connection } from '../../shared/types';
 import { attributionContext } from '../ledger/attribute';
 import { LedgerService } from '../ledger/LedgerService';
 import { LedgerStore } from '../ledger/LedgerStore';
+import {
+  codexAnswer,
+  codexBegin,
+  codexRequest,
+  CODEX_SESSION as SESSION,
+} from '../test-helpers/codex';
 import { testPlatform } from '../test-helpers/shell';
 import { BotStore, type BotRun } from './BotStore';
 import { botLimit } from './limit';
@@ -30,12 +36,17 @@ const AGENTS = {
   'Claude Code': {
     model: 'claude-code:haiku',
     tool: 'claude-code',
-    names: { type: 'system', subtype: 'init', session_id: 'ses-1' },
+    names: { type: 'system', subtype: 'init', session_id: SESSION },
   },
   OpenCode: {
     model: 'opencode/glm-5.3',
     tool: 'opencode',
-    names: { type: 'step_start', sessionID: 'ses-1', part: {} },
+    names: { type: 'step_start', sessionID: SESSION, part: {} },
+  },
+  Codex: {
+    model: 'codex:gpt-5.6-luna',
+    tool: 'codex',
+    names: codexBegin,
   },
 } as const;
 type Agent = keyof typeof AGENTS;
@@ -52,11 +63,11 @@ let ends: 'well' | 'failed' | 'stopped';
 let named: () => Promise<void>;
 let firstRead: () => Promise<void>;
 
-/** The session a try's agent named is on disk; only a try's is kept while it runs. */
+/** The session a try's agent named is on disk. Of a real run only Codex's is kept while it runs. */
 const sessionKept = async () => {
   if (store.run('c1', 'run-1')?.unbilledUntilPosted)
     await vi.waitFor(
-      () => expect(store.run('c1', 'run-1')?.sessionId).toBe('ses-1'),
+      () => expect(store.run('c1', 'run-1')?.sessionId).toBe(SESSION),
       { timeout: 4000, interval: 5 },
     );
 };
@@ -64,7 +75,7 @@ const sessionKept = async () => {
 const request = (agent: Agent, id: string): BudgetRecord => ({
   id,
   tool: AGENTS[agent].tool,
-  sessionId: 'ses-1',
+  sessionId: SESSION,
   model: 'claude-haiku-5-5',
   provider: 'anthropic',
   at: '2026-12-31T10:00:00.000Z',
@@ -199,6 +210,14 @@ const deps = (agent: Agent) => ({
       }),
       logs: createRunLogs(data),
       platform: testPlatform(),
+      codex: {
+        home: path.join(data, 'codex'),
+        find: async () => ({
+          found: true,
+          version: '0.180.0',
+          path: '/bin/codex',
+        }),
+      },
       reader: { sessionModels: () => [AGENTS[agent].model] },
       run: async (_cmd, o) => {
         o.onLine?.(JSON.stringify(AGENTS[agent].names));
@@ -209,15 +228,19 @@ const deps = (agent: Agent) => ({
         // Read only once the run is over, as what an agent asked last mostly is.
         unread.push(request(agent, 'at the end'));
         if (ends === 'stopped') stop.abort();
+        if (agent === 'Codex')
+          codexRequest(path.join(data, 'codex'), 'r1', 'gpt-5.6-luna');
         if (ends !== 'well') throw new Error('killed');
+        if (agent === 'Codex')
+          for (const l of codexAnswer('done')) o.onLine?.(JSON.stringify(l));
         return [
           AGENTS[agent].names,
-          { type: 'text', sessionID: 'ses-1', part: { text: 'done' } },
+          { type: 'text', sessionID: SESSION, part: { text: 'done' } },
           {
             type: 'result',
             subtype: 'success',
             is_error: false,
-            session_id: 'ses-1',
+            session_id: SESSION,
             result: 'done',
             modelUsage: { 'claude-haiku-5-5': { inputTokens: 1000 } },
           },
@@ -331,12 +354,15 @@ describe.each(Object.keys(AGENTS) as Agent[])('a try on %s', (agent) => {
   });
 
   it.each(['failed', 'stopped'] as const)(
-    'a real run that %s is billed as before',
+    'a real run that %s is billed: whole on Codex, which tells its session at once',
     async (how) => {
       ends = how;
       await runBot(deps(agent), toy, job(agent));
       await ledger.pass();
-      expect(billed()['while it runs']).toBe(true);
+      expect(billed()).toEqual({
+        'while it runs': true,
+        'at the end': agent === 'Codex',
+      });
     },
   );
 });
