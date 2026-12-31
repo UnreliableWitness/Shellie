@@ -13,7 +13,7 @@ import {
 import { plural, sameName } from '../../shared/text';
 import type { Repo, Task } from '../../shared/types';
 import { activeWorkspaces } from '../../shared/workspaces';
-import { mapLimit } from '../async';
+import { mapLimit, sharedByKey } from '../async';
 import { MADE_BY } from '../bots/implement/pullBody';
 import type { GitClient } from '../services/GitClient';
 import type { BuildsPart, PullsPart, ReposPart } from '../trackers/Tracker';
@@ -88,12 +88,12 @@ export function createLive(d: LiveDeps) {
   const madeAt = new Map<string, number>();
   const textOf = textReader(d.git);
   const tracked = new Map<string, Tracked>();
-  const running = new Map<string, Promise<LiveFacts>>();
+  const running = sharedByKey();
   const branches = new Map<
     string,
     { at: number; branch: LiveBranch | null; seen: Seen; look: Look | null }
   >();
-  const looking = new Map<string, Promise<LiveBranch[]>>();
+  const looking = sharedByKey();
 
   /** The default branch's commit; null when the repository has none, or its folder is gone. */
   const tipOf = async (repo: Repo): Promise<string | null> => {
@@ -333,15 +333,8 @@ export function createLive(d: LiveDeps) {
     };
   };
 
-  const factsOnce = (connectionId: string, fresh = false) => {
-    const going = running.get(connectionId);
-    if (going) return going;
-    const read = facts(connectionId, fresh).finally(() =>
-      running.delete(connectionId),
-    );
-    running.set(connectionId, read);
-    return read;
-  };
+  const factsOnce = (connectionId: string, fresh = false) =>
+    running(connectionId, () => facts(connectionId, fresh));
 
   const lookAtBranches = async (
     connectionId: string,
@@ -436,15 +429,8 @@ export function createLive(d: LiveDeps) {
     },
 
     /** Asked again while it is still looking, it is one look. */
-    branches: (connectionId: string): Promise<LiveBranch[]> => {
-      const going = looking.get(connectionId);
-      if (going) return going;
-      const look = lookAtBranches(connectionId).finally(() =>
-        looking.delete(connectionId),
-      );
-      looking.set(connectionId, look);
-      return look;
-    },
+    branches: (connectionId: string): Promise<LiveBranch[]> =>
+      looking(connectionId, () => lookAtBranches(connectionId)),
 
     /** The lines of one file as the view has it; null for one it does not show. */
     text: async (

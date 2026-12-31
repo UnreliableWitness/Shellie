@@ -93,6 +93,26 @@ export function serialByKey(): <T>(
   };
 }
 
+/**
+ * One call in flight per key: while a call for a key is pending, the same key gets that same promise (its result or
+ * its failure) and `f` does not run again. A key is forgotten once its call has settled. `serialByKey` queues instead.
+ */
+export function sharedByKey(): <T>(
+  key: string,
+  f: () => Promise<T>,
+) => Promise<T> {
+  const going = new Map<string, Promise<unknown>>();
+  return <T>(key: string, f: () => Promise<T>): Promise<T> => {
+    const busy = going.get(key);
+    if (busy) return busy as Promise<T>;
+    const run = f().finally(() => {
+      if (going.get(key) === run) going.delete(key);
+    });
+    going.set(key, run);
+    return run;
+  };
+}
+
 /** Runs what it is given at most `limit` at a time, in the order asked: for calls that arrive one by one. */
 export function limiter(
   limit: number,
