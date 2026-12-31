@@ -258,9 +258,13 @@ export type Screen =
       from: 'settings' | 'get-started';
       connectionId?: string;
       provider?: 'azure-devops' | 'github';
+      /** An Azure DevOps organization to start with (a pasted link named it). */
+      organizationUrl?: string;
       /** The guide that asked for a project: adding one and Back go to it. */
       returnTo?: Screen;
     }
+  /** Add project: from a repository's list or link to the project with its brain. Back goes to `returnTo`. */
+  | { kind: 'add-project'; returnTo?: Screen }
   /**
    * `section` is the id of a settings category (or row) to scroll to on open; `repoId` opens the
    * Repository scope on that repo; `scope` picks the tab when neither decides it.
@@ -460,6 +464,7 @@ const TRANSIENT = new Set<Screen['kind']>([
   'finish',
   'add-repo',
   'connect',
+  'add-project',
   'agents',
   'computer',
   'brain-new',

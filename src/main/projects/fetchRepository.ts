@@ -43,6 +43,7 @@ type FetchFailure =
   | 'not-found'
   | 'unreachable'
   | 'no-room'
+  | 'empty'
   | 'failed';
 
 export type FetchResult =
@@ -105,9 +106,35 @@ const fail = (reason: FetchFailure, message: string): FetchResult => ({
   message,
 });
 
+const emptyOf = (address: string): FetchResult => {
+  const name = address
+    .replace(/[\\/]+$/, '')
+    .split(/[\\/:]/)
+    .pop()!
+    .replace(/\.git$/i, '');
+  return fail(
+    'empty',
+    `${name} is empty. Push a first commit, then try again.`,
+  );
+};
+
 /** Git said the branch asked for is not in the repository. */
 const isMissingBranch = (e: unknown): boolean =>
   e instanceof GitError && /remote branch .* not found/i.test(e.stderr);
+
+/** Whether a fresh clone got no commit at all: git calls the clone of an empty repository a success. */
+async function isEmpty(
+  git: Pick<GitClient, 'run'>,
+  dir: string,
+): Promise<boolean> {
+  try {
+    await git.run(dir, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+    return false;
+  } catch {
+    // Its default branch may be missing while others are there.
+    return !(await git.run(dir, ['rev-list', '--all', '--max-count=1'])).trim();
+  }
+}
 
 /** The branch a fresh clone has checked out; null for a repository with no commit on any branch. */
 async function currentBranch(
@@ -363,11 +390,13 @@ export async function fetchRepository(
       await removeTree(temp);
       temp = tempFor(o.folder);
       await clone('', temp);
+      if (await isEmpty(d.git, temp)) return emptyOf(o.address);
       const used = await currentBranch(d.git, temp);
       if (!used) throw e;
       note = `The page names the branch ${o.defaultBranch}, which this repository does not have. Shellie used ${used}.`;
     }
     clearTimeout(stallTimer);
+    if (await isEmpty(d.git, temp)) return emptyOf(o.address);
     if (o.signal.aborted) throw new GitAbortedError('cancelled');
     await renameWithRetry(temp, o.folder);
     temp = null;

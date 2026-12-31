@@ -20,6 +20,8 @@ export type CommandsReview = {
   old: ShownCommands | null;
   /** The page's commands: what Accept accepts. */
   next: ShownCommands;
+  /** A yes also lets the repository's own agent packages (`apm.yml`) be installed. */
+  packages?: boolean;
 };
 
 /** What an accept answers; `note`: what is left to do by hand in tasks that are already open. */

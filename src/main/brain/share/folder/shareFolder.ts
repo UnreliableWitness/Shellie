@@ -294,6 +294,9 @@ async function share(
     name: b.name,
     keeper: { installId, name: person },
     sharedAt: now.toISOString(),
+    ...(connection.github?.repository && {
+      repository: connection.github.repository,
+    }),
   };
   const changes = path.join(target, CHANGES_DIR);
   const own = path.join(changes, installDir);
@@ -334,6 +337,7 @@ async function share(
           project: b.project,
           sharedBy: person,
           sharedAt: origin.sharedAt,
+          ...(origin.repository && { repository: origin.repository }),
         },
       );
       started = true;
@@ -454,6 +458,7 @@ async function writeLostMarker(
     root: roots[0],
     sharedBy: origin.keeper.name,
     sharedAt: origin.sharedAt,
+    ...(origin.repository && { repository: origin.repository }),
   };
   await writeMarker(folder.path, marker);
 }

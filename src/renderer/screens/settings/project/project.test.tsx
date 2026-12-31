@@ -244,37 +244,32 @@ describe('ProjectScope categories', () => {
     );
   });
 
-  it('token row names the organization’s project count and updates them all', async () => {
+  it('token row takes a new token, checked before it is saved', async () => {
     const { calls } = installFakeApi({
-      'connections:save': (input) => ({ ...conn, id: input.id ?? 'x' }),
+      'connections:fixSignIn': () => ({ fixed: ['Shellie'], skipped: [] }),
       'connections:list': () => [conn, sibling, other],
     });
     render(<ProjectScope connection={conn} active />);
     const token = row('project-conn-token');
-    expect(token).toHaveTextContent(
-      'One token for all 2 projects of unreliablewitness',
-    );
     await userEvent.click(
       within(token).getByRole('button', { name: 'Update token' }),
     );
     await userEvent.type(
-      within(token).getByLabelText('New personal access token'),
+      within(token).getByLabelText('Personal access token'),
       'secret',
     );
-    await userEvent.click(
-      within(token).getByRole('button', { name: 'Save token' }),
-    );
+    await userEvent.click(within(token).getByRole('button', { name: 'Check' }));
     await waitFor(() =>
       expect(
         calls
-          .filter((c) => c.channel === 'connections:save')
-          .map((c) => (c.args[0] as { id: string }).id),
-      ).toEqual(['c1', 'c2']),
+          .find((c) => c.channel === 'connections:fixSignIn')
+          ?.args.slice(0, 2),
+      ).toEqual(['c1', { pat: 'secret' }]),
     );
     await waitFor(() =>
-      expect(within(token).queryByLabelText('New personal access token')).toBe(
-        null,
-      ),
+      expect(
+        within(token).queryByLabelText('Personal access token'),
+      ).toBeNull(),
     );
   });
 

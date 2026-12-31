@@ -601,7 +601,7 @@ describe('The project’s Home', () => {
     render(<Shell />);
     const s = await band('Sprint');
     expect(
-      await within(s).findByText(/Not connected: Token rejected/),
+      await within(s).findByText(/Not connected: Sign-in rejected/),
     ).toBeInTheDocument();
     await waitFor(() => expect(within(s).queryByText('Loading')).toBeNull());
     expect(await band('Brains')).toBeInTheDocument();

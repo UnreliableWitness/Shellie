@@ -140,9 +140,14 @@ export class RepoRegistry {
 
   /**
    * Registers a repository Shellie fetched into the project folder (`managed`). Writes nothing into it: its own
-   * `.shellie.yml`, when it has one, is read as for any repo. Refuses a folder already registered.
+   * `.shellie.yml`, when it has one, is read as for any repo. `asksFirst`: nothing of it
+   * runs here before a yes. Refuses a folder already registered.
    */
-  async addManaged(folder: string, connectionId: string | null): Promise<Repo> {
+  async addManaged(
+    folder: string,
+    connectionId: string | null,
+    o: { asksFirst?: boolean } = {},
+  ): Promise<Repo> {
     const real = await fs.realpath(folder);
     const top = await this.git.toplevel(real);
     // Not the checkout around it: a data folder inside a git checkout (a dev run) must never register that checkout.
@@ -156,6 +161,7 @@ export class RepoRegistry {
       path: top,
       connectionId,
       managed: true,
+      ...(o.asksFirst && { asksFirst: true as const }),
     });
     await this.store.update((s) => {
       if (s.repos.some((r) => samePath(r.path, top)))
@@ -266,15 +272,17 @@ export class RepoRegistry {
   /** Records the page's commands a person on this computer accepted for the repository (see `Repo.acceptedCommands`). */
   acceptCommands(
     repoId: string,
-    commands: Partial<PageCommands>,
+    commands: Partial<PageCommands> & { packages?: boolean },
     now: Date = new Date(),
   ): Promise<Repo> {
     return this.patch(repoId, (r) => {
+      const packages = commands.packages ?? r.acceptedCommands?.packages;
       r.acceptedCommands = {
         // A field that is absent was not accepted: it stays absent.
         ...(commands.setup !== undefined && { setup: commands.setup }),
         ...(commands.run !== undefined && { run: commands.run }),
         ...(commands.apm !== undefined && { apm: commands.apm }),
+        ...(packages && { packages }),
         at: now.toISOString(),
       };
     });
@@ -506,6 +514,7 @@ export class RepoRegistry {
           | 'keptFrom'
           | 'acceptedRemote'
           | 'acceptedCommands'
+          | 'asksFirst'
           | 'pageSettingsSeen'
         >
       >,
@@ -534,6 +543,7 @@ export class RepoRegistry {
       ...(base.acceptedCommands && {
         acceptedCommands: base.acceptedCommands,
       }),
+      ...(base.asksFirst && { asksFirst: base.asksFirst }),
       ...(base.pageSettingsSeen && {
         pageSettingsSeen: base.pageSettingsSeen,
       }),

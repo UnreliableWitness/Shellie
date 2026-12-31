@@ -79,7 +79,7 @@ export type ShareDeps = {
   git: GitClient;
   home: Pick<BrainHomeStore, 'get' | 'token'>;
   connections: {
-    get(id: string): Pick<Connection, 'organizationUrl' | 'user'> & {
+    get(id: string): Pick<Connection, 'organizationUrl' | 'user' | 'github'> & {
       provider?: TrackerProvider;
     };
     token(id: string): Promise<string>;
@@ -406,6 +406,9 @@ export async function shareBrain(
               keeper: { installId, name: person },
               sharedAt: now.toISOString(),
               ...(board === null ? {} : { board }),
+              ...(connection.github?.repository && {
+                repository: connection.github.repository,
+              }),
             },
             { scanned, now },
           );

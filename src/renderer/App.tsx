@@ -155,6 +155,8 @@ function Page({ pages, failed }: { pages: Pages | null; failed: boolean }) {
       );
     case 'connect':
       return <pages.ConnectScreen key={screen.connectionId ?? ''} />;
+    case 'add-project':
+      return <pages.AddProjectScreen />;
     case 'settings':
       return <pages.SettingsScreen />;
     case 'secrets':

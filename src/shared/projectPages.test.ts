@@ -91,6 +91,31 @@ describe('the project page', () => {
     }
   });
 
+  it('round trips the repository a GitHub project was made from', () => {
+    const facts: ProjectFacts = {
+      ...project,
+      tracker: {
+        kind: 'github',
+        owner: 'Acme',
+        board: null,
+        repository: 'kwito',
+      },
+    };
+    const o = { summary: 's', body: 'b\n', today: TODAY };
+    const text = writeProjectPage(facts, o);
+    expect(readProjectPage(text)).toMatchObject({ ok: true, facts });
+    // Taken out again, its key goes too.
+    const without: ProjectFacts = {
+      ...project,
+      tracker: { kind: 'github', owner: 'Acme', board: null },
+    };
+    const next = writeProjectPage(without, { ...o, existing: text });
+    expect(next).not.toContain('repository');
+    expect(readProjectPage(next)).toEqual(
+      expect.objectContaining({ ok: true, facts: without }),
+    );
+  });
+
   it('writes its keys in a fixed order', () => {
     const text = writeProjectPage(project, {
       summary: 's',

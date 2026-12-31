@@ -83,4 +83,34 @@ describe('matchProject', () => {
     expect(matchProject(origin('Roadmap', 3), github('acme'))).toBe('maybe');
     expect(matchProject(origin('acme'), github('acme'))).toBe('same');
   });
+
+  describe('a project made from a repository', () => {
+    const made = (repository: string) => ({
+      organizationUrl: 'https://github.com/acme',
+      project: repository,
+      github: {
+        owner: 'acme',
+        ownerKind: 'organization' as const,
+        board: null,
+        repository,
+      },
+    });
+
+    it('is the brain of the same repository, whatever the names', () => {
+      const o = { ...origin('Shop'), repository: 'Kwito' };
+      expect(matchProject(o, made('kwito'))).toBe('same');
+      expect(matchProject(o, made('droog'))).toBe('no');
+    });
+
+    it('only may be one of a brain that names no repository', () => {
+      expect(matchProject(origin('kwito'), made('kwito'))).toBe('maybe');
+      expect(matchProject(origin('Roadmap', 3), made('kwito'))).toBe('maybe');
+    });
+
+    it('is compared as before with a project that names none', () => {
+      const o = { ...origin('Roadmap'), repository: 'kwito' };
+      expect(matchProject(o, github('Roadmap'))).toBe('same');
+      expect(matchProject(o, github('acme'))).toBe('maybe');
+    });
+  });
 });

@@ -22,6 +22,8 @@ export type SharedFolderInfo = {
   root: string;
   sharedBy: string;
   sharedAt: string;
+  /** The repository its GitHub project was made from. */
+  repository?: string;
 };
 
 export type ChangeFile = {
@@ -46,6 +48,7 @@ const markerShape = z.object({
   root: z.string(),
   sharedBy: z.string(),
   sharedAt: z.string(),
+  repository: z.string().min(1).optional().catch(undefined),
 });
 
 /** How an install's own folder ends: the start of its id, e.g. `-3f2a9c`. */

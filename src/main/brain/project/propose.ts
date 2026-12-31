@@ -51,6 +51,7 @@ export type ProposeDeps = {
         github?: {
           owner: string;
           board: { number: number; title?: string } | null;
+          repository?: string;
         };
       })
     | null;
@@ -91,7 +92,12 @@ function proposedProject(
   if (c.provider === 'github') {
     const owner = c.github?.owner;
     if (!owner) return none("The project's connection has no GitHub owner.");
-    tracker = { kind: 'github', owner, board: c.github?.board?.number ?? null };
+    tracker = {
+      kind: 'github',
+      owner,
+      board: c.github?.board?.number ?? null,
+      ...(c.github?.repository && { repository: c.github.repository }),
+    };
   } else {
     const organization = organizationOf(c.organizationUrl);
     if (!organization)

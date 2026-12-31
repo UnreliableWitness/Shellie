@@ -25,7 +25,13 @@ export type ProjectFacts = {
   name: string;
   tracker:
     | { kind: 'azure-devops'; organization: string; project: string }
-    | { kind: 'github'; owner: string; board: number | null };
+    /** `repository`: the one the project was made from; absent for a project of an owner or a board. */
+    | {
+        kind: 'github';
+        owner: string;
+        board: number | null;
+        repository?: string;
+      };
   /** The sign-ins a computer needs, by name. Never a token. */
   signIns: string[];
   /** The ids of the brain's bots the project expects to run. */
@@ -173,6 +179,7 @@ const GithubTracker = z.object({
     .positive('must be a positive number')
     .nullish()
     .transform((v) => v ?? null),
+  repository: text().optional(),
 });
 
 /** A need's tool: a name like node or dotnet, never a command. */
@@ -268,6 +275,7 @@ export const FIELD_WORDS: Readonly<Record<string, string>> = {
   project: 'project',
   owner: 'owner',
   board: 'board',
+  repository: 'repository',
   signIns: 'sign-ins',
   bots: 'bots',
   address: 'address',
@@ -313,7 +321,7 @@ export const trackerWords = (
 ): string =>
   t.kind === 'azure-devops'
     ? `Azure DevOps: ${t.organization} / ${t.project}`
-    : `GitHub: ${t.owner}${t.board !== null ? `, board ${boardTitle || t.board}` : ''}`;
+    : `GitHub: ${t.owner}${t.repository ? `/${t.repository}` : ''}${t.board !== null ? `, board ${boardTitle || t.board}` : ''}`;
 
 /** The tracker's sign-in, by name: what a computer needs to reach the project's work items. */
 export const trackerSignIn = (t: ProjectFacts['tracker']): string =>
@@ -577,6 +585,7 @@ function projectFields(f: ProjectFacts): [string, unknown][] {
           kind: f.tracker.kind,
           owner: f.tracker.owner,
           ...(f.tracker.board === null ? {} : { board: f.tracker.board }),
+          ...(f.tracker.repository && { repository: f.tracker.repository }),
         };
   return [
     ['type', PROJECT_TYPE],
@@ -697,7 +706,13 @@ function writePage<F>(
     if (key === 'tracker' && isMap(doc.get('tracker'))) {
       const t = value as Record<string, unknown>;
       const was = now.data.tracker as Record<string, unknown>;
-      for (const k of ['organization', 'project', 'owner', 'board'])
+      for (const k of [
+        'organization',
+        'project',
+        'owner',
+        'board',
+        'repository',
+      ])
         if (!(k in t) && k in was) doc.deleteIn(['tracker', k]);
       for (const [k, v] of Object.entries(t))
         if (!same(was[k], v)) doc.setIn(['tracker', k], v);

@@ -23,9 +23,12 @@ export type CommandsReviewDeps = {
    * Only the gate, for what is only shown, where every repository asks at once (`shownGateOf`); absent: `gated`. An
    * accept never uses it.
    */
-  shown?: (repo: Repo) => Promise<Pick<GatedConfig, 'gate'>>;
+  shown?: (repo: Repo) => Promise<Pick<GatedConfig, 'gate' | 'packages'>>;
   /** `RepoRegistry.acceptCommands`. */
-  accept: (repoId: string, commands: Partial<PageCommands>) => Promise<unknown>;
+  accept: (
+    repoId: string,
+    commands: Partial<PageCommands> & { packages?: boolean },
+  ) => Promise<unknown>;
   /**
    * The open tasks set up while the repository's setup waited (`Task.setup.waitedRepos`): their names, and whether
    * each has a Setup tab of the repository to restart.
@@ -52,7 +55,9 @@ export async function commandsReviewOf(
 ): Promise<CommandsReview | null> {
   const repo = typeof repoId === 'string' ? d.repo(repoId) : undefined;
   if (!repo) return null;
-  const { gate } = await (d.shown ?? d.gated)(repo);
+  // One that asks first compares with its file and Shellie's proposal too, which only the whole read has.
+  const read = repo.asksFirst ? d.gated : (d.shown ?? d.gated);
+  const { gate, packages } = await read(repo);
   if (gate.state !== 'waiting' && gate.state !== 'never') return null;
   return {
     name: repo.name,
@@ -62,6 +67,7 @@ export async function commandsReviewOf(
         ? shownOf(repo.acceptedCommands ?? {}, repo)
         : null,
     next: shownOf(gate.next, repo),
+    ...(packages && { packages }),
   };
 }
 
@@ -73,23 +79,30 @@ export async function acceptReviewed(
   d: CommandsReviewDeps,
   repoId: unknown,
   seen: unknown,
+  /** The person was shown that its agent packages (`apm.yml`) come with the yes. */
+  seenPackages?: unknown,
 ): Promise<AcceptResult> {
   const repo = typeof repoId === 'string' ? d.repo(repoId) : undefined;
   if (!repo)
     return { ok: false, reason: 'This repository is no longer in Shellie.' };
-  const { config, gate } = await d.gated(repo);
+  const { config, gate, packages } = await d.gated(repo);
   const page = config.pageCommands;
   const waited = setupWaits(repo, gate) && !!page?.setup?.length;
   if (
     !page ||
     !seen ||
     typeof seen !== 'object' ||
-    !sameExact(shownOf(page, repo), seen)
+    !sameExact(shownOf(page, repo), seen) ||
+    (packages && seenPackages !== true)
   )
     return { ok: false, reason: CHANGED_AGAIN };
   // The page's own values are stored, never the ones the window sent; a field nobody accepted stays absent.
   const { at: _, ...before } = repo.acceptedCommands ?? { at: '' };
-  await d.accept(repo.id, { ...before, ...shownOf(page, repo) });
+  await d.accept(repo.id, {
+    ...before,
+    ...shownOf(page, repo),
+    ...(packages && { packages }),
+  });
   safeEvent(() => d.event?.('commands.accepted', { source: 'review' }));
   d.changed();
   const note = waited ? setupByHandSentence(d.waited?.(repo.id) ?? []) : null;

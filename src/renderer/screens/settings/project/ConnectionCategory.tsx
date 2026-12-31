@@ -2,10 +2,7 @@ import { useState } from 'react';
 import type { Connection } from '../../../../shared/types';
 import { errorMessage } from '../../../../shared/errors';
 import { api, tryInvoke } from '../../../api';
-import {
-  organizationName,
-  UpdateTokenForm,
-} from '../../../components/ConnectionsSection';
+import { FixSignIn } from '../../../components/connect/FixSignIn';
 import { GithubConnect } from '../../../components/connect/GithubConnect';
 import { LinkedText } from '../../../components/connect/LinkedText';
 import { useGithubForm } from '../../../components/connect/useGithubForm';
@@ -14,7 +11,6 @@ import {
   SettingsCategory,
 } from '../../../components/settings/SettingRow';
 import { statusText } from '../../../connectionStatus';
-import { plural } from '../../../format';
 import { useStore } from '../../../store';
 
 /**
@@ -29,7 +25,6 @@ export function ConnectionCategory({
   title: string;
 }) {
   const notify = useStore((s) => s.notify);
-  const connections = useStore((s) => s.connections);
   const [busy, setBusy] = useState(false);
   const [updating, setUpdating] = useState(false);
   // A GitHub project's forms share main's one sign-in: one open at a time, also across Settings.
@@ -43,13 +38,6 @@ export function ConnectionCategory({
   const [problem, setProblem] = useState<string | null>(null);
   const status = statusText(connection);
   const github = connection.github;
-  // The token is per organization: every project of it shares the one PAT.
-  const siblings = connections.filter(
-    (c) =>
-      c.provider === connection.provider &&
-      c.organizationUrl === connection.organizationUrl,
-  );
-  const organization = organizationName(connection.organizationUrl);
 
   // connections:changed is broadcast by the handler and refreshes the store.
   const verify = async () => {
@@ -78,7 +66,7 @@ export function ConnectionCategory({
         category={title}
         title="Status"
         description="Whether Shellie can reach the project with the token."
-        keywords={['Verify', 'connected', 'token rejected', 'unreachable']}
+        keywords={['Verify', 'connected', 'rejected', 'cannot be reached']}
       >
         <div className="row">
           <span
@@ -149,7 +137,7 @@ export function ConnectionCategory({
         description={
           github
             ? 'The token of this project, from Sign in with GitHub or a classic token.'
-            : `One token for all ${plural(siblings.length, 'project')} of ${organization}`
+            : 'The token of this project. A new one also repairs the other rejected projects of your account in this organization.'
         }
         keywords={['personal access token', 'PAT', 'Update token']}
       >
@@ -160,9 +148,13 @@ export function ConnectionCategory({
             onCancel={() => setUpdatingGithub(false)}
           />
         ) : !github && updating ? (
-          <UpdateTokenForm
-            connections={siblings}
-            onDone={() => setUpdating(false)}
+          <FixSignIn
+            connection={connection}
+            onFixed={(said) => {
+              notify('info', said);
+              setUpdating(false);
+            }}
+            onClose={() => setUpdating(false)}
           />
         ) : (
           <button

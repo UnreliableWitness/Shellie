@@ -24,10 +24,9 @@ const prices = (at: string) => ({
  * too. A test keeps the first the same as the page.
  */
 export const SETTINGS_PLACES: Place[] = [
-  { section: 'user-conn-tracker', title: 'Work item tracker' },
   {
     section: 'user-conn-ado',
-    title: 'Connected projects',
+    title: 'Your projects',
     words: ['Azure DevOps', 'GitHub', 'token', 'PAT', 'connection'],
   },
   {

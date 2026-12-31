@@ -10,12 +10,12 @@ export function statusText(
       return { text: `Connected as ${c.user ?? 'unknown user'}`, ok: true };
     case 'unauthorized':
       return {
-        text: short ? 'token rejected' : 'Token rejected, enter it again',
+        text: short ? 'token rejected' : 'Sign-in rejected',
         ok: false,
       };
     case 'unreachable':
       return {
-        text: short ? 'unreachable' : 'Organization unreachable',
+        text: short ? 'unreachable' : 'Cannot be reached',
         ok: false,
       };
     default:

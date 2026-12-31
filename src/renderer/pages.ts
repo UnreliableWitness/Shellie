@@ -15,6 +15,7 @@ export { BrainJoinScreen } from './screens/BrainJoinScreen';
 export { BrainNewScreen } from './screens/BrainNewScreen';
 export { BrainScreen } from './screens/BrainScreen';
 export { ComputerScreen } from './screens/ComputerScreen';
+export { AddProjectScreen } from './screens/AddProjectScreen';
 export { ConnectScreen } from './screens/ConnectScreen';
 export { CostScreen } from './screens/CostScreen';
 export { DreamScreen } from './screens/DreamScreen';

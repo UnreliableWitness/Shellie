@@ -3,6 +3,7 @@
  * which scopes it lacks, and the open boards of an owner.
  */
 import type { GithubBoard } from '../../shared/types';
+import type { RepositoryChoice } from '../../shared/addProject';
 import type { GithubOwner } from '../../shared/ipc';
 import { GitHubClient } from '../trackers/github/GitHubClient';
 import { TrackerError } from '../trackers/TrackerError';
@@ -44,7 +45,37 @@ type ConnectProbe = {
   boards(
     owner: string,
   ): Promise<{ boards: GithubBoard[]; note: string | null }>;
+  /** The repositories the token reaches, last pushed first, without archived ones; `more`: there are others. */
+  repositories(): Promise<{ repositories: RepositoryChoice[]; more: boolean }>;
+  /** One repository, as GitHub names it now: a renamed or moved one answers with its present owner and name. */
+  repository(owner: string, name: string): Promise<RepositoryChoice>;
 };
+
+const MAX_REPOSITORIES = 1000;
+
+type ApiRepository = {
+  name: string;
+  owner: { login: string; type?: string };
+  private: boolean;
+  clone_url: string;
+  default_branch: string | null;
+  has_issues?: boolean;
+  archived?: boolean;
+  pushed_at: string | null;
+  permissions?: { push?: boolean };
+};
+
+const choiceOf = (r: ApiRepository): RepositoryChoice => ({
+  owner: r.owner.login,
+  ownerKind: r.owner.type === 'Organization' ? 'organization' : 'user',
+  name: r.name,
+  private: r.private,
+  address: r.clone_url,
+  defaultBranch: r.default_branch ?? 'main',
+  issues: r.has_issues !== false,
+  mayPush: r.permissions?.push === true,
+  pushedAt: r.pushed_at,
+});
 
 /** Throws a TrackerError for a fine-grained token before anything is asked. */
 export function connectProbe(
@@ -134,6 +165,39 @@ export function connectProbe(
         ];
       });
       return { boards, note: null };
+    },
+    async repositories() {
+      // One more than is shown tells whether there are others.
+      const all = await client.restAll<ApiRepository>(
+        '/user/repos?affiliation=owner,collaborator,organization_member&sort=pushed',
+        MAX_REPOSITORIES + 1,
+      );
+      return {
+        repositories: all
+          .slice(0, MAX_REPOSITORIES)
+          .filter((r) => !r.archived)
+          .map(choiceOf),
+        more: all.length > MAX_REPOSITORIES,
+      };
+    },
+    async repository(owner, name) {
+      try {
+        return choiceOf(
+          await client.rest<ApiRepository>(
+            'GET',
+            `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,
+          ),
+        );
+      } catch (e) {
+        if (e instanceof TrackerError && e.kind === 'not-found')
+          throw new TrackerError(
+            'not-found',
+            `GitHub has no repository ${owner}/${name}, or this sign-in cannot see it.`,
+            e.status,
+            e.hint,
+          );
+        throw e;
+      }
     },
   };
 }

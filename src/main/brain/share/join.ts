@@ -37,9 +37,11 @@ import {
   addressName,
   readProjectPage,
   readRepositoryPage,
+  repositoryPageName,
   repositoryPageStem,
   type FormProblem,
 } from '../../../shared/projectPages';
+import { remoteIdentity } from '../../../shared/remoteIdentity';
 import type { SignInForProject } from '../../../shared/projectConnection';
 import { azureOnly } from '../../../shared/trackers';
 import type { Connection } from '../../../shared/types';
@@ -186,18 +188,33 @@ const connectionFor = (
   return maybe.length === 1 ? maybe[0] : null;
 };
 
-/** The person's connection of that organization and project name, or null: a Teams folder's marker has no board. */
+/**
+ * The person's connection a Teams folder's marker is of, or null: the project made from its repository, else the one of
+ * that organization and project name (the marker has no board).
+ */
 export const connectionNamed = (
   d: { connections: Pick<JoinDeps['connections'], 'list'> },
-  origin: Pick<Origin, 'organizationUrl' | 'project'>,
-) =>
-  d.connections
+  origin: Pick<Origin, 'organizationUrl' | 'project' | 'repository'>,
+) => {
+  const inOrg = d.connections
     .list()
-    .find(
+    .filter((c) => sameOrg(c.organizationUrl, origin.organizationUrl));
+  const { repository } = origin;
+  const made =
+    repository &&
+    inOrg.find(
+      (c) => c.github?.repository && sameName(c.github.repository, repository),
+    );
+  if (made) return made;
+  return (
+    inOrg.find(
       (c) =>
-        sameOrg(c.organizationUrl, origin.organizationUrl) &&
-        sameName(c.project, origin.project),
-    ) ?? null;
+        sameName(c.project, origin.project) &&
+        // One made from another repository only has the same name.
+        !(repository && c.github?.repository),
+    ) ?? null
+  );
+};
 
 /** A live brain of that connection and project: merging two brains is not offered, so it blocks the join. */
 export const haveBrain = (
@@ -1295,6 +1312,25 @@ const passes = (e: unknown): boolean =>
   (e instanceof TrackerError &&
     (e.kind === 'unreachable' || (e.status ?? 0) >= 500));
 
+/** Whether the brain in `repo` has a page for the project's repository `name`; false when it cannot be read. */
+async function knowsRepository(
+  client: Parameters<typeof repoText>[0],
+  owner: string,
+  repo: string,
+  name: string,
+): Promise<boolean> {
+  const identity = remoteIdentity(`https://github.com/${owner}/${name}`);
+  if (!identity) return false;
+  const text = await repoText(
+    client,
+    owner,
+    repo,
+    repositoryPageName(identity, new Map()),
+  ).catch(() => null);
+  const page = text === null ? null : readRepositoryPage(text);
+  return !!page?.ok && remoteIdentity(page.facts.address) === identity;
+}
+
 /** In a GitHub project: the brains of the project itself first, then those that may be of it. */
 async function discoverOnGithub(
   d: DiscoverDeps,
@@ -1321,10 +1357,17 @@ async function discoverOnGithub(
       }),
     })),
   );
-  for (const { text, remoteUrl } of read) {
+  for (const { text, name, remoteUrl } of read) {
     const origin = text === null ? null : parseOrigin(text);
     const match = origin ? matchProject(origin, c) : 'no';
     if (!origin || match === 'no') continue;
+    // An older brain names no repository: it is offered only when it knows this project's.
+    if (
+      c.github?.repository &&
+      match === 'maybe' &&
+      !(await knowsRepository(client, scope.owner, name, c.github.repository))
+    )
+      continue;
     const brain = {
       repositoryId: '',
       name: origin.name,

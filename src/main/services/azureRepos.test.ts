@@ -371,4 +371,24 @@ describe('connectionForRemote', () => {
       connectionForRemote('git@github.com:acme/web.git', list, []),
     ).toBeNull();
   });
+  it('picks the project made from that repository first', () => {
+    const list = [
+      gh('a'),
+      { ...gh('b'), github: { owner: 'acme', repository: 'Web' } },
+    ];
+    expect(
+      connectionForRemote('git@github.com:acme/web.git', list, [
+        { name: 'web', connectionId: 'a' },
+      ])?.id,
+    ).toBe('b');
+  });
+  it('never links another repository to a project made from one', () => {
+    const kwito = {
+      ...gh('k'),
+      github: { owner: 'acme', repository: 'kwito' },
+    };
+    const web = 'git@github.com:acme/web.git';
+    expect(connectionForRemote(web, [kwito], [])).toBeNull();
+    expect(connectionForRemote(web, [kwito, gh('a')], [])?.id).toBe('a');
+  });
 });

@@ -23,4 +23,6 @@ export type FetchItem = {
   identity: string;
   address: string;
   defaultBranch: string;
+  /** Added by its link: nothing of it runs here before a person's yes (`Repo.asksFirst`). */
+  asksFirst?: boolean;
 };

@@ -22,6 +22,7 @@ export const sameName = (a: string, b: string) =>
 export function trackerSentence(t: Tracker): string {
   if (t.kind === 'azure-devops')
     return `${organizationOf(t.organization) ?? t.organization}/${t.project} on Azure DevOps`;
+  if (t.repository) return `${t.owner}/${t.repository} on GitHub`;
   return t.board === null
     ? `${t.owner} on GitHub`
     : `board ${t.board} of ${t.owner} on GitHub`;
@@ -37,6 +38,7 @@ export function connectionTracker(
       kind: 'github',
       owner: c.github.owner,
       board: c.github.board?.number ?? null,
+      ...(c.github.repository && { repository: c.github.repository }),
     };
     return { tracker, words: trackerSentence(tracker) };
   }
@@ -54,12 +56,17 @@ export function connectionTracker(
   };
 }
 
-/** Whether the page's tracker says something else than the connection. A page without a board says less, not else. */
+/**
+ * Whether the page's tracker says something else than the connection. A page without a board or a repository says less,
+ * not else.
+ */
 export function differs(page: Tracker, brain: Tracker): boolean {
   if (page.kind !== brain.kind) return true;
   if (page.kind === 'github' && brain.kind === 'github')
     return (
       !sameName(page.owner, brain.owner) ||
+      (page.repository !== undefined &&
+        !sameName(page.repository, brain.repository ?? '')) ||
       (page.board !== null && page.board !== brain.board)
     );
   if (page.kind === 'github' || brain.kind === 'github') return true;
@@ -77,7 +84,7 @@ export function differs(page: Tracker, brain: Tracker): boolean {
 /**
  * Whether a connection is the tracker a project page names, by the same comparison as the check: the organization
  * as a name (an address on the page counts as its name) and the project, or the owner and the board number (a page
- * without a board fits any board of its owner). Stricter than the check in one point: a connection whose organization
+ * without a board fits any board of its owner; one that names its repository only the project made from it). Stricter than the check in one point: a connection whose organization
  * cannot be read is no one's.
  */
 export function isTrackerOf(page: Tracker, c: TrackerConnection): boolean {

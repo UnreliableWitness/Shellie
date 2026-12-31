@@ -89,7 +89,14 @@ describe('what a brain has committed of its bots', () => {
     expect(files?.get('bots/d.md')?.text).toBe('');
   });
   it.each([
-    ['fails', () => Promise.reject(new Error('EBUSY'))],
+    [
+      'fails',
+      // Waits for the real git: one left running fails unseen once the folder is gone.
+      async (out: Promise<string>) => {
+        await out;
+        throw new Error('EBUSY');
+      },
+    ],
     ['is cut off', (out: Promise<string>) => out.then((t) => t.slice(0, -20))],
   ])('asks page by page when that one %s', async (_how, answer) => {
     const bad = {

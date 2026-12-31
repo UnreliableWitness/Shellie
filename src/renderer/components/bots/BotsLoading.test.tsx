@@ -23,8 +23,8 @@ describe('a bot page before its view is there', () => {
       screen.getByRole('button', { name: 'Add a project' }),
     );
     expect(useStore.getState().screen).toEqual({
-      kind: 'connect',
-      from: 'settings',
+      kind: 'add-project',
+      returnTo: expect.anything(),
     });
   });
 

@@ -427,7 +427,7 @@ describe('joining a brain with a project page', () => {
     const field = screen.getByLabelText('Personal access token');
     expect(field).toHaveAttribute('type', 'password');
     await userEvent.type(field, 'tracker-pat');
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Check' }));
     await userEvent.click(await setUp());
     await waitFor(() => expect(calls(a, 'brain:join')).toHaveLength(1));
     expect(calls(a, 'brain:previewJoin').at(-1)?.args).toEqual([
@@ -722,7 +722,7 @@ describe('leaving, coming back and looking again', () => {
       await screen.findByLabelText('Personal access token'),
       'tracker-pat',
     );
-    await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Check' }));
     await setUp();
     expect(calls(a, 'brain:abandonJoin').map((c) => c.args)).toEqual([['k1']]);
   });

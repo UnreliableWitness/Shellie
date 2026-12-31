@@ -206,19 +206,13 @@ describe('GithubConnect', () => {
     const { calls } = fake();
     render(<GithubConnect mode={{ kind: 'new' }} onSaved={() => undefined} />);
     await userEvent.click(
-      screen.getByRole('button', { name: 'or paste a token' }),
-    );
-    expect(
-      screen.getByRole('link', { name: /Make one on GitHub/ }),
-    ).toHaveAttribute(
-      'href',
-      'https://github.com/settings/tokens/new?scopes=repo,project,workflow,read:org&description=Shellie',
+      screen.getByRole('button', { name: 'or use a token' }),
     );
     await userEvent.type(
       screen.getByLabelText('Personal access token'),
       'ghp_secret',
     );
-    await userEvent.click(screen.getByRole('button', { name: 'Use token' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Check' }));
     await screen.findByText('Signed in as anna-x');
     await screen.findByText(/has no Projects boards/);
     await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
@@ -240,14 +234,14 @@ describe('GithubConnect', () => {
     });
     render(<GithubConnect mode={{ kind: 'new' }} onSaved={() => undefined} />);
     await userEvent.click(
-      screen.getByRole('button', { name: 'or paste a token' }),
+      screen.getByRole('button', { name: 'or use a token' }),
     );
     expect(document.body.textContent).toContain('read:org');
     await userEvent.type(
       screen.getByLabelText('Personal access token'),
       'ghp_x',
     );
-    await userEvent.click(screen.getByRole('button', { name: 'Use token' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Check' }));
     expect(
       await screen.findByText(
         'The token is missing these scopes: read:org. Make one with them.',
@@ -263,13 +257,13 @@ describe('GithubConnect', () => {
     });
     render(<GithubConnect mode={{ kind: 'new' }} onSaved={() => undefined} />);
     await userEvent.click(
-      screen.getByRole('button', { name: 'or paste a token' }),
+      screen.getByRole('button', { name: 'or use a token' }),
     );
     await userEvent.type(
       screen.getByLabelText('Personal access token'),
       'ghp_old',
     );
-    await userEvent.click(screen.getByRole('button', { name: 'Use token' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Check' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'GitHub rejected the token.',
     );
@@ -311,13 +305,13 @@ describe('GithubConnect', () => {
       />,
     );
     await userEvent.click(
-      screen.getByRole('button', { name: 'or paste a token' }),
+      screen.getByRole('button', { name: 'or use a token' }),
     );
     await userEvent.type(
       screen.getByLabelText('Personal access token'),
       'ghp_new',
     );
-    await userEvent.click(screen.getByRole('button', { name: 'Use token' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Check' }));
     await userEvent.click(
       await screen.findByRole('button', { name: 'Save token' }),
     );

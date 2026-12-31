@@ -496,6 +496,64 @@ describe('connectionForProject on GitHub', () => {
     expect(store.list()).toHaveLength(2);
   });
 
+  describe('a page that names the repository', () => {
+    const page = (repository: string): ProjectFacts => ({
+      ...github('acme', null),
+      tracker: { kind: 'github', owner: 'acme', board: null, repository },
+    });
+    const seedRepository = (repository: string) =>
+      store.save({
+        provider: 'github',
+        organizationUrl: 'https://github.com/acme',
+        project: repository,
+        pat: 'ghp_stored',
+        github: {
+          owner: 'acme',
+          ownerKind: 'organization',
+          board: null,
+          repository,
+        },
+      });
+
+    it('uses the project made from it, never another of the owner', async () => {
+      await seedRepository('droog');
+      const kwito = await seedRepository('kwito');
+      expect(
+        await connectionForProject(
+          deps(fakeGithub({}).fetch),
+          page('Kwito'),
+          null,
+        ),
+      ).toEqual({ state: 'there', connectionId: kwito.id });
+    });
+
+    it('makes that project when only another one is here', async () => {
+      await seedRepository('droog');
+      const r = await connectionForProject(
+        deps(fakeGithub(OWNERS).fetch),
+        page('kwito'),
+        null,
+      );
+      if (r.state !== 'made') throw new Error(`not made: ${r.state}`);
+      expect(store.get(r.connectionId)).toMatchObject({
+        project: 'kwito',
+        github: { owner: 'Acme', repository: 'kwito', board: null },
+      });
+    });
+
+    it('an older page with several fitting projects asks which', async () => {
+      await seedRepository('droog');
+      await seedRepository('kwito');
+      expect(
+        await connectionForProject(
+          deps(fakeGithub({}).fetch),
+          github('acme', null),
+          null,
+        ),
+      ).toMatchObject({ state: 'several' });
+    });
+  });
+
   it('boards single sign-on hides: refused, nothing made, the link given', async () => {
     const gh = fakeGithub(OWNERS, () => ({
       status: 200,

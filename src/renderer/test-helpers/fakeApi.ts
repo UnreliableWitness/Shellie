@@ -490,6 +490,7 @@ const defaults: FakeHandlers = {
   }),
   'workItems:types': () => [],
   'workItems:iterations': () => [],
+  'token:check': () => ({ user: null, lines: [], problem: null, ok: true }),
   'connections:list': () => [],
   'connections:update': (id, patch) => ({
     id,

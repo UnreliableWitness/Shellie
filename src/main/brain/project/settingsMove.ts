@@ -209,7 +209,10 @@ async function write(
   try {
     // Before the brain is said to have changed, so that no screen asks for a yes in between. The record as it is now:
     // a yes given while the page was written stands.
-    const now = accepts(d.repo(t.repo.id)?.acceptedCommands ?? {});
+    const { at: _, ...before } = d.repo(t.repo.id)?.acceptedCommands ?? {
+      at: '',
+    };
+    const now = accepts(before);
     if (now) {
       await d.accept(t.repo.id, now);
       safeEvent(() => d.event?.('commands.accepted', { source }));
@@ -282,7 +285,24 @@ async function moveOf(
       kind: 'changed',
     };
   // The person saw every field the page gets.
-  return write(d, t, null, settings, () => pageCommandsOf(settings), 'move');
+  const now = pageCommandsOf(settings);
+  return write(
+    d,
+    t,
+    null,
+    settings,
+    // One that asks first is also asked about what Shellie adds where the file is silent: that yes, or its absence, stands.
+    (before) =>
+      t.repo.asksFirst
+        ? {
+            ...before,
+            ...Object.fromEntries(
+              Object.entries(now).filter(([, v]) => v !== null),
+            ),
+          }
+        : now,
+    'move',
+  );
 }
 
 /**

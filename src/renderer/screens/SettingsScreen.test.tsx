@@ -997,7 +997,7 @@ describe('SettingsScreen', () => {
         'aria-selected',
         'true',
       );
-      expect(document.getElementById('user-conn-tracker')).toBeVisible();
+      expect(document.getElementById('user-conn-ado')).toBeVisible();
       expect(screen.queryByRole('combobox', { name: 'Repository' })).toBeNull();
       expect(screen.getByRole('link', { name: 'Projects' })).toBeVisible();
     });

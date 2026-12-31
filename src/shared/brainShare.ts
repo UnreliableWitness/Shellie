@@ -205,6 +205,8 @@ export const OriginSchema = z.object({
    * brain is read without it, and older Shellies ignore the key.
    */
   board: z.number().int().positive().optional().catch(undefined),
+  /** The repository the GitHub project was made from; a brain from before 2026-12-31 has none. */
+  repository: z.string().min(1).optional().catch(undefined),
 });
 export type Origin = z.infer<typeof OriginSchema>;
 

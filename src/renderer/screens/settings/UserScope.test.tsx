@@ -108,9 +108,9 @@ describe('UserScope rows', () => {
       'aria-selected',
       'true',
     );
-    expect(screen.getByLabelText('New personal access token')).toBeVisible();
+    expect(screen.getByLabelText('Personal access token')).toBeVisible();
     expect(document.getElementById('conn-c1')).toBeVisible();
-    expect(row('Azure DevOps and GitHub')).toContainElement(
+    expect(row('Your projects')).toContainElement(
       document.getElementById('conn-c1'),
     );
   });
@@ -119,7 +119,7 @@ describe('UserScope rows', () => {
     installFakeApi();
     useStore.setState({ connections: [conn] });
     render(<SettingsScreen />);
-    const projects = row('Azure DevOps and GitHub');
+    const projects = row('Your projects');
     expect(projects).toHaveTextContent('Connected as Dries Hoebeke');
     expect(
       within(projects).queryByRole('button', { name: 'Verify' }),

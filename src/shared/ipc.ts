@@ -35,6 +35,7 @@ import type {
   SourceType,
 } from './brain';
 import type { BrainUse } from './brainUse';
+import type { RepositoryChoice } from './addProject';
 import type { FetchState } from './projectFetch';
 import type { KeptEntry, ProjectReport } from './projectReport';
 import type { KeepCheck, RemovalCheck } from './workAtRisk';
@@ -225,6 +226,34 @@ export type GithubAuth =
   | { signIn: true }
   | { pat: string }
   | { connectionId: string };
+
+/** One permission of a token. `read-only-checked`: it reads; whether it writes shows only when it is used. */
+export type TokenLine = {
+  permission: string;
+  state: 'ok' | 'read-only-checked' | 'missing' | 'unknown';
+  /** What to add after its name; empty when all is well. */
+  say: string;
+};
+export type TokenCheckInput =
+  | {
+      host: 'azure-devops';
+      organizationUrl: string;
+      pat: string;
+      project?: string;
+    }
+  | { host: 'github'; pat: string; owner?: string };
+export type TokenCheck = {
+  user: string | null;
+  lines: TokenLine[];
+  /** Why the token cannot be used at all, else null. */
+  problem: string | null;
+  ok: boolean;
+};
+
+/** What a new sign-in repaired (project names), or that it is another account's and nothing was saved. */
+export type FixedSignIns =
+  | { fixed: string[]; skipped: { name: string; why: string }[] }
+  | { otherAccount: { was: string; now: string } };
 
 export type GithubOwner = { login: string; kind: 'organization' | 'user' };
 
@@ -457,6 +486,64 @@ export type Channels = {
    * Connecting a GitHub project. `start` asks GitHub a code for the device flow (scopes repo, project, workflow)
    * and opens nothing; how it goes arrives as `github:connect:state` events. The token stays in main.
    */
+  /** What a pasted token can do, before anything is saved. */
+  'token:check': { args: [input: TokenCheckInput]; result: TokenCheck };
+  /**
+   * A new sign-in for this project and every other rejected one of the same account. Another account answers
+   * `otherAccount` and saves nothing until told to; it then repairs only this project.
+   */
+  'connections:fixSignIn': {
+    args: [
+      connectionId: string,
+      auth: GithubAuth,
+      o?: { otherAccount?: boolean },
+    ];
+    result: FixedSignIns;
+  };
+  /** One stored GitHub sign-in per account, for the Add project page's list. Only the id of a project that has it. */
+  'addProject:sources': {
+    args: [];
+    result: { connectionId: string; login: string | null; host: 'github' }[];
+  };
+  /** The repositories a sign-in reaches, last pushed first; `more`: GitHub has others. */
+  'addProject:repositories': {
+    args: [auth: GithubAuth];
+    result: {
+      login: string;
+      missingScopes: string[];
+      repositories: RepositoryChoice[];
+      more: boolean;
+    };
+  };
+  /** One repository by its owner and name (a pasted link). */
+  'addProject:find': {
+    args: [auth: GithubAuth, owner: string, name: string];
+    result: RepositoryChoice;
+  };
+  /** The project a repository has here already, and its folder on this computer. */
+  'addProject:state': {
+    args: [owner: string, name: string];
+    result: {
+      projectId: string | null;
+      here: { repoId: string; folder: string } | null;
+    };
+  };
+  /** Makes a project from a repository: saves it with the sign-in, then links the folder that is here or downloads it. */
+  'addProject:add': {
+    args: [
+      input: {
+        auth: GithubAuth;
+        owner: string;
+        name: string;
+        title: string;
+        board: GithubBoard | null;
+        /** A folder of the person's own to use instead of a download. */
+        folder: string | null;
+        workItemOnStart: StartSettings;
+      },
+    ];
+    result: { connection: Connection; repository: 'downloading' | 'here' };
+  };
   'github:connect:start': {
     args: [];
     result: { userCode: string; verificationUri: string };
@@ -1636,11 +1723,12 @@ export type Channels = {
     result: CommandsReview | null;
   };
   /**
-   * A person accepts a repository's commands on this computer: `seen` is `CommandsReview.next` exactly as shown.
+   * A person accepts a repository's commands on this computer: `seen` is `CommandsReview.next` exactly as shown,
+   * `packages` its `packages`.
    * Refused with a sentence when the page no longer says that. Broadcasts `repos:changed`. `note`: what is left to do.
    */
   'project:acceptCommands': {
-    args: [repoId: string, seen: ShownCommands];
+    args: [repoId: string, seen: ShownCommands, packages?: boolean];
     result: AcceptResult;
   };
   /**

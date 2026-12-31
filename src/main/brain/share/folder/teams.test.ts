@@ -25,7 +25,12 @@ const mk = (...p: string[]) =>
   fs.mkdir(path.join(tmp, ...p), { recursive: true });
 const brain = async (
   folder: string,
-  over: { project?: string; organizationUrl?: string; name?: string } = {},
+  over: {
+    project?: string;
+    organizationUrl?: string;
+    name?: string;
+    repository?: string;
+  } = {},
 ) => {
   const at = path.join(work, folder);
   await fs.mkdir(at, { recursive: true });
@@ -127,6 +132,39 @@ describe('lookAtTeams', () => {
         },
       ],
     });
+  });
+
+  it('finds the project made from the marker’s repository, never one that only has its name', async () => {
+    const gh = (id: string, project: string, repository: string) => ({
+      id,
+      organizationUrl: 'https://github.com/acme',
+      project,
+      user: 'Ann',
+      github: {
+        owner: 'acme',
+        ownerKind: 'user' as const,
+        board: null,
+        repository,
+      },
+    });
+    const github = { organizationUrl: 'https://github.com/acme' };
+    await brain('Shellie brain - A', {
+      ...github,
+      project: 'Shop',
+      repository: 'kwito',
+    });
+    await brain('Shellie brain - B', {
+      ...github,
+      project: 'Shop',
+      repository: 'gone',
+    });
+    d.connections = {
+      list: () => [gh('g1', 'Shop', 'droog'), gh('g2', 'Mine', 'kwito')],
+    };
+    expect((await lookAtTeams(d)).brains.map((b) => b.connectionId)).toEqual([
+      'g2',
+      null,
+    ]);
   });
 
   it('a library added with Sync is a channel folder, and is searched', async () => {

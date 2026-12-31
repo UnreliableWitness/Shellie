@@ -1,0 +1,124 @@
+/**
+ * The first pages of a brain whose project was made from a repository: the project's page and that repository's, in one
+ * commit, so its download, Home and the commands' yes work as after a join. A brain that could not get them (GitHub was
+ * out of reach) waits for them (`Brain.ownPagesWait`); a joined brain never does, as its pages are the team's.
+ */
+import type { Brain } from '../../../shared/brain';
+import { errorMessage } from '../../../shared/errors';
+import {
+  repositoryDisplayName,
+  trackerSignIn,
+} from '../../../shared/projectPages';
+import { remoteIdentity } from '../../../shared/remoteIdentity';
+import type { Connection } from '../../../shared/types';
+import { connectionTracker } from '../../projects/projectTracker';
+import type { GitClient } from '../../services/GitClient';
+import { saveProjectPages } from './accept';
+import { readShelliePages, repositoryPagePath } from './pages';
+
+export type OwnPages = {
+  /** A brain was made: writes its first pages, or lets it wait for them. Never throws. */
+  created: (brain: Brain) => Promise<void>;
+  /** Writes the pages of the brains that wait (of one connection, or all). Never throws. */
+  retry: (connectionId?: string) => Promise<void>;
+};
+
+export function createOwnPages(d: {
+  git: Pick<GitClient, 'run'>;
+  brains: {
+    list: () => Brain[];
+    patch: (id: string, patch: Partial<Brain>) => Promise<unknown>;
+  };
+  connection: (id: string) => Connection | null;
+  /** The project's own repository as GitHub has it now. */
+  repository: (c: Connection) => Promise<{
+    name: string;
+    address: string;
+    defaultBranch: string;
+  }>;
+  changed: (brainId: string) => void;
+  now: () => Date;
+}): OwnPages {
+  const write = async (brain: Brain, c: Connection): Promise<void> => {
+    const tracker = connectionTracker(c)?.tracker;
+    if (!tracker) return;
+    const r = await d.repository(c);
+    const identity = remoteIdentity(r.address);
+    if (!identity) return;
+    const pages = await readShelliePages(brain.path);
+    // Someone described the project meanwhile: theirs stays.
+    if (pages.project !== null || pages.repositories.size > 0) return;
+    await saveProjectPages(
+      brain.path,
+      d.git,
+      brain.name,
+      {
+        project: {
+          base: null,
+          facts: {
+            name: c.project,
+            tracker,
+            signIns: [trackerSignIn(tracker)],
+            bots: [],
+          },
+        },
+        repositories: [
+          {
+            name: r.name,
+            label: repositoryDisplayName(identity),
+            path: repositoryPagePath(identity, new Map()).rel,
+            summary: '',
+            summaryBase: null,
+            base: null,
+            facts: {
+              address: r.address,
+              role: 'work',
+              defaultBranch: r.defaultBranch,
+              needs: [],
+              callsRepository: [],
+              dependsOnRepository: [],
+              usesRepositoryAsReference: [],
+              showsHowToUseRepository: [],
+              settings: null,
+            },
+          },
+        ],
+      },
+      d.now(),
+    );
+    d.changed(brain.id);
+  };
+  const attempt = async (brain: Brain): Promise<void> => {
+    const c = d.connection(brain.connectionId);
+    if (!c?.github?.repository) return;
+    let wait: true | undefined;
+    try {
+      await write(brain, c);
+    } catch (e) {
+      console.warn(
+        `[brain] the project's first pages wait (${errorMessage(e)})`,
+      );
+      wait = true;
+    }
+    if (brain.ownPagesWait !== wait)
+      await d.brains
+        .patch(brain.id, { ownPagesWait: wait })
+        .catch((e: unknown) =>
+          console.warn(
+            `[brain] that its first pages wait was not saved (${errorMessage(e)})`,
+          ),
+        );
+  };
+  return {
+    created: attempt,
+    retry: async (connectionId) => {
+      for (const b of d.brains.list())
+        if (
+          b.ownPagesWait &&
+          !b.archived &&
+          (connectionId === undefined || b.connectionId === connectionId)
+        )
+          await attempt(b);
+    },
+  };
+}

@@ -396,9 +396,16 @@ const RepoObjectSchema = z.object({
         .union([z.literal(false), z.array(z.string())])
         .nullable()
         .optional(),
+      /** The agent packages of its own `apm.yml` were shown and accepted too (only asked of one that asks first). */
+      packages: z.boolean().optional(),
       at: z.string(),
     })
     .optional(),
+  /**
+   * Added by its link, so nobody has seen what it runs: nothing of it runs here before a yes, Shellie's own defaults and
+   * its `.shellie.yml` included (`commandsFor`).
+   */
+  asksFirst: z.literal(true).optional(),
   /**
    * This computer last saw the repository with settings on its page in the project, and the `copy` list the page gave
    * then. While its page cannot be read, its `.shellie.yml` never takes over and agents are kept from these files.
@@ -720,6 +727,8 @@ const GithubConnectionSchema = z.object({
   owner: z.string().min(1),
   ownerKind: z.enum(['organization', 'user']),
   board: GithubBoardSchema.nullable(),
+  /** The name of the repository the project was made from; absent for a project of an owner or a board. */
+  repository: z.string().min(1).optional(),
 });
 export type GithubConnection = z.infer<typeof GithubConnectionSchema>;
 

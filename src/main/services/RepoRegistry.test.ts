@@ -327,6 +327,11 @@ describe('RepoRegistry', () => {
     expect(
       new RepoRegistry(again, new GitClient()).get(repo.id).acceptedCommands,
     ).toEqual(set.acceptedCommands);
+    // A yes to its agent packages stands when only commands are accepted after it.
+    await reg.acceptCommands(repo.id, { ...commands, packages: true });
+    expect(
+      (await reg.acceptCommands(repo.id, commands)).acceptedCommands?.packages,
+    ).toBe(true);
     const none = await reg.acceptCommands(repo.id, {
       setup: null,
       run: null,
@@ -512,6 +517,14 @@ describe('RepoRegistry managed repositories', () => {
     git(repos, 'init', '-q', '-b', 'main', 'api');
     return { root, folder: path.join(repos, 'api') };
   }
+
+  it('keeps that a repository asks first, also when it is read again', async () => {
+    const reg = await registry();
+    const { folder } = fetched();
+    const repo = await reg.addManaged(folder, 'c1', { asksFirst: true });
+    expect(repo.asksFirst).toBe(true);
+    expect((await reg.refresh(repo.id)).asksFirst).toBe(true);
+  });
 
   it('addManaged registers a fetched folder as managed and writes nothing into it', async () => {
     const reg = await registry();

@@ -366,7 +366,7 @@ describe('changedKeys and sensitiveValues', () => {
     );
     expect(v).not.toContain('');
   });
-  it("adds a GitHub connection's owner and board title", () => {
+  it("adds a GitHub connection's owner, board title and repository", () => {
     const v = sensitiveValues({
       repos: [],
       tasks: [],
@@ -379,11 +379,14 @@ describe('changedKeys and sensitiveValues', () => {
           github: {
             owner: 'acme-labs',
             board: { title: 'Secret Roadmap' },
+            repository: 'secret-shop',
           },
         },
       ],
     });
-    expect(v).toEqual(expect.arrayContaining(['acme-labs', 'Secret Roadmap']));
+    expect(v).toEqual(
+      expect.arrayContaining(['acme-labs', 'Secret Roadmap', 'secret-shop']),
+    );
   });
   it("adds the repository of a GitHub task's issue, not an Azure DevOps task's project", () => {
     const task = (

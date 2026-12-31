@@ -62,10 +62,15 @@ export function CommandsReviewPanel({
   }, [repoId]);
   useEffect(() => void look(), [look]);
 
-  const accept = async (seen: ShownCommands) => {
+  const accept = async (seen: ShownCommands, packages?: boolean) => {
     setBusy(true);
     try {
-      const r = await api().invoke('project:acceptCommands', repoId, seen);
+      const r = await api().invoke(
+        'project:acceptCommands',
+        repoId,
+        seen,
+        packages,
+      );
       trackBrain('project-commands-accept', {
         outcome: r.ok ? 'done' : 'refused',
       });
@@ -118,6 +123,11 @@ export function CommandsReviewPanel({
             ]}
             note={old ? (k) => (same(k) ? '(not changed)' : null) : undefined}
           />
+          {review.packages && (
+            <p className="small">
+              Tasks then also install the agent packages in its apm.yml.
+            </p>
+          )}
         </>
       )}
       {refused && (
@@ -141,7 +151,7 @@ export function CommandsReviewPanel({
               type="button"
               className="btn btn-primary btn-sm"
               disabled={busy}
-              onClick={() => void accept(review.next)}
+              onClick={() => void accept(review.next, review.packages)}
             >
               Accept
             </button>

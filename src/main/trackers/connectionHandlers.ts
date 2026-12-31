@@ -3,9 +3,11 @@ import type { SetupReport } from '../../shared/setup';
 import type {
   Connection,
   ConnectionInput,
+  GithubConnection,
   Task,
   WorkItemTypeMeta,
 } from '../../shared/types';
+import { sameGithubProject } from '../../shared/trackers';
 import type { BrainStore } from '../brain/BrainStore';
 import type { DreamApi } from '../dreams/dreamHandlers';
 import { connectProbe } from '../github/connectProbe';
@@ -21,12 +23,17 @@ import type { TaskBuilds } from '../tasks/taskServices';
 import type { Telemetry } from '../telemetry/AppInsightsClient';
 import type { SettingsStore } from '../usage/SettingsStore';
 import { githubRepos } from './github/repos';
+import { fixSignIn } from './fixSignIn';
+import { checkToken } from './tokenCheck';
 import { TrackerError } from './TrackerError';
 import type { TrackerRegistry } from './TrackerRegistry';
 
 type ConnectionChannels = Extract<
   keyof Handlers,
-  `connections:${string}` | `github:connect:${string}` | `workItems:${string}`
+  | `connections:${string}`
+  | `github:connect:${string}`
+  | `workItems:${string}`
+  | 'token:check'
 >;
 
 type ConnectionDeps = {
@@ -172,6 +179,24 @@ export function createConnectionHandlers(d: ConnectionDeps) {
         throw new TrackerError('unauthorized', 'Sign in with GitHub first.');
     }
     return { token, probe: connectProbe(token, d.githubFetch ?? fetch) };
+  };
+
+  /** Throws unless the sign-in reaches the project's repository, or its owner for one without a repository. */
+  const reaches = async (
+    auth: GithubAuth,
+    { owner, repository }: Pick<GithubConnection, 'owner' | 'repository'>,
+  ): Promise<void> => {
+    const { probe } = await githubProbe(auth);
+    if (repository) {
+      await probe.repository(owner, repository);
+      return;
+    }
+    const { owners } = await probe.owners();
+    if (!owners.some((o) => o.login.toLowerCase() === owner.toLowerCase()))
+      throw new TrackerError(
+        'unauthorized',
+        `This token cannot reach ${owner}. Sign in as an account that can.`,
+      );
   };
 
   /** The account a new connection's token signs in as, checked with a throwaway client before anything is written. */
@@ -379,6 +404,67 @@ export function createConnectionHandlers(d: ConnectionDeps) {
       d.telemetry.event('connection.removed');
     },
     'connections:verify': async (id) => verifyConnection(id),
+    'token:check': async (input) => {
+      const r = await checkToken(
+        input.host === 'github'
+          ? input
+          : {
+              ...input,
+              organizationUrl: connections.normalizeUrl(input.organizationUrl),
+            },
+        input.host === 'github' ? (d.githubFetch ?? fetch) : fetch,
+      );
+      d.telemetry.event('token.checked', {
+        host: input.host,
+        ok: r.ok,
+        missing: r.lines.filter((l) => l.state === 'missing').length,
+        refused: r.problem !== null,
+      });
+      return r;
+    },
+    'connections:fixSignIn': async (connectionId, auth, o) => {
+      const r = await fixSignIn(
+        {
+          list: () => connections.list(),
+          signIn: async (c, a) => {
+            if (c.provider === 'github') {
+              const { token, probe } = await githubProbe(a);
+              return { token, who: (await probe.owners()).login };
+            }
+            if (!('pat' in a) || !a.pat.trim())
+              throw new Error('Enter a personal access token');
+            const token = a.pat.trim();
+            const { uniqueName } = await new AdoClient(
+              c.organizationUrl,
+              async () => token,
+            ).whoAmI();
+            return { token, who: uniqueName };
+          },
+          save: async (input, a) => {
+            // GitHub answers for any owner that exists: a private repository or an organization shows who may.
+            if (input.github) await reaches(a, input.github);
+            await saveConnection(
+              input,
+              input.provider !== 'github'
+                ? undefined
+                : 'signIn' in a
+                  ? 'sign-in'
+                  : 'token',
+            );
+          },
+          forgetSignIn: () => d.githubConnect?.forget(),
+        },
+        connectionId,
+        auth,
+        o,
+      );
+      if ('fixed' in r)
+        d.telemetry.event('connection.signInFixed', {
+          fixed: r.fixed.length,
+          skipped: r.skipped.length,
+        });
+      return r;
+    },
     'github:connect:start': async () => {
       if (!d.githubConnect)
         throw new Error(
@@ -397,13 +483,10 @@ export function createConnectionHandlers(d: ConnectionDeps) {
       const owner = input.owner.trim();
       if (!/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(owner))
         throw new Error('Choose the GitHub owner from the list.');
-      const { token, probe } = await githubProbe(auth);
+      const { token } = await githubProbe(auth);
       const ofOwner = (c: Connection) =>
         c.provider === 'github' &&
         c.github?.owner.toLowerCase() === owner.toLowerCase();
-      const ofBoard = (c: Connection) =>
-        ofOwner(c) &&
-        (c.github?.board?.number ?? null) === (board?.number ?? null);
       // Changing the board keeps the stored token; Update token replaces it. Either way the owner stays.
       const ownId = 'connectionId' in auth ? auth.connectionId : input.tokenFor;
       const own = ownId === undefined ? null : connections.get(ownId);
@@ -413,17 +496,14 @@ export function createConnectionHandlers(d: ConnectionDeps) {
         );
       const id = own?.id;
       // One project per owner and board: another would silently take over its token and on-start settings.
-      if (connections.list().some((c) => c.id !== id && ofBoard(c)))
+      const next = { owner, board, repository: own?.github?.repository };
+      const same = (c: Connection | null) =>
+        !!c?.github && sameGithubProject(c.github, next);
+      if (!same(own) && connections.list().some((c) => c.id !== id && same(c)))
         throw new Error('This board is already connected.');
       // Another account's token would save, then fail on every call: it must reach the project's owner.
-      if (input.tokenFor !== undefined && !('connectionId' in auth)) {
-        const { owners } = await probe.owners();
-        if (!owners.some((o) => o.login.toLowerCase() === owner.toLowerCase()))
-          throw new TrackerError(
-            'unauthorized',
-            `This token cannot reach ${owner}. Sign in as an account that can.`,
-          );
-      }
+      if (input.tokenFor !== undefined && !('connectionId' in auth))
+        await reaches(auth, next);
       const saved = await saveConnection(
         {
           id,
@@ -536,6 +616,7 @@ export function createConnectionHandlers(d: ConnectionDeps) {
     verifyConnection,
     checkBeforeSave,
     saveConnection,
+    githubProbe,
     forgetMadeConnection,
     typesKnown: (connectionId: string) => typesKnown.get(connectionId) ?? null,
   };
