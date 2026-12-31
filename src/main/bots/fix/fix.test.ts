@@ -640,20 +640,149 @@ describe('a run on a failed build', () => {
     expect(reason).toContain(' and 2 more. Its reason: The registry moved.');
   });
 
-  it('puts back a protected name that was made a link', async () => {
-    agent = (work, out) => {
-      fixes(work, out);
-      fs.symlinkSync(
-        path.join(work, 'sub'),
-        path.join(work, '.vscode'),
-        'junction',
-      );
-      fs.mkdirSync(path.join(work, 'sub'));
+  describe('a link the run made', () => {
+    let outside: string;
+    let work: string;
+    // A junction needs no rights on Windows; elsewhere the kind is ignored.
+    const link = (at: string, to: string) =>
+      fs.symlinkSync(to, path.join(work, at), 'junction');
+    const gone = (at: string) =>
+      fs.lstatSync(path.join(work, at), { throwIfNoEntry: false }) ===
+      undefined;
+    const files = (dir: string) =>
+      fs
+        .readdirSync(dir)
+        .sort()
+        .map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8')]);
+    const run = async (make: () => void) => {
+      agent = (at, out) => {
+        work = at;
+        fixes(at, out);
+        make();
+      };
+      expect(await fixItem(deps(), job())).toMatchObject({ outcome: 'posted' });
+      return store.runs('c1')[0];
     };
-    expect(await fixItem(deps(), job())).toMatchObject({ outcome: 'posted' });
-    const { fix } = store.runs('c1')[0];
-    expect(fix?.files).toEqual(['upload.ts']);
-    expect(fix?.left.map((p) => p.replace(/\/$/, ''))).toEqual(['.vscode']);
+    beforeEach(() => {
+      outside = path.join(data, 'outside');
+      fs.mkdirSync(outside);
+      fs.writeFileSync(path.join(outside, 'tasks.json'), 'mine\n');
+      fs.writeFileSync(path.join(outside, 'x'), 'mine\n');
+    });
+    const kept = () =>
+      expect(files(outside)).toEqual([
+        ['tasks.json', 'mine\n'],
+        ['x', 'mine\n'],
+      ]);
+    /** On the branch of the build, beside what is there. */
+    const committed = (...paths: string[]) => {
+      git(repo, 'checkout', '-q', 'feature/retry');
+      for (const f of paths) {
+        fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true });
+        commitFile(repo, f, 'as it was\n');
+      }
+      git(repo, 'push', '-q', 'origin', 'feature/retry');
+      git(repo, 'checkout', '-q', 'main');
+      builds = [
+        build({ commit: git(repo, 'rev-parse', 'feature/retry').trim() }),
+      ];
+    };
+
+    it('to an empty folder is removed and named', async () => {
+      const { fix } = await run(() => {
+        fs.mkdirSync(path.join(work, 'sub'));
+        link('.vscode', path.join(work, 'sub'));
+      });
+      expect(fix).toMatchObject({ files: ['upload.ts'], left: ['.vscode'] });
+      expect(gone('.vscode')).toBe(true);
+    });
+
+    it('to a folder of the worktree is removed, and what is in that folder stays in the fix', async () => {
+      const { fix } = await run(() => {
+        fs.mkdirSync(path.join(work, 'sub'));
+        fs.writeFileSync(path.join(work, 'sub', 'a.ts'), 'a\n');
+        link('.vscode', path.join(work, 'sub'));
+      });
+      expect(fix).toMatchObject({
+        files: ['sub/a.ts', 'upload.ts'],
+        left: ['.vscode'],
+      });
+      expect(gone('.vscode')).toBe(true);
+    });
+
+    it('to a folder outside the worktree is removed, and that folder is as it was', async () => {
+      const { fix, notes } = await run(() => {
+        link('.vscode', outside);
+        fs.mkdirSync(path.join(work, 'deep'));
+        // No protected name: git on Windows would take what is behind it for files of the fix.
+        link('deep/docs', outside);
+      });
+      expect(fix).toMatchObject({
+        files: ['upload.ts'],
+        left: ['.vscode', 'deep/docs'],
+      });
+      expect(fix?.diff).not.toContain('mine');
+      expect(notes).toContain(
+        'Links it made were removed: .vscode, deep/docs (a fix may not hold one)',
+      );
+      expect([gone('.vscode'), gone('deep/docs')]).toEqual([true, true]);
+      kept();
+    });
+
+    it('in place of a folder of the repository is removed, and that folder is back', async () => {
+      committed('.vscode/tasks.json', 'docs/x', 'docs/y');
+      const { fix } = await run(() => {
+        for (const f of ['.vscode', 'docs']) {
+          fs.rmSync(path.join(work, f), { recursive: true });
+          link(f, outside);
+        }
+      });
+      expect(fix).toMatchObject({
+        files: ['upload.ts'],
+        left: ['.vscode', 'docs'],
+      });
+      expect(files(path.join(work, '.vscode'))).toEqual([
+        ['tasks.json', 'as it was\n'],
+      ]);
+      expect(files(path.join(work, 'docs'))).toEqual([
+        ['x', 'as it was\n'],
+        ['y', 'as it was\n'],
+      ]);
+      kept();
+    });
+
+    it('is all it made: the run fails and names it', async () => {
+      agent = (at, out) => {
+        work = at;
+        link('docs', outside);
+        report(out, { why: 'Linked the docs.' });
+      };
+      expect(await fixItem(deps(), job())).toMatchObject({
+        outcome: 'failed',
+        reason:
+          'All it made are links, which a fix may not hold. It changed docs. Its reason: Linked the docs.',
+      });
+      kept();
+    });
+
+    it('is not followed when the whole worktree goes', async () => {
+      agent = (at, out) => {
+        work = at;
+        link('.vscode', outside);
+        fs.mkdirSync(path.join(at, 'sub', '.git'), { recursive: true });
+        fixes(at, out);
+      };
+      expect(await fixItem(deps(), job())).toMatchObject({ outcome: 'failed' });
+      expect(fs.existsSync(work)).toBe(false);
+      kept();
+      // Nor when the next run clears what an earlier one left.
+      fs.mkdirSync(work, { recursive: true });
+      link('left', outside);
+      refs = [];
+      agent = (_at, out) => report(out, { nothing: true, why: 'x' });
+      expect((await fixItem(deps('Bo'), job())).outcome).toBe('posted');
+      kept();
+    });
   });
 
   it('is told to say so when the fix needs a file it may not change', async () => {

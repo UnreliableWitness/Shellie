@@ -16,6 +16,7 @@ import {
 } from '../../dreams/dreamGit';
 import type { BotBuild } from '../../../shared/botTracker';
 import { oneLine } from '../../../shared/text';
+import { removeTree } from '../../fsRetry';
 import type { GitClient } from '../../services/GitClient';
 import { GIT_TOUCHED, isOwnWorktree } from '../../services/gitFiles';
 import { FetchFailed, fetchBranches, NOT_FETCHED } from '../pr/prepare';
@@ -185,6 +186,7 @@ export class NoFix extends Error {
   }
 }
 export const ONLY_PROTECTED = `All it changed are files a bot may not change: ${FIX_PROTECTED_WORDS}`;
+const ONLY_LINKS = 'All it made are links, which a fix may not hold';
 /** A fix a person cannot read in full on its card is not one they can decide on. */
 export const TOO_LARGE = 'The fix is too large to show in full';
 
@@ -192,7 +194,10 @@ export type Collected = {
   /** Null when nothing was changed. */
   commit: string | null;
   files: string[];
+  /** What was put back or removed, `links` too. */
   left: string[];
+  /** The links the run made. */
+  links: string[];
   diff: string;
 };
 
@@ -219,15 +224,20 @@ export async function collectFix(
     throw new NoFix(GIT_TOUCHED);
   }
   await fsp.rm(path.join(work, BUILD_DIR), { recursive: true, force: true });
+  // Before git and before anything is put back: neither may go through a link to another folder.
+  const links = await removeLinks(work);
+  const inLink = (p: string) => links.some((l) => atOrIn(l, p));
   const changed = await changedPaths(d.git, work, config);
   const behind =
     changed.length > 0 ? await behindLinks(d.git, work, config) : [];
-  const left = changed.filter(
+  const back = changed.filter(
     (p) =>
-      isFixProtected(p, o.pipelineFile) || behind.some((b) => atOrIn(b, p)),
+      inLink(p) ||
+      isFixProtected(p, o.pipelineFile) ||
+      behind.some((b) => atOrIn(b, p)),
   );
-  for (const p of left) {
-    const back = await d.git
+  for (const p of back) {
+    const had = await d.git
       .run(work, [
         ...cfg(config),
         '--literal-pathspecs',
@@ -242,7 +252,7 @@ export async function collectFix(
         () => false,
       );
     // Not in the commit: a file the agent made.
-    if (!back)
+    if (!had)
       await fsp
         .rm(path.join(work, p), { recursive: true, force: true })
         .catch((e: NodeJS.ErrnoException) => {
@@ -250,10 +260,20 @@ export async function collectFix(
           if (e.code !== 'ENOTDIR') throw e;
         });
   }
-  const files = changed.filter((p) => !left.includes(p));
+  // A folder that was made a link is named once, not by each file in it.
+  const left = [...links, ...back.filter((p) => !inLink(p))].sort();
+  const files = changed.filter((p) => !back.includes(p));
   if (files.length === 0) {
-    if (left.length > 0) throw new NoFix(ONLY_PROTECTED, left);
-    return { commit: null, files, left, diff: '' };
+    if (left.length > 0)
+      throw new NoFix(
+        left.every(
+          (p) => links.includes(p) && !isFixProtected(p, o.pipelineFile),
+        )
+          ? ONLY_LINKS
+          : ONLY_PROTECTED,
+        left,
+      );
+    return { commit: null, files, left, links, diff: '' };
   }
   const commit = await commitFiles(d.git, work, {
     files,
@@ -293,7 +313,30 @@ export async function collectFix(
       .catch(() => undefined);
     throw new NoFix(TOO_LARGE);
   }
-  return { commit, files, left, diff };
+  return { commit, files, left, links, diff };
+}
+
+/**
+ * Removes every link in the worktree, a junction on Windows too, never what it leads to, and names them. All are the
+ * run's: the repository's own are laid down as plain files (`core.symlinks=false`). Git on Windows takes a junction
+ * for a folder, so left there it would read and write what is behind it.
+ */
+async function removeLinks(work: string): Promise<string[]> {
+  const found: string[] = [];
+  const todo = [''];
+  while (todo.length > 0) {
+    const dir = todo.pop() as string;
+    for (const e of await fsp.readdir(path.join(work, dir), {
+      withFileTypes: true,
+    })) {
+      const rel = dir ? `${dir}/${e.name}` : e.name;
+      if (e.isSymbolicLink()) {
+        await removeTree(path.join(work, rel));
+        found.push(rel);
+      } else if (e.isDirectory()) todo.push(rel);
+    }
+  }
+  return found.sort();
 }
 
 /** Whether the path `p` is `at` or lies in it, as a disk may read their names. */

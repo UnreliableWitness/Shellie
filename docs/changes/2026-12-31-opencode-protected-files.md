@@ -18,6 +18,8 @@ went anywhere.
   look-alike letters that the disk reads as the same name, and when the name was made a link. When the repository itself has
   such a name as a link, what it leads to is put back too: who changes `conf/npmrc` changes `.npmrc` when that is a link to it.
   The same goes for a link inside a protected folder, and for a folder on the way that is a link.
+- **Links the run made are removed**, whatever their name, before anything is put back, and the folder they lead to is left
+  alone. The repair names them under "Left as they were" and in its notes. When links are all it made, the run fails and says so.
 - **There is one list**, `CLAUDE_PROTECTED`, now in `src/shared/claudeProtected.ts`. OpenCode's rules, Codex's tools and the
   check after the run all use it.
 - **You see it where you saw it for the pipeline's files**: under "Left as they were" on the fix, and in the run's notes. When
@@ -75,4 +77,6 @@ Your own terminals and tabs, the brain's terminal included, work as before.
   ended well, failed and was stopped, in the repository's and the brain's worktree, and for a folder left by an earlier start.
   The same for kept worktrees. With real git: a worktree of another repository, one that names another repository's folder as
   shared, settings of its own, and a sparse checkout, which still works.
+- Links to an empty folder, to a folder of the worktree and to one outside it, seen on macOS; the same tests make junctions on Windows:
+  the link is gone and named, and the files behind it are unchanged.
 - Not tried: the real OpenCode on Windows (its documentation says that case does not count there), and a real model.

@@ -434,12 +434,18 @@ function fixPath(
           diff: got.diff,
           state: got.commit === null ? null : 'waiting',
         }),
-        notes:
-          got.left.length > 0
+        notes: [
+          ...(got.left.length > got.links.length
             ? [
-                `Left as they were: ${got.left.join(', ')} (a fix may not change ${FIX_PROTECTED_WORDS})`,
+                `Left as they were: ${got.left.filter((p) => !got.links.includes(p)).join(', ')} (a fix may not change ${FIX_PROTECTED_WORDS})`,
               ]
-            : [],
+            : []),
+          ...(got.links.length > 0
+            ? [
+                `Links it made were removed: ${got.links.join(', ')} (a fix may not hold one)`,
+              ]
+            : []),
+        ],
       };
     },
     record: (made) => ({
