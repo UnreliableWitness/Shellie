@@ -27,6 +27,9 @@ export const BRAIN_AGENT_LABELS: Record<BrainAgent, string> = {
   opencode: 'OpenCode',
 };
 
+/** The agents a brain can run on. Codex is not one of them yet. */
+export const BRAIN_AGENTS: readonly BrainAgent[] = BrainAgentSchema.options;
+
 /**
  * An agent this Shellie does not know must not make the whole file count as damaged: it is set aside in `newerAgent`,
  * and taken back by a Shellie that knows it.

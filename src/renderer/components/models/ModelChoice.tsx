@@ -1,12 +1,16 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
-import type { AgentsDetected } from '../../../shared/agents';
+import {
+  codexOff,
+  whyNoCodex,
+  type AgentsDetected,
+} from '../../../shared/agents';
 import {
   BOT_AGENT_LABELS,
-  BOT_AGENTS,
   botAgentOf,
   botModelLabel,
   botModelName,
   CLAUDE_BOT_MODELS,
+  CODEX_BOT,
   NO_PRICE,
   type BotAgent,
 } from '../../../shared/bots';
@@ -17,26 +21,56 @@ import { useStore } from '../../store';
 /** The choice of Agent that follows another one. */
 const DEFAULT = 'default';
 
-/** OpenCode's own list (undefined while reading, null when it could not be read) and the agents on this computer. */
-export function useAgents(): {
-  listed: string[] | null | undefined;
-  detected: AgentsDetected | null;
-} {
-  const [listed, setListed] = useState<string[] | null | undefined>(undefined);
+/** The models an agent lists itself, as bot model strings: undefined while reading, null when there is no list. */
+export type Listed = Record<'opencode' | 'codex', string[] | null | undefined>;
+
+/** The agents on this computer; null while they are looked for. */
+export function useDetected(): AgentsDetected | null {
   const [detected, setDetected] = useState<AgentsDetected | null>(null);
   useEffect(() => {
     let live = true;
+    const look = async (again: boolean) => {
+      const a = await api().invoke('agents:detect', again);
+      if (!live) return;
+      setDetected(a);
+      // What is kept can be from before Codex was updated.
+      const { codex } = a.agents;
+      if (!again && codex?.found && codexOff(codex) !== null) await look(true);
+    };
+    look(false).catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
+  return detected;
+}
+
+/** What the agents list themselves, and which are on this computer. */
+export function useAgents(): {
+  listed: Listed;
+  detected: AgentsDetected | null;
+} {
+  const [listed, setListed] = useState<Listed>({
+    opencode: undefined,
+    codex: undefined,
+  });
+  const detected = useDetected();
+  useEffect(() => {
+    let live = true;
+    const keep = (agent: keyof Listed, models: string[] | null) => {
+      if (live) setListed((l) => ({ ...l, [agent]: models }));
+    };
     api()
       .invoke('agents:opencodeModels')
       .then(
-        (m) => live && setListed(m),
-        () => live && setListed(null),
+        (m) => keep('opencode', m),
+        () => keep('opencode', null),
       );
     api()
-      .invoke('agents:detect', false)
+      .invoke('agents:codexModels')
       .then(
-        (a) => live && setDetected(a),
-        () => undefined,
+        (m) => keep('codex', m && m.map((x) => `${CODEX_BOT}${x}`)),
+        () => keep('codex', null),
       );
     return () => {
       live = false;
@@ -46,18 +80,37 @@ export function useAgents(): {
 }
 
 /** The models a person can pick for an agent. */
-export function modelsOf(
+export const modelsOf = (agent: BotAgent, listed: Listed): string[] =>
+  agent === 'claude' ? CLAUDE_BOT_MODELS : (listed[agent] ?? []);
+
+/** What there is to say of an agent's list of models; null when it was read. */
+export function listSays(
   agent: BotAgent,
-  listed: string[] | null | undefined,
-): string[] {
-  switch (agent) {
-    case 'claude':
-      return CLAUDE_BOT_MODELS;
-    case 'opencode':
-      return listed ?? [];
-    case 'codex':
-      return [];
-  }
+  listed: Listed,
+): { tone: 'muted' | 'warn'; text: string } | null {
+  if (agent === 'claude' || listed[agent]) return null;
+  if (listed[agent] === undefined)
+    return {
+      tone: 'muted',
+      text: `Reading ${BOT_AGENT_LABELS[agent]}’s models…`,
+    };
+  return {
+    tone: 'warn',
+    text:
+      agent === 'codex'
+        ? 'Open Codex once, so that it lists its models'
+        : 'OpenCode’s models could not be read',
+  };
+}
+
+/** Why an agent cannot be picked on this computer, in a few words; null when it can. */
+export function offHere(
+  agent: BotAgent,
+  detected: AgentsDetected | null,
+): string | null {
+  const probe = detected?.agents[agent] ?? null;
+  if (agent === 'codex') return codexOff(probe);
+  return probe && !probe.found ? 'not on this computer' : null;
 }
 
 /** Why a model was not kept, naming it once: Try again tests that one, while the selects show the saved one. */
@@ -82,12 +135,15 @@ type Line = {
  * choice may have overtaken it.
  */
 export function ModelChoice({
+  offered,
   saved,
   follow,
   status,
   onPick,
   onTest,
 }: {
+  /** The agents to choose from: a brain runs on fewer than a bot. */
+  offered: readonly BotAgent[];
   /** The choice of its own that is kept, agent and model in one string. */
   saved: string | null;
   /** What it runs on without a choice of its own; absent when it must have one. */
@@ -125,13 +181,16 @@ export function ModelChoice({
   // While its own model is tested, the selects show that one; a test of the default leaves them as they are.
   const trying = testing?.own ? testing.model : null;
   const settled = trying ?? saved;
+  const standard = defaultBrainAgent(detected);
   const agent: BotAgent | typeof DEFAULT =
     (trying === null ? looking : null) ??
     (settled !== null
       ? botAgentOf(settled)
       : follow
         ? DEFAULT
-        : defaultBrainAgent(detected).agent);
+        : standard.found
+          ? standard.agent
+          : (offered.find((a) => detected?.agents[a].found) ?? standard.agent));
   const ofAgent = (m: string | null) =>
     m !== null && botAgentOf(m) === agent ? m : null;
   // What "Test again" tests: the model that is shown, or the default a bot follows.
@@ -139,7 +198,7 @@ export function ModelChoice({
   const shown = ofAgent(settled);
   const list = agent === DEFAULT ? [] : modelsOf(agent, listed);
   const notListed = (m: string) =>
-    agent === 'opencode' && !!listed && !listed.includes(m);
+    agent === 'opencode' && !!listed.opencode && !listed.opencode.includes(m);
   const models =
     shown !== null && !list.includes(shown) ? [shown, ...list] : list;
 
@@ -175,10 +234,15 @@ export function ModelChoice({
 
   const line = (): Line => {
     if (testing !== null) return { tone: 'muted', text: 'Testing this model…' };
-    if (agent === 'opencode' && listed === undefined)
-      return { tone: 'muted', text: 'Reading OpenCode’s models…' };
-    if (agent === 'opencode' && listed === null)
-      return { tone: 'warn', text: 'OpenCode’s models could not be read' };
+    // Also for a bot that follows a default on Codex: no other agent takes its place.
+    const runsOn = agent === DEFAULT ? inUse && botAgentOf(inUse) : agent;
+    if (runsOn === 'codex' && offHere('codex', detected) !== null)
+      return {
+        tone: 'warn',
+        text: whyNoCodex(detected?.agents.codex ?? null)!,
+      };
+    const ofList = agent === DEFAULT ? null : listSays(agent, listed);
+    if (ofList) return ofList;
     if (agent !== DEFAULT && shown === null)
       return saved === null && !follow && looking === null
         ? { tone: 'muted', text: 'No agent chosen yet' }
@@ -233,14 +297,17 @@ export function ModelChoice({
                 )
               </option>
             )}
-            {/* Codex is not offered yet: Task 8 of the plan for bots on Codex lifts this. */}
-            {BOT_AGENTS.filter((a) => a !== 'codex').map((a) => {
-              const missing = !!detected && !detected.agents[a].found;
+            {offered.map((a) => {
+              const off = offHere(a, detected);
               return (
-                // One that is not installed cannot be picked; the one in use stays shown.
-                <option key={a} value={a} disabled={missing && a !== agent}>
+                // One that cannot run here cannot be picked; the one in use stays shown.
+                <option
+                  key={a}
+                  value={a}
+                  disabled={off !== null && a !== agent}
+                >
                   {BOT_AGENT_LABELS[a]}
-                  {missing ? ' (not found)' : ''}
+                  {off && ` (${off})`}
                 </option>
               );
             })}

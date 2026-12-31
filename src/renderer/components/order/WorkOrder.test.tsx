@@ -14,7 +14,13 @@ import type { RoomToday } from '../../../shared/roomToday';
 import type { Connection } from '../../../shared/types';
 import { type AppSettings, defaultSettings } from '../../../shared/usage';
 import { useStore } from '../../store';
-import { auditorCard, botCard, botsView } from '../../test-helpers/botFixtures';
+import {
+  auditorCard,
+  botCard,
+  botsView,
+  implementerCard,
+} from '../../test-helpers/botFixtures';
+import { sampleBuilding } from '../../test-helpers/buildFixtures';
 import { type FakeHandlers, installFakeApi } from '../../test-helpers/fakeApi';
 import { bothHaveRoom } from '../../test-helpers/roomFixture';
 import { onlyAgent } from '../../../shared/terminals';
@@ -256,6 +262,150 @@ it('gives a bot its second, and the Implementer none; a bot held for another rea
   const wiki = await lane('Wiki keeper');
   expect(wiki).toHaveTextContent('Switched off after failing');
   expect(lit(wiki)).toBeNull();
+});
+
+describe('Codex', () => {
+  const here = (codex: string | null) =>
+    ({
+      agents: {
+        claude: { found: true },
+        opencode: { found: true },
+        codex: { found: codex !== null, version: codex, path: '/bin/codex' },
+      },
+    }) as never;
+  const LUNA = 'codex:gpt-5.6-luna';
+  const api = (codex: string | null = '0.180.0', more: FakeHandlers = {}) => ({
+    'agents:detect': () => here(codex),
+    'agents:codexModels': () => ['gpt-6.3-astra', 'gpt-5.6-luna'],
+    ...more,
+  });
+
+  it('can be a bot’s first and second model, among those it lists', async () => {
+    const asked: unknown[] = [];
+    const kept = (...a: unknown[]) => {
+      asked.push(a);
+      return { ok: true as const };
+    };
+    show({
+      bots: [{}],
+      api: api('0.180.0', { 'bot:test': kept, 'bot:second': kept }),
+    });
+    const l = await lane('Triage');
+    await userEvent.click(inLane(l, /^Triage, 1/));
+    await userEvent.click(inLane(l, 'Codex'));
+    await userEvent.click(inLane(l, 'gpt-5.6-luna'));
+    await userEvent.click(inLane(l, /^Add a second/));
+    await userEvent.click(inLane(l, 'Codex'));
+    await userEvent.click(inLane(l, 'gpt-6.3-astra'));
+    await waitFor(() =>
+      expect(asked).toEqual([
+        ['c1', LUNA, 'triage'],
+        ['c1', 'triage', 'codex:gpt-6.3-astra'],
+      ]),
+    );
+  });
+
+  it('is not offered to a brain yet, also where one is stored', async () => {
+    const more = show({ brain: { secondModel: LUNA }, api: api() });
+    const l = await lane('Brain Shop');
+    for (const n of [1, 2]) {
+      await userEvent.click(inLane(l, new RegExp(`^Brain Shop, ${n}`)));
+      expect(inLane(l, 'Claude Code')).toBeVisible();
+      expect(within(l).queryByRole('button', { name: /^Codex/ })).toBeNull();
+      expect(
+        within(l).queryByRole('button', { name: 'gpt-6.3-astra' }),
+      ).toBeNull();
+    }
+    expect(more.calls.some((c) => c.channel === 'brain:second')).toBe(false);
+  });
+
+  it.each([
+    ['0.179.0', 'Codex (Needs Codex 0.180.0 or later)'],
+    [null, 'Codex (not on this computer)'],
+  ])('cannot be picked where it is %s, and says why', async (codex, name) => {
+    show({ bots: [{}], api: api(codex) });
+    const l = await lane('Triage');
+    await userEvent.click(inLane(l, /^Triage, 1/));
+    await waitFor(() => expect(inLane(l, /^Codex/)).toBeDisabled());
+    expect(inLane(l, /^Codex/)).toHaveTextContent(name);
+  });
+
+  it.each([
+    ['0.179.0', 'Needs Codex 0.180.0 or later'],
+    [null, 'Codex is not on this computer'],
+  ])('a bot on it does not run where it is %s', async (codex, why) => {
+    show({
+      bots: [{}],
+      botSettings: { agents: { triage: LUNA } },
+      api: api(codex),
+    });
+    const l = await lane('Triage');
+    await waitFor(() => expect(cards(l)[0]).toContain(why));
+    expect(cards(l)[0]).toContain('Codexgpt-5.6-luna');
+    expect(lit(l)).toBeNull();
+  });
+
+  it('a second on it cannot take over where it is too old', async () => {
+    show({
+      bots: [{}],
+      botSettings: { seconds: { triage: LUNA } },
+      api: api('0.179.0'),
+    });
+    const l = await lane('Triage');
+    await waitFor(() =>
+      expect(cards(l)[1]).toContain('Needs Codex 0.180.0 or later'),
+    );
+    expect(lit(l)).toContain('Haiku');
+  });
+
+  it('that never read its list says what to do', async () => {
+    show({
+      bots: [{}],
+      api: api('0.180.0', { 'agents:codexModels': () => null }),
+    });
+    const l = await lane('Triage');
+    await userEvent.click(inLane(l, /^Triage, 1/));
+    await userEvent.click(inLane(l, 'Codex'));
+    expect(l).toHaveTextContent('Open Codex once, so that it lists its models');
+  });
+
+  it('is not asked to be opened for a brain, nor where it cannot run', async () => {
+    const none = { 'agents:codexModels': () => null };
+    show({
+      brain: { secondModel: LUNA },
+      bots: [{}],
+      botSettings: { agents: { triage: LUNA } },
+      api: api('0.179.0', none),
+    });
+    const brain = await lane('Brain Shop');
+    await userEvent.click(inLane(brain, /^Brain Shop, 2/));
+    expect(brain).not.toHaveTextContent('Open Codex once');
+    const bot = await lane('Triage');
+    await userEvent.click(inLane(bot, /^Triage, 1/));
+    expect(bot).not.toHaveTextContent('Open Codex once');
+  });
+
+  it('for the Implementer says why it does not build', async () => {
+    const card = implementerCard();
+    const v = botsView({ bots: [card], building: sampleBuilding() });
+    show({
+      api: api('0.180.0', {
+        'bot:get': () => ({
+          ...v,
+          settings: {
+            ...v.settings,
+            enabled: true,
+            model: LUNA,
+            testedModel: LUNA,
+            agents: {},
+          },
+        }),
+      }),
+    });
+    expect(await lane('Implementer')).toHaveTextContent(
+      'With Codex the bot checks and asks',
+    );
+  });
 });
 
 it('keeps a model only when it answers', async () => {

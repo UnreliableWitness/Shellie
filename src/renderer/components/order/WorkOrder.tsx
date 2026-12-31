@@ -1,7 +1,13 @@
 import { useRef, useState } from 'react';
-import { brainAgentOf, brainModelString } from '../../../shared/agentModel';
+import {
+  BOT_AGENTS,
+  botAgentOf,
+  brainAgentOf,
+  brainModelString,
+} from '../../../shared/agentModel';
 import {
   agentReady,
+  BRAIN_AGENTS,
   NEWER_AGENT_WORDS,
   brainLimitOf,
   type BrainView,
@@ -23,12 +29,13 @@ import { activeConnection, useStore } from '../../store';
 import { track } from '../../telemetry';
 import { planLimitOfModel } from '../../../shared/unattended';
 import { vendorOfModel } from '../../../shared/unattended';
+import { agentWords } from '../bots/buildHere';
 import { useBots } from '../bots/useBots';
 import { healthUsed, shareOf } from '../cost/limitWords';
 import { Loading } from '../ui/LoadState';
 import { HelpTip } from '../ui/HelpTip';
 import { BrainWorkModels, keepBrainModel } from '../models/BrainModels';
-import { useAgents } from '../models/ModelChoice';
+import { offHere, useAgents } from '../models/ModelChoice';
 import { LeftBar } from './Lane';
 import { TaskLane } from './TaskLane';
 import { type AgentsHere, type Budgets, WorkerLane } from './WorkerLane';
@@ -111,6 +118,7 @@ function BrainLane({
   return (
     <WorkerLane
       work="brain"
+      offered={BRAIN_AGENTS}
       name={`Brain ${brain.name}`}
       note={
         brainModelString(o)
@@ -155,7 +163,7 @@ function BrainLane({
       }
       {...rest}
     >
-      <BrainWorkModels brain={brain} listed={rest.agents.listed} />
+      <BrainWorkModels brain={brain} listed={rest.agents.listed.opencode} />
     </WorkerLane>
   );
 }
@@ -200,6 +208,14 @@ function BotLane({
   const s = view.settings;
   const { id, name, kind } = card.bot;
   const { hold } = card;
+  const first = botModelOf(s, id);
+  /** A Codex that cannot run here: known before a run fails on it. */
+  const noCodex = (model: string | null): string | null => {
+    if (model === null || botAgentOf(model) !== 'codex') return null;
+    const { detected } = rest.agents;
+    const off = offHere('codex', detected);
+    return off && !detected?.agents.codex.found ? `Codex is ${off}` : off;
+  };
   const test = (channel: 'bot:test' | 'bot:second', model: string) =>
     (channel === 'bot:test'
       ? api().invoke('bot:test', project, model, id)
@@ -208,8 +224,14 @@ function BotLane({
   return (
     <WorkerLane
       work="bot"
+      offered={BOT_AGENTS}
+      note={
+        kind === 'implementer' && view.building
+          ? (agentWords(view, first) ?? undefined)
+          : undefined
+      }
       name={name}
-      first={botModelOf(s, id)}
+      first={first}
       standard={{
         model: defaultModelOf(s),
         follows: card.agent.own === null,
@@ -222,11 +244,12 @@ function BotLane({
       held={
         NOT_ON[card.state] ??
         pausedFor(view, card) ??
+        noCodex(first) ??
         (!hold || BY_BUDGET.has(hold.why) || hold.why === 'no-model'
           ? null
           : (hold.reason ?? 'It waits, see its page'))
       }
-      secondHeld={card.secondHold ?? null}
+      secondHeld={card.secondHold ?? noCodex(s.seconds?.[id] ?? null)}
       onSwap={() =>
         api()
           .invoke('bot:swap', project, id)
@@ -362,9 +385,9 @@ export function WorkOrder() {
             itself. What you start, dreams and pictures stay on the first.
           </p>
           <p>
-            Bots and brains run on Claude Code or OpenCode. A model you pick for
-            them is tried with one short question, and kept only when it
-            answers.
+            Bots run on Claude Code, OpenCode or Codex, brains on Claude Code or
+            OpenCode. A model you pick for them is tried with one short
+            question, and kept only when it answers.
           </p>
         </HelpTip>
       </p>
@@ -390,7 +413,7 @@ export function WorkOrder() {
         room={room}
         real={now}
         choice={settings}
-        listed={agents.listed}
+        listed={agents.listed.opencode}
       />
       {loose.map((b) => (
         <BrainLane key={b.id} brain={b} budgets={budgets} agents={agents} />

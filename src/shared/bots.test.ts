@@ -943,7 +943,7 @@ describe('the Implementer', () => {
     expect(whyNoBuild('opencode/some-model', 'Too old.')).toBe('Too old.');
     expect(whyNoBuild('opencode/some-model', null)).toBeNull();
     expect(whyNoBuild('codex:gpt-6.3-astra', null)).toBe(
-      'The Implementer cannot build with Codex yet.',
+      'The Implementer cannot build with Codex yet: building takes commands, and a bot on Codex cannot run any.',
     );
   });
 

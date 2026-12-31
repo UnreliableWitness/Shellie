@@ -1,4 +1,9 @@
-import { botAgentOf, defaultModelOf, NEW_BOT } from '../../../shared/bots';
+import {
+  BOT_AGENTS,
+  botAgentOf,
+  defaultModelOf,
+  NEW_BOT,
+} from '../../../shared/bots';
 import type { BotCard, BotsView } from '../../../shared/botView';
 import { api } from '../../api';
 import { track } from '../../telemetry';
@@ -68,6 +73,7 @@ export function AgentPicker({
   };
   return (
     <ModelChoice
+      offered={BOT_AGENTS}
       saved={botId === null ? s.model : (card?.agent.own ?? null)}
       follow={
         botId === null

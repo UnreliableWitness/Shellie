@@ -4,6 +4,7 @@ import {
   AGENT_PICK_ORDER,
   AGENTS,
   isBriefedKind,
+  codexOff,
   whyNoCodex,
   whyNoOpencode,
 } from './agents';
@@ -50,6 +51,18 @@ describe('whether the Codex of this computer can work by itself', () => {
     expect(whyNoCodex({ found: false, version: null, path: null })).toBe(
       'Codex is not on this computer.',
     );
+  });
+});
+
+describe('why Codex is off, in a few words', () => {
+  it('is said of an older one and of none, not of one nobody could look at', () => {
+    const none = { found: false, version: null, path: null };
+    const old = { found: true, version: '0.179.0', path: '/bin/codex' };
+    expect(codexOff(old)).toBe('Needs Codex 0.180.0 or later');
+    expect(codexOff(none)).toBe('not on this computer');
+    expect(codexOff({ ...old, version: '0.180.0' })).toBeNull();
+    expect(codexOff(null)).toBeNull();
+    expect(codexOff({ ...none, timedOut: true })).toBeNull();
   });
 });
 

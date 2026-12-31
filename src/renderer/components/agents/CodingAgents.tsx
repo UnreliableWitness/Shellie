@@ -44,9 +44,8 @@ const STAND: Record<AgentStand, string> = {
   missing: 'Not on this computer',
   unknown: 'Could not check',
 };
-// Codex is not offered yet: Task 8 of the plan for bots on Codex lifts this.
 const isBotAgent = (id: AgentId): id is BotAgent =>
-  id !== 'codex' && (BOT_AGENTS as readonly AgentId[]).includes(id);
+  (BOT_AGENTS as readonly AgentId[]).includes(id);
 const isHere = (s: AgentStand) => s === 'ready' || s === 'unsure';
 
 /** "New tasks go to Claude Code · Opus, then Codex". */

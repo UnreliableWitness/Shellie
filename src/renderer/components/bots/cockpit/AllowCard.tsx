@@ -253,8 +253,8 @@ function CanItBuild({ view, card }: { view: BotsView; card: BotCard }) {
     <p className={`small ${cannot ? 'text-warn' : 'muted'}`}>
       {cannot ??
         (view.building?.opencode
-          ? `Claude Code can build here. ${view.building.opencode}`
-          : 'Claude Code and OpenCode can both build. OpenCode does not in a repository that has an OpenCode plugin of its own.')}
+          ? `Claude Code can build here. ${view.building.opencode} Codex cannot build yet.`
+          : 'Claude Code and OpenCode can both build. OpenCode does not in a repository that has an OpenCode plugin of its own. Codex cannot build yet.')}
     </p>
   );
 }

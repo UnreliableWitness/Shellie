@@ -224,3 +224,15 @@ export const CODEX_CLOSED_FROM = '0.180.0';
 /** Why the Codex of this computer cannot work without a person, as `whyNoOpencode`. */
 export const whyNoCodex = (probe: AgentProbe | null): string | null =>
   whyNot(probe, AGENTS.codex.tab, CODEX_CLOSED_FROM, 'This');
+
+/**
+ * The same in a few words, beside Codex in a list; null when it can be picked. One nobody could look at is not off:
+ * a test says what is wrong with it.
+ */
+export function codexOff(probe: AgentProbe | null): string | null {
+  if (probe === null || probe.timedOut || whyNoCodex(probe) === null)
+    return null;
+  return probe.found
+    ? `Needs Codex ${CODEX_CLOSED_FROM} or later`
+    : 'not on this computer';
+}

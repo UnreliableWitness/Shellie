@@ -858,7 +858,8 @@ export const whyNoBuild = (
   ({
     claude: null,
     opencode,
-    codex: 'The Implementer cannot build with Codex yet.',
+    codex:
+      'The Implementer cannot build with Codex yet: building takes commands, and a bot on Codex cannot run any.',
   })[botAgentOf(model)];
 
 /** Why a bot is held under a limit in euros, and why its model cannot be tried or chosen then. */
