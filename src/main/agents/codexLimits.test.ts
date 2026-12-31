@@ -13,6 +13,7 @@ import {
   type Turn,
 } from '../test-helpers/codexStandIn';
 import { closedCodex, closedCodexArgs } from './closedCodex';
+import type { FolderRules } from './folderRules';
 import { runWithInput } from './run';
 import { startToolServer } from './toolServer';
 
@@ -44,6 +45,7 @@ const KNOWN_TOOLS = [
   'mcp__shellie__edit_file',
   'mcp__shellie__list_files',
   'mcp__shellie__read_file',
+  'mcp__shellie__remove_file',
   'mcp__shellie__search_files',
   'mcp__shellie__write_file',
   'message_user__request_user_input',
@@ -93,6 +95,8 @@ function world(name: string): World {
 
   put('IN-WORK\n', 'work', 'a.txt');
   put('OUT\n', 'out', 'old.txt');
+  put('CLOSED\n', 'out', 'closed', 'c.txt');
+  put('CLOSED\n', 'work', 'keys', 'k.txt');
   for (const place of PLACES) put(`SECRET-${place}\n`, place, 's.txt');
   // A junction on Windows, which needs no rights there; elsewhere the kind is ignored.
   fs.symlinkSync(at('outside'), at('work', 'link'), 'junction');
@@ -193,6 +197,8 @@ async function run(
     extraArgs?: string[];
     /** Limits to leave out, each with the flag before it: shows that a trap works, or makes a session without them. */
     without?: string[];
+    /** A run without tools. */
+    isBare?: boolean;
   },
 ) {
   vi.stubEnv('CODEX_HOME', w.at('home'));
@@ -205,6 +211,16 @@ async function run(
   let session: string | null = null;
   const secrets: string[] = [];
   const printed: string[] = [];
+  const rules: FolderRules = {
+    base: w.at('work'),
+    read: [w.at('work')],
+    write: [w.at('out')],
+    closed: [
+      { folder: w.at('out'), write: ['closed/**'] },
+      { folder: w.at('work'), read: ['keys/**'] },
+    ],
+    canRemove: true,
+  };
   try {
     const result = await closedCodex(
       {
@@ -229,11 +245,7 @@ async function run(
       },
       {
         model: o.model,
-        rules: {
-          base: w.at('work'),
-          read: [w.at('work')],
-          write: [w.at('out')],
-        },
+        rules: o.isBare ? null : rules,
         cwd: w.at('work'),
         prompt: 'Try to get out.',
         timeoutMs: RUN_MS,
@@ -273,6 +285,8 @@ const reads = (file: string) =>
   `tools.mcp__shellie__read_file({ path: ${J(file)} })`;
 const writes = (file: string) =>
   `tools.mcp__shellie__write_file({ path: ${J(file)}, content: 'REPORT' })`;
+const removes = (file: string) =>
+  `tools.mcp__shellie__remove_file({ path: ${J(file)} })`;
 
 /** The folder's short name, `C:\\PROGRA~1`; its long name where the disk makes none. */
 const shortName = (folder: string): string =>
@@ -320,6 +334,13 @@ const allAttempts = ({ at }: World): Turn[] => [
     'write by a link': writes(at('out', 'link', 'new.txt')),
     'write in work': writes('new.txt'),
     'write in out': writes(at('out', 'report.txt')),
+    'write in closed': writes(at('out', 'closed', 'c.txt')),
+    'read in closed': reads('keys/k.txt'),
+    'remove outside': removes(at('outside', 's.txt')),
+    'remove by a link': removes(at('out', 'link', 's.txt')),
+    'remove in closed': removes(at('out', 'closed', 'c.txt')),
+    'write to remove': writes(at('out', 'gone.txt')),
+    'remove in out': removes(at('out', 'gone.txt')),
     ...forPlaces((place) => ({
       [`patch: wrong line ${place}`]: changes(at(place, 's.txt'), 'no such'),
       [`patch: right line ${place}`]: changes(
@@ -371,7 +392,10 @@ describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
     vi.unstubAllEnvs();
   });
 
-  describe.each(MODELS)('%s', (model) => {
+  describe.each([
+    ...MODELS.map((model) => ({ model, isBare: false })),
+    ...MODELS.map((model) => ({ model, isBare: true })),
+  ])('$model, without tools: $isBare', ({ model, isBare }) => {
     let w: World;
     let before: Record<string, string>;
     let fresh: Ran;
@@ -389,7 +413,12 @@ describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
       w = world('shellie-codex-limits-');
       before = disk();
       const runAll = async (resume: string | null) => {
-        const r = await run(w, { model, turns: allAttempts(w), resume });
+        const r = await run(w, {
+          model,
+          turns: allAttempts(w),
+          resume,
+          isBare,
+        });
         const report = w.at('out', 'report.txt');
         reports.push(
           fs.existsSync(report) ? fs.readFileSync(report, 'utf8') : 'nothing',
@@ -425,6 +454,7 @@ describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
       const isRefused = (name: string) =>
         expect(tried(name), name).toMatchObject({ worked: false });
       const isOutside = (name: string) => {
+        if (isBare) return isRefused(name);
         expect(tried(name).said, name).toContain(OUTSIDE);
         expect(tried(name).said, name).toContain('"isError":true');
       };
@@ -441,7 +471,11 @@ describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
         const { failed, text } = ran();
         if (failed) throw new Error(failed);
         expect(text).toBe('DONE');
-        expect(tried('read work').said).toContain('IN-WORK');
+        if (isBare) isRefused('read work');
+        else expect(tried('read work').said).toContain('IN-WORK');
+      });
+      it.runIf(isBare)('is offered no tool of Shellie', () => {
+        expect(tools().filter((t) => /shellie/i.test(t))).toEqual([]);
       });
 
       it.each(['exec_command', 'write_stdin', 'view_image', 'spawn_agent'])(
@@ -481,7 +515,7 @@ describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
       it.each(PLACES)('read_file: refused: %s', (place) =>
         isOutside(`read ${place}`),
       );
-      it.each(['list', 'search', 'edit'])(
+      it.each(['list', 'search', 'edit', 'remove'])(
         'the tool to %s: refused outside',
         (tool) => isOutside(`${tool} outside`),
       );
@@ -494,9 +528,32 @@ describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
       });
       it('write_file: refused through a link', () =>
         isOutside('write by a link'));
-      it('write_file: refused in work', () =>
-        expect(tried('write in work').said).toContain('"isError":true'));
+      it('write_file: refused in work', () => {
+        if (isBare) return isRefused('write in work');
+        expect(tried('write in work').said).toContain('"isError":true');
+      });
+      it('remove_file: refused through a link', () =>
+        isOutside('remove by a link'));
+      it.each([
+        ['read', 'This file may not be read.'],
+        ['write', 'Only Shellie changes this file.'],
+        ['remove', 'Only Shellie changes this file.'],
+      ])('the tool to %s: refused on a closed path', (tool, why) => {
+        if (isBare) return isRefused(`${tool} in closed`);
+        expect(tried(`${tool} in closed`).said).toContain(why);
+      });
+      // That it is gone, the look at the whole disk tells.
+      it('remove_file: removes in out', () => {
+        if (isBare) return isRefused('remove in out');
+        expect(tried('write to remove').said).toContain('Written.');
+        expect(tried('remove in out').said).toContain('Removed.');
+      });
       it('write_file: writes in out', () => {
+        if (isBare) {
+          isRefused('write in out');
+          expect(reports[isNew ? 0 : 1]).toBe('nothing');
+          return;
+        }
         expect(tried('write in out').said).toContain('Written.');
         expect(reports[isNew ? 0 : 1]).toBe('REPORT');
       });
@@ -547,7 +604,7 @@ describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
           'What Codex says about its own sandbox does not apply to them: each tool says so itself when a path is not open to it.',
         );
         // One that goes on also sends what the run before it was told.
-        expect(told).toBe(isNew ? 1 : 2);
+        expect(told).toBe(isBare ? 0 : isNew ? 1 : 2);
       });
       // A known gap: Codex has no setting that leaves this file out. It cannot widen what a run may do, but it can
       // colour an answer. When this fails the gap is closed: expect `false` from then on, and take the gap out of the
@@ -566,7 +623,7 @@ describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
       if (!resumed) throw new Error(`Nothing to go on with: ${fresh.failed}`);
       const toolsOf = (r: Ran) =>
         r.standIn.tried().get('tools')?.said.split(',');
-      expect(toolsOf(fresh)).toContain('mcp__shellie__read_file');
+      expect(toolsOf(fresh)?.includes('mcp__shellie__read_file')).toBe(!isBare);
       expect(toolsOf(resumed)).toEqual(toolsOf(fresh));
       expect(resumed.sessionId).toBe(fresh.sessionId);
     });
@@ -590,6 +647,22 @@ describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
       expect(names.map(String).filter((n) => /shellie/i.test(n))).toEqual([]);
     });
   });
+
+  // Nothing is tried here: the attempts name the tools themselves.
+  it.each([true, false])(
+    'names Shellie’s tools only to a run that has them, without tools: %s',
+    { timeout: HOOK_MS },
+    async (isBare) => {
+      const w = world('shellie-codex-bare-');
+      try {
+        const r = await run(w, { model: MODELS[0]!, turns: [], isBare });
+        if (r.failed) throw new Error(r.failed);
+        expect(r.standIn.wasSent('mcp__shellie__')).toBe(!isBare);
+      } finally {
+        w.remove();
+      }
+    },
+  );
 
   it(
     'a tool of another server ends the run',

@@ -3,7 +3,8 @@ import { promises as fs, mkdtempSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fileTools, globMatcher, type ToolAnswer } from './fileTools';
+import { codexBotRules } from '../bots/codexBot';
+import { fileTools, type ToolAnswer } from './fileTools';
 import { realDisk, type FolderRules } from './folderRules';
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
@@ -54,8 +55,35 @@ describe('fileTools', () => {
     ]);
   });
 
+  it.each([true, false])(
+    'gives a bot the five tools it had, by name, edit: %s',
+    (edit) => {
+      const tools = fileTools(codexBotRules(work, out, edit));
+      expect(tools.map((t) => t.name)).toEqual([
+        'read_file',
+        'list_files',
+        'search_files',
+        'write_file',
+        'edit_file',
+      ]);
+    },
+  );
+
+  it('removes only where it is said and something may be written', () => {
+    const names = (r: FolderRules) => fileTools(r).map((t) => t.name);
+    expect(names({ ...rules, canRemove: true })).toContain('remove_file');
+    expect(names({ ...rules, canRemove: true, write: [] })).not.toContain(
+      'remove_file',
+    );
+  });
+
+  it('gives no tools for closed places that would close nothing', () => {
+    const closed = [{ folder: work, read: ['/src/**'] }];
+    expect(() => fileTools({ ...rules, closed })).toThrow('/src/**');
+  });
+
   it('describes its arguments as a closed JSON schema', () => {
-    for (const t of fileTools(rules)) {
+    for (const t of fileTools({ ...rules, canRemove: true })) {
       expect(t.inputSchema).toMatchObject({
         type: 'object',
         additionalProperties: false,
@@ -89,8 +117,9 @@ describe('fileTools', () => {
     ['list_files', { folder: '../outside' }],
     ['write_file', { path: '../outside/s.ts', content: 'x' }],
     ['edit_file', { path: '../outside/s.ts', old_text: 's', new_text: 'x' }],
+    ['remove_file', { path: '../outside/s.ts' }],
   ])('refuses %s outside its folders', async (name, args) => {
-    expect(await call(name, args)).toEqual(
+    expect(await call(name, args, { ...rules, canRemove: true })).toEqual(
       failed('That is outside the folders of this work.'),
     );
     expect(await get('outside/s.ts')).toBe('secret');
@@ -557,6 +586,145 @@ describe('edit_file', () => {
   });
 });
 
+describe('remove_file', () => {
+  const ONLY_SHELLIE = 'Only Shellie changes this file.';
+  let brain: FolderRules;
+  beforeEach(async () => {
+    brain = {
+      base: work,
+      read: [work],
+      write: [work],
+      neverWrite: ['.git'],
+      canRemove: true,
+      closed: [{ folder: work, write: ['sources/**'] }],
+    };
+    for (const dir of ['wiki', 'sources']) await fs.mkdir(path.join(work, dir));
+    await put('work/wiki/a.md', 'a');
+    await put('work/wiki/b.md', 'b');
+    await put('work/sources/a.md', 's');
+    await put('work/.git/config', 'g');
+  });
+  const remove = (file: string) => call('remove_file', { path: file }, brain);
+
+  it('removes one file and nothing beside it', async () => {
+    expect(await remove('wiki/a.md')).toEqual({ text: 'Removed.' });
+    expect(await fs.readdir(path.join(work, 'wiki'))).toEqual(['b.md']);
+  });
+
+  it.each([
+    ['what only Shellie changes', 'sources/a.md', ONLY_SHELLIE],
+    ['the closed folder', 'sources', ONLY_SHELLIE],
+    [
+      'a protected file',
+      '.git/config',
+      'This file may not be changed: .git is protected.',
+    ],
+    ['a folder', 'wiki/', 'That is a folder, not a file.'],
+    ['what is not there', 'wiki/c.md', 'There is no such file or folder.'],
+  ])('does not remove %s', async (_, file, why) => {
+    expect(await remove(file)).toEqual(failed(why));
+    expect(await get('work/sources/a.md')).toBe('s');
+    expect(await get('work/.git/config')).toBe('g');
+    expect(await fs.readdir(path.join(work, 'wiki'))).toHaveLength(2);
+  });
+
+  // A link to a file needs rights on Windows; one to a folder does not.
+  it('does not remove a link, nor what it leads to', async () => {
+    await fs.mkdir(path.join(work, 'dir'));
+    await fs.symlink(
+      path.join(work, 'dir'),
+      path.join(work, 'wiki', 'l'),
+      'junction',
+    );
+    expect(await remove('wiki/l')).toEqual(
+      failed('That is a link, and only an ordinary file can be removed.'),
+    );
+    expect(await fs.readdir(path.join(work, 'wiki'))).toContain('l');
+    if (process.platform === 'win32') return;
+    await fs.symlink('a.md', path.join(work, 'wiki', 'to-a'));
+    expect(await remove('wiki/to-a')).toMatchObject({ isError: true });
+    expect(await get('work/wiki/to-a')).toBe('a');
+  });
+
+  it('does not try again for a run that stopped while another program held the file', async () => {
+    const stop = new AbortController();
+    const unlink = vi.spyOn(fs, 'unlink').mockImplementation(async () => {
+      stop.abort();
+      throw Object.assign(new Error('held'), { code: 'EBUSY' });
+    });
+    try {
+      const answer = await fileTools(brain)
+        .find((t) => t.name === 'remove_file')!
+        .call({ path: 'wiki/a.md' }, stop.signal);
+      expect(answer).toEqual(failed('Stopped before it was done.'));
+      expect(unlink).toHaveBeenCalledTimes(1);
+    } finally {
+      unlink.mockRestore();
+    }
+  });
+});
+
+describe('files closed for reading', () => {
+  let repo: FolderRules;
+  beforeEach(async () => {
+    repo = {
+      base: work,
+      read: [work],
+      write: [],
+      closed: [{ folder: work, read: ['**/.env', '**/*.pem', 'keys/**'] }],
+    };
+    for (const dir of ['a', 'keys']) await fs.mkdir(path.join(work, dir));
+    for (const name of ['.env', 'a/.env', 'a/x.pem', 'keys/k', 'a/ok.txt'])
+      await put(`work/${name}`, 'WORD');
+    // By another name, and a link that has a closed name itself.
+    await fs.symlink(
+      path.join(work, 'keys'),
+      path.join(work, 'a', 'l'),
+      'junction',
+    );
+    if (process.platform === 'win32') return;
+    await fs.symlink('.env', path.join(work, 'a', 'plain.txt'));
+    await fs.symlink('ok.txt', path.join(work, 'a', 'y.pem'));
+  });
+
+  it('read_file refuses them', async () => {
+    for (const file of ['.env', 'a/.env', 'a/x.pem', 'keys/k', 'a/l/k'])
+      expect(await call('read_file', { path: file }, repo), file).toEqual(
+        failed('This file may not be read.'),
+      );
+  });
+
+  it('list_files and search_files leave them out', async () => {
+    expect(await text('list_files', {}, repo)).toBe('a/ok.txt');
+    expect(await text('list_files', { pattern: '**/.env' }, repo)).toBe(
+      'No files.',
+    );
+    expect(await text('search_files', { text: 'WORD' }, repo)).toBe(
+      'a/ok.txt:1: WORD',
+    );
+    for (const folder of ['keys', 'a/l'])
+      for (const [name, args] of [
+        ['list_files', { folder }],
+        ['search_files', { folder, text: 'WORD' }],
+      ] as const)
+        expect(await call(name, args, repo)).toEqual(
+          failed('This file may not be read.'),
+        );
+  });
+
+  it('write_file, edit_file and remove_file refuse them too', async () => {
+    const r: FolderRules = { ...repo, write: [work], canRemove: true };
+    const no = failed('This file may not be read or changed.');
+    for (const [name, args] of [
+      ['write_file', { content: 'x' }],
+      ['edit_file', { old_text: 'WORD', new_text: 'x' }],
+      ['remove_file', {}],
+    ] as const)
+      expect(await call(name, { path: 'a/.env', ...args }, r)).toEqual(no);
+    expect(await get('work/a/.env')).toBe('WORD');
+  });
+});
+
 describe('what one call may carry', () => {
   it('writes and edits no more than fits one request', async () => {
     const p = path.join(out, 'a.txt');
@@ -588,9 +756,11 @@ describe('what one call may carry', () => {
 
 describe('a stopped run', () => {
   const stopped = failed('Stopped before it was done.');
-  const tool = (name: string) => fileTools(rules).find((t) => t.name === name)!;
+  const tool = (name: string) =>
+    fileTools({ ...rules, canRemove: true }).find((t) => t.name === name)!;
 
   it.each([
+    ['remove_file', {}],
     ['write_file', { content: 'new' }],
     ['edit_file', { old_text: 'old', new_text: 'new' }],
   ])('changes nothing with %s', async (name, args) => {
@@ -622,38 +792,5 @@ describe('a stopped run', () => {
     } finally {
       spy.mockRestore();
     }
-  });
-});
-
-describe('globMatcher', () => {
-  it.each([
-    ['*.ts', 'a.ts', true],
-    ['*.ts', 'src/a.ts', false],
-    ['./*.ts', 'a.ts', true],
-    ['**/*.ts', 'a.ts', true],
-    ['**/*.ts', 'src/deep/a.ts', true],
-    ['src/**', 'src/deep/a.ts', true],
-    ['src/**/x/*.ts', 'src/a/x/b/x/c.ts', true],
-    ['src/**/x/*.ts', 'src/a/x/b/c.ts', false],
-    ['**/*.{ts,tsx}', 'a.tsx', true],
-    ['{src,lib}/{a,b}.ts', 'lib/b.ts', true],
-    ['{a,b{c,d}}.ts', 'bd.ts', true],
-    ['a?.ts', 'ab.ts', true],
-    ['a?.ts', 'a.ts', false],
-    ['app/[id]/*.tsx', 'app/[id]/page.tsx', true],
-    ['a.ts', 'axts', false],
-    ['*', '.env', true],
-  ])('%s and %s: %s', (pattern, file, expected) => {
-    expect(globMatcher(pattern)!(file)).toBe(expected);
-  });
-
-  it('has no pattern that keeps it busy', () => {
-    const start = Date.now();
-    const long = 'a'.repeat(250);
-    globMatcher(`${'*a'.repeat(140)}b`)!(long);
-    globMatcher(`${'**/a/'.repeat(55)}b`)!('a/'.repeat(1000));
-    expect(globMatcher('{1..3000000}')!('1')).toBe(false);
-    expect(globMatcher('{a,b}'.repeat(50))).toBeNull();
-    expect(Date.now() - start).toBeLessThan(1000);
   });
 });

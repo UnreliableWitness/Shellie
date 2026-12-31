@@ -3,9 +3,18 @@ import { promises as fs, type Stats } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { serial, tick } from '../async';
-import { renameWithRetry } from '../fsRetry';
-import { isInside, pathKey, toRel } from '../paths';
-import { judge, realDisk, type Disk, type FolderRules } from './folderRules';
+import { isLocked, renameWithRetry, withRetry } from '../fsRetry';
+import { isInside, toRel } from '../paths';
+import {
+  checkClosed,
+  closedPlaces,
+  judge,
+  realDisk,
+  type Disk,
+  type FolderRules,
+  type Use,
+} from './folderRules';
+import { globMatcher } from './glob';
 
 export type ToolAnswer =
   | { text: string; isError?: true }
@@ -34,7 +43,6 @@ const SCAN_MAX = 256 * MB;
 /** An agent waits about a minute for a tool, so a walk through a very large folder ends before that. */
 const WALK_MS = 30_000;
 const GLOB_CHARS_MAX = 300;
-const GLOB_CHOICES_MAX = 32;
 
 /** What went wrong, in words the model can act on. */
 class Refused extends Error {}
@@ -77,70 +85,6 @@ function finder(wanted: string): (text: string, from?: number) => number {
       if (fits === size) return i - size + 1;
     }
     return -1;
-  };
-}
-
-/** Matches `items` against a pattern with stars. It only ever goes back to the last star, so it cannot run away. */
-function matches<P, T>(
-  pattern: ArrayLike<P>,
-  items: ArrayLike<T>,
-  isStar: (p: P) => boolean,
-  isSame: (p: P, item: T) => boolean,
-): boolean {
-  let p = 0;
-  let i = 0;
-  let star = -1;
-  let from = 0;
-  while (i < items.length) {
-    if (p < pattern.length && isStar(pattern[p]!)) {
-      star = p++;
-      from = i;
-    } else if (p < pattern.length && isSame(pattern[p]!, items[i]!)) {
-      p++;
-      i++;
-    } else if (star >= 0) {
-      p = star + 1;
-      i = ++from;
-    } else return false;
-  }
-  while (p < pattern.length && isStar(pattern[p]!)) p++;
-  return p === pattern.length;
-}
-
-/**
- * A test for paths with `/`: `*` and `?` within a name, `**` for any folders, `{a,b}` for a choice. Null when the
- * pattern has too many choices. Not Node's own `path.matchesGlob`: `{1..3000000}` keeps that busy for ten seconds
- * (measured 2026-12-31), and the pattern comes from a model.
- */
-export function globMatcher(
-  pattern: string,
-): ((file: string) => boolean) | null {
-  const plain: string[] = [];
-  const open = [pathKey(pattern).replace(/^\.\//, '')];
-  while (open.length > 0) {
-    if (open.length + plain.length > GLOB_CHOICES_MAX) return null;
-    const one = open.pop()!;
-    const choice = /\{([^{}]*,[^{}]*)\}/.exec(one);
-    if (!choice) plain.push(one);
-    else
-      for (const c of choice[1]!.split(','))
-        open.push(
-          one.slice(0, choice.index) +
-            c +
-            one.slice(choice.index + choice[0].length),
-        );
-  }
-  const patterns = plain.map((p) => p.split('/'));
-  const isName = (pattern: string, name: string) =>
-    matches(
-      pattern,
-      name,
-      (c) => c === '*',
-      (c, d) => c === '?' || c === d,
-    );
-  return (file) => {
-    const names = pathKey(file).split('/');
-    return patterns.some((p) => matches(p, names, (s) => s === '**', isName));
   };
 }
 
@@ -269,6 +213,7 @@ async function* filesBelow(
   disk: Disk,
   signal: AbortSignal | undefined,
 ): AsyncGenerator<string, void> {
+  const whyClosed = await closedPlaces(rules, disk);
   const open: { at: string; isFolder: boolean }[] = [
     { at: root, isFolder: true },
   ];
@@ -301,7 +246,8 @@ async function* filesBelow(
       const p = path.join(at, e.name);
       if (e.isDirectory()) open.push({ at: p, isFolder: true });
       else if (
-        e.isFile() ||
+        // The folder is a real path by now, so the path of an ordinary file in it is too.
+        (e.isFile() && whyClosed('read', [p]) === null) ||
         (e.isSymbolicLink() && (await isFileLink(rules, p, disk)))
       )
         open.push({ at: p, isFolder: false });
@@ -350,6 +296,21 @@ async function writeText(
     await fs.rm(temp, { force: true }).catch(() => undefined);
     throw e;
   }
+}
+
+async function removeFile(
+  file: string,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  // Of the path itself: what a link leads to was not asked for.
+  const st = await fs.lstat(file);
+  if (st.isDirectory()) throw new Refused('That is a folder, not a file.');
+  if (!st.isFile()) throw new Refused('That is not an ordinary file.');
+  await withRetry(async () => {
+    // Before each try: the run may stop while another program holds the file.
+    stopIf(signal);
+    await fs.unlink(file);
+  }, isLocked);
 }
 
 async function editText(
@@ -448,7 +409,9 @@ const PatternArg = z
  * hostile text it has read: every path goes through `judge`, and only what `judge` gives back is used.
  */
 export function fileTools(rules: FolderRules, disk: Disk = realDisk): Tool[] {
-  const allowed = async (use: 'read' | 'write', asked: string) => {
+  // A mistake in the rules ends the run before it starts, and not each call in it.
+  checkClosed(rules, disk);
+  const allowed = async (use: Use, asked: string) => {
     const j = await judge(rules, use, asked, disk);
     if (!j.ok) throw new Refused(j.why);
     return j.file;
@@ -660,5 +623,20 @@ export function fileTools(rules: FolderRules, disk: Disk = realDisk): Tool[] {
         return { text: 'Changed.' };
       },
     ),
+    ...(rules.canRemove
+      ? [
+          tool(
+            'remove_file',
+            'Removes one file for good. It does not remove a folder or a link.',
+            z.strictObject({ path: PathArg }),
+            async (a, signal) => {
+              await change(signal, async () =>
+                removeFile(await allowed('remove', a.path), signal),
+              );
+              return { text: 'Removed.' };
+            },
+          ),
+        ]
+      : []),
   ];
 }
