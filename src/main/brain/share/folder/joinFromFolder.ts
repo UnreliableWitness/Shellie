@@ -1,9 +1,9 @@
 /** Joining a brain from its Teams folder: as `joinBrain`, with the folder's change files instead of a clone. */
 import { readConfluenceFile, sharedWiki } from '../confluenceFile';
 import { randomUUID } from 'node:crypto';
+import { logFailed } from '../../../telemetry/logFailed';
 import path from 'node:path';
 import { BrainSchema, type Brain } from '../../../../shared/brain';
-import { errorMessage } from '../../../../shared/errors';
 import { removeTree } from '../../../fsRetry';
 import { isInside } from '../../../paths';
 import { withBrainGit } from '../../gitMutex';
@@ -62,8 +62,7 @@ export async function joinBrainFromFolder(
     return await join(d, folder);
   } catch (e) {
     const said = plain(e, folder);
-    if (said !== e)
-      console.error('[brain] join from a folder failed', errorMessage(e));
+    if (said !== e) logFailed('[brain] join from a folder failed', e);
     throw said;
   }
 }
@@ -143,7 +142,7 @@ async function join(d: FolderJoinDeps, folder: string): Promise<Brain> {
     } catch (e) {
       for (const made of [dir, work])
         await removeTree(made).catch((r: unknown) =>
-          console.error('[brain] join cleanup failed', (r as Error).message),
+          logFailed('[brain] join cleanup failed', r),
         );
       throw e;
     }

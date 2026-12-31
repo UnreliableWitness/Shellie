@@ -43,11 +43,12 @@ Your own checkout, your tasks and your terminals are not touched.
 
 What Shellie's telemetry gets:
 
-- **A refusal that names a proposal or a folder sends a fixed sentence instead.** You still read the full one. Of a git or disk
-  error in these steps only the code is sent.
+- **A refusal that names a proposal or a folder sends a fixed sentence instead.** You still read the full one. What these
+  steps log themselves of a git or disk error is only its code.
 - **The same now holds for every other failed call whose reason stays on your computer** (`docs/telemetry.md` lists them). The
   fixed sentence was sent for those before too, but the full reason could go along a second time, from the app's log or from the
-  notice that showed it. It is now taken out in one place, just before anything is sent.
+  notice that showed it. It is now taken out in one place, just before anything is sent, as long as it stands there as it was
+  or cut off at the end.
 
 ## Known gaps
 

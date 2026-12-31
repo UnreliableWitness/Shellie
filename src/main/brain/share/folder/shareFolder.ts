@@ -4,6 +4,7 @@
  * marker again.
  */
 import { randomUUID } from 'node:crypto';
+import { logFailed } from '../../../telemetry/logFailed';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Brain, BrainSharing } from '../../../../shared/brain';
@@ -13,7 +14,6 @@ import type {
   ShareStep,
 } from '../../../../shared/brainShare';
 import { SCRUB_AGAIN } from '../../../../shared/brainShare';
-import { errorMessage } from '../../../../shared/errors';
 import { withRetry } from '../../../fsRetry';
 import { samePath } from '../../../paths';
 import { withBrainGit } from '../../gitMutex';
@@ -216,7 +216,7 @@ export async function shareBrainToFolder(
   } catch (e) {
     // the checks said trouble with the Teams folder themselves: what is left is the brain's own
     if (plainError(e, OWN_FOLDER) === e) throw e;
-    console.error('[brain] share to a folder failed', errorMessage(e));
+    logFailed('[brain] share to a folder failed', e);
     throw new Error(plainly(e, OWN_FOLDER, NOTHING), { cause: e });
   } finally {
     sharing.delete(b.id);
@@ -391,7 +391,7 @@ async function share(
     });
   } catch (e) {
     if (made.root) await takeBack(d, target, own, made).catch(restoreFailed);
-    console.error('[brain] share to a folder failed', errorMessage(e));
+    logFailed('[brain] share to a folder failed', e);
     const said = writing ? whoseTrouble(e, dir) : OWN_FOLDER;
     throw new Error(plainly(e, said, NOTHING), { cause: e });
   }
