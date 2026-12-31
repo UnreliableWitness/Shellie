@@ -557,6 +557,74 @@ describe('edit_file', () => {
   });
 });
 
+describe('what one call may carry', () => {
+  it('writes and edits no more than fits one request', async () => {
+    const p = path.join(out, 'a.txt');
+    const all = 'a'.repeat(1_000_000);
+    await text('write_file', { path: p, content: all });
+    expect(await call('write_file', { path: p, content: `${all}a` })).toEqual(
+      failed(expect.stringContaining('at most 1,000,000 characters')),
+    );
+    const half = 'b'.repeat(500_000);
+    await put('out/a.txt', 'one');
+    await text('edit_file', { path: p, old_text: 'one', new_text: half });
+    for (const [old_text, new_text] of [
+      [`${half}b`, 'x'],
+      ['b', `${half}b`],
+    ])
+      expect(await call('edit_file', { path: p, old_text, new_text })).toEqual(
+        failed(expect.stringContaining('at most 500,000 characters')),
+      );
+    expect(await get('out/a.txt')).toBe(half);
+  });
+
+  it('says how much in its description', () => {
+    const said = (name: string) =>
+      fileTools(rules).find((t) => t.name === name)!.description;
+    expect(said('write_file')).toContain('1,000,000 characters');
+    expect(said('edit_file')).toContain('500,000 characters');
+  });
+});
+
+describe('a stopped run', () => {
+  const stopped = failed('Stopped before it was done.');
+  const tool = (name: string) => fileTools(rules).find((t) => t.name === name)!;
+
+  it.each([
+    ['write_file', { content: 'new' }],
+    ['edit_file', { old_text: 'old', new_text: 'new' }],
+  ])('changes nothing with %s', async (name, args) => {
+    await put('out/a.txt', 'old');
+    const answer = await tool(name).call(
+      { path: path.join(out, 'a.txt'), ...args },
+      AbortSignal.abort(),
+    );
+    expect(answer).toEqual(stopped);
+    expect(await get('out/a.txt')).toBe('old');
+  });
+
+  it.each([
+    ['list_files', {}],
+    ['search_files', { text: 'x' }],
+  ])('ends the walk of %s', async (name, args) => {
+    await put('work/src/deep/a.ts', 'x');
+    const stop = new AbortController();
+    const readdir = fs.readdir;
+    const spy = vi.spyOn(fs, 'readdir').mockImplementation(((
+      ...a: Parameters<typeof readdir>
+    ) => {
+      stop.abort();
+      return readdir(...a);
+    }) as typeof readdir);
+    try {
+      expect(await tool(name).call(args, stop.signal)).toEqual(stopped);
+      expect(spy).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
 describe('globMatcher', () => {
   it.each([
     ['*.ts', 'a.ts', true],

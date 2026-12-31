@@ -14,7 +14,8 @@ export type Tool = {
   name: string;
   description: string;
   inputSchema: object;
-  call: (args: unknown) => Promise<ToolAnswer>;
+  /** `signal` aborts when nobody may wait for the answer any more: then nothing may be started that changes. */
+  call: (args: unknown, signal?: AbortSignal) => Promise<ToolAnswer>;
 };
 
 const MB = 1024 * 1024;
@@ -23,8 +24,11 @@ const CHARS_MAX = 200_000;
 const FILES_MAX = 1000;
 const HITS_MAX = 200;
 const HIT_CHARS_MAX = 400;
-/** A picture, and a file that is searched, edited or written: these are held in memory whole. */
+/** A picture, and a file that is searched or edited: these are held in memory whole. */
 const WHOLE_MAX = 5 * MB;
+/** What one call may carry. JSON can take 6 bytes for a character, and a request to the tool server is 8 MB at most. */
+const WRITE_MAX = 1_000_000;
+const EDIT_MAX = 500_000;
 /** How much of a file is gone through to find and count its lines. */
 const SCAN_MAX = 256 * MB;
 /** An agent waits about a minute for a tool, so a walk through a very large folder ends before that. */
@@ -47,6 +51,10 @@ const REASONS: Record<string, string> = {
   EPERM: 'The system does not allow that, or another program holds the file.',
   EBUSY: 'Another program holds the file.',
 };
+
+function stopIf(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new Refused('Stopped before it was done.');
+}
 
 /**
  * Finds `wanted` in a text in one pass (Knuth, Morris and Pratt). The built-in `indexOf` can take the length of both
@@ -259,12 +267,14 @@ async function* filesBelow(
   root: string,
   until: number,
   disk: Disk,
+  signal: AbortSignal | undefined,
 ): AsyncGenerator<string, void> {
   const open: { at: string; isFolder: boolean }[] = [
     { at: root, isFolder: true },
   ];
   while (open.length > 0 && Date.now() < until) {
     await tick();
+    stopIf(signal);
     const { at, isFolder } = open.pop()!;
     if (!isFolder) {
       yield at;
@@ -286,7 +296,7 @@ async function* filesBelow(
     entries.sort((a, b) => (a.name < b.name ? 1 : -1));
     for (const e of entries) {
       // Each link asks the disk, and one folder may hold very many.
-      if (Date.now() >= until) break;
+      if (Date.now() >= until || signal?.aborted) break;
       if (e.name.toLowerCase() === '.git') continue;
       const p = path.join(at, e.name);
       if (e.isDirectory()) open.push({ at: p, isFolder: true });
@@ -297,6 +307,8 @@ async function* filesBelow(
         open.push({ at: p, isFolder: false });
     }
   }
+  // The last folder may have been left halfway.
+  stopIf(signal);
 }
 
 /** A link to a file inside the folders of the run. */
@@ -313,11 +325,17 @@ async function isFileLink(
   );
 }
 
-async function writeText(file: string, text: string): Promise<void> {
+async function writeText(
+  file: string,
+  text: string,
+  signal: AbortSignal | undefined,
+): Promise<void> {
   const old = await statFile(file).catch((e: NodeJS.ErrnoException) => {
     if (e.code === 'ENOENT') return null;
     throw e;
   });
+  // The last moment to stop: from here on the file changes.
+  stopIf(signal);
   await fs.mkdir(path.dirname(file), { recursive: true });
   // A name nobody can foresee, so nothing can be waiting there.
   const temp = `${file}.${randomUUID()}.tmp`;
@@ -338,6 +356,7 @@ async function editText(
   file: string,
   oldText: string,
   newText: string,
+  signal: AbortSignal | undefined,
 ): Promise<void> {
   if ((await statFile(file)).size > WHOLE_MAX)
     throw new Refused('That file is larger than 5 MB and cannot be edited.');
@@ -368,6 +387,7 @@ async function editText(
   await writeText(
     file,
     text.slice(0, at) + ends(newText) + text.slice(at + old.length),
+    signal,
   );
 }
 
@@ -375,14 +395,14 @@ function tool<S extends z.ZodType>(
   name: string,
   description: string,
   schema: S,
-  run: (args: z.output<S>) => Promise<ToolAnswer>,
+  run: (args: z.output<S>, signal?: AbortSignal) => Promise<ToolAnswer>,
 ): Tool {
   const { $schema: _, ...inputSchema } = z.toJSONSchema(schema);
   return {
     name,
     description,
     inputSchema,
-    call: async (args) => {
+    call: async (args, signal) => {
       const asked = schema.safeParse(args);
       if (!asked.success) {
         const why = asked.error.issues
@@ -394,7 +414,7 @@ function tool<S extends z.ZodType>(
         };
       }
       try {
-        return await run(asked.data);
+        return await run(asked.data, signal);
       } catch (e) {
         const text =
           e instanceof Refused
@@ -449,6 +469,12 @@ export function fileTools(rules: FolderRules, disk: Disk = realDisk): Tool[] {
   };
   /** One change at a time: two edits of one file asked at once would lose one. */
   const inTurn = serial();
+  /** A change that waits for its turn; a run that has stopped meanwhile gets none. */
+  const change = (signal: AbortSignal | undefined, job: () => Promise<void>) =>
+    inTurn(async () => {
+      stopIf(signal);
+      await job();
+    });
 
   const reading = [
     tool(
@@ -482,12 +508,12 @@ export function fileTools(rules: FolderRules, disk: Disk = realDisk): Tool[] {
         pattern: PatternArg.optional(),
         folder: FolderArg.optional(),
       }),
-      async (a) => {
+      async (a, signal) => {
         const isMatch = matcherOf(a.pattern);
         const { root, nameOf } = await lookIn(a.folder);
         const until = Date.now() + WALK_MS;
         const found: string[] = [];
-        for await (const file of filesBelow(rules, root, until, disk))
+        for await (const file of filesBelow(rules, root, until, disk, signal))
           if (isMatch(toRel(root, file))) found.push(nameOf(file));
         const isStopped = Date.now() >= until;
         found.sort();
@@ -525,7 +551,7 @@ export function fileTools(rules: FolderRules, disk: Disk = realDisk): Tool[] {
         folder: FolderArg.optional(),
         ignore_case: z.boolean().optional(),
       }),
-      async (a) => {
+      async (a, signal) => {
         const isMatch = matcherOf(a.pattern);
         const { root, nameOf } = await lookIn(a.folder);
         const fold = (t: string) => (a.ignore_case ? t.toLowerCase() : t);
@@ -533,7 +559,13 @@ export function fileTools(rules: FolderRules, disk: Disk = realDisk): Tool[] {
         const until = Date.now() + WALK_MS;
         const hits: string[] = [];
         let tooLarge = 0;
-        for await (const found of filesBelow(rules, root, until, disk)) {
+        for await (const found of filesBelow(
+          rules,
+          root,
+          until,
+          disk,
+          signal,
+        )) {
           if (!isMatch(toRel(root, found))) continue;
           const j = await judge(rules, 'read', found, disk);
           if (!j.ok) continue;
@@ -591,31 +623,42 @@ export function fileTools(rules: FolderRules, disk: Disk = realDisk): Tool[] {
     ...reading,
     tool(
       'write_file',
-      'Writes a whole text file, at most 5 MB, and makes its folders. What was in the file is gone.',
-      z.strictObject({ path: PathArg, content: z.string().max(WHOLE_MAX) }),
-      (a) =>
-        inTurn(async () => {
-          await writeText(await allowed('write', a.path), a.content);
-          return { text: 'Written.' };
-        }),
+      'Writes a whole text file of at most 1,000,000 characters, and makes its folders. What was in the file is gone.',
+      z.strictObject({
+        path: PathArg,
+        content: z
+          .string()
+          .max(WRITE_MAX, 'may be at most 1,000,000 characters'),
+      }),
+      async (a, signal) => {
+        await change(signal, async () =>
+          writeText(await allowed('write', a.path), a.content, signal),
+        );
+        return { text: 'Written.' };
+      },
     ),
     tool(
       'edit_file',
-      'Replaces one text in a UTF-8 file of at most 5 MB. old_text has to be in the file exactly once.',
+      'Replaces one text in a UTF-8 file of at most 5 MB. old_text has to be in the file exactly once. old_text and new_text are at most 500,000 characters each.',
       z.strictObject({
         path: PathArg,
-        old_text: z.string().min(1).max(WHOLE_MAX),
-        new_text: z.string().max(WHOLE_MAX),
+        old_text: z
+          .string()
+          .min(1)
+          .max(EDIT_MAX, 'may be at most 500,000 characters'),
+        new_text: z.string().max(EDIT_MAX, 'may be at most 500,000 characters'),
       }),
-      (a) =>
-        inTurn(async () => {
-          await editText(
+      async (a, signal) => {
+        await change(signal, async () =>
+          editText(
             await allowed('write', a.path),
             a.old_text,
             a.new_text,
-          );
-          return { text: 'Changed.' };
-        }),
+            signal,
+          ),
+        );
+        return { text: 'Changed.' };
+      },
     ),
   ];
 }
