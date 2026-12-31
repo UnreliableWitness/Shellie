@@ -16,6 +16,7 @@ import type { SiteStore } from './confluence/SiteStore';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { errorMessage } from '../../shared/errors';
+import { sharedByKey } from '../async';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -1164,7 +1165,7 @@ export function createBrainHandlers(
     }
   };
   // One refresh per brain at a time (the button and the scheduler share it).
-  const refreshing = new Map<string, Promise<RefreshResult>>();
+  const refreshing = sharedByKey();
   /** `byHand`: the Refresh button, not the scheduler or a task being set up. */
   const refresh = async (
     id: string,
@@ -1587,15 +1588,8 @@ export function createBrainHandlers(
       changed(id);
       return r;
     },
-    'brain:refresh': (id, background, acceptLost) => {
-      const pending = refreshing.get(id);
-      if (pending) return pending;
-      const p = refresh(id, background !== true, acceptLost).finally(() =>
-        refreshing.delete(id),
-      );
-      refreshing.set(id, p);
-      return p;
-    },
+    'brain:refresh': (id, background, acceptLost) =>
+      refreshing(id, () => refresh(id, background !== true, acceptLost)),
     'brain:azure:status': (id, askAz) => azure().status(id, askAz === true),
     'brain:ways:view': async (id) => {
       const b = brainOf(id);

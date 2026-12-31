@@ -56,7 +56,7 @@ import { errorMessage } from '../../../shared/errors';
 import type { Handlers } from '../../../shared/ipc';
 import type { Connection, Repo, Task } from '../../../shared/types';
 import { activeWorkspaces } from '../../../shared/workspaces';
-import { serialByKey } from '../../async';
+import { serialByKey, sharedByKey } from '../../async';
 import { callingWindow } from '../../ipc/callingWindow';
 import type { TaskServices } from '../../tasks/taskServices';
 import { buildLogId } from './buildAgent';
@@ -146,7 +146,7 @@ export function createBuildHandlers(d: Deps) {
     return [...followed.values()].some((f) => f.buildId === buildId);
   };
   /** What a person asked of who has a build and is not done, so that a double press does it once. */
-  const pressed = new Map<string, Promise<unknown>>();
+  const pressed = sharedByKey();
   const turns = serialByKey();
   /**
    * Taking over, handing back and keeping of one build wait for each other: a tab that opens while the build is handed
@@ -159,12 +159,7 @@ export function createBuildHandlers(d: Deps) {
     run: () => Promise<T>,
   ): Promise<T> => {
     const build = `${project} ${buildId}`;
-    const key = `${act} ${build}`;
-    const going = pressed.get(key) as Promise<T> | undefined;
-    if (going) return going;
-    const did = turns(build, run).finally(() => pressed.delete(key));
-    pressed.set(key, did);
-    return did;
+    return pressed(`${act} ${build}`, () => turns(build, run));
   };
 
   const find = (project: string, id: string): Build | null =>

@@ -1,3 +1,5 @@
+import { sharedByKey } from '../../async';
+
 /** How long the project's team members are taken as read: a session's worth, read again after an hour. */
 export const MEMBERS_FRESH_MS = 60 * 60_000;
 
@@ -8,20 +10,16 @@ export const MEMBERS_FRESH_MS = 60 * 60_000;
  */
 export function memberCache(now: () => number) {
   const kept = new Map<string, { at: number; ids: Set<string> }>();
-  const going = new Map<string, Promise<Set<string>>>();
+  const going = sharedByKey();
   return (key: string, read: () => Promise<string[]>): Promise<Set<string>> => {
     const k = kept.get(key);
     if (k && now() - k.at < MEMBERS_FRESH_MS) return Promise.resolve(k.ids);
-    const busy = going.get(key);
-    if (busy) return busy;
-    const p = read()
-      .then((ids) => {
+    return going(key, () =>
+      read().then((ids) => {
         const set = new Set(ids);
         kept.set(key, { at: now(), ids: set });
         return set;
-      })
-      .finally(() => going.delete(key));
-    going.set(key, p);
-    return p;
+      }),
+    );
   };
 }

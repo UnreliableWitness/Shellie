@@ -7,6 +7,7 @@ import type { LineView } from '../../shared/line';
 import type { Connection, Repo, Task } from '../../shared/types';
 import { installPart, workKey } from '../../shared/ways';
 import { taskConnectionId } from '../../shared/workspaces';
+import { sharedByKey } from '../async';
 import { readUse } from '../brain/ways/store';
 import { costReport, type ReportNames } from '../ledger/report';
 import type { runWork } from '../ledger/runHours';
@@ -48,7 +49,7 @@ export function createLineHandlers(d: LineDeps): Pick<Handlers, 'line:get'> {
     }
   >();
   /** A read under way, by project: Home and the Overview may ask at once. */
-  const linesRunning = new Map<string, Promise<LineView>>();
+  const linesRunning = sharedByKey();
   const lineOf = async (
     connectionId: string,
     fresh: boolean,
@@ -160,13 +161,7 @@ export function createLineHandlers(d: LineDeps): Pick<Handlers, 'line:get'> {
   return {
     'line:get': async (connectionId, fresh) => {
       if (fresh === true) return lineOf(connectionId, true);
-      const running = linesRunning.get(connectionId);
-      if (running) return running;
-      const line = lineOf(connectionId, false).finally(() =>
-        linesRunning.delete(connectionId),
-      );
-      linesRunning.set(connectionId, line);
-      return line;
+      return linesRunning(connectionId, () => lineOf(connectionId, false));
     },
   };
 }

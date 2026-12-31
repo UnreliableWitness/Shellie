@@ -17,6 +17,7 @@ import {
 } from '../../shared/liveRunning';
 import { NOT_OURS, readsTraffic } from '../../shared/running';
 import { plural } from '../../shared/text';
+import { sharedByKey } from '../async';
 import { logsOf } from '../bots/look/azureLook';
 import { AzError, type AzRun } from '../brain/azure/az';
 import {
@@ -272,7 +273,7 @@ export function createRunningHere(
 export function createRunning(d: RunningDeps) {
   const logs = new Map<string, { until: number; readers: LogReader[] }>();
   const resting = new Map<string, { until: number; problem: string }>();
-  const asking = new Map<string, Promise<LivePulse | null>>();
+  const asking = sharedByKey();
   const reader = d.here ?? createRunningHere(d.now);
 
   const open = async (env: AzureEnvironment): Promise<LogReader[]> => {
@@ -416,17 +417,12 @@ export function createRunning(d: RunningDeps) {
     /** Null for an environment nobody said yes to: nothing is asked then. */
     pulse: (connectionId: string, slug: string): Promise<LivePulse | null> => {
       // Asked twice at once it is one question, from the reading of the brain on.
-      const key = `${connectionId}/${slug}`;
-      const going = asking.get(key);
-      if (going) return going;
-      const answer = (async () => {
+      return asking(`${connectionId}/${slug}`, async () => {
         const r = await read(connectionId, slug);
         return r?.place && r.env.slug === slug
           ? ask(r.here, r.env, r.place)
           : null;
-      })().finally(() => asking.delete(key));
-      asking.set(key, answer);
-      return answer;
+      });
     },
   };
 }

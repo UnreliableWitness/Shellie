@@ -6,7 +6,7 @@ import {
   type BrainAgent,
 } from '../../shared/brain';
 import type { TerminalDef } from '../../shared/types';
-import { sleep } from '../async';
+import { sharedByKey, sleep } from '../async';
 import type { Wait } from '../fsRetry';
 import type { Platform } from '../platform/Platform';
 import type { TerminalManager } from '../services/TerminalManager';
@@ -163,7 +163,7 @@ export function createBrainTerminals(d: BrainTerminalDeps) {
   };
 
   // An open in flight, so a double click or effect does not spawn twice.
-  const opening = new Map<string, Promise<TerminalDef>>();
+  const opening = sharedByKey();
 
   /**
    * Shows the brain's terminal: a running one as it is (typing `prompt` and submitting it), unless another session is
@@ -225,13 +225,9 @@ export function createBrainTerminals(d: BrainTerminalDeps) {
       prompt?: string,
       agent?: BrainAgent,
     ) {
-      const pending = opening.get(brainId);
-      if (pending) return pending;
-      const p = open(brainId, resumeSession, prompt, agent).finally(() =>
-        opening.delete(brainId),
+      return opening(brainId, () =>
+        open(brainId, resumeSession, prompt, agent),
       );
-      opening.set(brainId, p);
-      return p;
     },
     ownerOf,
     async restart(terminalId: string): Promise<boolean> {
