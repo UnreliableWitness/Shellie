@@ -72,6 +72,7 @@ function setup(
   dir: string | null,
   keep: ProjectHandlerDeps['keep'] = NO_KEEP,
   localFiles?: ProjectHandlerDeps['localFiles'],
+  ownRepository?: ProjectHandlerDeps['ownRepository'],
 ) {
   const asked: { connectionId: string; items: FetchItem[] }[] = [];
   const cancelled: string[][] = [];
@@ -81,6 +82,7 @@ function setup(
   const handlers = createProjectHandlers({
     keep,
     localFiles,
+    ownRepository,
     queue: {
       fetch: async (connectionId, items) => {
         asked.push({ connectionId, items });
@@ -298,6 +300,35 @@ describe('project handlers', () => {
       none.handlers['project:fetch']('a', ['github.com/acme/api']),
     ).rejects.toThrow('no brain');
     expect([...t.asked, ...none.asked]).toEqual([]);
+  });
+
+  it('fetches the project’s own repository without a brain or a page, and it asks first with a page too', async () => {
+    const own = {
+      identity: 'github.com/acme/api',
+      address: 'https://github.com/acme/api.git',
+      defaultBranch: '',
+      asksFirst: true,
+    };
+    const none = setup(null, NO_KEEP, undefined, () => own);
+    await none.handlers['project:fetch']('a', ['github.com/acme/api']);
+    expect(none.asked).toEqual([{ connectionId: 'a', items: [own] }]);
+    await expect(
+      none.handlers['project:fetch']('a', ['github.com/acme/web']),
+    ).rejects.toThrow('no brain');
+
+    const paged = setup(
+      brain({
+        'shellie-repo-api.md': page('https://github.com/acme/api.git', 'dev'),
+      }),
+      NO_KEEP,
+      undefined,
+      () => own,
+    );
+    await paged.handlers['project:fetch']('a', ['github.com/acme/api']);
+    expect(paged.asked[0].items).toEqual([{ ...own, defaultBranch: 'dev' }]);
+    await expect(
+      paged.handlers['project:fetch']('a', ['github.com/acme/web']),
+    ).rejects.toThrow('has no page');
   });
 
   it('refuses input that is not what the channels take', async () => {

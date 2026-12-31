@@ -55,6 +55,8 @@ export type ProjectHandlerDeps = {
   };
   /** The folder of the connection's brain (the one its tasks use), null when it has none. */
   brainDirOf: (connectionId: string) => string | null;
+  /** The repository the connection's project was made from (`ownRepositoryItem`): downloaded without a brain too. */
+  ownRepository?: (connectionId: string) => FetchItem | null;
   /** The project reports, kept per brain. */
   reports: Pick<ProjectReports, 'report' | 'kept' | 'warm'>;
   /**
@@ -202,12 +204,16 @@ export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
     'project:fetch': async (connectionId, identities) => {
       const id = IdSchema.parse(connectionId);
       const asked = IdentitiesSchema.parse(identities);
+      const own = d.ownRepository?.(id) ?? null;
       const dir = d.brainDirOf(id);
-      if (!dir) throw new Error('This project has no brain on this computer.');
-      const named = await pageItems(dir);
+      if (!dir && asked.some((identity) => identity !== own?.identity))
+        throw new Error('This project has no brain on this computer.');
+      const named = dir ? await pageItems(dir) : new Map<string, FetchItem>();
       const items: FetchItem[] = [];
       for (const identity of asked) {
-        const item = named.get(identity);
+        const page = named.get(identity);
+        const isOwn = identity === own?.identity;
+        const item = isOwn ? { ...own!, ...page } : page;
         if (!item)
           throw new Error(
             'A repository to fetch has no page in the project’s brain.',

@@ -286,23 +286,37 @@ describe('fetchRepository', () => {
     expect(leftovers(repos)).toEqual([]);
   });
 
-  it('a repository with no branch at all still fails, names the branch and leaves nothing', async () => {
-    const empty = path.join(tempDir(), 'empty.git');
-    git(path.dirname(empty), 'init', '-q', '--bare', '-b', 'main', 'empty.git');
-    const { repos, folder } = target();
-    const r = await fetchRepository(deps(), {
-      address: empty,
-      allowLocal: true,
-      folder,
-      defaultBranch: 'trunk',
-      signal: new AbortController().signal,
-      onProgress: () => undefined,
-    });
-    expect(r).toMatchObject({ ok: false, reason: 'not-found' });
-    expect(r.ok ? '' : r.message).toContain('trunk');
-    expect(existsSync(folder)).toBe(false);
-    expect(leftovers(repos)).toEqual([]);
-  });
+  it.each(['trunk', ''])(
+    'says a repository without a commit is empty and leaves nothing (branch "%s")',
+    async (defaultBranch) => {
+      const empty = path.join(tempDir(), 'kwito.git');
+      git(
+        path.dirname(empty),
+        'init',
+        '-q',
+        '--bare',
+        '-b',
+        'main',
+        'kwito.git',
+      );
+      const { repos, folder } = target();
+      const r = await fetchRepository(deps(), {
+        address: empty,
+        allowLocal: true,
+        folder,
+        defaultBranch,
+        signal: new AbortController().signal,
+        onProgress: () => undefined,
+      });
+      expect(r).toEqual({
+        ok: false,
+        reason: 'empty',
+        message: 'kwito is empty. Push a first commit, then try again.',
+      });
+      expect(existsSync(folder)).toBe(false);
+      expect(leftovers(repos)).toEqual([]);
+    },
+  );
 
   it('removes a temporary folder an earlier run left, then fetches', async () => {
     const bare = remote();

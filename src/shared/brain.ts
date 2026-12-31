@@ -292,6 +292,8 @@ export const BrainSchema = z.object({
    * kept. Null until the first read, and when a stored one does not read.
    */
   azureLast: AzureReadResultSchema.nullable().default(null).catch(null),
+  /** Its project was made from a repository, and the pages that say so are not written yet (GitHub was out of reach). */
+  ownPagesWait: z.literal(true).optional().catch(undefined),
 });
 export type Brain = z.infer<typeof BrainSchema>;
 

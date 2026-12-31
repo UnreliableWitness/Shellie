@@ -324,6 +324,18 @@ describe('brain handlers', () => {
     expect((await h['brain:get'](v.id)).sharing?.ahead).toBe(0);
   });
 
+  it('tells the project’s own repository of a new brain, never of a brain folder that was there', async () => {
+    const made: string[] = [];
+    h = createBrainHandlers({
+      ...deps,
+      ownPages: { created: async (b) => void made.push(b.id) },
+    });
+    const v = await h['brain:create'](NEW);
+    expect(made).toEqual([v.id]);
+    await h['brain:create']({ ...NEW, path: v.path });
+    expect(made).toEqual([v.id]);
+  });
+
   it('create scaffolds a brain under userData and lists it', async () => {
     const v = await h['brain:create'](NEW);
     expect(v.path).toBe(path.join(userData, 'brains', v.id));

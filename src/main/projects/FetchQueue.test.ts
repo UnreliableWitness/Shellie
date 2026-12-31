@@ -48,7 +48,11 @@ type Call = {
 /** A fake fetchRepository whose calls wait until the test finishes them; an aborted call ends `cancelled` by itself. */
 function setup(over: Partial<FetchQueueDeps> = {}, root = tempDir()) {
   const calls: Call[] = [];
-  const registered: { folder: string; connectionId: string }[] = [];
+  const registered: {
+    folder: string;
+    connectionId: string;
+    asksFirst?: boolean;
+  }[] = [];
   const events: [string, Record<string, string>][] = [];
   const changed: string[] = [];
   const repos: { id: string; path: string; connectionId: string | null }[] = [];
@@ -79,8 +83,12 @@ function setup(over: Partial<FetchQueueDeps> = {}, root = tempDir()) {
     switchToManaged: async () => {
       throw new Error('This test does not keep.');
     },
-    addManaged: async (folder, connectionId) => {
-      registered.push({ folder, connectionId });
+    addManaged: async (folder, connectionId, o) => {
+      registered.push({
+        folder,
+        connectionId,
+        ...(o?.asksFirst && { asksFirst: true }),
+      });
       const repo = {
         id: `repo-${registered.length}`,
         path: folder,
@@ -181,6 +189,23 @@ describe('FetchQueue', () => {
       await t.queue.projectFolderPath('a'),
     );
     expect(await t.queue.projectFolderPath('gone')).toBeNull();
+  });
+
+  it('keeps over a restart that a repository asks first, and registers it so', async () => {
+    const t = setup();
+    await t.queue.start();
+    await t.queue.fetch('a', [{ ...item('one'), asksFirst: true }]);
+    await until(() => expect(t.calls).toHaveLength(1));
+    await t.queue.stop();
+    const again = setup({}, t.root);
+    await again.queue.start();
+    await until(() => expect(again.calls).toHaveLength(1));
+    again.calls[0].finish({ ok: true });
+    await until(() =>
+      expect(again.registered).toEqual([
+        expect.objectContaining({ connectionId: 'a', asksFirst: true }),
+      ]),
+    );
   });
 
   it('fetches at most three at once across projects, and starts the next when one ends', async () => {

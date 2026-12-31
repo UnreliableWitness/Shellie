@@ -384,7 +384,9 @@ describe('changedKeys and sensitiveValues', () => {
         },
       ],
     });
-    expect(v).toEqual(expect.arrayContaining(['acme-labs', 'Secret Roadmap', 'secret-shop']));
+    expect(v).toEqual(
+      expect.arrayContaining(['acme-labs', 'Secret Roadmap', 'secret-shop']),
+    );
   });
   it("adds the repository of a GitHub task's issue, not an Azure DevOps task's project", () => {
     const task = (

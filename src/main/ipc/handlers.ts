@@ -219,6 +219,7 @@ import { runWork } from '../ledger/runHours';
 import type { BuildOf } from '../budget/buildSessions';
 import { withoutBuilds, type AgentRun } from '../time/AgentRuns';
 import { createConnectionHandlers } from '../trackers/connectionHandlers';
+import { createAddProjectHandlers } from '../projects/addProject';
 import { TrackerError } from '../trackers/TrackerError';
 import { createGithubReposOf } from '../trackers/github/reposOf';
 import type { ConnectSignIn } from '../github/connectSignIn';
@@ -418,6 +419,7 @@ export type Services = {
     projectFetch?: NonNullable<BrainHandlerDeps['projectJoin']>['fetch'];
     /** Main's cached remote reads of registered folders (`RemoteCache`); absent: each read runs git. */
     remoteUrl?: BrainHandlerDeps['remoteUrl'];
+    ownPages?: BrainHandlerDeps['ownPages'];
   };
   /** What needs the developer's attention (main); absent in tests. */
   attention?: Pick<AttentionHub, 'setView' | 'snapshot'> &
@@ -874,6 +876,7 @@ export function createHandlers(s: Services): Handlers {
     verifyConnection,
     checkBeforeSave,
     saveConnection,
+    githubProbe,
     forgetMadeConnection,
     typesKnown,
   } = createConnectionHandlers({
@@ -893,6 +896,35 @@ export function createHandlers(s: Services): Handlers {
     telemetry: tel,
     broadcast: (event, payload) => s.broadcast(event, payload),
     reposChanged,
+  });
+  const addProjectHandlers = createAddProjectHandlers({
+    connections: s.connections,
+    probe: async (auth) => {
+      const p = await githubProbe(auth);
+      // A stored sign-in GitHub refuses marks its project, as every call with it does.
+      return 'connectionId' in auth
+        ? {
+            token: p.token,
+            probe: {
+              owners: () =>
+                withConnection(auth.connectionId, () => p.probe.owners()),
+              repositories: () => p.probe.repositories(),
+              repository: (owner, name) => p.probe.repository(owner, name),
+            },
+          }
+        : p;
+    },
+    saveConnection,
+    repos: s.repos,
+    remoteUrl:
+      s.brain?.remoteUrl ?? ((p: string) => s.git.remoteUrl(p, 'origin')),
+    fetch:
+      s.brain?.projectFetch ??
+      (() =>
+        Promise.reject(new Error('Fetching repositories is not available'))),
+    reposChanged,
+    forgetSignIn: () => s.githubConnect?.forget(),
+    event: (name, props) => tel.event(name, props),
   });
 
   const probes: ProbeDeps = {
@@ -1154,6 +1186,7 @@ export function createHandlers(s: Services): Handlers {
     ways: brain.ways,
     lessons: brain.lessons,
     remoteUrl: 'remoteUrl' in brain ? brain.remoteUrl : undefined,
+    ownPages: 'ownPages' in brain ? brain.ownPages : undefined,
     // A join reads the brain's project page: the connection made from it goes through the connect screens' own check
     // and save, and one it made is removed again when the join fails after.
     projectJoin:
@@ -4249,6 +4282,7 @@ export function createHandlers(s: Services): Handlers {
       broadcast: (event, payload) => s.broadcast(event, payload),
     }),
     ...connectionHandlers,
+    ...addProjectHandlers,
     'tasks:scanWorkspaces': async (taskId) => {
       // Finish, setup and Reopen work from the task's workspace list; it must not change under them.
       if (taskById(taskId).status !== 'ready') return [];

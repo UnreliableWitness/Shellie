@@ -537,6 +537,7 @@ export function createConnectionHandlers(d: ConnectionDeps) {
     verifyConnection,
     checkBeforeSave,
     saveConnection,
+    githubProbe,
     forgetMadeConnection,
     typesKnown: (connectionId: string) => typesKnown.get(connectionId) ?? null,
   };

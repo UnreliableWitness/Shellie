@@ -92,6 +92,7 @@ import {
   IdentitiesSchema,
   type ProjectPageChannels,
 } from './project/projectPageHandlers';
+import type { OwnPages } from './project/ownPages';
 import {
   acceptDrop,
   commitJobOutput,
@@ -401,6 +402,8 @@ export type BrainHandlerDeps = {
   brains: BrainStore;
   /** A registered folder's `origin` URL, through main's remote cache (`RemoteCache`); absent: git is asked each time. */
   remoteUrl?: RemoteUrl;
+  /** Writes the first pages of a new brain whose project was made from a repository. */
+  ownPages?: Pick<OwnPages, 'created'>;
   /** A brain was deleted (main: its project's waiting and running repository fetches go when no brain is left). */
   brainDeleted?: (connectionId: string | null) => void;
   /** A repository was left out of the brain's project on this computer, or proposed again (the project reports). */
@@ -1349,8 +1352,10 @@ export function createBrainHandlers(
             : 'none',
         agent: brain.options.agent,
       });
+      // Not into a brain folder that was there already: its pages are its own.
+      if (templatesVersion > 0) await d.ownPages?.created(brain);
       changed(id);
-      return view(brain);
+      return view(brainOf(id));
     },
     'brain:update': async (id, patch) => {
       const b = brainOf(id);

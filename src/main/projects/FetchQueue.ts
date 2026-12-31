@@ -57,7 +57,11 @@ export type FetchQueueDeps = {
     },
   ) => Promise<FetchResult>;
   /** `RepoRegistry.addManaged`. */
-  addManaged: (folder: string, connectionId: string) => Promise<{ id: string }>;
+  addManaged: (
+    folder: string,
+    connectionId: string,
+    o?: { asksFirst?: boolean },
+  ) => Promise<{ id: string }>;
   /**
    * `RepoRegistry.switchToManaged`: a kept repository's record now uses the copy in `folder`; returns where its old
    * folder is.
@@ -93,6 +97,8 @@ const PendingSchema = z.object({
   folder: z.string().min(1),
   /** "Let Shellie keep it": the person's own repository whose record switches to this copy when it is in. */
   keeps: z.string().min(1).optional(),
+  /** Nothing of it runs here before a person's yes (`FetchItem.asksFirst`). */
+  asksFirst: z.boolean().optional(),
 });
 type Pending = z.infer<typeof PendingSchema>;
 
@@ -339,6 +345,7 @@ export class FetchQueue {
             defaultBranch,
             folder,
             keeps,
+            asksFirst,
           }) => ({
             connectionId,
             identity,
@@ -346,6 +353,7 @@ export class FetchQueue {
             defaultBranch,
             folder,
             ...(keeps && { keeps }),
+            ...(asksFirst && { asksFirst }),
           }),
         ),
     };
@@ -445,6 +453,7 @@ export class FetchQueue {
         defaultBranch: it.defaultBranch,
         folder: '',
         ...(it.keeps && { keeps: it.keeps }),
+        ...(it.asksFirst && { asksFirst: true }),
         state: { state: 'waiting' },
       };
       // A keep fetches a copy of a repository that is here, on purpose; one whose record already uses the copy (the
@@ -658,7 +667,9 @@ export class FetchQueue {
         end('ok');
         return;
       }
-      const repo = await this.d.addManaged(e.folder, e.connectionId);
+      const repo = await this.d.addManaged(e.folder, e.connectionId, {
+        asksFirst: e.asksFirst,
+      });
       e.state = { state: 'done', repoId: repo.id, ...(note ? { note } : {}) };
       end('ok');
     } catch (err) {

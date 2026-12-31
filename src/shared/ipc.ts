@@ -35,6 +35,7 @@ import type {
   SourceType,
 } from './brain';
 import type { BrainUse } from './brainUse';
+import type { RepositoryChoice } from './addProject';
 import type { FetchState } from './projectFetch';
 import type { KeptEntry, ProjectReport } from './projectReport';
 import type { KeepCheck, RemovalCheck } from './workAtRisk';
@@ -457,6 +458,50 @@ export type Channels = {
    * Connecting a GitHub project. `start` asks GitHub a code for the device flow (scopes repo, project, workflow)
    * and opens nothing; how it goes arrives as `github:connect:state` events. The token stays in main.
    */
+  /** One stored GitHub sign-in per account, for the Add project page's list. Only the id of a project that has it. */
+  'addProject:sources': {
+    args: [];
+    result: { connectionId: string; login: string | null; host: 'github' }[];
+  };
+  /** The repositories a sign-in reaches, last pushed first; `more`: GitHub has others. */
+  'addProject:repositories': {
+    args: [auth: GithubAuth];
+    result: {
+      login: string;
+      missingScopes: string[];
+      repositories: RepositoryChoice[];
+      more: boolean;
+    };
+  };
+  /** One repository by its owner and name (a pasted link). */
+  'addProject:find': {
+    args: [auth: GithubAuth, owner: string, name: string];
+    result: RepositoryChoice;
+  };
+  /** The project a repository has here already, and its folder on this computer. */
+  'addProject:state': {
+    args: [owner: string, name: string];
+    result: {
+      projectId: string | null;
+      here: { repoId: string; folder: string } | null;
+    };
+  };
+  /** Makes a project from a repository: saves it with the sign-in, then links the folder that is here or downloads it. */
+  'addProject:add': {
+    args: [
+      input: {
+        auth: GithubAuth;
+        owner: string;
+        name: string;
+        title: string;
+        board: GithubBoard | null;
+        /** A folder of the person's own to use instead of a download. */
+        folder: string | null;
+        workItemOnStart: StartSettings;
+      },
+    ];
+    result: { connection: Connection; repository: 'downloading' | 'here' };
+  };
   'github:connect:start': {
     args: [];
     result: { userCode: string; verificationUri: string };

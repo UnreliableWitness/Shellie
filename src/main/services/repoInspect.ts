@@ -3,7 +3,7 @@ import path from 'node:path';
 import type { Connection } from '../../shared/types';
 import type { PageCommands } from '../../shared/repoConfig';
 import type { RepoFacts, RepoInspection } from '../../shared/repoInspection';
-import { pathExists, readJson } from '../fsRetry';
+import { readJson } from '../fsRetry';
 import { matchConnection, parseAzureReposRemote } from './azureRepos';
 import { parseGithubRemote } from '../trackers/github/remote';
 import type { GitClient } from './GitClient';

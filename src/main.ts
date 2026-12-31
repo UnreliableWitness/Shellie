@@ -243,6 +243,9 @@ import { registerIpc } from './main/ipc/register';
 import { FetchQueue } from './main/projects/FetchQueue';
 import { fetchRepository } from './main/projects/fetchRepository';
 import { createProjectHandlers } from './main/projects/projectHandlers';
+import { ownRepositoryItem } from './main/projects/addProject';
+import { createOwnPages } from './main/brain/project/ownPages';
+import { connectProbe } from './main/github/connectProbe';
 import { migrateDataFolder } from './main/migrate/dataFolder';
 import {
   migrateTokens,
@@ -2590,6 +2593,20 @@ async function boot(): Promise<void> {
     remoteCache = new RemoteCache(gitRemoteUrl(git));
     const registeredRemoteUrl = remoteCache.remoteUrl;
     // Repositories fetched into a project's folder sign in with that project's connection first.
+    /** The first pages of the brain of a project made from its repository. */
+    const ownPages = createOwnPages({
+      git,
+      brains,
+      connection: (id) => connections.find(id),
+      repository: async (c) =>
+        connectProbe(await connections.token(c.id)).repository(
+          c.github!.owner,
+          c.github!.repository!,
+        ),
+      changed: (brainId) => broadcast('brain:changed', { brainId }),
+      now: () => new Date(),
+    });
+    void ownPages.retry();
     fetchQueue = new FetchQueue({
       root: userData,
       file: path.join(userData, 'project-fetches.json'),
@@ -2607,9 +2624,11 @@ async function boot(): Promise<void> {
           },
           o,
         ),
-      addManaged: async (folder, connectionId) => {
-        const repo = await repos.addManaged(folder, connectionId);
+      addManaged: async (folder, connectionId, o) => {
+        const repo = await repos.addManaged(folder, connectionId, o);
         broadcast('repos:changed', repos.list());
+        // GitHub answers again: a brain whose first pages wait gets them.
+        void ownPages.retry(connectionId);
         return repo;
       },
       switchToManaged: async (repoId, folder) => {
@@ -2859,6 +2878,10 @@ async function boot(): Promise<void> {
         },
         brainDirOf: (connectionId) =>
           brainOfConnection(connectionId)?.path ?? null,
+        ownRepository: (connectionId) => {
+          const c = connections.find(connectionId);
+          return c ? ownRepositoryItem(c) : null;
+        },
         reports: projectReports,
         settings: {
           repo: (id) => repos.find(id),
@@ -2985,6 +3008,7 @@ async function boot(): Promise<void> {
           return link;
         },
         remoteUrl: registeredRemoteUrl,
+        ownPages,
         // A joined project's repositories: fetched by the same queue as the Project view's Fetch.
         projectFetch: (connectionId, items) =>
           fetchQueue
