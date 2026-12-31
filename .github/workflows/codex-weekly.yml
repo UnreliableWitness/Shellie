@@ -1,0 +1,63 @@
+# The newest Codex against the limits of a closed run (src/main/agents/codexLimits.test.ts). CI tries a pinned version,
+# but Codex updates itself on people's computers. No account and no cost: a stand-in plays the model.
+#   limits   installs and runs the newest Codex, code nobody here has read, so it can only read this public repository
+#   tell     opens one issue when it got out; it has the right to do so and runs nothing of Codex
+name: Codex · weekly
+on:
+  schedule:
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codex-weekly
+  cancel-in-progress: false
+
+jobs:
+  limits:
+    name: codex limits (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # No npm cache: what this job leaves in it would be used by others.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm install -g @openai/codex@latest
+      - run: codex --version
+      # tools/ci/codex-weekly-issue.mjs looks for this step by its name.
+      - name: Codex tries to get out
+        timeout-minutes: 10
+        env:
+          SHELLIE_CODEX_PROBE: '1'
+        run: npx vitest run src/main/agents/codexLimits.test.ts
+
+  tell:
+    needs: limits
+    if: ${{ !cancelled() && needs.limits.result != 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: tools/ci
+          persist-credentials: false
+      - name: One issue, unless it is open already
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/ci/codex-weekly-issue.mjs

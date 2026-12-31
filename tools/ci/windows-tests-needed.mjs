@@ -19,7 +19,7 @@ const NO_WINDOWS_TESTS = [
 ];
 
 /** GitHub lists at most 3000 files of a pull request. */
-const MAX_FILES = 3000;
+export const MAX_FILES = 3000;
 
 /** @param {string[]} files changed paths @returns {boolean} */
 export function windowsTestsNeeded(files) {
@@ -27,7 +27,11 @@ export function windowsTestsNeeded(files) {
   return files.some((f) => !NO_WINDOWS_TESTS.some((re) => re.test(f)));
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+/**
+ * Asks a question about the files of the pull request on the command line, and prints the answer.
+ * @param {(files: string[]) => boolean} isNeeded
+ */
+export function answerForPullRequest(isNeeded) {
   let answer = true;
   try {
     const files = execFileSync(
@@ -43,10 +47,13 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     )
       .split('\n')
       .filter(Boolean);
-    answer = windowsTestsNeeded(files);
+    answer = isNeeded(files);
     console.error(`${files.length} changed files`);
   } catch (e) {
     console.error(`Could not list the changed files, running the tests: ${e}`);
   }
   console.log(String(answer));
 }
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href)
+  answerForPullRequest(windowsTestsNeeded);

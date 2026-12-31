@@ -1,0 +1,28 @@
+// Whether a pull request needs the real Codex to try to get out of a closed run (src/main/agents/codexLimits.test.ts):
+// only when it changes what such a run is made of. On main it always runs; the workflow asks this on pull requests.
+//
+//   node tools/ci/codex-limits-needed.mjs <pr number>    prints "true" or "false" (needs gh and GH_TOKEN)
+//
+// When the list cannot be read, or is cut off, the answer is true.
+import { pathToFileURL } from 'node:url';
+import { answerForPullRequest, MAX_FILES } from './windows-tests-needed.mjs';
+
+const CLOSED_RUN = [
+  /^src\/main\/agents\//,
+  /^src\/main\/platform\//,
+  /^src\/main\/paths\.ts$/,
+  // starts and ends the process of a bot's run
+  /^src\/main\/bots\/opencodeBot\.ts$/,
+  /^src\/main\/test-helpers\/codexStandIn\.ts$/,
+  /^tools\/ci\/(codex-limits-needed|windows-tests-needed)\.mjs$/,
+  /^\.github\/workflows\/ci\.yml$/,
+];
+
+/** @param {string[]} files changed paths @returns {boolean} */
+export function codexLimitsNeeded(files) {
+  if (!files.length || files.length >= MAX_FILES) return true;
+  return files.some((f) => CLOSED_RUN.some((re) => re.test(f)));
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href)
+  answerForPullRequest(codexLimitsNeeded);
