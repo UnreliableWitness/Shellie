@@ -73,6 +73,7 @@ describe('the token guide for Azure DevOps', () => {
       ['Code', 'Read & write', 'to download, push and open pull requests'],
       ['Project and Team', 'Read', 'to list your projects'],
       ['Wiki', 'Read', "to read the team's wiki into the brain"],
+      ['Build', 'Read', 'for the bot that repairs builds'],
     ]);
     expect(steps[3]).toContain('Azure DevOps shows it only once');
     await userEvent.click(
@@ -151,6 +152,20 @@ describe('the token guide for Azure DevOps', () => {
     await userEvent.click(check());
     await screen.findByRole('button', { name: 'Use it anyway' });
     expect(onToken).not.toHaveBeenCalled();
+  });
+
+  it('says what a token that will do still lacks before it goes on', async () => {
+    const { onToken } = ado({
+      ...good,
+      lines: [
+        { permission: 'Wiki', state: 'missing', say: 'Read is missing.' },
+      ],
+    });
+    await userEvent.type(field(), 'abc');
+    await userEvent.click(check());
+    expect(await screen.findByText(/Read is missing/)).toBeVisible();
+    expect(onToken).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Use it anyway' })).toBeVisible();
   });
 
   it('says why a token cannot be used, and never shows it', async () => {

@@ -19,6 +19,7 @@ const ADO_TICKS = [
   ['Code', 'Read & write', 'to download, push and open pull requests'],
   ['Project and Team', 'Read', 'to list your projects'],
   ['Wiki', 'Read', "to read the team's wiki into the brain"],
+  ['Build', 'Read', 'for the bot that repairs builds'],
 ];
 const GITHUB_TICKS = [
   ['repo', '', 'to read issues, download, push and open pull requests'],
@@ -44,6 +45,10 @@ function Ticks({ rows }: { rows: string[][] }) {
 }
 
 const MARK = { ok: '✓', 'read-only-checked': '✓', missing: '✗', unknown: '?' };
+
+/** A line the person should read before the token is used. */
+const isDoubt = (l: TokenCheck['lines'][number]): boolean =>
+  l.state === 'missing' || l.state === 'unknown';
 
 /** What a check found: who the token is, then a line per permission. */
 function Lines({ found }: { found: TokenCheck }) {
@@ -88,6 +93,8 @@ type Props = {
       host: 'azure-devops';
       /** Null until the person filled it in. */
       organizationUrl: string | null;
+      /** The project the token is for; without it the check reads the organization's first. */
+      project?: string;
     }
   | { host: 'github'; owner?: string }
 );
@@ -121,7 +128,12 @@ export function TokenGuide(p: Props) {
     const input: TokenCheckInput | null = !ado
       ? { host: 'github', pat: token, ...(p.owner && { owner: p.owner }) }
       : organizationUrl
-        ? { host: 'azure-devops', organizationUrl, pat: token }
+        ? {
+            host: 'azure-devops',
+            organizationUrl,
+            pat: token,
+            ...(p.project && { project: p.project }),
+          }
         : null;
     if (!token || !input) return;
     const n = ++latest.current;
@@ -133,7 +145,7 @@ export function TokenGuide(p: Props) {
       if (n !== latest.current) return;
       setFound(r);
       setError(r.problem);
-      if (r.ok && r.lines.every((l) => l.state !== 'unknown')) onToken(token);
+      if (r.ok && !r.lines.some(isDoubt)) onToken(token);
     } catch (e) {
       if (n === latest.current)
         setError(errorMessage(e).split(token).join('***'));
@@ -145,7 +157,7 @@ export function TokenGuide(p: Props) {
   const doubts =
     found !== null &&
     found.problem === null &&
-    (!found.ok || found.lines.some((l) => l.state === 'unknown'));
+    (!found.ok || found.lines.some(isDoubt));
 
   return (
     <div className="token-guide connect-wide">

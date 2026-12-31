@@ -127,6 +127,7 @@ Make a token for contoso                                      about 2 minutes
      Code               Read & write     to download, push and open pull requests
      Project and Team   Read             to list your projects
      Wiki               Read             to read the team's wiki into the brain
+     Build              Read             for the bot that repairs builds
 4  Choose Create and copy the token. Azure DevOps shows it only once.
 
 Paste it here   [ ••••••••••••••••        ]   [ Check ]

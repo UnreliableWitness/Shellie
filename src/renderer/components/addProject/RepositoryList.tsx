@@ -1,10 +1,10 @@
 import type { RepositoryChoice } from '../../../shared/addProject';
-import type { GithubAuth } from '../../../shared/ipc';
 import { sameGithubProject } from '../../../shared/trackers';
 import type { Connection } from '../../../shared/types';
 import { useStore } from '../../store';
 import { FixSignIn } from '../connect/FixSignIn';
 import { useGithubForm } from '../connect/useGithubForm';
+import type { Picked } from './AddRepository';
 import type { Account } from './useAccounts';
 
 /** The project made from a repository, if there is one. */
@@ -34,7 +34,7 @@ export function RepositoryList({
 }: {
   accounts: Account[];
   search: string;
-  onPick: (auth: GithubAuth, choice: RepositoryChoice) => void;
+  onPick: (way: Picked) => void;
   onOpen: (connectionId: string) => void;
   onAgain: (a: Account) => void;
   onFixed: (said: string) => void;
@@ -88,7 +88,7 @@ function AccountPart({
   account: Account;
   rows: RepositoryChoice[];
   connections: readonly Connection[];
-  onPick: (auth: GithubAuth, choice: RepositoryChoice) => void;
+  onPick: (way: Picked) => void;
   onOpen: (connectionId: string) => void;
   onAgain: (a: Account) => void;
   onFixed: (said: string) => void;
@@ -163,7 +163,9 @@ function AccountPart({
                   <button
                     type="button"
                     className="repo-choice"
-                    onClick={() => onPick(a.auth, r)}
+                    onClick={() =>
+                      onPick({ auth: a.auth, login: a.login, choice: r })
+                    }
                   >
                     <span className="repo-choice-name">{name}</span>
                     <span className="muted small">{kind}</span>

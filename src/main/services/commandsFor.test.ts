@@ -478,13 +478,38 @@ describe('a repository added by its link asks first', () => {
     const g = await commandsFor(same.repo, same.deps);
     expect(g.gate.state).toBe('accepted');
     expect(g.config.setup).toEqual(['npm ci']);
-    expect(g.config.apm).toBeUndefined();
+    // It has no apm.yml now: a later one is not covered by this yes.
+    expect(g.config.apm).toBe(false);
 
     const other = asks(null, { acceptedCommands });
     writeFileSync(path.join(other.r, '.shellie.yml'), 'setup: [other]\n');
     const h = await commandsFor(other.repo, other.deps);
     expect(h.gate.state).toBe('waiting');
     expect(h.config.setup).toEqual(['npm ci']);
+  });
+
+  it('asks again for an apm.yml that came after the yes, and never installs it before', async () => {
+    const yes = {
+      setup: ['npm ci'],
+      run: null,
+      apm: null,
+      at: '2026-12-31T00:00:00.000Z',
+    };
+    const later = asks(null, { acceptedCommands: yes });
+    writeFileSync(path.join(later.r, 'package-lock.json'), '{}');
+    writeFileSync(path.join(later.r, 'apm.yml'), 'name: x\n');
+    const g = await commandsFor(later.repo, later.deps);
+    expect(g.gate.state).toBe('waiting');
+    expect(g.packages).toBe(true);
+    expect(g.config).toMatchObject({ setup: ['npm ci'], apm: false });
+
+    const shown = asks(null, { acceptedCommands: { ...yes, packages: true } });
+    writeFileSync(path.join(shown.r, 'package-lock.json'), '{}');
+    writeFileSync(path.join(shown.r, 'apm.yml'), 'name: x\n');
+    const h = await commandsFor(shown.repo, shown.deps);
+    expect(h.gate.state).toBe('accepted');
+    expect(h.packages).toBeUndefined();
+    expect(h.config.apm).toBeUndefined();
   });
 
   it('does not run a default nobody accepted', async () => {

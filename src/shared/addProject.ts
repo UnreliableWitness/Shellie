@@ -13,6 +13,8 @@ export type RepositoryChoice = {
   defaultBranch: string;
   /** False when issues are switched off for it on GitHub. */
   issues: boolean;
+  /** Whether the sign-in may push to it. */
+  mayPush: boolean;
   pushedAt: string | null;
 };
 

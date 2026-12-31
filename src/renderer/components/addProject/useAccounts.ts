@@ -103,6 +103,16 @@ export function useAccounts() {
     };
   }, [load]);
 
+  // Main holds one sign-in and lets go of it for the next: its rows would no longer add anything.
+  useEffect(
+    () =>
+      api().on('github:connect:state', (s) => {
+        if (s.state !== 'signed-in')
+          setAccounts((all) => all && all.filter((a) => !('signIn' in a.auth)));
+      }),
+    [],
+  );
+
   const signedIn = useCallback(
     (auth: GithubAuth) => {
       const a = account(HERE, null, auth, null);

@@ -224,6 +224,15 @@ describe('a repository that asks first', () => {
       next: NEW,
       packages: true,
     });
-    expect(await acceptReviewed(d, 'r1', NEW)).toMatchObject({ ok: true });
+    // An apm.yml that arrived after the person looked is not accepted along.
+    expect(await acceptReviewed(d, 'r1', NEW)).toEqual({
+      ok: false,
+      reason: AGAIN,
+    });
+    expect(w.stored).toEqual([]);
+    expect(await acceptReviewed(d, 'r1', NEW, true)).toMatchObject({
+      ok: true,
+    });
+    expect(w.stored).toEqual([{ ...NEW, packages: true }]);
   });
 });

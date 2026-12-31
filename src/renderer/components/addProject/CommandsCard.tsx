@@ -85,6 +85,7 @@ export function CommandsCard({
         'project:acceptCommands',
         repoId,
         review.next,
+        review.packages,
       );
       trackBrain('project-commands-accept', {
         outcome: r.ok ? 'done' : 'refused',

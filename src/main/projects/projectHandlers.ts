@@ -239,9 +239,9 @@ export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
       const c = d.commands;
       return c ? forCard(() => commandsReviewOf(c, repoId)) : null;
     },
-    'project:acceptCommands': async (repoId, seen) =>
+    'project:acceptCommands': async (repoId, seen, packages) =>
       d.commands
-        ? acceptReviewed(d.commands, repoId, seen)
+        ? acceptReviewed(d.commands, repoId, seen, packages)
         : { ok: false, reason: NO_ACCEPT },
     'project:keptFiles': async (repoId) => {
       const l = d.localFiles;

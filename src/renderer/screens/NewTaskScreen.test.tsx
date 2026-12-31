@@ -1410,7 +1410,11 @@ describe('NewTaskScreen: from a dream', () => {
     );
     expect(
       calls.find((c) => c.channel === 'project:acceptCommands')?.args,
-    ).toEqual(['r1', { setup: ['npm ci', 'new'], run: {}, apm: null }]);
+    ).toEqual([
+      'r1',
+      { setup: ['npm ci', 'new'], run: {}, apm: null },
+      undefined,
+    ]);
     act(() => emit('repos:changed', useStore.getState().repos));
     // The new list, with what the person had typed and unticked.
     expect(await screen.findByLabelText('new')).toBeChecked();

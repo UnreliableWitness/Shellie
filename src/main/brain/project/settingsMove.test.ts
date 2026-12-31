@@ -174,6 +174,38 @@ describe('moveSettings', () => {
     ).resolves.toBeUndefined();
   });
 
+  it('keeps a yes to what Shellie adds itself, in a repository that asks first', async () => {
+    await writeYml('run:\n  dev: x\n');
+    const asking = {
+      repo: () =>
+        repo({
+          asksFirst: true,
+          acceptedCommands: {
+            setup: ['npm ci'],
+            run: { dev: 'x' },
+            apm: null,
+            at: '2026-12-31T10:00:00Z',
+          },
+        }),
+    };
+    expect(await moveSettings(deps(asking), 'c1', 'r1')).toEqual({ ok: true });
+    expect(accepted[0].commands).toEqual({
+      setup: ['npm ci'],
+      run: { dev: 'x' },
+      apm: null,
+    });
+  });
+
+  it('a move without a yes accepts only what the file says, in a repository that asks first', async () => {
+    await writeYml('run:\n  dev: x\n');
+    await moveSettings(
+      deps({ repo: () => repo({ asksFirst: true }) }),
+      'c1',
+      'r1',
+    );
+    expect(accepted[0].commands).toEqual({ run: { dev: 'x' } });
+  });
+
   it('refuses a file that does not parse, with its error', async () => {
     await writeYml('setup: [\n');
     const r = await moveSettings(deps(), 'c1', 'r1');

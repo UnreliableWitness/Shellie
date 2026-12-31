@@ -382,4 +382,13 @@ describe('connectionForRemote', () => {
       ])?.id,
     ).toBe('b');
   });
+  it('never links another repository to a project made from one', () => {
+    const kwito = {
+      ...gh('k'),
+      github: { owner: 'acme', repository: 'kwito' },
+    };
+    const web = 'git@github.com:acme/web.git';
+    expect(connectionForRemote(web, [kwito], [])).toBeNull();
+    expect(connectionForRemote(web, [kwito, gh('a')], [])?.id).toBe('a');
+  });
 });

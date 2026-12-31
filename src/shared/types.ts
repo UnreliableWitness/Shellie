@@ -396,6 +396,8 @@ const RepoObjectSchema = z.object({
         .union([z.literal(false), z.array(z.string())])
         .nullable()
         .optional(),
+      /** The agent packages of its own `apm.yml` were shown and accepted too (only asked of one that asks first). */
+      packages: z.boolean().optional(),
       at: z.string(),
     })
     .optional(),

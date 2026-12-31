@@ -929,7 +929,7 @@ describe('ComputerTodos: commands and local files', () => {
       await within(card).findByRole('button', { name: 'Accept' }),
     );
     expect(t.calls('project:acceptCommands')).toEqual([
-      ['r-api', { setup: ['new'], run: null, apm: null }],
+      ['r-api', { setup: ['new'], run: null, apm: null }, undefined],
     ]);
     expect(t.actions()).toContainEqual({
       action: 'project-computer-fix',

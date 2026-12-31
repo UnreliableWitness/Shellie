@@ -62,6 +62,7 @@ type ApiRepository = {
   has_issues?: boolean;
   archived?: boolean;
   pushed_at: string | null;
+  permissions?: { push?: boolean };
 };
 
 const choiceOf = (r: ApiRepository): RepositoryChoice => ({
@@ -72,6 +73,7 @@ const choiceOf = (r: ApiRepository): RepositoryChoice => ({
   address: r.clone_url,
   defaultBranch: r.default_branch ?? 'main',
   issues: r.has_issues !== false,
+  mayPush: r.permissions?.push === true,
   pushedAt: r.pushed_at,
 });
 

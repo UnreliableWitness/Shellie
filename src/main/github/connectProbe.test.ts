@@ -275,6 +275,7 @@ describe('repositories', () => {
           address: 'https://github.com/acme/kwito.git',
           defaultBranch: 'main',
           issues: true,
+          mayPush: false,
           pushedAt: '2026-12-30T10:00:00Z',
         },
         expect.objectContaining({

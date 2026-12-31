@@ -36,10 +36,23 @@ export function GithubSignInStep({
   const signedIn = useRef(onSignedIn);
   signedIn.current = onSignedIn;
 
+  // Left while GitHub is waited for: nothing would take that sign-in any more.
+  const waiting = useRef(false);
+  useEffect(
+    () => () => {
+      if (waiting.current)
+        void api()
+          .invoke('github:connect:cancel')
+          .catch(() => undefined);
+    },
+    [],
+  );
+
   useEffect(
     () =>
       api().on('github:connect:state', (s) => {
         if (s.state === 'waiting') return;
+        waiting.current = false;
         setCode(null);
         setNote(
           s.state === 'idle' || s.state === 'signed-in' ? null : s.message,
@@ -52,9 +65,11 @@ export function GithubSignInStep({
   const start = async () => {
     setBusy(true);
     setNote(null);
+    waiting.current = true;
     try {
       setCode((await api().invoke('github:connect:start')).userCode);
     } catch (e) {
+      waiting.current = false;
       setNote(errorMessage(e));
     } finally {
       setBusy(false);
@@ -63,6 +78,7 @@ export function GithubSignInStep({
 
   const cancel = () => {
     setCode(null);
+    waiting.current = false;
     void api()
       .invoke('github:connect:cancel')
       .catch(() => undefined);

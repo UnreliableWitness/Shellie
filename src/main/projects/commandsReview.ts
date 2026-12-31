@@ -25,7 +25,10 @@ export type CommandsReviewDeps = {
    */
   shown?: (repo: Repo) => Promise<Pick<GatedConfig, 'gate' | 'packages'>>;
   /** `RepoRegistry.acceptCommands`. */
-  accept: (repoId: string, commands: Partial<PageCommands>) => Promise<unknown>;
+  accept: (
+    repoId: string,
+    commands: Partial<PageCommands> & { packages?: boolean },
+  ) => Promise<unknown>;
   /**
    * The open tasks set up while the repository's setup waited (`Task.setup.waitedRepos`): their names, and whether
    * each has a Setup tab of the repository to restart.
@@ -76,23 +79,30 @@ export async function acceptReviewed(
   d: CommandsReviewDeps,
   repoId: unknown,
   seen: unknown,
+  /** The person was shown that its agent packages (`apm.yml`) come with the yes. */
+  seenPackages?: unknown,
 ): Promise<AcceptResult> {
   const repo = typeof repoId === 'string' ? d.repo(repoId) : undefined;
   if (!repo)
     return { ok: false, reason: 'This repository is no longer in Shellie.' };
-  const { config, gate } = await d.gated(repo);
+  const { config, gate, packages } = await d.gated(repo);
   const page = config.pageCommands;
   const waited = setupWaits(repo, gate) && !!page?.setup?.length;
   if (
     !page ||
     !seen ||
     typeof seen !== 'object' ||
-    !sameExact(shownOf(page, repo), seen)
+    !sameExact(shownOf(page, repo), seen) ||
+    (packages && seenPackages !== true)
   )
     return { ok: false, reason: CHANGED_AGAIN };
   // The page's own values are stored, never the ones the window sent; a field nobody accepted stays absent.
   const { at: _, ...before } = repo.acceptedCommands ?? { at: '' };
-  await d.accept(repo.id, { ...before, ...shownOf(page, repo) });
+  await d.accept(repo.id, {
+    ...before,
+    ...shownOf(page, repo),
+    ...(packages && { packages }),
+  });
   safeEvent(() => d.event?.('commands.accepted', { source: 'review' }));
   d.changed();
   const note = waited ? setupByHandSentence(d.waited?.(repo.id) ?? []) : null;

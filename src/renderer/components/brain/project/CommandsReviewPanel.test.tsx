@@ -27,7 +27,7 @@ function setup(review: CommandsReview | null, over: FakeHandlers = {}) {
     accepts: () =>
       fake.calls
         .filter((c) => c.channel === 'project:acceptCommands')
-        .map((c) => c.args),
+        .map((c) => c.args.filter((a) => a !== undefined)),
     now: (r: CommandsReview | null) => (current = r),
     open: async () =>
       userEvent.click(

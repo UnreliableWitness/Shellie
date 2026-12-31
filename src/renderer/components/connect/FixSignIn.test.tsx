@@ -90,6 +90,27 @@ describe('Fix sign-in', () => {
     );
   });
 
+  it('stops a sign-in that still waits when it is left', async () => {
+    const { calls } = installFakeApi({
+      'github:connect:start': () =>
+        ({ userCode: 'AB-12', verificationUri: 'x' }) as never,
+      'github:connect:cancel': () => undefined,
+    });
+    const { unmount } = render(
+      <FixSignIn
+        connection={github}
+        onFixed={() => undefined}
+        onClose={() => undefined}
+      />,
+    );
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Sign in with GitHub' }),
+    );
+    await screen.findByText('AB-12');
+    unmount();
+    expect(calls.some((c) => c.channel === 'github:connect:cancel')).toBe(true);
+  });
+
   it('stays open and says why when nothing was fixed', async () => {
     const { emit, onFixed } = open(github, () => ({
       fixed: [],
@@ -110,6 +131,12 @@ describe('Fix sign-in', () => {
     await userEvent.type(screen.getByLabelText('Personal access token'), 'abc');
     await userEvent.click(screen.getByRole('button', { name: 'Check' }));
     await waitFor(() => expect(onFixed).toHaveBeenCalled());
+    expect(calls.find((c) => c.channel === 'token:check')?.args[0]).toEqual({
+      host: 'azure-devops',
+      organizationUrl: 'https://dev.azure.com/contoso',
+      pat: 'abc',
+      project: 'Webshop',
+    });
     expect(
       calls.find((c) => c.channel === 'connections:fixSignIn')?.args,
     ).toEqual(['c2', { pat: 'abc' }, undefined]);

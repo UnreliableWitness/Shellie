@@ -112,6 +112,7 @@ export function FixSignIn({
           <TokenGuide
             host="azure-devops"
             organizationUrl={connection.organizationUrl}
+            project={connection.project}
             onToken={(pat) => void fix({ pat })}
           />
           {error && (

@@ -218,7 +218,8 @@ async function askingFirst(
     own.packages &&
     page.apm === null &&
     overrides.apm === undefined &&
-    accepted === null;
+    // A yes covers only what was shown: an `apm.yml` that came later asks again.
+    !accepted?.packages;
   const { autoAccept: _, ...decided } = commandsGate({
     page,
     accepted,
@@ -227,9 +228,11 @@ async function askingFirst(
   });
   const gate: Gate = unread
     ? { state: 'file' }
-    : packages
+    : packages && !accepted
       ? { state: 'never', next: page }
-      : decided;
+      : packages && decided.state === 'accepted'
+        ? { state: 'waiting', use: decided.use, next: page }
+        : decided;
   const out: EffectiveConfig = {
     ...config,
     fromPage: true,
@@ -240,8 +243,10 @@ async function askingFirst(
   if (overrides.apm === undefined) {
     const apm = accepted?.apm;
     if (!accepted || (page.apm !== null && !apm)) out.apm = false;
-    else if (apm === null || apm === undefined) delete out.apm;
-    else out.apm = apm;
+    else if (apm !== null && apm !== undefined) out.apm = apm;
+    // Its own `apm.yml` installs only after a yes that showed it.
+    else if (accepted.packages) delete out.apm;
+    else out.apm = false;
   }
   return {
     config: out,

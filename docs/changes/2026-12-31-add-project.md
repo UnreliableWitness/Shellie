@@ -46,5 +46,7 @@ and the projects after a restart.
 - Azure DevOps still has its own page; Add project leads there with the organization filled in. Get started is unchanged too.
 - Two projects of one owner cannot have the same name.
 - Azure DevOps does not tell whether a token may write. The line says "can read; writing is not checked".
+- When an older Shellie saves the projects and drops that one is a repository, a newer one does not take that back from
+  the brain. The project then shows the owner's issues; adding it again puts it right.
 - Nothing warns a week before a GitHub token ends.
 - On an Azure DevOps project, Update token no longer replaces the token of the organization's projects that still work.

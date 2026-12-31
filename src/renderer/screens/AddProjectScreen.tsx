@@ -1,8 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  parseProjectLink,
-  type RepositoryChoice,
-} from '../../shared/addProject';
+import { parseProjectLink } from '../../shared/addProject';
 import { errorMessage } from '../../shared/errors';
 import type { GithubAuth } from '../../shared/ipc';
 import type { Connection } from '../../shared/types';
@@ -40,7 +37,7 @@ export function AddProjectScreen() {
   );
   const { accounts, read, reload, signedIn } = useAccounts();
   const [text, setText] = useState('');
-  const [picked, setPicked] = useState<Picked | null>(null);
+  const [picked, setPicked] = useState<Picked[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** The repository of a link no sign-in here reaches. */
   const [unreached, setUnreached] = useState<Wanted | null>(null);
@@ -66,45 +63,49 @@ export function AddProjectScreen() {
     [go],
   );
 
-  const pick = useCallback((auth: GithubAuth, choice: RepositoryChoice) => {
+  const pick = useCallback((ways: Picked[]) => {
     setError(null);
     setUnreached(null);
-    setPicked({ auth, choice });
+    setPicked(ways);
   }, []);
 
   const link = parseProjectLink(text);
-  const auths = accounts?.map((a) => a.auth);
-  const known = useRef(auths);
-  known.current = auths;
+  const known = useRef(accounts);
+  known.current = accounts;
   const wanted =
     link && link !== 'other' && link.kind === 'github' ? link : null;
   const wantedKey = wanted && `${wanted.owner}/${wanted.name}`;
   const ready = accounts !== null;
 
-  /** Asks each sign-in for the repository; the first that reaches it picks it. */
+  /** Asks every sign-in for the repository. A public one answers all of them: the ones that may push come first. */
   const find = useCallback(
-    async (w: Wanted, using: GithubAuth[]) => {
+    async (w: Wanted, using: { auth: GithubAuth; login: string | null }[]) => {
       const n = ++latest.current;
       setFinding(w);
       setUnreached(null);
       setError(null);
       let why: string | null = null;
-      for (const auth of using)
-        try {
-          const choice = await api().invoke(
-            'addProject:find',
-            auth,
-            w.owner,
-            w.name,
-          );
-          if (n !== latest.current) return;
-          setFinding(null);
-          return pick(auth, choice);
-        } catch (e) {
-          if (n !== latest.current) return;
-          why = errorMessage(e);
-        }
+      const found = await Promise.all(
+        using.map(({ auth, login }) =>
+          api()
+            .invoke('addProject:find', auth, w.owner, w.name)
+            .then(
+              (choice): Picked[] => [{ auth, login, choice }],
+              (e: unknown): Picked[] => {
+                why ??= errorMessage(e);
+                return [];
+              },
+            ),
+        ),
+      );
+      if (n !== latest.current) return;
       setFinding(null);
+      const ways = found.flat();
+      if (ways.length > 0)
+        return pick([
+          ...ways.filter((x) => x.choice.mayPush),
+          ...ways.filter((x) => !x.choice.mayPush),
+        ]);
       setError(why);
       setUnreached(w);
     },
@@ -128,7 +129,7 @@ export function AddProjectScreen() {
   const onSignedIn = (auth: GithubAuth) => {
     setSigning(false);
     signedIn(auth);
-    if (unreached) void find(unreached, [auth]);
+    if (unreached) void find(unreached, [{ auth, login: null }]);
   };
 
   const back = () =>
@@ -140,8 +141,8 @@ export function AddProjectScreen() {
         <PageHeader title="Add project" />
         <div className="page-body add-project">
           <AddRepository
-            key={`${picked.choice.owner}/${picked.choice.name}`}
-            picked={picked}
+            key={`${picked[0].choice.owner}/${picked[0].choice.name}`}
+            ways={picked}
             onChange={() => {
               setPicked(null);
               setText('');
@@ -229,7 +230,7 @@ export function AddProjectScreen() {
           <RepositoryList
             accounts={accounts}
             search={text}
-            onPick={pick}
+            onPick={(way) => pick([way])}
             onOpen={open}
             onAgain={(a) => void read(a)}
             onFixed={(said) => {

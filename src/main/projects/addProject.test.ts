@@ -34,6 +34,7 @@ const KWITO: RepositoryChoice = {
   address: 'https://github.com/acme/kwito.git',
   defaultBranch: 'develop',
   issues: true,
+  mayPush: true,
   pushedAt: null,
 };
 
@@ -51,6 +52,7 @@ function setup(
     connections?: Connection[];
     repos?: Repo[];
     remotes?: Record<string, string>;
+    addFails?: string;
   } = {},
 ) {
   const connections = [...(o.connections ?? [])];
@@ -94,9 +96,10 @@ function setup(
       list: () => repos,
       setConnection: async (id, connectionId) => {
         linked.push([id, connectionId]);
-        return repos.find((r) => r.id === id)!;
+        return repos.find((r) => r.id === id) ?? repo({ id });
       },
       add: async (folder, options) => {
+        if (o.addFails) throw new Error(o.addFails);
         added.push({ folder, connectionId: options?.connectionId });
         return repo({ path: folder });
       },
@@ -289,8 +292,20 @@ describe('addProject:add', () => {
       remotes: { '/mine/k': 'git@github.com:acme/kwito.git' },
     });
     expect((await t.add({ folder: '/mine/k' })).repository).toBe('here');
-    expect(t.added).toEqual([{ folder: '/mine/k', connectionId: 'new1' }]);
+    expect(t.added).toEqual([{ folder: '/mine/k', connectionId: undefined }]);
+    expect(t.linked).toEqual([['r1', 'new1']]);
     expect(t.queued).toEqual([]);
+  });
+
+  it('makes no project when the folder cannot be taken in', async () => {
+    const t = setup({
+      remotes: { '/mine/k': 'git@github.com:acme/kwito.git' },
+      addFails: 'k: .shellie.yml is not valid YAML',
+    });
+    await expect(t.add({ folder: '/mine/k' })).rejects.toThrow(
+      'not valid YAML',
+    );
+    expect(t.saved).toEqual([]);
   });
 
   it('refuses a folder of another repository with both addresses, and one without a git address', async () => {

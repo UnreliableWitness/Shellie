@@ -10,22 +10,30 @@ import { GithubBoardField } from '../connect/GithubBoardField';
 import { LinkedText } from '../connect/LinkedText';
 import { AddSteps } from './AddSteps';
 
-export type Picked = { auth: GithubAuth; choice: RepositoryChoice };
+/** A repository as one sign-in reaches it. */
+export type Picked = {
+  auth: GithubAuth;
+  /** Null for a sign-in GitHub has not named yet. */
+  login: string | null;
+  choice: RepositoryChoice;
+};
 type Here = Channels['addProject:state']['result'];
 type Boards = Channels['github:connect:boards']['result'];
 type Added = Channels['addProject:add']['result'];
 
 /** The repository that was picked: its name, the choices that are folded, Add project and what follows it. */
 export function AddRepository({
-  picked,
+  ways,
   onChange,
   onOpen,
 }: {
-  picked: Picked;
+  /** The sign-ins that reach it, the best first. */
+  ways: Picked[];
   onChange: () => void;
   onOpen: (connectionId: string) => void;
 }) {
-  const { auth, choice } = picked;
+  const [way, setWay] = useState(0);
+  const { auth, login, choice } = ways[way];
   const id = useId();
   const connections = useStore((s) => s.connections);
   const repos = useStore((s) => s.repos);
@@ -55,7 +63,7 @@ export function AddRepository({
     return () => {
       live = false;
     };
-  }, [choice]);
+  }, [choice.owner, choice.name]);
 
   useEffect(() => {
     if (!more) return;
@@ -196,6 +204,38 @@ export function AddRepository({
             disabled={busy}
             onChange={(e) => setTitle(e.target.value)}
           />
+          {ways.length > 1 ? (
+            <>
+              <label htmlFor={`${id}-account`}>Account</label>
+              <select
+                id={`${id}-account`}
+                className="field"
+                value={way}
+                disabled={busy}
+                onChange={(e) => {
+                  setWay(Number(e.target.value));
+                  setBoards(null);
+                  setBoard(null);
+                }}
+              >
+                {ways.map((w, i) => (
+                  <option key={i} value={i}>
+                    {w.login ?? 'The account you just signed in with'}
+                  </option>
+                ))}
+              </select>
+            </>
+          ) : (
+            login && (
+              <p className="muted small">Signed in to GitHub as {login}.</p>
+            )
+          )}
+          {!choice.mayPush && (
+            <p className="connect-warn">
+              This account may read {choice.name}, but not push to it. Tasks
+              cannot hand in their work.
+            </p>
+          )}
           <details
             onToggle={(e) => e.currentTarget.open && setMore(true)}
             className="add-project-choices"

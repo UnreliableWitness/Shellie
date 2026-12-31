@@ -327,6 +327,11 @@ describe('RepoRegistry', () => {
     expect(
       new RepoRegistry(again, new GitClient()).get(repo.id).acceptedCommands,
     ).toEqual(set.acceptedCommands);
+    // A yes to its agent packages stands when only commands are accepted after it.
+    await reg.acceptCommands(repo.id, { ...commands, packages: true });
+    expect(
+      (await reg.acceptCommands(repo.id, commands)).acceptedCommands?.packages,
+    ).toBe(true);
     const none = await reg.acceptCommands(repo.id, {
       setup: null,
       run: null,

@@ -168,6 +168,8 @@ export function createAddProjectHandlers(
               `That folder is ${remote.identity}, not ${item.identity}.`,
             );
         }
+        // Before the project is saved: a folder that cannot be taken in leaves nothing half made.
+        const own = here ?? (folder ? await d.repos.add(folder) : null);
         const connection = await d.saveConnection(
           {
             provider: 'github',
@@ -181,11 +183,9 @@ export function createAddProjectHandlers(
         );
         d.forgetSignIn();
         const uses = here ? 'linked' : folder ? 'folder' : 'download';
-        if (here) await d.repos.setConnection(here.id, connection.id);
-        else if (folder)
-          await d.repos.add(folder, { connectionId: connection.id });
+        if (own) await d.repos.setConnection(own.id, connection.id);
         else await d.fetch(connection.id, [item]);
-        if (here || folder) d.reposChanged();
+        if (own) d.reposChanged();
         d.event('project.added', { uses, board: board !== null });
         return {
           connection,

@@ -88,8 +88,8 @@ export function connectionForRemote<
       c.provider === 'github' &&
       c.github?.owner.toLowerCase() === gh.owner.toLowerCase(),
   );
-  if (owners.length <= 1) return owners[0] ?? null;
   const name = gh.name.toLowerCase();
+  const wide = owners.filter((c) => !c.github?.repository);
   return (
     owners.find((c) => c.github?.repository?.toLowerCase() === name) ??
     owners.find((c) =>
@@ -97,7 +97,8 @@ export function connectionForRemote<
         (r) => r.connectionId === c.id && r.name.toLowerCase() === name,
       ),
     ) ??
-    null
+    // A project made from one repository takes no other by itself.
+    (wide.length === 1 ? wide[0] : null)
   );
 }
 

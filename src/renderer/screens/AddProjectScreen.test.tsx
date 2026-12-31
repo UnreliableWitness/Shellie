@@ -44,6 +44,7 @@ const repository = (
   address: `https://github.com/${over.owner ?? 'anna'}/${name}.git`,
   defaultBranch: 'main',
   issues: true,
+  mayPush: true,
   pushedAt: null,
   ...over,
 });
@@ -203,6 +204,17 @@ describe('the list', () => {
     ).toHaveLength(1);
   });
 
+  it('drops the rows of a sign-in that main let go of', async () => {
+    const { emit } = open({}, []);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Sign in to GitHub' }),
+    );
+    act(() => emit('github:connect:state', { state: 'signed-in' } as never));
+    await pick(/^kwito/);
+    act(() => emit('github:connect:state', { state: 'waiting' } as never));
+    expect(screen.queryByRole('button', { name: /^kwito/ })).toBeNull();
+  });
+
   it('tries an account again that could not be reached', async () => {
     let n = 0;
     open({
@@ -260,6 +272,40 @@ describe('a pasted link', () => {
     await userEvent.click(box());
     await userEvent.paste('https://github.com/other/thing');
     expect(await screen.findByLabelText('Name')).toHaveValue('thing');
+  });
+
+  it('takes the account that may push, says which, and lets the person choose', async () => {
+    const two = [project(), project({ id: 'c2', userUniqueName: 'work' })];
+    const { calls } = open(
+      {
+        'addProject:sources': () => [
+          { connectionId: 'c1', login: 'anna', host: 'github' },
+          { connectionId: 'c2', login: 'work', host: 'github' },
+        ],
+        'addProject:repositories': (auth) => ({
+          ...answer([]),
+          login:
+            'connectionId' in auth && auth.connectionId === 'c2'
+              ? 'work'
+              : 'anna',
+        }),
+        'addProject:find': (auth, owner, name) =>
+          repository(name, {
+            owner,
+            mayPush: 'connectionId' in auth && auth.connectionId === 'c2',
+          }),
+      },
+      two,
+    );
+    await userEvent.click(box());
+    await userEvent.paste('https://github.com/acme/open');
+    const account = await screen.findByLabelText('Account');
+    expect(account).toHaveDisplayValue('work');
+    await userEvent.click(await addButton());
+    await screen.findByText('Project added');
+    expect(
+      calls.find((c) => c.channel === 'addProject:add')?.args[0],
+    ).toMatchObject({ auth: { connectionId: 'c2' } });
   });
 
   it('says what Shellie works with', async () => {
@@ -513,7 +559,7 @@ describe('the commands of a new repository', () => {
     );
     expect(
       calls.find((c) => c.channel === 'project:acceptCommands')?.args,
-    ).toEqual(['r9', { setup: ['npm ci'], run: null, apm: null }]);
+    ).toEqual(['r9', { setup: ['npm ci'], run: null, apm: null }, undefined]);
     expect(
       calls.find((c) => c.channel === 'project:saveSettings')?.args[3],
     ).toMatchObject({ setupCommands: ['npm ci'] });

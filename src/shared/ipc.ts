@@ -1723,11 +1723,12 @@ export type Channels = {
     result: CommandsReview | null;
   };
   /**
-   * A person accepts a repository's commands on this computer: `seen` is `CommandsReview.next` exactly as shown.
+   * A person accepts a repository's commands on this computer: `seen` is `CommandsReview.next` exactly as shown,
+   * `packages` its `packages`.
    * Refused with a sentence when the page no longer says that. Broadcasts `repos:changed`. `note`: what is left to do.
    */
   'project:acceptCommands': {
-    args: [repoId: string, seen: ShownCommands];
+    args: [repoId: string, seen: ShownCommands, packages?: boolean];
     result: AcceptResult;
   };
   /**
