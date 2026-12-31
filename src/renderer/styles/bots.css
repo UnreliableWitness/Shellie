@@ -1744,6 +1744,10 @@ ul.bot-record-ends {
 .bot-table-box > .bot-runs td:nth-child(3) {
   width: 26%;
 }
+/* The agent and its model on two lines at most: a Codex name (gpt-5.6-luna) breaks at each of its dashes. */
+.bot-table-box > .bot-runs td:nth-child(4) {
+  min-width: 140px;
+}
 .bot-run-item > .bot-run-open {
   max-width: 100%;
 }
