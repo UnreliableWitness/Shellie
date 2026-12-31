@@ -303,15 +303,33 @@ describe('closedCodex', () => {
   it.each([null, SESSION])(
     'gives a run without rules no tools and says nothing of them, session: %s',
     async (resume) => {
-      await call(async (s) => say(s, [started, ...recorded('good').slice(1)]), {
-        rules: null,
-        resume,
-      });
+      await call(
+        async (s) =>
+          say(s, [
+            started,
+            ...recorded('good')
+              .slice(1)
+              .filter((line) => !line.includes('mcp_tool_call')),
+          ]),
+        {
+          rules: null,
+          resume,
+        },
+      );
       expect(seen!.o.input).toBe('the-prompt');
       expect(seen!.args.join(' ')).not.toContain('mcp_servers');
       expect(seen!.token).toBe('');
     },
   );
+
+  it('starts nothing when a rule is not written well, and says so', async () => {
+    const closed = [{ folder: work, read: ['/keys'] }];
+    const rules = { base: work, read: [work], write: [], closed };
+    const e = await why(call(async () => '', { rules }));
+    expect(e.reason).toBe('Shellie could not start its tools for Codex');
+    expect(e.detail).toContain('/keys');
+    expect(seen).toBeNull();
+  });
 
   it('has no extra tools without rules, by its types', () => {
     type O = Parameters<typeof closedCodex>[1];

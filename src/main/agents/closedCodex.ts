@@ -136,24 +136,22 @@ export async function closedCodex(
     onUsing?: (requests: Sized[]) => void;
   } & Reach,
 ): Promise<{ sessionId: string | null; text: string; requests: Sized[] }> {
-  const heard = codexListener();
+  const heard = codexListener(o.rules !== null);
   const ending = new AbortController();
   const signal = AbortSignal.any([o.signal, ending.signal]);
   let server: ToolServer | null = null;
   let prompt = o.prompt;
   if (o.rules) {
-    const tools = [...fileTools(o.rules), ...(o.extraTools ?? [])];
-    prompt = `${howToReachFiles(tools)}\n\n${o.prompt}`;
-    server = await startToolServer({
-      name: 'shellie',
-      tools,
-      signal,
-    }).catch((e: unknown) => {
+    try {
+      const tools = [...fileTools(o.rules), ...(o.extraTools ?? [])];
+      prompt = `${howToReachFiles(tools)}\n\n${o.prompt}`;
+      server = await startToolServer({ name: 'shellie', tools, signal });
+    } catch (e) {
       throw new BotCallFailed(
         `Shellie could not start its tools for ${NAME}`,
         errorMessage(e),
       );
-    });
+    }
   }
   const tell = (requests: Sized[]) => {
     try {

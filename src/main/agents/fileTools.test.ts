@@ -712,6 +712,39 @@ describe('files closed for reading', () => {
         );
   });
 
+  it('lets other work go on in a folder of very many files', async () => {
+    let looked = 0;
+    let most = 0;
+    const entries = Array.from({ length: 20_000 }, (_, i) => ({
+      name: `f${i}.txt`,
+      isDirectory: () => false,
+      isSymbolicLink: () => false,
+      isFile: () => {
+        most = Math.max(most, ++looked);
+        return true;
+      },
+    }));
+    const readdir = vi
+      .spyOn(fs, 'readdir')
+      .mockResolvedValueOnce(entries as never);
+    let isDone = false;
+    const other = (async () => {
+      while (!isDone) {
+        await new Promise((next) => setImmediate(next));
+        looked = 0;
+      }
+    })();
+    try {
+      expect(await text('list_files', {}, repo)).toContain('of 20000 files');
+    } finally {
+      isDone = true;
+      readdir.mockRestore();
+      await other;
+    }
+    // Counted, since a slow computer says nothing with its time.
+    expect(most).toBeLessThanOrEqual(500);
+  });
+
   it('write_file, edit_file and remove_file refuse them too', async () => {
     const r: FolderRules = { ...repo, write: [work], canRemove: true };
     const no = failed('This file may not be read or changed.');

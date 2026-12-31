@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { globMatcher } from './glob';
+import { choicesOf, globMatcher, globTrails } from './glob';
 
 describe('globMatcher', () => {
   it.each([
@@ -47,5 +47,40 @@ describe('globMatcher', () => {
     expect(globMatcher('{1..3000000}')!('1')).toBe(false);
     expect(globMatcher('{a,b}'.repeat(50))).toBeNull();
     expect(Date.now() - start).toBeLessThan(1000);
+  });
+});
+
+describe('globTrails', () => {
+  const names = ['a', 'b', 'ab', '.env'];
+  const paths = [1, 2, 3, 4].flatMap((depth) =>
+    Array.from({ length: names.length ** depth }, (_, n) =>
+      Array.from(
+        { length: depth },
+        (_, i) => names[Math.floor(n / names.length ** i) % names.length]!,
+      ),
+    ),
+  );
+
+  it.each([
+    'a',
+    'a/b',
+    'a/**',
+    '**/a/b',
+    '**/.env',
+    'a/**/b',
+    'a/**/**/b/*',
+    '**/a/**/b',
+    '*/a?',
+    '{a,b/**}/{ab,.env}',
+  ])('says of %s what globMatcher says of the path or a folder of it', (p) => {
+    const isMatch = globMatcher(p)!;
+    const trails = globTrails(choicesOf(p)!.map((c) => c.split('/')));
+    for (const path of paths) {
+      const end = path.reduce(trails.step, trails.start);
+      const isAny = path.some((_, i) =>
+        isMatch(path.slice(0, i + 1).join('/')),
+      );
+      expect(end.isHit, path.join('/')).toBe(isAny);
+    }
   });
 });

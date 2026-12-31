@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { isInside } from '../paths';
-import { globMatcher } from './glob';
+import { choicesOf, globTrails, type Trail, type Trails } from './glob';
 
 /** What a run may touch. The folders are absolute paths. */
 export type FolderRules = {
@@ -13,9 +13,13 @@ export type FolderRules = {
   /** Names of files and folders that are never written, at any depth. `.config/git` is a `git` right in a `.config`. */
   neverWrite?: string[];
   /**
-   * What is closed inside the folders: patterns (`globMatcher`) that start in `folder`, an absolute path. All below a
-   * path that fits is closed too. `write` is what only Shellie changes. What is closed for reading is closed for
-   * writing as well.
+   * What is closed inside the folders: patterns as `globMatcher` has them, that start in `folder`, an absolute path. All
+   * below a path that fits is closed too. `write` is what only Shellie changes. What is closed for reading is closed
+   * for writing as well.
+   *
+   * A path is judged by its real path, by the path that was asked and by each link it goes through. So close a place by
+   * its real path: one that is only named through a link stays open by its real path, unless that link itself is one of
+   * the folders of the run.
    */
   closed?: { folder: string; read?: string[]; write?: string[] }[];
   /** The run may remove single files where it may write. */
@@ -98,53 +102,86 @@ async function realOf(file: string, disk: Disk): Promise<string | null> {
 }
 
 type Folder = { given: string; real: string };
-/** A link on the way to a file: where it is, and what came after it in the path. */
-type Link = { at: string; rest: string[] };
+type Way = {
+  file: string;
+  /** What the path was after each link. */
+  passed: string[];
+  /** The links it went through: the folder of each, and the names from the link on. */
+  links: { folder: string; names: string[] }[];
+  /** The path itself is a link, and not only a folder it is in. */
+  isLink: boolean;
+};
+
+/** The names before the first `..`: what comes after it is somewhere else. */
+const untilUp = (names: string[]): string[] =>
+  names.includes('..') ? names.slice(0, names.indexOf('..')) : names;
 
 /**
- * `file` with every link on its way replaced by what it leads to, and those links. On Windows each target is judged by
- * its text before anything there is asked for: following a link to another computer sends that computer the person's
- * sign-in. Null when a link is refused. The way to the run's own folders is trusted: Shellie chose those.
+ * `file` with every link on its way replaced by what it leads to. On Windows each target is judged by its text before
+ * anything there is asked for: following a link to another computer sends that computer the person's sign-in. Null
+ * when a link is refused. The way to the run's own folders is trusted: Shellie chose those.
  */
 async function withoutLinks(
   file: string,
   folders: Folder[],
   disk: Disk,
-): Promise<{ file: string; links: Link[] } | null> {
+): Promise<Way | null> {
   const p = disk.path;
-  const passed: Link[] = [];
   const texts = folders.flatMap((f) => [f.given, f.real]);
-  let next = file;
+  const passed: string[] = [];
+  const met: Way['links'] = [];
+  let isLink = false;
+  let start = p.parse(file).root;
+  let names = p.relative(start, file).split(p.sep);
   for (let links = 0; links <= LINKS_MAX; links++) {
-    let start = p.parse(next).root;
-    let rest = p.relative(start, next);
-    for (const { given, real } of folders)
-      for (const folder of [given, real])
-        if (isInside(folder, next, p)) {
-          start = real;
-          rest = p.relative(folder, next);
-        }
-    const names = rest.split(p.sep).filter((name) => name !== '');
+    names = names.filter((name) => name !== '' && name !== '.');
+    passed.push(p.join(start, ...untilUp(names)));
+    if (!names.includes('..')) {
+      const next = p.join(start, ...names);
+      for (const { given, real } of folders)
+        for (const folder of [given, real])
+          if (isInside(folder, next, p)) {
+            start = real;
+            names = p
+              .relative(folder, next)
+              .split(p.sep)
+              .filter((name) => name !== '');
+          }
+    }
     let at = start;
     let target: string | null = null;
     for (const [i, name] of names.entries()) {
+      if (name === '..') {
+        at = p.dirname(at);
+        continue;
+      }
+      const folder = at;
       at = p.join(at, name);
+      const after = names.slice(i + 1);
       try {
         if (!(await disk.lstat(at)).isSymbolicLink()) continue;
         target = await disk.readlink(at);
       } catch (e) {
+        if (!isMissing(e) || after.includes('..')) return null;
         // Below what is not there are no links.
-        if (isMissing(e)) break;
-        return null;
+        at = p.join(at, ...after);
+        break;
       }
       if (disk.isWindows && isWindowsTrick(target, texts)) return null;
-      const after = names.slice(i + 1);
-      passed.push({ at, rest: after });
-      next = p.resolve(p.dirname(at), target, ...after);
+      isLink ||= after.length === 0;
+      met.push({ folder, names: [name, ...untilUp(after)] });
+      if (disk.isWindows) {
+        // Windows takes `..` out of the text of a target. The others go up from where a link before it leads.
+        const next = p.resolve(folder, target, ...after);
+        start = p.parse(next).root;
+        names = p.relative(start, next).split(p.sep);
+      } else {
+        start = p.isAbsolute(target) ? p.parse(target).root : folder;
+        names = [...target.split(p.sep), ...after];
+      }
       break;
     }
-    if (target === null)
-      return { file: p.join(start, ...names), links: passed };
+    if (target === null) return { file: at, passed, links: met, isLink };
   }
   return null;
 }
@@ -182,91 +219,118 @@ const namesIn = (file: string, p: typeof path): string[] =>
     .resolve(file)
     .split(p.sep)
     .filter((name) => name !== '')
-    // Some letters become one with a slash in it, and that must not make two names of one.
-    .map((name) => sameName(name).replaceAll('/', '\0'));
+    .map(closedForm);
+/** Some letters become one with a slash in it, and that must not make two names of one. */
+const closedForm = (name: string): string =>
+  sameName(name).replaceAll('/', '\0');
 
-/** What `file` is called below `folder`; null when it is not in it. */
-function namesBelow(
-  folder: string,
-  file: string,
-  p: typeof path,
-): string[] | null {
-  const above = namesIn(folder, p);
-  const names = namesIn(file, p);
-  return above.every((name, i) => names[i] === name)
-    ? names.slice(above.length)
+/** The names of each choice of a pattern. Throws for one that would match nothing: it would leave open what it names. */
+function namesOfPattern(pattern: string): string[][] {
+  const marks = (text: string) => text.replace(/[^/{},*?]/g, '');
+  const folded = sameName(pattern);
+  const choices = choicesOf(folded)?.map((choice) => choice.split('/'));
+  const isWrong = (name: string) =>
+    ['', '.', '..'].includes(name) || /[{}[\]\\]|^!/.test(name);
+  if (
+    !choices ||
+    choices.some((names) => names.some(isWrong)) ||
+    // A look-alike of a mark is no mark to who wrote it.
+    marks(folded) !== marks(pattern)
+  )
+    throw new Error(`Not a pattern for what is closed: ${pattern}`);
+  return choices;
+}
+
+type Place = { folder: string; read: Trails; write: Trails };
+/** Made once for a run: reading the patterns takes longer than using them. */
+export type Closed = Place[];
+
+/** What `rules` close. Throws when that is not written well. */
+export const closedOf = (rules: FolderRules, disk: Disk = realDisk): Closed =>
+  (rules.closed ?? []).map((c) => {
+    if (!disk.path.isAbsolute(c.folder))
+      throw new Error(`A closed folder has to be absolute: ${c.folder}`);
+    const trails = (patterns: string[] = []) =>
+      globTrails(patterns.flatMap(namesOfPattern));
+    return { folder: c.folder, read: trails(c.read), write: trails(c.write) };
+  });
+
+/** Where a path is in a closed folder: how much of the way to it, and from there on how far in its patterns. */
+type Spot = {
+  place: Place;
+  way: string[];
+  done: number;
+  read: Trail;
+  write: Trail;
+};
+
+/** The spots one name further, without those of folders that the path is not in. */
+function further(spots: Spot[], name: string): Spot[] {
+  const next: Spot[] = [];
+  for (const s of spots)
+    if (s.done === s.way.length)
+      next.push({
+        ...s,
+        read: s.place.read.step(s.read, name),
+        write: s.place.write.step(s.write, name),
+      });
+    else if (s.way[s.done] === name) next.push({ ...s, done: s.done + 1 });
+  return next;
+}
+
+/** Why a path with these spots is closed for a use; null when it is not. */
+function whyAt(spots: Spot[], use: Use): string | null {
+  const inside = spots.filter((s) => s.done === s.way.length);
+  if (inside.some((s) => s.read.isHit))
+    return use === 'read'
+      ? 'This file may not be read.'
+      : 'This file may not be read or changed.';
+  if (use === 'read') return null;
+  if (inside.some((s) => s.write.isHit))
+    return 'Only Shellie changes this file.';
+  const isOnTheWay = (s: Spot) =>
+    s.done < s.way.length ||
+    s.place.read.isOnTheWay(s.read) ||
+    s.place.write.isOnTheWay(s.write);
+  return use === 'write' && spots.some(isOnTheWay)
+    ? 'That has to stay a folder: something closed belongs in it.'
     : null;
 }
 
-/** Whether a file is closed by one of `patterns`, itself or by a folder it is in. */
-function closedBy(patterns: string[]): (names: string[]) => boolean {
-  const matchers = patterns.map((pattern) => {
-    const matcher = globMatcher(sameName(pattern));
-    // It would match nothing, and so leave open what it was to close.
-    const isEmpty = pattern
-      .split('/')
-      .some((name) => ['', '.', '..'].includes(name));
-    if (!matcher || isEmpty || pattern.includes('\\'))
-      throw new Error(`Not a pattern for what is closed: ${pattern}`);
-    return matcher;
-  });
-  return (names) => {
-    for (let n = Math.min(1, names.length); n <= names.length; n++) {
-      const file = names.slice(0, n).join('/');
-      if (matchers.some((isMatch) => isMatch(file))) return true;
-    }
-    return false;
-  };
-}
-
-/** Throws when what `rules` close is not written well. */
-export function checkClosed(rules: FolderRules, disk: Disk = realDisk) {
-  return (rules.closed ?? []).map((c) => {
-    if (!disk.path.isAbsolute(c.folder))
-      throw new Error(`A closed folder has to be absolute: ${c.folder}`);
-    return {
-      folder: c.folder,
-      isUnread: closedBy(c.read ?? []),
-      isUnwritten: closedBy(c.write ?? []),
-    };
-  });
-}
-
 /**
- * Says why one of `paths` is closed for a use; null when none is. Letter case and look-alikes do not count on any
- * system: a Mac's disk takes another case for the same name too, and cannot tell so before the file is there.
+ * The spots of `paths`. Letter case and look-alikes do not count on any system: a Mac's disk takes another case for the
+ * same name too, and cannot tell so before the file is there. Where the closed folders really are is asked each time,
+ * so a folder that is moved or replaced during a run does not open. Null when that cannot be told.
  */
-export async function closedPlaces(
-  rules: FolderRules,
-  disk: Disk = realDisk,
-): Promise<(use: Use, paths: string[]) => string | null> {
+async function spotsOf(
+  closed: Closed,
+  paths: string[],
+  folders: Folder[],
+  disk: Disk,
+): Promise<Spot[] | null> {
   const p = disk.path;
-  const places = await Promise.all(
-    checkClosed(rules, disk).map(async (c) => ({
-      ...c,
-      real: await realOf(c.folder, disk),
-    })),
+  const starts: Spot[] = [];
+  for (const place of closed) {
+    // Most often it is one of the folders of the run, and those were just asked.
+    const real =
+      folders.find((f) => f.given === place.folder)?.real ??
+      (await realOf(place.folder, disk));
+    if (real === null) return null;
+    for (const folder of new Set([place.folder, real]))
+      starts.push({
+        place,
+        way: namesIn(folder, p),
+        done: 0,
+        read: place.read.start,
+        write: place.write.start,
+      });
+  }
+  return [...new Set(paths)].flatMap((file) =>
+    namesIn(file, p).reduce(
+      (spots, name) => (spots.length === 0 ? spots : further(spots, name)),
+      starts,
+    ),
   );
-  return (use, paths) => {
-    let isUnwritten = false;
-    for (const place of places) {
-      if (place.real === null)
-        return 'Shellie cannot tell what is closed here.';
-      for (const file of paths)
-        for (const folder of [place.folder, place.real]) {
-          const names = namesBelow(folder, file, p);
-          if (!names) continue;
-          if (place.isUnread(names))
-            return use === 'read'
-              ? 'This file may not be read.'
-              : 'This file may not be read or changed.';
-          isUnwritten ||= place.isUnwritten(names);
-        }
-    }
-    return use !== 'read' && isUnwritten
-      ? 'Only Shellie changes this file.'
-      : null;
-  };
 }
 
 /**
@@ -280,9 +344,44 @@ export async function judge(
   use: Use,
   asked: string,
   disk: Disk = realDisk,
+  closed: Closed = closedOf(rules, disk),
 ): Promise<Judged> {
+  const { judged } = await look(rules, use, asked, disk, closed);
+  return judged;
+}
+
+/**
+ * Judges a folder for reading, and says which names right in it are closed. For a real folder and an ordinary file in
+ * it that is all there is to judge.
+ */
+export async function judgeFolder(
+  rules: FolderRules,
+  folder: string,
+  disk: Disk,
+  closed: Closed,
+): Promise<{ judged: Judged; isClosed: (name: string) => boolean }> {
+  const { judged, spots } = await look(rules, 'read', folder, disk, closed);
+  return {
+    judged,
+    isClosed: (name) =>
+      spots.length > 0 &&
+      whyAt(further(spots, closedForm(name)), 'read') !== null,
+  };
+}
+
+async function look(
+  rules: FolderRules,
+  use: Use,
+  asked: string,
+  disk: Disk,
+  closed: Closed,
+): Promise<{ judged: Judged; spots: Spot[] }> {
   const p = disk.path;
-  const no = (why: string): Judged => ({ ok: false, why });
+  let spots: Spot[] = [];
+  const no = (why: string) => ({
+    judged: { ok: false, why } satisfies Judged,
+    spots,
+  });
   if (asked === '') return no('The path is empty.');
   if (asked.includes('\0'))
     return no('The path has a character that is not allowed.');
@@ -303,8 +402,7 @@ export async function judge(
   const all = [...read, ...write];
 
   const plain = p.resolve(rules.base, asked);
-  const hasClosed = (rules.closed ?? []).length > 0;
-  let way: { file: string; links: Link[] } | null = { file: plain, links: [] };
+  let way: Way | null = { file: plain, passed: [], links: [], isLink: false };
   if (disk.isWindows) {
     // The real folders too: a folder on a mapped drive really is on a share, and files found there are asked by that.
     const texts = all.flatMap((f) => [f.given, f.real]);
@@ -313,39 +411,48 @@ export async function judge(
         'That path cannot be used: give a plain one, without a colon, a device name, another computer, or a name that ends in a dot or a space.',
       );
   }
-  if (disk.isWindows || hasClosed || use === 'remove')
+  if (disk.isWindows || closed.length > 0 || use === 'remove')
     way = await withoutLinks(plain, all, disk);
   const file = way && (await realOf(way.file, disk));
   if (!way || file === null || !all.some((f) => isInside(f.real, file, p)))
     return no(OUTSIDE);
-  /** Why it is closed: by its real path, the path that was asked, or the name of a link on the way. */
-  const whyClosed = async (): Promise<string | null> => {
-    if (!hasClosed) return null;
-    const paths = [file, plain];
-    for (const link of way.links) {
-      const folder = await realOf(p.dirname(link.at), disk);
-      if (folder === null) return OUTSIDE;
-      paths.push(p.join(folder, p.basename(link.at), ...link.rest));
+  if (closed.length > 0) {
+    const paths = [file, plain, ...way.passed];
+    for (const { folder, names } of way.links) {
+      // Its real folder undoes short names and another case.
+      const real = await realOf(folder, disk);
+      if (real === null) return no(OUTSIDE);
+      paths.push(p.join(real, ...names));
     }
-    return (await closedPlaces(rules, disk))(use, paths);
-  };
-  if (use === 'read') {
-    const why = await whyClosed();
-    return why === null ? { ok: true, file } : no(why);
+    // A folder of the run that is a link has a place of its own beside the real one, and may be closed by that.
+    for (const { given, real } of all)
+      if (given !== real && isInside(real, file, p)) {
+        const below = p.relative(real, file);
+        paths.push(p.join(given, below));
+        // The top of a share may be closed to the person; then the name that was given has to do.
+        const folder = await realOf(p.dirname(given), disk);
+        if (folder !== null)
+          paths.push(p.join(folder, p.basename(given), below));
+      }
+    const found = await spotsOf(closed, paths, all, disk);
+    if (!found) return no('Shellie cannot tell what is closed here.');
+    spots = found;
   }
+  const why = whyAt(spots, use);
+  const yes = { judged: { ok: true, file } satisfies Judged, spots };
+  if (use === 'read') return why === null ? yes : no(why);
 
   if (!write.some((f) => isInside(f.real, file, p)))
     return no('That may be read but not written.');
   const names = rules.neverWrite ?? [];
   const folders = write.flatMap((f) => [f.given, f.real]);
-  const closed =
+  const name =
     closedName(names, folders, plain, p) ?? closedName(names, folders, file, p);
-  if (closed !== undefined)
-    return no(`This file may not be changed: ${closed} is protected.`);
-  const why = await whyClosed();
+  if (name !== undefined)
+    return no(`This file may not be changed: ${name} is protected.`);
   if (why !== null) return no(why);
   // `file` is what the link leads to, and that is not what was asked to go.
-  if (use === 'remove' && way.links.some((link) => link.rest.length === 0))
+  if (use === 'remove' && way.isLink)
     return no('That is a link, and only an ordinary file can be removed.');
-  return { ok: true, file };
+  return yes;
 }

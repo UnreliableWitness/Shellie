@@ -3,6 +3,7 @@ import { promises as fs, mkdtempSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SECRET_PATHS } from '../brain/project/relateAgent';
 import {
   isWindowsTrick,
   judge,
@@ -353,7 +354,29 @@ describe('closed places', () => {
     });
   });
 
-  it.each(['/a', 'a/', '../a', './a', 'a//b', '', 'a\\b', '{a,b}'.repeat(50)])(
+  it.each([
+    '/a',
+    'a/',
+    '../a',
+    './a',
+    'a//b',
+    '',
+    'a\\b',
+    '{a,b}'.repeat(50),
+    '{a/,b}',
+    '{../a,b}',
+    '{,a}',
+    '{a}',
+    '*.[pk]em',
+    '!a',
+    // Full-width: `/`, `{`, `,`, `*` and `?`, and a name that is only a character that is not shown.
+    'a\uff0fb',
+    '\uff5ba,b}',
+    '{a\uff0cb}',
+    '\uff0a.md',
+    'a\uff1f',
+    'a/\u200c',
+  ])(
     'does not take the pattern %j, which would close nothing',
     async (pattern) => {
       const closed = [{ folder: brain, write: [pattern] }];
@@ -362,6 +385,72 @@ describe('closed places', () => {
       );
     },
   );
+  it('does not let a file stand where a closed path needs a folder', async () => {
+    const closed = [
+      { folder: brain, write: ['new/deep/x.json', 'way/*/y', '**/z'] },
+      { folder: path.join(brain, 'none', 'repo'), read: ['.env'] },
+    ];
+    const no = {
+      ok: false,
+      why: 'That has to stay a folder: something closed belongs in it.',
+    };
+    const all = { ...r, closed };
+    for (const asked of ['new', 'NEW/deep', 'way', 'none', 'none/repo', '.'])
+      expect(await judge(all, 'write', asked), asked).toEqual(no);
+    for (const asked of ['new/a', 'way/a', 'a', 'none/a', 'none/repo/a'])
+      expect((await judge(all, 'write', asked)).ok, asked).toBe(true);
+    // A file that is there already is in the way: it may be read and may go.
+    expect((await judge(all, 'read', 'new')).ok).toBe(true);
+    expect((await judge(all, 'remove', 'new')).ok).toBe(true);
+  });
+
+  it('closes a place in a link that is a folder of the run too', async () => {
+    await fs.mkdir(at('far/keep'), { recursive: true });
+    await fs.symlink(at('far'), path.join(brain, 'pub'), 'junction');
+    await fs.symlink(
+      path.join(brain, 'pub'),
+      path.join(brain, 'via'),
+      'junction',
+    );
+    const two: FolderRules = {
+      ...r,
+      write: [brain, path.join(brain, 'pub')],
+      closed: [{ folder: brain, write: ['pub/keep/**', 'pub/*.pem'] }],
+    };
+    for (const folder of ['pub', 'via', at('far'), path.join(real, 'far')])
+      for (const name of ['keep/a', 'x.pem'])
+        expect(
+          (await judge(two, 'write', path.join(folder, name))).ok,
+          `${folder} ${name}`,
+        ).toBe(false);
+    expect((await judge(two, 'write', 'via/open')).ok).toBe(true);
+    expect(
+      await judge(two, 'write', path.join(real, 'far', 'keep', 'a')),
+    ).toEqual(ONLY_SHELLIE);
+  });
+
+  // Windows makes one path of a link's target before it looks at the disk; the others go name by name.
+  it.runIf(process.platform !== 'win32')(
+    'goes up from where a link leads, as the system does',
+    async () => {
+      await fs.mkdir(path.join(brain, 'deep/er'), { recursive: true });
+      await fs.writeFile(path.join(brain, 'deep/t.md'), 'deep');
+      await fs.writeFile(path.join(brain, 'wiki/t.md'), 'wiki');
+      await fs.symlink('../deep/er', path.join(brain, 'wiki/er'));
+      await fs.symlink('er/../t.md', path.join(brain, 'wiki/up'));
+      const link = path.join(brain, 'wiki/up');
+      expect(await fs.readFile(link, 'utf8')).toBe('deep');
+      expect(await judge(r, 'read', 'wiki/up')).toEqual({
+        ok: true,
+        file: await fs.realpath(link),
+      });
+      const closed = [{ folder: brain, read: ['deep/t.md'] }];
+      expect((await judge({ ...r, closed }, 'read', 'wiki/up')).ok).toBe(false);
+      await fs.symlink('gone/../t.md', path.join(brain, 'wiki/none'));
+      expect((await judge(r, 'read', 'wiki/none')).ok).toBe(false);
+    },
+  );
+
   it('does not take a closed folder that is not absolute', async () => {
     const closed = [{ folder: 'brain', write: ['**'] }];
     await expect(judge({ ...r, closed }, 'read', 'x')).rejects.toThrow(
@@ -502,6 +591,27 @@ describe('closed places on a Windows share', () => {
         expect(await judge(open, 'write', base + name, disk)).toEqual(no);
     expect((await judge(open, 'write', 'ok', disk)).ok).toBe(true);
     expect((await judge(open, 'remove', 'ok', disk)).ok).toBe(false);
+  });
+
+  it('is quick with the deepest path and many patterns', async () => {
+    const deep = `${'a/'.repeat(1990)}a`;
+    const closed = Array.from({ length: 5 }, () => ({
+      folder: 'Z:\\work',
+      read: SECRET_PATHS,
+    }));
+    const took = [];
+    for (let i = 0; i < 3; i++) {
+      const start = performance.now();
+      const j = await judge({ ...r, closed }, 'read', deep, windowsDisk({}));
+      took.push(performance.now() - start);
+      expect(j.ok).toBe(true);
+    }
+    // About 25 ms here; it was 12 seconds when each folder on the way was matched by itself.
+    expect(Math.min(...took)).toBeLessThan(1000);
+    const secret = `${'a/'.repeat(1990)}.env`;
+    expect(
+      (await judge({ ...r, closed }, 'read', secret, windowsDisk({}))).ok,
+    ).toBe(false);
   });
 
   it('refuses by the long name of a short one', async () => {

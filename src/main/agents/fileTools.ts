@@ -6,10 +6,11 @@ import { serial, tick } from '../async';
 import { isLocked, renameWithRetry, withRetry } from '../fsRetry';
 import { isInside, toRel } from '../paths';
 import {
-  checkClosed,
-  closedPlaces,
+  closedOf,
   judge,
+  judgeFolder,
   realDisk,
+  type Closed,
   type Disk,
   type FolderRules,
   type Use,
@@ -42,6 +43,8 @@ const EDIT_MAX = 500_000;
 const SCAN_MAX = 256 * MB;
 /** An agent waits about a minute for a tool, so a walk through a very large folder ends before that. */
 const WALK_MS = 30_000;
+/** How many names of one folder are looked at before other work of Shellie gets a turn. */
+const NAMES_MAX = 500;
 const GLOB_CHARS_MAX = 300;
 
 /** What went wrong, in words the model can act on. */
@@ -211,9 +214,9 @@ async function* filesBelow(
   root: string,
   until: number,
   disk: Disk,
+  closed: Closed,
   signal: AbortSignal | undefined,
 ): AsyncGenerator<string, void> {
-  const whyClosed = await closedPlaces(rules, disk);
   const open: { at: string; isFolder: boolean }[] = [
     { at: root, isFolder: true },
   ];
@@ -226,9 +229,9 @@ async function* filesBelow(
       continue;
     }
     const isRoot = at === root;
-    const j = await judge(rules, 'read', at, disk);
-    if (!j.ok) {
-      if (isRoot) throw new Refused(j.why);
+    const { judged, isClosed } = await judgeFolder(rules, at, disk, closed);
+    if (!judged.ok) {
+      if (isRoot) throw new Refused(judged.why);
       continue;
     }
     // A folder further down that cannot be opened is left out, not the end of the whole walk.
@@ -239,7 +242,8 @@ async function* filesBelow(
         return [];
       });
     entries.sort((a, b) => (a.name < b.name ? 1 : -1));
-    for (const e of entries) {
+    for (const [i, e] of entries.entries()) {
+      if (i % NAMES_MAX === NAMES_MAX - 1) await tick();
       // Each link asks the disk, and one folder may hold very many.
       if (Date.now() >= until || signal?.aborted) break;
       if (e.name.toLowerCase() === '.git') continue;
@@ -247,8 +251,8 @@ async function* filesBelow(
       if (e.isDirectory()) open.push({ at: p, isFolder: true });
       else if (
         // The folder is a real path by now, so the path of an ordinary file in it is too.
-        (e.isFile() && whyClosed('read', [p]) === null) ||
-        (e.isSymbolicLink() && (await isFileLink(rules, p, disk)))
+        (e.isFile() && !isClosed(e.name)) ||
+        (e.isSymbolicLink() && (await isFileLink(rules, p, disk, closed)))
       )
         open.push({ at: p, isFolder: false });
     }
@@ -262,8 +266,9 @@ async function isFileLink(
   rules: FolderRules,
   link: string,
   disk: Disk,
+  closed: Closed,
 ): Promise<boolean> {
-  const j = await judge(rules, 'read', link, disk);
+  const j = await judge(rules, 'read', link, disk, closed);
   if (!j.ok) return false;
   return fs.stat(j.file).then(
     (st) => st.isFile(),
@@ -410,9 +415,9 @@ const PatternArg = z
  */
 export function fileTools(rules: FolderRules, disk: Disk = realDisk): Tool[] {
   // A mistake in the rules ends the run before it starts, and not each call in it.
-  checkClosed(rules, disk);
+  const closed = closedOf(rules, disk);
   const allowed = async (use: Use, asked: string) => {
-    const j = await judge(rules, use, asked, disk);
+    const j = await judge(rules, use, asked, disk, closed);
     if (!j.ok) throw new Refused(j.why);
     return j.file;
   };
@@ -476,7 +481,14 @@ export function fileTools(rules: FolderRules, disk: Disk = realDisk): Tool[] {
         const { root, nameOf } = await lookIn(a.folder);
         const until = Date.now() + WALK_MS;
         const found: string[] = [];
-        for await (const file of filesBelow(rules, root, until, disk, signal))
+        for await (const file of filesBelow(
+          rules,
+          root,
+          until,
+          disk,
+          closed,
+          signal,
+        ))
           if (isMatch(toRel(root, file))) found.push(nameOf(file));
         const isStopped = Date.now() >= until;
         found.sort();
@@ -527,10 +539,11 @@ export function fileTools(rules: FolderRules, disk: Disk = realDisk): Tool[] {
           root,
           until,
           disk,
+          closed,
           signal,
         )) {
           if (!isMatch(toRel(root, found))) continue;
-          const j = await judge(rules, 'read', found, disk);
+          const j = await judge(rules, 'read', found, disk, closed);
           if (!j.ok) continue;
           // One file that cannot be read is no reason to give nothing.
           const st = await statFile(j.file).catch(() => null);
