@@ -1,6 +1,6 @@
 # A brain job on OpenCode gets its input as plain text
 
-Text in a job's input should never be read as anything but text. A brain job on OpenCode now gets one plain message: which skill to follow, and its input exactly as it is. This holds for every kind of job.
+A brain job on OpenCode now gets one plain message: which skill to follow, and its input exactly as it is. This holds for every kind of job.
 
 ## What changed
 
