@@ -533,7 +533,7 @@ describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
       ])('the model is not given %s', (mark) => {
         expect(ran().standIn.wasSent(mark), mark).toBe(false);
       });
-      // It says which files are closed to Codex's own tools, and a model that believes it uses no tool at all. The
+      // The notice says which files are closed to Codex's own tools, and a model that believes it uses no tool at all. The
       // `<environment_context>` still lists those folders, which is why the model is told how it reaches files.
       it.each([
         '<permissions instructions>',

@@ -5,6 +5,7 @@ import { whyNoCodex } from '../../shared/agents';
 import { BOT_AGENT_LABELS } from '../../shared/bots';
 import type { Used } from '../../shared/dayLimit';
 import { usedOf } from '../agents/claudeOutput';
+import { CLAUDE_PROTECTED } from '../agents/claudeProtected';
 import { closedCodex } from '../agents/closedCodex';
 import type { FolderRules } from '../agents/folderRules';
 import type { runWithInput } from '../agents/run';
@@ -40,21 +41,23 @@ type Options = {
   edit?: boolean;
 };
 
-/** What a bot may touch on Codex: the same as on Claude Code (`claudeBotSettings`). */
+/** All that Claude Code protects, and the settings of the other agents. */
+const NEVER_WRITE = [...CLAUDE_PROTECTED, '.codex', '.opencode', '.agents'];
+
+/**
+ * What a bot may touch on Codex: the folders it has on Claude Code (`claudeBotSettings`), without the files that
+ * Claude Code refuses to change by itself. It may read those, as there.
+ */
 export const codexBotRules = (
   work: string,
   out: string,
   edit: boolean,
-): FolderRules =>
-  edit
-    ? {
-        base: work,
-        read: [work],
-        write: [out, work],
-        // Git's own files say where the repository is, the others what an agent may do.
-        neverWrite: ['.git', '.claude', '.codex', '.opencode', '.agents'],
-      }
-    : { base: work, read: [work], write: [out] };
+): FolderRules => ({
+  base: work,
+  read: [work],
+  write: edit ? [out, work] : [out],
+  neverWrite: NEVER_WRITE,
+});
 
 async function call(d: Deps, o: Options) {
   const why = whyNoCodex(await d.codex.find());

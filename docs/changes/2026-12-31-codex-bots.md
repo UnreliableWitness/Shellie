@@ -36,9 +36,14 @@ instead, which works the same on both systems.
 - **Shellie gives it five tools** (`fileTools.ts`, `toolServer.ts`): read, list, search, write and edit. They run in a small
   server on this computer, one for each run, with a secret of its own, closed when the run ends. Without it the run does not
   start.
-- **The rules are those of the bot on Claude Code** (`codexBotRules`): it reads its folder and writes its report beside it. The
-  bot that repairs a failed build may also change its worktree, but not `.git` or an agent's settings. A path is followed to
-  the real file before it is judged, so a link, `..` or a short Windows name does not lead out.
+- **It has the folders the bot has on Claude Code** (`codexBotRules`): it reads its folder and writes its report beside it. The
+  bot that repairs a failed build may also change its worktree. A path is followed to the real file before it is judged, so a
+  link, `..` or a short Windows name does not lead out.
+- **It never changes a file that Claude Code protects** (`src/main/agents/claudeProtected.ts`): `.git`, `.claude`, `.npmrc`,
+  `.vscode`, `.husky`, shell startup files and the like. Claude Code refuses these by itself, whatever Shellie allows, so
+  Shellie does it here. The names come from "Protected paths" in Claude Code's documentation, as read on 2026-12-31. They hold
+  at any depth, in any case, for a file and for a folder, and through a link. Shellie adds the settings of the other agents:
+  `.codex`, `.opencode` and `.agents`. Reading them is allowed, as on Claude Code.
 - **It checks what it got.** A run that shows a tool of Codex's own, or of another server, is ended at once and fails with the
   reason.
 - **The prompt says which tools reach files.** Codex tells its model that files are closed, which is true for Codex's own tools
@@ -48,6 +53,12 @@ instead, which works the same on both systems.
 CI lets the real Codex try to get out of such a run on macOS and Windows, with a stand-in for the model, so without an account
 or cost (`codex limits`). `codex-weekly.yml` does it each Monday with the newest Codex, since Codex updates itself, and opens
 an issue when it gets out.
+
+## What is billed
+
+- **A try that fails or is stopped is not billed**, as on the other agents (`2026-12-31-failed-tries-not-billed.md`).
+- **A real run that fails is billed whole.** Codex names its session at once and Shellie keeps it, so what is read after the
+  run ended is still known as the run's. On Claude Code and OpenCode the last requests of a failed real run can go unbilled.
 
 ## What was verified
 
@@ -80,7 +91,12 @@ an issue when it gets out.
 - **A slow run whose connection broke once** can end as "could not reach OpenAI" when it was only out of time.
 - **A run stopped in its first seconds counts nothing**, though OpenAI may have begun to answer. Shellie counts what Codex wrote
   down.
-- **A failed or stopped try still counts as billable**, on every agent. That was so before, and its fix is a change of its own.
+- **Claude Code's list of protected files can grow**, and nothing tells us: `claudeProtected.ts` says when to read it again.
+- **A settings file of Claude Code that is a link**: Claude Code also protects the file it leads to, under any name. On Codex
+  that file can be changed, when it is in the worktree.
+- **Not tried: a sign-in that is not in Codex's own file.** Codex keeps it in `auth.json` unless you set
+  `cli_auth_credentials_store` to `keyring` or `auto`. A bot's run leaves your settings out, so with such a setting, or with
+  a model provider of your own, it may say that Codex is not signed in.
 - **No effort level** can be chosen for a bot on Codex.
 - **Not tried in the app:** the other bots on Codex, and a second model that takes over.
 - Brains, dreams, pull request texts and building come in later releases.

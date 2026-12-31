@@ -134,7 +134,9 @@ describe('judge', () => {
     );
     expect(r).toEqual({
       ok: false,
-      why: expect.stringMatching(/^Nothing in .+ may be written\.$/),
+      why: expect.stringMatching(
+        /^This file may not be changed: .+ is protected\.$/,
+      ),
     });
   });
 

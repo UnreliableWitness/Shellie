@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentProbe } from '../../shared/agents';
 import { TOOLS_TOKEN } from '../agents/closedCodex';
+import { judge } from '../agents/folderRules';
 import type { runWithInput } from '../agents/run';
 import {
   codexAnswer as answer,
@@ -100,20 +101,133 @@ const good = async (s: Seen) => {
 
 describe('what a bot may do on Codex', () => {
   it('is what it may on Claude Code: read its folder, write in out', () => {
-    expect(codexBotRules('/w', '/o', false)).toEqual({
+    expect(codexBotRules('/w', '/o', false)).toMatchObject({
       base: '/w',
       read: ['/w'],
       write: ['/o'],
     });
   });
-  it('and for a fix its worktree, all but git’s own and the agents’ settings', () => {
-    expect(codexBotRules('/w', '/o', true)).toEqual({
+  it('and for a fix its worktree', () => {
+    expect(codexBotRules('/w', '/o', true)).toMatchObject({
       base: '/w',
       read: ['/w'],
       write: ['/o', '/w'],
-      neverWrite: ['.git', '.claude', '.codex', '.opencode', '.agents'],
     });
   });
+
+  /** Written out here too, so that a name that falls out of the list is seen. */
+  const CLOSED = [
+    // What Claude Code protects.
+    '.git',
+    '.config/git',
+    '.vscode',
+    '.idea',
+    '.husky',
+    '.cargo',
+    '.devcontainer',
+    '.yarn',
+    '.mvn',
+    '.claude',
+    '.gitconfig',
+    '.gitmodules',
+    '.bashrc',
+    '.bash_profile',
+    '.bash_login',
+    '.bash_aliases',
+    '.bash_logout',
+    '.zshrc',
+    '.zprofile',
+    '.zshenv',
+    '.zlogin',
+    '.zlogout',
+    '.profile',
+    '.envrc',
+    '.npmrc',
+    '.yarnrc',
+    '.yarnrc.yml',
+    '.pnp.cjs',
+    '.pnp.loader.mjs',
+    '.pnpmfile.cjs',
+    'bunfig.toml',
+    '.bunfig.toml',
+    '.bazelrc',
+    '.bazelversion',
+    '.bazeliskrc',
+    '.pre-commit-config.yaml',
+    'lefthook.yml',
+    'lefthook.yaml',
+    '.lefthook.yml',
+    '.lefthook.yaml',
+    'gradle-wrapper.properties',
+    'maven-wrapper.properties',
+    '.devcontainer.json',
+    '.ripgreprc',
+    'pyrightconfig.json',
+    '.mcp.json',
+    '.claude.json',
+    // What Shellie adds.
+    '.codex',
+    '.opencode',
+    '.agents',
+  ];
+  const write = (asked: string, edit = true) =>
+    judge(codexBotRules(work, out, edit), 'write', asked);
+
+  it.each(CLOSED)('never changes %s, wherever it is', async (name) => {
+    const no = {
+      ok: false,
+      why: `This file may not be changed: ${name} is protected.`,
+    };
+    for (const asked of [
+      name,
+      `${name}/x`,
+      `a/b/${name}`,
+      `a/${name}/b/x`,
+      `a/${name.toUpperCase()}`,
+      path.join(out, name),
+    ])
+      expect(await write(asked), asked).toEqual(no);
+    // Nor in the only folder of a bot that changes no code.
+    expect(await write(path.join(out, name), false)).toEqual(no);
+    // Reading is another matter.
+    const rules = codexBotRules(work, out, true);
+    expect((await judge(rules, 'read', name)).ok).toBe(true);
+  });
+  it.each([
+    'npmrc.md',
+    '.npmrc.md',
+    'my.npmrc',
+    'src/vscode/x.ts',
+    'src/git/x.ts',
+    '.config/x.json',
+    '.config/a/git',
+    '.config/github/x',
+    'x.config/git',
+    'git/.config',
+    '.github/workflows/x.yml',
+    '.gitignore',
+    '.gitattributes',
+    '.yarnrc.yaml',
+    '.pnp.data.json',
+    'gradle/other.properties',
+    'gradle/wrapper/x.properties',
+    'lefthook.md',
+    'cargo/config.toml',
+    'package.json',
+  ])('may change %s', async (name) => {
+    expect((await write(name)).ok).toBe(true);
+  });
+  it('knows a pair of names through a link to either', async () => {
+    fs.mkdirSync(path.join(work, '.config', 'git'), { recursive: true });
+    const link = (to: string, name: string) =>
+      fs.symlinkSync(path.join(work, to), path.join(work, name), 'junction');
+    link('.config', 'settings');
+    link('.config/git', 'plain');
+    for (const asked of ['settings/git/config', 'plain/config'])
+      expect((await write(asked)).ok, asked).toBe(false);
+    expect((await write('settings/x.json')).ok).toBe(true);
+  });
+
   it.each([false, true])(
     'holds for the run’s tools (edit %s)',
     async (edit) => {
@@ -127,6 +241,7 @@ describe('what a bot may do on Codex', () => {
             }),
             await s.tool('write_file', { path: 'a.txt', content: 'x' }),
             await s.tool('write_file', { path: '.git', content: 'x' }),
+            await s.tool('write_file', { path: '.npmrc', content: 'x' }),
             await s.tool('read_file', { path: path.join(root, 'x.txt') }),
           ];
           return good(s);
@@ -136,7 +251,9 @@ describe('what a bot may do on Codex', () => {
       expect(fs.existsSync(path.join(out, 'report.json'))).toBe(true);
       expect(fs.existsSync(path.join(work, 'a.txt'))).toBe(edit);
       expect(fs.existsSync(path.join(work, '.git'))).toBe(false);
-      expect(said[3]).toContain('outside the folders');
+      expect(fs.existsSync(path.join(work, '.npmrc'))).toBe(false);
+      if (edit) expect(said[3]).toContain('.npmrc is protected');
+      expect(said[4]).toContain('outside the folders');
     },
   );
 });

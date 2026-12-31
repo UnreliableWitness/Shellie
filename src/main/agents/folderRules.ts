@@ -9,7 +9,7 @@ export type FolderRules = {
   read: string[];
   /** Also readable. */
   write: string[];
-  /** Names of files and folders that are never written, at any depth. */
+  /** Names of files and folders that are never written, at any depth. `.config/git` is a `git` right in a `.config`. */
   neverWrite?: string[];
 };
 
@@ -148,10 +148,15 @@ function closedName(
   p: typeof path,
 ): string | undefined {
   const around = folders.filter((folder) => isInside(folder, file, p));
-  const parts = (
+  const paths = (
     around.length > 0 ? around.map((f) => p.relative(f, file)) : [file]
-  ).flatMap((part) => part.split(p.sep).map(sameName));
-  return names.find((name) => parts.includes(sameName(name)));
+  ).map((below) => below.split(p.sep).map(sameName));
+  return names.find((name) => {
+    const wanted = name.split('/').map(sameName);
+    return paths.some((parts) =>
+      parts.some((_, i) => wanted.every((w, j) => parts[i + j] === w)),
+    );
+  });
 }
 
 /**
@@ -209,6 +214,7 @@ export async function judge(
   const folders = write.flatMap((f) => [f.given, f.real]);
   const closed =
     closedName(names, folders, plain, p) ?? closedName(names, folders, file, p);
-  if (closed !== undefined) return no(`Nothing in ${closed} may be written.`);
+  if (closed !== undefined)
+    return no(`This file may not be changed: ${closed} is protected.`);
   return { ok: true, file };
 }
