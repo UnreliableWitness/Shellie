@@ -24,7 +24,7 @@ import type {
 import type { GitHubClient } from '../trackers/github/GitHubClient';
 import { TrackerError } from '../trackers/TrackerError';
 import { BUSY } from './share/share';
-import { findingKey } from '../../shared/brain';
+import { findingKey, NEWER_AGENT_WORDS } from '../../shared/brain';
 import { updateTidy } from './tidy';
 import type { Repo, Task } from '../../shared/types';
 import { isFile } from '../fsRetry';
@@ -418,6 +418,40 @@ describe('brain handlers', () => {
         secondModel: 'claude-code:sonnet',
       });
       expect(testModel).not.toHaveBeenCalled();
+    });
+
+    it('lets a brain held for a newer agent go on once a model is picked', async () => {
+      h = createBrainHandlers({ ...deps, testModel: async () => null });
+      const { id } = await made();
+      const newer = () =>
+        brains.patch(id, {
+          options: { ...brains.get(id)!.options, newerAgent: 'codex-next' },
+        });
+      await newer();
+      // The same agent as the one it reads, so only the hold changes.
+      await h['brain:model'](id, null, 'claude-code:opus');
+      expect(brains.get(id)!.options.newerAgent).toBeUndefined();
+      expect(released).toEqual([id]);
+      await h['brain:second'](id, 'claude-code:haiku');
+      await newer();
+      await h['brain:swap'](id);
+      expect(brains.get(id)!.options).toMatchObject({ model: 'haiku' });
+      expect(brains.get(id)!.options.newerAgent).toBeUndefined();
+      expect(released).toEqual([id, id]);
+    });
+
+    it('says why a brain with a newer agent holds its jobs', async () => {
+      h = createBrainHandlers({
+        ...deps,
+        runner: { ...deps.runner, held: () => true },
+      });
+      const { id } = await made();
+      await brains.patch(id, {
+        options: { ...brains.get(id)!.options, newerAgent: 'codex-next' },
+      });
+      expect((await h['brain:get'](id)).health?.queueHeld).toBe(
+        NEWER_AGENT_WORDS,
+      );
     });
 
     it('keeps a second model of any agent that answers, and drops it again', async () => {

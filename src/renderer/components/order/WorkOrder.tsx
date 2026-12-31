@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { botAgentOf, brainModelString } from '../../../shared/agentModel';
 import {
   agentReady,
+  NEWER_AGENT_WORDS,
   brainLimitOf,
   type BrainView,
 } from '../../../shared/brain';
@@ -105,6 +106,7 @@ function BrainLane({
 }) {
   const o = brain.options;
   const limit = brainLimitOf(o);
+  const notReady = o.newerAgent ? NEWER_AGENT_WORDS : OLD_SKILLS;
   return (
     <WorkerLane
       work="brain"
@@ -123,7 +125,7 @@ function BrainLane({
       second={o.secondModel ?? null}
       held={
         !agentReady(brain)
-          ? OLD_SKILLS
+          ? notReady
           : brain.health && shareOf(limit, healthUsed(brain.health)) >= 1
             ? 'Its daily limit is used'
             : null
@@ -134,7 +136,7 @@ function BrainLane({
           ...brain,
           options: { ...o, agent: botAgentOf(o.secondModel) },
         })
-          ? OLD_SKILLS
+          ? notReady
           : null
       }
       onSwap={() =>

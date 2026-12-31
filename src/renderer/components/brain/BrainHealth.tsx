@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   CONFLICT_KINDS,
   conflictIdOf,
+  NEWER_AGENT_WORDS,
   ontologyReady,
   picturesReady,
   tidyReady,
@@ -127,8 +128,10 @@ export function BrainHealth({
       {h.stateError && <p className="brain-error small">{h.stateError}</p>}
       {h.queueHeld && (
         <p className="small">
-          <span className="tag tag-warn">held</span> {h.queueHeld}: Settings ›
-          Project › Brains › Update skills.
+          <span className="tag tag-warn">held</span> {h.queueHeld}
+          {/* Updating skills does not help against an unknown agent. */}
+          {h.queueHeld !== NEWER_AGENT_WORDS &&
+            ': Settings › Project › Brains › Update skills.'}
         </p>
       )}
       <dl className="facts">

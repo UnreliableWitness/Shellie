@@ -4,7 +4,7 @@ import { dayLimit, type DayLimit } from './dayLimit';
 import { AzureReadResultSchema } from './brainAzure';
 import { SHELLIE_PAGE_TYPES, type RELATIONS } from './shelliePages';
 import type { BrainJobReason } from './brainJobReason';
-import { TerminalDefSchema } from './types';
+import { isUnknownTab, TerminalDefSchema } from './types';
 
 /** Usage and terminals for a brain are attributed to this pseudo task id. */
 const BRAIN_TASK_PREFIX = 'brain:';
@@ -27,7 +27,21 @@ export const BRAIN_AGENT_LABELS: Record<BrainAgent, string> = {
   opencode: 'OpenCode',
 };
 
-export const BrainOptionsSchema = z.object({
+/**
+ * An agent this Shellie does not know must not make the whole file count as damaged: it is set aside in `newerAgent`,
+ * and taken back by a Shellie that knows it.
+ */
+function setAsideNewerAgent(options: unknown): unknown {
+  if (typeof options !== 'object' || options === null) return options;
+  const { agent, newerAgent, ...rest } = options as Record<string, unknown>;
+  const known = (a: unknown) => BrainAgentSchema.safeParse(a).success;
+  if (typeof agent === 'string' && !known(agent))
+    return { ...rest, newerAgent: agent };
+  if (known(newerAgent)) return { ...rest, agent: newerAgent };
+  return options;
+}
+
+const BrainOptionsShape = z.object({
   contextInTaskMd: z.boolean().default(true),
   addDirForClaude: z.boolean().default(true),
   syncAfterRefresh: z.boolean().default(false),
@@ -50,6 +64,11 @@ export const BrainOptionsSchema = z.object({
   model: BrainModelSchema.default('sonnet'),
   /** The coding agent that runs the brain's jobs. */
   agent: BrainAgentSchema.default('claude'),
+  /**
+   * The agent the file named that only a newer Shellie knows. While it is set, `agent` reads Claude Code and the
+   * brain's jobs wait; picking a model removes it.
+   */
+  newerAgent: z.string().optional(),
   /** OpenCode's `provider/model` for the brain's jobs; null uses OpenCode's own default. */
   opencodeModel: z.string().nullable().default(null),
   /** A model of its own for a kind of work (`BrainWork`), as agent and model in one string (`shared/brainWork.ts`). */
@@ -57,6 +76,10 @@ export const BrainOptionsSchema = z.object({
   /** Agent and model in one string, for the work it starts by itself while a budget holds the first; absent: that waits. */
   secondModel: z.string().optional(),
 });
+export const BrainOptionsSchema = z.preprocess(
+  setAsideNewerAgent,
+  BrainOptionsShape,
+);
 export type BrainOptions = z.infer<typeof BrainOptionsSchema>;
 /** What Shellie starts by itself stops at this share of the brain's day: the rest is for what a person asks. */
 export const OWN_WORK_SHARE = 0.8;
@@ -208,7 +231,13 @@ export const BrainSchema = z.object({
   sharing: BrainSharingSchema.nullable().default(null),
   templatesVersion: z.number().int().default(0),
   options: BrainOptionsSchema.prefault({}),
-  terminal: TerminalDefSchema.nullable().default(null),
+  /** A tab of an agent only a newer Shellie knows is left out. */
+  terminal: z
+    .preprocess(
+      (t) => (isUnknownTab(t) ? null : t),
+      TerminalDefSchema.nullable(),
+    )
+    .default(null),
   createdAt: z.string(),
   lastRefreshAt: z.string().nullable().default(null),
   lastDigestAt: z.string().nullable().default(null),
@@ -278,10 +307,18 @@ export const picturesReady = from(PICTURES_TEMPLATES);
 export const OPENCODE_TEMPLATES = 7;
 /** Whether the brain's skills include the OpenCode commands (templates v7 or later). */
 export const opencodeReady = from(OPENCODE_TEMPLATES);
-/** Whether the brain's skills can run its jobs on its agent: Claude Code always, OpenCode from templates v7. */
+/**
+ * Whether the brain's jobs can run on its agent: not on one only a newer Shellie knows; Claude Code always, OpenCode
+ * from templates v7.
+ */
 export const agentReady = (
   brain: Pick<Brain, 'options' | 'templatesVersion'>,
-) => brain.options.agent !== 'opencode' || opencodeReady(brain);
+) =>
+  !brain.options.newerAgent &&
+  (brain.options.agent !== 'opencode' || opencodeReady(brain));
+/** Why a brain with `newerAgent` waits. */
+export const NEWER_AGENT_WORDS =
+  'This brain runs on an agent that this Shellie does not know. Update Shellie, or choose another model.';
 /** The brain's own model for its agent: OpenCode's `provider/model` (null: OpenCode's default), else the Claude model. */
 export const brainModel = (brain: Pick<Brain, 'options'>): string | null =>
   brain.options.agent === 'opencode'

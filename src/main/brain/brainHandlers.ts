@@ -50,6 +50,8 @@ import {
   conflictOf,
   writeReady,
   writeTarget,
+  NEWER_AGENT_WORDS,
+  type BrainOptions,
 } from '../../shared/brain';
 import {
   ASK_LEFT_BY_QUIT,
@@ -627,6 +629,11 @@ function wikiRun(
     },
   };
 }
+
+/** Whether what the brain runs on changed: jobs that were held for it may go on. */
+const ranOnChanged = (was: BrainOptions, is: BrainOptions): boolean =>
+  was.agent !== is.agent || was.newerAgent !== is.newerAgent;
+
 export function createBrainHandlers(
   d: BrainHandlerDeps,
 ): Pick<Handlers, BrainChannels> {
@@ -1048,8 +1055,10 @@ export function createBrainHandlers(
         )
       : null;
     // Held for a newer Shellie, not for the skills: updating the skills here would not help.
-    if (health && newerShellie && health.queueHeld)
-      health.queueHeld = newerShellieWords(b);
+    if (health?.queueHeld) {
+      if (newerShellie) health.queueHeld = newerShellieWords(b);
+      else if (b.options.newerAgent) health.queueHeld = NEWER_AGENT_WORDS;
+    }
     // Who keeps the brain, and the commits the server does not have yet (every commit before the first push).
     // Only the brain page (brain:get) reads ahead; the list refetches on every change and starts no git for it.
     const [ahead, keeper] = b.sharing
@@ -1373,7 +1382,7 @@ export function createBrainHandlers(
       });
       if (name) d.remember([name]);
       // Jobs held for the old agent's skills may run on the new one.
-      if (updated.options.agent !== b.options.agent) d.runner.release(id);
+      if (ranOnChanged(b.options, updated.options)) d.runner.release(id);
       // A raised limit has room again.
       if (patch.options) d.runner.roomChanged();
       changed(id);
@@ -1393,7 +1402,7 @@ export function createBrainHandlers(
           secondModel: first,
         }),
       });
-      if (updated.options.agent !== o.agent) d.runner.release(id);
+      if (ranOnChanged(o, updated.options)) d.runner.release(id);
       d.runner.roomChanged();
       changed(id);
     },
@@ -1444,7 +1453,7 @@ export function createBrainHandlers(
           ...brainModelPatch(now, work, model),
         }),
       });
-      if (updated.options.agent !== now.agent) d.runner.release(id);
+      if (ranOnChanged(now, updated.options)) d.runner.release(id);
       d.runner.roomChanged();
       changed(id);
       return { ok: true };

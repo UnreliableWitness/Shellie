@@ -3,7 +3,11 @@ import { taskLine } from '../../../shared/agentRoles';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { BrainOptionsSchema, type BrainView } from '../../../shared/brain';
+import {
+  BrainOptionsSchema,
+  type BrainView,
+  NEWER_AGENT_WORDS,
+} from '../../../shared/brain';
 import type { BotsSettings } from '../../../shared/bots';
 import type { BotCard } from '../../../shared/botView';
 import type { RoomToday } from '../../../shared/roomToday';
@@ -456,4 +460,11 @@ describe('the row of tasks without an order', () => {
     expect(row.active).toBe(0);
     expect(row.own).toBe(false);
   });
+});
+
+it('says that the brain is held for an agent this Shellie does not know', async () => {
+  show({ brain: { agent: 'codex-next', secondModel: 'claude-code:haiku' } });
+  const l = await lane('Brain Shop');
+  expect(l).toHaveTextContent(NEWER_AGENT_WORDS);
+  expect(l).not.toHaveTextContent('skills first');
 });

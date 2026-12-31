@@ -105,7 +105,11 @@ export function brainModelPatch(
   }
   if (!model) return {};
   const claude = claudeModelOf(model);
-  return claude
-    ? { agent: 'claude', model: claude }
-    : { agent: 'opencode', opencodeModel: model };
+  // A person's choice takes the place of an agent only a newer Shellie knows.
+  return {
+    newerAgent: undefined,
+    ...(claude
+      ? { agent: 'claude', model: claude }
+      : { agent: 'opencode', opencodeModel: model }),
+  };
 }

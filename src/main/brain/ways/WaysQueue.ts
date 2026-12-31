@@ -27,6 +27,8 @@ import { JsonFileStore } from '../../usage/JsonFileStore';
 
 export type { Staged };
 
+const SessionAgentSchema = z.enum(['claude', 'opencode']);
+
 const WorkSchema = z.object({
   brainId: z.string(),
   /** `workKey` of the task, or `branchWork`. */
@@ -35,7 +37,7 @@ const WorkSchema = z.object({
   from: z.enum(['finish', 'training']),
   sessions: z.array(
     z.object({
-      agent: z.enum(['claude', 'opencode']),
+      agent: SessionAgentSchema,
       id: z.string(),
       /** Set when it is here only because a person gave this folder to the brain (`byHand`, spelled as there). */
       folder: z.string().optional(),
@@ -64,6 +66,24 @@ const WorkSchema = z.object({
   buildId: z.string().optional(),
 });
 export type WorkToLearn = z.infer<typeof WorkSchema>;
+
+/**
+ * Without the sessions of an agent only a newer Shellie knows: one must not make the whole file count as damaged. Work
+ * that had only those leaves the queue, as there is nothing here to read.
+ */
+function knownSessions(works: unknown): unknown {
+  if (!Array.isArray(works)) return works;
+  return works.flatMap((w: { sessions?: unknown } | null) => {
+    if (!Array.isArray(w?.sessions)) return [w];
+    const sessions = w.sessions.filter((s: { agent?: unknown } | null) => {
+      const agent = s?.agent;
+      return (
+        typeof agent !== 'string' || SessionAgentSchema.safeParse(agent).success
+      );
+    });
+    return sessions.length || !w.sessions.length ? [{ ...w, sessions }] : [];
+  });
+}
 
 const WatchedSchema = z.object({
   brainId: z.string(),
@@ -161,9 +181,12 @@ const MAX_DONE = 200;
 const FileSchema = z.object({
   format: z.literal(1),
   /** `failures`: how often its job failed since it was put here or got a new session. */
-  pending: z.array(WorkSchema.extend({ failures: z.number() })),
+  pending: z.preprocess(
+    knownSessions,
+    z.array(WorkSchema.extend({ failures: z.number() })),
+  ),
   /** Work whose job failed too often: not tried again by itself, and its sessions are not read. */
-  givenUp: z.array(WorkSchema),
+  givenUp: z.preprocess(knownSessions, z.array(WorkSchema)),
   /** Brain id -> the ids of the sessions read for it. */
   read: z.record(z.string(), z.array(z.string())),
   /** Brain id -> what waits for a look; one this Shellie cannot read holds none, and the rest of the file stays. */

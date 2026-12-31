@@ -61,19 +61,19 @@ export const TerminalDefSchema = z.object({
   model: TaskModelSchema.optional().catch(undefined),
 });
 export type TerminalDef = z.infer<typeof TerminalDefSchema>;
+/** A tab of an agent only a newer Shellie knows; one without a kind is damage, not that. */
+export const isUnknownTab = (tab: unknown): boolean => {
+  const kind = (tab as { kind?: unknown } | null | undefined)?.kind;
+  return (
+    typeof kind === 'string' && !(TAB_KINDS as readonly string[]).includes(kind)
+  );
+};
 /**
  * A task's tabs, without those of an agent this Shellie does not know: a newer version wrote them, and one such tab
  * must not make the whole file count as damaged (every task and repository would be gone).
  */
 const TerminalsSchema = z.preprocess(
-  (tabs) =>
-    Array.isArray(tabs)
-      ? tabs.filter(
-          (t: { kind?: unknown } | null) =>
-            typeof t?.kind !== 'string' ||
-            (TAB_KINDS as readonly string[]).includes(t.kind),
-        )
-      : tabs,
+  (tabs) => (Array.isArray(tabs) ? tabs.filter((t) => !isUnknownTab(t)) : tabs),
   z.array(TerminalDefSchema),
 );
 export type NewTerminal = Omit<TerminalDef, 'id'>;
@@ -290,7 +290,7 @@ export const TaskSchema = z.object({
   /** The build of the Implementer this task was made for (`Build.id`); absent on every other task. */
   botBuild: z.string().optional(),
   /** The agent that build works with, which has no tab: setup installs the agent packages for it too. */
-  botAgent: z.enum(['claude', 'opencode']).optional(),
+  botAgent: z.enum(['claude', 'opencode']).optional().catch(undefined),
   /**
    * The sessions of that build's builder and reviewers, which have no tab: the ledger counts their use for this task.
    * Lessons and the finding of sessions do not know them.
