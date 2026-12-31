@@ -1,6 +1,6 @@
 # Codex wherever Claude Code and OpenCode can work: design
 
-2026-12-31. Status: waiting for the owner's approval. Follows `2026-12-26-codex-design.md`, which left work without a person out.
+2026-12-31. Status: approved by the owner on 2026-12-31 ("Ok"). Follows `2026-12-26-codex-design.md`, which left work without a person out.
 
 ## Why
 
@@ -44,6 +44,7 @@ Actions). "Documented" is OpenAI's own page, read that day.
 | Tools served by Shellie over HTTP, approved in advance | Yes | Yes | Yes |
 | A repository's `.codex/config.toml` | Not read while the folder is not trusted | The same | Yes |
 | `AGENTS.md` kept out (`project_doc_max_bytes = 0`) | Yes | Yes | Only that it is a maximum |
+| The person's own `AGENTS.md` in their Codex folder | Still given to the model | Not tried | No |
 | `--ignore-user-config` with `-c` values: nothing of the person's settings | Yes | Yes, started without npm's `.cmd` file | Yes, and that the sign-in stays; `-c` is marked deprecated |
 | `--ignore-user-config` with `--profile` | No: the profile is ignored too | Not tried | No |
 
@@ -183,6 +184,7 @@ are written down.
 
 ## Not known yet
 
+- How to keep the person's own `AGENTS.md` out of a closed run. It cannot widen what the run may do, but it can colour an answer.
 - How well a real model works without its commands (release 1 starts with it).
 - MXC, and a Windows computer without administrator rights (release 4 starts with it).
 - Whether the closed run can be started through npm's `.cmd` file on Windows, whose quoting is fragile. If not, Shellie starts the
