@@ -71,6 +71,8 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
+  /* Not under what stands out. */
+  max-width: max(50%, calc(100% - 304px));
   margin: 8px 0 0;
   color: var(--live-muted);
 }
@@ -80,6 +82,10 @@
 }
 .live-runs select {
   width: auto;
+}
+.live-ask .field {
+  flex: 0 1 320px;
+  pointer-events: auto;
 }
 .live-foot {
   position: absolute;

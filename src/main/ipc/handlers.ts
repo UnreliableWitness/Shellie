@@ -210,6 +210,7 @@ import type { LineHere } from '../line/line';
 import { createLineHandlers } from '../line/lineHandlers';
 import { createLive } from '../live/live';
 import type { Running } from '../live/running';
+import type { LiveDesigns } from '../live/design';
 import { remoteRepoName } from '../bots/startBots';
 import type { CostReportQuery } from '../../shared/costReport';
 import { homeRepoName } from '../ledger/attribute';
@@ -584,6 +585,8 @@ export type Services = {
   ) => Promise<Pick<LineHere, 'builds' | 'runs' | 'triage'>>;
   /** What runs in the project's environments, for the live view; absent: nothing is known. */
   running?: Running;
+  /** The steps above it, designed once by an agent; absent: there are none. */
+  liveDesign?: Omit<LiveDesigns, 'hooks' | 'wanted'>;
   /** The runs of agents without a tab, with their hours. */
   agentRuns?: () => readonly AgentRun[];
   /** A dream (`dreamKey`: its repo's name and its id) → the name of the task made from it, for the cost report; a dream without one shows its id alone. */
@@ -4447,6 +4450,17 @@ export function createHandlers(s: Services): Handlers {
       (await s.running?.running(connectionId, slug)) ?? null,
     'live:pulse': async (connectionId, slug) =>
       (await s.running?.pulse(connectionId, slug)) ?? null,
+    'live:design': async (connectionId) =>
+      (await s.liveDesign?.view(connectionId)) ?? null,
+    'live:design:start': async (connectionId, wish) =>
+      s.liveDesign?.start(connectionId, wish),
+    'live:design:stop': async (connectionId) =>
+      s.liveDesign?.stop(connectionId),
+    'live:design:keep': async (connectionId, at) =>
+      s.liveDesign?.keep(connectionId, at),
+    'live:design:drop': async (connectionId) =>
+      s.liveDesign?.drop(connectionId),
+    'live:design:off': async (connectionId) => s.liveDesign?.off(connectionId),
     'live:branches': (connectionId) => live.branches(connectionId),
     'live:text': (connectionId, repoId, path, branch) =>
       live.text(connectionId, repoId, path, branch),

@@ -126,6 +126,10 @@ export const WAY_CHANGED_MESSAGE = 'Brain: way changed';
 /** A person let new ways in at the look, with where they were seen. */
 export const WAY_ADDED_MESSAGE = 'Brain: way added';
 
+/** A person kept a design of the live view, or took it off (`brain/live-view.json`). */
+export const LIVE_STEPS_KEPT_MESSAGE = 'Brain: live view kept';
+export const LIVE_STEPS_OFF_MESSAGE = 'Brain: live view off';
+
 /** A person let in something a task taught (`wiki/lesson-*.md`). Not person-free: a clash must not lose it. */
 export const LESSON_KEPT_MESSAGE = 'Brain: lesson kept';
 /** A person said that a finding of the Security auditor is fine (`wiki/decision-*.md`). Not person-free either. */
@@ -278,6 +282,9 @@ const PERSON_FREE: ReadonlySet<string> = new Set([
   AZURE_CONFIG_MESSAGE,
   // Which repository a service comes from: a choice from a list, merged by its page's own rule.
   SERVICES_ANSWERED_MESSAGE,
+  // Names and an order an agent gave, merged by its own rule.
+  LIVE_STEPS_KEPT_MESSAGE,
+  LIVE_STEPS_OFF_MESSAGE,
   // Where ways were seen and used: Shellie's own record, no page.
   WAYS_LEARNED_MESSAGE,
   WAYS_USED_MESSAGE,

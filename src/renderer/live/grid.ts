@@ -17,8 +17,12 @@ const WORK_GAP = 150;
 const MOST_COLUMNS = 7;
 /** How far the code reaches out from under its services. */
 const EDGE = 12;
+/** The steps of what the app does: a row of their own, above the services. Larger than those: they are read first, and lie farthest away. */
+const STEP = { w: 316, h: 205, gap: 56, room: 128 };
 
 export type GridIn = {
+  /** In their order; none without a design. */
+  steps?: string[];
   /** Services that share a block of code; `code` is false for one whose code is not known. */
   houses: { key: string; services: string[]; code: boolean }[];
   systems: string[];
@@ -29,9 +33,11 @@ export type GridIn = {
   below: [w: number, h: number];
 };
 type Grid = {
-  /** Every service, system, block of code and card. */
+  /** Every step, service, system, block of code and card. */
   at: Map<string, Rect>;
   below: Rect;
+  /** All steps together. */
+  steps: Rect | null;
   /** Where the code begins that no service comes from; null without any. */
   othersTop: number | null;
   /** Where what runs lies, without the work. */
@@ -93,6 +99,8 @@ function pack<T extends { w: number; h: number }>(
   shapes: readonly T[],
   systems: number,
   others: number,
+  /** What stands above them is this wide. */
+  stepsWide: number,
 ): { columns: number; placed: (T & { r: number; c: number })[] } {
   const least = Math.max(1, ...shapes.map((s) => s.w));
   const tries = Array.from({ length: MOST_COLUMNS - least + 1 }, (_, i) => {
@@ -114,7 +122,7 @@ function pack<T extends { w: number; h: number }>(
       Math.max(0, ...placed.map((p) => p.r + p.h)) * (CELL.h + CELL.gapZ) +
       Math.ceil(systems / (columns * 2)) * (SMALL.h + SMALL.gapZ) +
       Math.ceil(others / columns) * (CELL.h + CELL.gapZ);
-    const wide = columns * (CELL.w + CELL.gapX);
+    const wide = Math.max(stepsWide, columns * (CELL.w + CELL.gapX));
     return { columns, placed, size: Math.max(wide / 1.7, high) + wide / 4 };
   });
   return tries.toSorted((a, b) => a.size - b.size)[0]!;
@@ -125,13 +133,16 @@ export function gridOf(o: GridIn): Grid {
     ...h,
     ...shapeOf(Math.max(1, h.services.length)),
   }));
-  const packed = pack(shapes, o.systems.length, o.others.length);
+  const steps = o.steps ?? [];
+  const stepsWide = Math.max(0, steps.length * (STEP.w + STEP.gap) - STEP.gap);
+  const packed = pack(shapes, o.systems.length, o.others.length, stepsWide);
   const { columns, placed } = packed;
   const stepX = CELL.w + CELL.gapX;
   const spots = new Map<string, Spot>();
   /** The rows from top to bottom: where each begins, and the middle of the room above it. */
   const rows: { z: number; lane: number; room: number }[] = [];
-  let z = TOP;
+  const top = TOP + (steps.length > 0 ? STEP.h + STEP.room : 0);
+  let z = top;
   const row = (h: number, gap: number) => {
     rows.push({ z, lane: z - gap / 2, room: gap });
     z += h;
@@ -202,7 +213,16 @@ export function gridOf(o: GridIn): Grid {
     });
   });
   const width = columns * stepX - CELL.gapX;
-  const runs: Rect = [-EDGE, TOP - EDGE, width + 2 * EDGE, z - TOP + 2 * EDGE];
+  const runs: Rect = [-EDGE, top - EDGE, width + 2 * EDGE, z - top + 2 * EDGE];
+  const stepsX = (width - stepsWide) / 2;
+  steps.forEach((key, i) =>
+    // Above the first row: the way down from it is as from any row.
+    spots.set(key, {
+      rect: [stepsX + i * (STEP.w + STEP.gap), TOP, STEP.w, STEP.h],
+      top: -1,
+      bottom: -1,
+    }),
+  );
 
   // The work: who did it, day by day, and what came of it.
   z += WORK_GAP;
@@ -351,7 +371,11 @@ export function gridOf(o: GridIn): Grid {
     below,
     othersTop,
     runs,
-    x: [Math.min(-EDGE, leftX), Math.max(width + EDGE, rightX + CARD[0])],
+    steps: steps.length > 0 ? [stepsX, TOP, stepsWide, STEP.h] : null,
+    x: [
+      Math.min(-EDGE, leftX, stepsX),
+      Math.max(width + EDGE, rightX + CARD[0], stepsX + stepsWide),
+    ],
     z: [TOP - EDGE, below[1] + below[3]],
     way,
   };

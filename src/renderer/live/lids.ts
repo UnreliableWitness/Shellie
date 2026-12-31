@@ -97,6 +97,7 @@ export function drawLid(
   g.fillStyle = lid.isBad ? '#34131a' : '#0f161c';
   g.fillRect(0, 0, w, h);
   if (o.look === 'routes') return drawRoutes(g, lid, o, w, h);
+  if (o.look === 'step') return drawStep(g, lid, o, w, h);
   if (o.look === 'small') {
     if (lid.icon) drawIcon(g, lid.icon, w - 150, h - 146, 104);
     g.font = `500 88px ${o.font}`;
@@ -122,11 +123,17 @@ export function drawLid(
     g.fillStyle = NAME;
     g.fillText(fit(g, o.name, w - 72), 36, isService ? 92 : 80);
     y = isService ? 238 : 200;
+    if (lid.under) {
+      g.font = `400 34px ${o.font}`;
+      g.fillStyle = TONES.dim;
+      g.fillText(fit(g, lid.under, w - 72), 36, 134);
+      y = 262;
+    }
   }
   if (lid.big === '' && lid.unit) {
     g.font = `400 48px ${o.font}`;
     g.fillStyle = '#b9c0c8';
-    y = 176;
+    y = lid.under ? 206 : 176;
     g.fillText(lid.unit, 36, y, w - 72);
   } else {
     g.fillStyle = 'white';
@@ -147,6 +154,63 @@ export function drawLid(
       w - 60,
     );
   });
+}
+
+/** A step: its name, how much it is used, what is wrong with it or what it is. */
+function drawStep(
+  g: Context,
+  lid: Lid,
+  o: { name: string | null; font: string },
+  w: number,
+  h: number,
+): void {
+  g.fillStyle = STRIPES[lid.isBad ? 'bad' : (lid.stripe ?? 'plain')];
+  g.fillRect(0, 0, w, 14);
+  g.font = `600 72px ${o.font}`;
+  g.fillStyle = lid.stripe === 'dim' ? TONES.dim : NAME;
+  g.fillText(fit(g, o.name ?? '', w - 72), 36, 98);
+  let y = 168;
+  if (lid.big) {
+    g.font = `300 104px ${o.font}`;
+    g.fillStyle = 'white';
+    y = 204;
+    g.fillText(lid.big, 36, y);
+    const wide = g.measureText(lid.big).width;
+    g.font = `400 42px ${o.font}`;
+    g.fillStyle = '#b9c0c8';
+    g.fillText(lid.unit, 54 + wide, y, w - wide - 80);
+    y += 62;
+  }
+  g.font = `400 40px ${o.font}`;
+  for (const r of lid.rows) {
+    g.fillStyle = TONES[r.tone];
+    for (const line of wrapped(g, r.text, w - 72, 2)) {
+      if (y > h - 14) return;
+      g.fillText(line, 36, y);
+      y += 48;
+    }
+  }
+}
+
+/** Words on so many lines at most, the last one cut. */
+function wrapped(
+  g: Context,
+  text: string,
+  most: number,
+  lines: number,
+): string[] {
+  const words = text.split(' ');
+  const out: string[] = [];
+  while (words.length > 0 && out.length < lines - 1) {
+    let line = words.shift()!;
+    while (
+      words.length > 0 &&
+      g.measureText(`${line} ${words[0]}`).width <= most
+    )
+      line += ` ${words.shift()!}`;
+    out.push(fit(g, line, most));
+  }
+  return words.length > 0 ? [...out, fit(g, words.join(' '), most)] : out;
 }
 
 /** A line each: the route, its figures, and how much of all it is. */

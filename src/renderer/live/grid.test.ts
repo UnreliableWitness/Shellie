@@ -46,11 +46,13 @@ describe('the grid', () => {
     [[1, 4, 1, 9, 2, 1, 1], 24, 5],
     [Array.from({ length: 24 }, () => 1), 24, 6],
     [[], 0, 3],
-  ])('has a place and a way for all of %j', (sizes, systems, others) => {
-    const o = input(sizes, systems, others);
+    [[1], 1, 0, 8],
+    [[1, 4, 1, 9, 2, 1, 1], 24, 5, 7],
+  ])('has a place and a way for all of %j', (sizes, systems, others, n = 0) => {
+    const o = { ...input(sizes, systems, others), steps: names('step', n) };
     const g = gridOf(o);
     const services = o.houses.flatMap((h) => h.services);
-    const cells = [...services, ...o.systems, ...o.others];
+    const cells = [...services, ...o.systems, ...o.others, ...o.steps];
     const rects = [...cells, ...o.left, ...o.right].map((k) => g.at.get(k)!);
     rects.push(g.below);
     rects.forEach((a, i) =>
@@ -67,6 +69,15 @@ describe('the grid', () => {
           inside(house, ...(g.at.get(s)!.slice(0, 2) as [number, number])),
         ).toBe(true);
     }
+    // The way down from a step crosses nothing either.
+    for (const from of o.steps)
+      for (const to of services) {
+        const w = g.way(from, to, null)!;
+        for (let s = 0; s <= w.length; s += 7) {
+          const [x, z] = along(w, s);
+          expect(cells.some((k) => inside(g.at.get(k)!, x, z))).toBe(false);
+        }
+      }
     // A call goes from edge to edge, and over no other service or system.
     for (const from of services)
       for (const to of [...services, ...o.systems]) {

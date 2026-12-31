@@ -4,15 +4,18 @@ import {
   type LivePulse,
   type LiveRunning,
 } from '../../shared/liveRunning';
+import type { LiveDesign, LiveRecipe } from '../../shared/liveSteps';
 import type { LiveFacts } from '../../shared/liveView';
 import { errorMessage } from '../../shared/errors';
 import { LIVE } from '../../shared/liveView';
 import { plural } from '../../shared/text';
 import { api } from '../api';
 import { reducedMotion } from '../colorScheme';
+import { DesignBar } from '../components/live/DesignBar';
 import { HelpTip } from '../components/ui';
 import type { LiveEngine, LiveTold } from '../live/engine';
 import { healthOf } from '../live/health';
+import { stepsOf, withNames, withSteps } from '../live/steps';
 import { hhmm } from '../format';
 import { activeConnection, useStore } from '../store';
 import { readLiveEnvironment, writeLiveEnvironment } from '../uiPrefs';
@@ -20,6 +23,8 @@ import { readLiveEnvironment, writeLiveEnvironment } from '../uiPrefs';
 /** How often the open branches are asked, and the project itself. */
 const BRANCHES_MS = 3000;
 const FACTS_MS = 60_000;
+/** While an agent designs it. */
+const DESIGN_MS = 3000;
 
 type State = 'reading' | 'shown' | 'no-gpu' | 'lost' | { failed: string };
 
@@ -90,6 +95,32 @@ function LiveProject({ id, name }: { id: string; name: string }) {
   const [pulse, setPulse] = useState<LivePulse | null>(null);
   /** What people and bots did, instead of how it runs. */
   const [asksWork, setAsksWork] = useState(false);
+  const [design, setDesign] = useState<LiveDesign | null>(null);
+  const [showsMade, setShowsMade] = useState(true);
+  const recipe = (showsMade ? design?.made : null) ?? design?.kept ?? null;
+  const showRecipe = useRef<(r: LiveRecipe | null) => void>(() => undefined);
+  const askDesign = useCallback(
+    () =>
+      api()
+        .invoke('live:design', id)
+        .then(setDesign)
+        // Without it the view is there all the same.
+        .catch(() => undefined),
+    [id],
+  );
+  const hasRunning = running !== null;
+  const isDesigning = Boolean(design?.work);
+  useEffect(() => {
+    if (!hasRunning) return;
+    return every(isDesigning ? DESIGN_MS : FACTS_MS, askDesign);
+  }, [hasRunning, isDesigning, askDesign]);
+  const madeAt = design?.made?.at;
+  // Another one is shown when it is there.
+  useEffect(() => setShowsMade(true), [madeAt]);
+  const recipeAt = recipe?.at ?? null;
+  const shownRecipe = useRef(recipe);
+  shownRecipe.current = recipe;
+  useEffect(() => showRecipe.current(shownRecipe.current), [recipeAt, state]);
   const showWork = useRef<(on: boolean) => void>(() => undefined);
   /** Another environment: what is asked and shown is of that one at once. */
   const choose = useRef<(slug: string) => void>(() => undefined);
@@ -167,10 +198,12 @@ function LiveProject({ id, name }: { id: string; name: string }) {
       let drawn = '';
       let slug = readLiveEnvironment(id);
       let hasWork = false;
+      let steps: LiveRecipe | null = null;
       const draw = () => {
-        const stamp = facts && JSON.stringify([facts.stamp, runs, hasWork]);
+        const stamp =
+          facts && JSON.stringify([facts.stamp, runs, hasWork, steps?.at]);
         if (!facts || !stamp || stamp === drawn) return;
-        made.setScene(sceneOf(facts, runs, hasWork));
+        made.setScene(sceneOf(facts, runs, hasWork, steps));
         drawn = stamp;
         setState('shown');
       };
@@ -204,6 +237,10 @@ function LiveProject({ id, name }: { id: string; name: string }) {
         setAsksWork(on);
         // Playing is of the work: what went on in what runs is not kept.
         made.seek(1);
+        draw();
+      };
+      showRecipe.current = (r) => {
+        steps = r;
         draw();
       };
       choose.current = (to) => {
@@ -282,10 +319,13 @@ function LiveProject({ id, name }: { id: string; name: string }) {
           ? `Figures of ${hhmm(pulse.from * 1000)} to ${hhmm(pulse.to * 1000)}.`
           : 'Asking what goes on now…';
   const isAtNow = told?.at === null;
-  const health = useMemo(
-    () => running && healthOf(running, pulse?.problem === null ? pulse : null),
-    [running, pulse],
-  );
+  const health = useMemo(() => {
+    if (!running) return null;
+    const now = pulse?.problem === null ? pulse : null;
+    const named = withNames(running, recipe);
+    const all = healthOf(named, now);
+    return recipe ? withSteps(all, stepsOf(named, recipe), now) : all;
+  }, [running, pulse, recipe]);
   const unsaid =
     running?.services.filter((s) => s.code.is === 'unknown').length ?? 0;
   const toAzure = () => {
@@ -406,6 +446,15 @@ function LiveProject({ id, name }: { id: string; name: string }) {
                   </>
                 )}
               </p>
+            )}
+            {running && design && isAtNow && !asksWork && (
+              <DesignBar
+                id={id}
+                design={design}
+                showsMade={showsMade}
+                onShow={setShowsMade}
+                onChanged={() => void askDesign()}
+              />
             )}
           </>
         )}

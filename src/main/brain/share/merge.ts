@@ -23,6 +23,8 @@ import { isRunningPagePath } from '../../../shared/shelliePages';
 import { remoteIdentity } from '../../../shared/remoteIdentity';
 import { pageIdentities, readShelliePages } from '../project/pages';
 import { mergeSuggestions } from '../project/suggestions';
+import { mergeRecipes } from '../../live/recipeFile';
+import { LIVE_STEPS_FILE } from '../../../shared/liveSteps';
 import {
   PAGE_LINKS_FILE,
   PageLinksFileSchema,
@@ -331,6 +333,16 @@ const PATH_RULES: [
   [isRunningPagePath, resolveRunningPage],
   // Shellie's project and repository pages: no settle job may change them, so the rule settles every clash itself.
   [isShelliePagePath, resolveShelliePage],
+  // The live view's steps: the newest design somebody kept, whole.
+  [
+    (p) => p === LIVE_STEPS_FILE,
+    async (_, c) => {
+      const kept = mergeRecipes(await c.stage(2), await c.stage(3));
+      if (kept === null)
+        await c.git.run(c.dir, ['rm', '-q', '-f', '--', LIVE_STEPS_FILE]);
+      else await c.put(kept);
+    },
+  ],
   // The suggestions for the project's repositories: the newer pass wins whole; one pass thinned on both sides keeps
   // what both left; never conflict markers.
   [

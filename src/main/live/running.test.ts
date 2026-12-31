@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AzureConfig } from '../../shared/brainAzure';
-import { isWorse, partKey } from '../../shared/liveRunning';
+import { isWorse, partKey, RUNNING } from '../../shared/liveRunning';
 import { withTraffic } from '../../shared/running';
 import type { AzRun } from '../brain/azure/az';
 import { writeRunningPages } from '../brain/azure/traffic/disk';
@@ -213,6 +213,33 @@ describe('what runs, for the live view', () => {
     expect(
       await createRunning({ ...deps, brain: () => null }).running('c1', null),
     ).toBeNull();
+  });
+
+  it('has the services of a design however little they are used, with their pages and all routes', async () => {
+    for (let i = 0; i < RUNNING.services; i++)
+      put(
+        'prod',
+        service(`busy${i}`, { routes: [{ name: 'GET /', ...usual }] }),
+      );
+    const routes = Array.from({ length: RUNNING.routes + 2 }, (_, i) => ({
+      name: `GET /${i}`,
+      ...usual,
+      perDay: 10 - i / 10,
+    }));
+    put('prod', service('refunds', { routes }));
+    await answer('shop', REPO);
+    const page = 'wiki/shellie-service-refunds.md';
+    const of = async () =>
+      (await createRunning(deps).running('c1', 'prod'))!.services;
+    const isIt = (s: { name: string }) => s.name === 'refunds';
+    expect(await of()).toHaveLength(RUNNING.services);
+    expect((await of()).some(isIt)).toBe(false);
+    deps = { ...deps, wanted: async () => new Set([page]) };
+    const refunds = (await of()).find(isIt)!;
+    expect(refunds.page).toBe(page);
+    expect(refunds.routes).toHaveLength(RUNNING.routes);
+    expect(refunds.moreRoutes).toHaveLength(2);
+    expect(refunds.otherRoutes).toBe(2);
   });
 
   it('tells what goes on by the brain’s own names, and nothing it has no name for', async () => {

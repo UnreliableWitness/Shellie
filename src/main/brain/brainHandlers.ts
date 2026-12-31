@@ -1759,6 +1759,8 @@ export function createBrainHandlers(
       // Ways of working are learned from work that was put in the queue for it.
       if ((kind as string) === 'ways')
         throw new Error('Shellie learns ways of working from finished work');
+      if ((kind as string) === 'steps')
+        throw new Error('Ask for this on the live view');
       // A retried capture keeps the model it was added with; every other job runs on the brain's.
       if (kind === 'capture' && source && model)
         return captureWith(model)(id, source);

@@ -3,6 +3,7 @@ import type { RoomToday } from './roomToday';
 import type { LineView } from './line';
 import type { LiveBranch, LiveFacts } from './liveView';
 import type { LivePulse, LiveRunning } from './liveRunning';
+import type { LiveDesign } from './liveSteps';
 import type { BrainWork } from './brainWork';
 import type { LimitRow } from './limitsView';
 import type { DayLimit } from './dayLimit';
@@ -989,6 +990,23 @@ export type Channels = {
     args: [connectionId: string, slug: string];
     result: LivePulse | null;
   };
+  /** The steps above what runs, and the agent that designs them; null for a project without a brain. */
+  'live:design': { args: [connectionId: string]; result: LiveDesign | null };
+  /** Asks an agent, once; `wish`: what should be different. */
+  'live:design:start': {
+    args: [connectionId: string, wish: string];
+    result: void;
+  };
+  'live:design:stop': { args: [connectionId: string]; result: void };
+  /** The design that waits goes in the brain; `at`: which one was looked at. */
+  'live:design:keep': {
+    args: [connectionId: string, at: string];
+    result: void;
+  };
+  /** The design that waits goes. */
+  'live:design:drop': { args: [connectionId: string]; result: void };
+  /** The kept one goes. */
+  'live:design:off': { args: [connectionId: string]; result: void };
   /** What the project's open tasks changed so far; asked every few seconds while the view is on screen. */
   'live:branches': { args: [connectionId: string]; result: LiveBranch[] };
   /**

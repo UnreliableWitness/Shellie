@@ -62,7 +62,7 @@ const KINDS = [
 
 describe('templates v8', () => {
   it('is the version the book needs, and has what OpenCode needs', () => {
-    expect(TEMPLATES_VERSION).toBe(35);
+    expect(TEMPLATES_VERSION).toBe(36);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(PROJECT_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(ONTOLOGY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(TIDY_TEMPLATES);
@@ -90,6 +90,7 @@ describe('templates v8', () => {
       'brain/tidy.json',
       'brain/ontology.json',
       'brain/page-links.json',
+      'brain/live-view.json',
       'brain/mail-decisions.json',
       'brain/project-relations.json',
       'ontology/core.yaml',
@@ -106,6 +107,7 @@ describe('templates v8', () => {
     ]);
     expect(Object.values(p.edit)).toEqual([
       'allow',
+      'deny',
       'deny',
       'deny',
       'deny',
@@ -766,7 +768,7 @@ describe('templates v20: the repositories’ relations', () => {
       'Read only: never write, edit or run anything.',
     );
     // In the same version as the rest of the project in the brain.
-    expect(TEMPLATES_VERSION).toBe(35);
+    expect(TEMPLATES_VERSION).toBe(36);
   });
   it('denies the file to every agent', () => {
     const deny = (

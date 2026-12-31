@@ -161,6 +161,7 @@ import { createBrainAzure } from './main/brain/azure/service';
 import { azRunner } from './main/brain/azure/az';
 import { readAzureConfig } from './main/brain/azure/config';
 import { createRunning } from './main/live/running';
+import { createLiveDesign } from './main/live/design';
 import { BotStore } from './main/bots/BotStore';
 import { BuildStore } from './main/bots/implement/BuildStore';
 import { createBuildLookBack } from './main/bots/implement/lookBack';
@@ -1815,6 +1816,17 @@ async function boot(): Promise<void> {
       runner: () => brainRunner,
       changed: (brainId) => broadcast('brain:changed', { brainId }),
     });
+    // The steps of what the app does, for the live view: an agent's answer checked, and kept when a person says so.
+    const liveDesign = createLiveDesign({
+      git,
+      brain: projectBrain,
+      byId: (id) => brains.get(id),
+      config: readAzureConfig,
+      runner: () => brainRunner,
+      folder: path.join(userData, 'live-designs'),
+      event: (props) => telemetry.event('live.design', props),
+      changed: (brainId) => broadcast('brain:changed', { brainId }),
+    });
     // Ways of working: a piece of work's sessions read, the answer checked, its ways kept or put aside for a look.
     const waysQueue = new WaysQueue(path.join(userData, 'ways.json'));
     // What that same read says the work taught, until a person says yes or no.
@@ -2112,6 +2124,7 @@ async function boot(): Promise<void> {
         if (job.kind === 'relate') return relateHooks.commit(job, message);
         if (job.kind === 'link') return linkHooks.commit(job, message);
         if (job.kind === 'ways') return waysHooks.commit(job);
+        if (job.kind === 'steps') return liveDesign.hooks.commit(job);
         // Only a relate pass's answer becomes the suggestions file: any other job's change to it is put back.
         if (job.kind === 'ontology') {
           await putBackSuggestions(git, brainOf(id).path);
@@ -2139,6 +2152,7 @@ async function boot(): Promise<void> {
           relateHooks,
           linkHooks,
           waysHooks,
+          liveDesign.hooks,
           waysDigestHook,
           pictureHooks,
         ]) {
@@ -2149,7 +2163,10 @@ async function boot(): Promise<void> {
       },
       // A relate job runs with its own rights (reading only), a link or a ways job with its own (no tools at all).
       rights: (j) =>
-        relateHooks.rights(j) ?? linkHooks.rights(j) ?? waysHooks.rights(j),
+        relateHooks.rights(j) ??
+        linkHooks.rights(j) ??
+        waysHooks.rights(j) ??
+        liveDesign.hooks.rights(j),
       // A tidy, an ontology, a relate or a link job runs unattended, and what it changes can be taken back.
       unattended: (j) =>
         j.kind === 'tidy' ||
@@ -2171,6 +2188,7 @@ async function boot(): Promise<void> {
           .catch((err) => console.error('[brain] tidy record', err));
         void mailDecisionsHooks.afterJob(j);
         ontologyHooks.afterJob(j);
+        liveDesign.hooks.afterJob(j);
         const relateEvent = relateHooks.afterJob(j);
         if (relateEvent) telemetry.event('brain.project', relateEvent);
         const linkEvent = linkHooks.afterJob(j);
@@ -2982,7 +3000,9 @@ async function boot(): Promise<void> {
             ),
         };
       },
+      liveDesign,
       running: createRunning({
+        wanted: liveDesign.wanted,
         brain: projectBrain,
         config: readAzureConfig,
         repositories: async (id) =>

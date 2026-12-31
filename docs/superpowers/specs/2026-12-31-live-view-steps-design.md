@@ -36,7 +36,8 @@ Anti-goals: a flow of customers nobody measured; a service that disappears becau
 - A thin line goes from a step to each service that does it. Services stand under their steps as well as the grid allows.
 - A press on a step, or on a finding about it, flies to its services.
 - A service has its plain name, with the name from the log under it.
-- **"Not in a step"** is the last, dim card, only when a service or route is in none. The heading says when services came since the design.
+- **"Not in a step"** is the last, dim card, only when a whole service is in none. Routes in no step (a health check) stay on their
+  service's own sheet. The heading says when services came since the design, or when routes it names have another name now.
 - **"Design this view"** stands in the heading, only when services are known. A press says first which agent and model it uses and
   that it is counted as brain work. While it runs: "An agent is designing this view", with Stop.
 - When it is done the new design is shown with **Keep it** and **Throw it away**, and a switch between it and how it was.
@@ -49,28 +50,31 @@ Anti-goals: a flow of customers nobody measured; a service that disappears becau
     { "version": 1, "at": "<time>",
       "steps": [{ "name": "Pay", "about": "Takes the money for an order.",
                   "parts": [{ "service": "<page of the service>", "routes": ["POST /payments"] }] }],
-      "names": { "<page of the service>": "Payments" } }
+      "names": { "<page of the service>": "Payments" },
+      "knew": ["<page of every service there was>"] }
 
 - A service is named by its brain page, which is the same in every environment. `routes: null` is the whole service.
 - Two to seven steps. A name has at most 24 characters, a sentence 120, a plain name 32.
 - A route is in one step at most, the first that has it. A service that is in a step as a whole is in no other.
-- What Shellie does not know is dropped, and so is a step with nothing left. Fewer than two steps left: no design, and the page says so.
+- Of the agent's answer, what Shellie does not know is dropped, and so is a step with nothing left. Fewer than two steps left: no
+  design, and the page says so. A kept design never loses a part by itself: a route can have another name later.
 - Read tolerantly: a file that does not fit is as no design, and is never written over except by Keep it.
 
 ## The figures of a step
 
-- **Requests:** those of its parts that no other part of the same step calls, so that one order going through two services counts once.
-  When every part is called by another, the busiest part. A service without a log adds nothing.
+- **Requests:** those of its parts together, as measured. What goes through two services of a step counts in both, and the help says so:
+  a log does not tell which route made a call, so anything else would be a guess.
 - **Time:** of the same parts, weighed by their requests, as a service does with its routes.
-- **Red:** any of its parts fails more than usual, by the rule there is (`isWorse`). **Amber:** a part is slower or silent. Its sentence
-  names the part.
+- **Red:** a part, or one of its routes, fails more than usual, by the rule there is (`isWorse`). **Amber:** a part is slower or silent. The
+  step names which.
 - Without figures of now it has what is usual. A step with no part in this environment says "Not in Test". With no log at all: "It has no log".
 
-"What stands out" says which step a finding is in. No finding is told twice.
+In "What stands out" a step that fails, is slower or silent comes first, and what it says is not told again of its service. The status
+line counts steps then. So a step is never red beside "Nothing is worse than usual".
 
 ## The agent
 
-One brain job, `design`, modelled on `link`: no tools (Claude Code) or every permission denied (OpenCode), all it needs over stdin, an
+One brain job, `steps`, modelled on `link`: no tools (Claude Code) or every permission denied (OpenCode), all it needs over stdin, an
 answer in JSON. It gets the services with their routes, calls and usual amounts (over all environments), the text of their pages (4,000
 characters each), the brain's project page and glossary pages, and what the person asked to be different. Together at most 80,000 characters. It
 does not read the code: names, routes and pages say what the app does, and code would cost far more.
@@ -85,7 +89,7 @@ and commits the file; Take it off removes it. A shared brain shares it; when two
 
 - `src/shared/liveSteps.ts`: the recipe, its limits and its check, pure.
 - `src/main/live/design/`: the job's input and hooks, the file, and the waiting design.
-- `LiveRunning` gets each service's page and the recipe's words; every route a step names is carried, also past the ten that are drawn.
+- `LiveRunning` gets each service's page and the recipe's words; every service and route a step names is carried, also past the 24 and the ten that are drawn.
 - `src/renderer/live/steps.ts`: the figures of a step, pure. `grid.ts` gets a row above the services, `scene.ts` a pane for it.
 - Telemetry: that a design was asked, made, kept, thrown away or taken off, with counts. No names.
 - An older brain needs "Update skills" first, and the button says so.

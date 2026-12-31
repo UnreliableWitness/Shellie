@@ -29,6 +29,8 @@ import {
   LINKS_ASKED_MESSAGE,
   LINKS_ENDED_MESSAGE,
   LINKS_NOTED_MESSAGE,
+  LIVE_STEPS_KEPT_MESSAGE,
+  LIVE_STEPS_OFF_MESSAGE,
   LINKS_TAKEN_BACK_MESSAGE,
   ONTOLOGY_ACCEPTED_MESSAGE,
   ONTOLOGY_EDITED_MESSAGE,
@@ -151,6 +153,9 @@ function kindOf(subject: string, pages: boolean, sources: boolean): Kinded {
   if (s === TIDY_TAKEN_BACK_MESSAGE) return { kind: 'tookback', subject: null };
   // Connecting pages to the parts: the record alone is housekeeping; a change to pages' parts is a change.
   if (s === LINKS_ASKED_MESSAGE || s === LINKS_ENDED_MESSAGE) return null;
+  // On the live view, not in the pages.
+  if (s === LIVE_STEPS_KEPT_MESSAGE || s === LIVE_STEPS_OFF_MESSAGE)
+    return null;
   if (
     s === LINKS_NOTED_MESSAGE ||
     s === LINKS_TAKEN_BACK_MESSAGE ||

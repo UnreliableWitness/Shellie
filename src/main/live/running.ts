@@ -46,6 +46,11 @@ export type RunningDeps = {
   config: (brainDir: string) => Promise<AzureConfig>;
   /** The project's repositories here, by what the tracker calls them, lower case. */
   repositories: (connectionId: string) => Promise<ReadonlyMap<string, string>>;
+  /** The services a design of the brain names, by their pages. */
+  wanted?: (brain: {
+    id: string;
+    path: string;
+  }) => Promise<ReadonlySet<string>>;
   run: AzRun;
   fetcher: typeof fetch;
   now: () => number;
@@ -119,6 +124,8 @@ function shapeOf(
   env: RunningEnvironment,
   asks: boolean,
   repositories: ReadonlyMap<string, string>,
+  /** The pages of the services a design names: they are there, however little they are used. */
+  wanted: ReadonlySet<string>,
 ): LiveRunning {
   const codeOf = (file: string): RunningService['code'] => {
     const answer = here.codeOf(env.slug, file);
@@ -141,9 +148,11 @@ function shapeOf(
     return {
       key: serviceKey(s.service),
       name: s.service,
+      page: here.pageOf(env.slug, `${TRAFFIC_DIR}/${file}`),
       usual: together(routes),
       logs: true,
       routes: routes.slice(0, RUNNING.routes),
+      moreRoutes: routes.slice(RUNNING.routes),
       otherRoutes: s.otherRoutes + Math.max(0, routes.length - RUNNING.routes),
       calls: s.calls.map((c) => {
         const to = targetKey(c.to);
@@ -160,9 +169,11 @@ function shapeOf(
       services.push({
         key: serviceKey(a.name),
         name: a.name,
+        page: here.pageOf(env.slug, file),
         usual: null,
         logs: false,
         routes: [],
+        moreRoutes: [],
         otherRoutes: 0,
         calls: [],
         code: codeOf(file),
@@ -177,9 +188,10 @@ function shapeOf(
     s.calls.reduce((n, c) => n + c.perDay, 0) +
     (use.get(s.key) ?? 0) +
     (s.logs ? 1 : 0);
+  const isWanted = (s: RunningService) => s.page !== null && wanted.has(s.page);
   const shown = services
     .toSorted((a, b) => useOf(b) - useOf(a))
-    .slice(0, RUNNING.services);
+    .filter((s, i) => i < RUNNING.services || isWanted(s));
   const used = [...systems.values()]
     .toSorted((a, b) => (use.get(b.key) ?? 0) - (use.get(a.key) ?? 0))
     .slice(0, RUNNING.systems);
@@ -187,7 +199,7 @@ function shapeOf(
   const missing: string[] = [];
   if (shown.length < services.length)
     missing.push(
-      `It shows the ${shown.length} services that are used most, of ${services.length}.`,
+      `It shows ${shown.length} of ${services.length} services: those that are used most${wanted.size > 0 ? ', and those of a step' : ''}.`,
     );
   if (used.length < systems.size)
     missing.push(
@@ -377,6 +389,7 @@ export function createRunning(d: RunningDeps) {
           r.env,
           r.place !== null,
           await d.repositories(connectionId),
+          (await d.wanted?.(r.brain)) ?? new Set(),
         )
       );
     },

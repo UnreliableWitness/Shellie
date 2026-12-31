@@ -76,12 +76,16 @@ const OWN_RIGHTS: ReadonlySet<BrainJobKind> = new Set([
   'relate',
   'link',
   'ways',
+  'steps',
 ]);
 /**
  * The kinds whose run is never put back when it stopped or failed: the agent has no tools, so whatever changed in the
  * brain meanwhile is a person's.
  */
-const NOTHING_TO_PUT_BACK: ReadonlySet<BrainJobKind> = new Set(['ways']);
+const NOTHING_TO_PUT_BACK: ReadonlySet<BrainJobKind> = new Set([
+  'ways',
+  'steps',
+]);
 /** What a ways job says when its agent failed: the agent's own words can hold the person's. */
 export const WAYS_RUN_FAILED =
   'The agent stopped before it had an answer. Nothing was kept.';

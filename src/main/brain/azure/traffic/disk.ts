@@ -355,6 +355,10 @@ export type RunningHere = {
   environments: RunningEnvironment[];
   /** Whose code a service is, by its file in the environment's folder (`traffic/shop.md`, or the resource's own). */
   codeOf: (slug: string, file: string) => CodeAnswer;
+  /** The page of a service, by the same; null while it has none. */
+  pageOf: (slug: string, file: string) => string | null;
+  /** The text of such a page. */
+  textOf: (page: string) => string;
   /** The repository of a page: the name in its address. */
   repositoryOf: (page: string) => string | null;
   resourcesOf: (slug: string) => Promise<KnownResource[]>;
@@ -374,12 +378,17 @@ export async function runningIn(
   const pageOf = new Map(
     [...existing]
       .filter(([p]) => p.startsWith(SERVICE_PAGE_PREFIX))
-      .flatMap(([, text]) => sourcesOf(text).map((s) => [s, text] as const)),
+      .flatMap(([page, text]) =>
+        sourcesOf(text).map((s) => [s, page] as const),
+      ),
   );
+  const pageAt = (slug: string, file: string) =>
+    pageOf.get(`${AZURE_DIR}/${slug}/${file}`) ?? null;
   return {
     environments,
-    codeOf: (slug, file) =>
-      answerOf(pageOf.get(`${AZURE_DIR}/${slug}/${file}`)),
+    codeOf: (slug, file) => answerOf(existing.get(pageAt(slug, file) ?? '')),
+    pageOf: pageAt,
+    textOf: (page) => existing.get(page) ?? '',
     repositoryOf: (page) =>
       repositories.find((r) => r.page === page)?.name ?? null,
     resourcesOf: (slug) => resourcesIn(path.join(brainDir, AZURE_DIR, slug)),
