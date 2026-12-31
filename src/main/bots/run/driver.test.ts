@@ -176,6 +176,7 @@ describe('a run, in the one order', () => {
       tokens: 10,
       itemTitle: 'The note',
     });
+    expect(store.run('c1', 'run-1')?.unbilledUntilPosted).toBeUndefined();
   });
 
   it('another computer first: nothing is run or kept', async () => {
@@ -721,7 +722,11 @@ describe('a try, and posting it', () => {
       runId: 'run-1',
     });
     // Its record says it was a try: a failure alone would not.
-    expect(store.runs('c1')[0]).toMatchObject({ outcome: 'failed', try: true });
+    expect(store.runs('c1')[0]).toMatchObject({
+      outcome: 'failed',
+      try: true,
+      unbilledUntilPosted: true,
+    });
     expect(await tryBot(deps(), toy(), job({ itemId: 8 }))).toEqual({
       outcome: 'failed',
       reason: 'The note is gone',
@@ -753,6 +758,7 @@ describe('a try, and posting it', () => {
       comment: 'Hello',
     });
     expect(store.run('c1', r.runId!)?.try).toBeUndefined();
+    expect(store.run('c1', r.runId!)?.unbilledUntilPosted).toBe(true);
     agent = {};
     expect(await tryBot(deps(), toy(), job({ shadow: true }))).toEqual({
       outcome: 'failed',

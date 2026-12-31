@@ -23,6 +23,8 @@ could not be told from a failed run then. Since 2026-12-21 the run says that it 
 - **The ledger watches the tries** (`triesKey`): a try that got its session, or was posted, is looked at in the next
   pass, within half a minute. The start of a try is not: it has no session yet, so nothing stored can change.
 
+Whether it is billed, for runs from this version on:
+
 | Kind of run                | Went well         | Failed or stopped | Posted later |
 | -------------------------- | ----------------- | ----------------- | ------------ |
 | A person's try, or a draft | no                | was yes, now no   | yes          |
@@ -33,38 +35,20 @@ A draft cannot be posted. Builds of the Implementer keep their own rule (`isUnbi
 
 ## Records already in the ledger
 
-No ledger is rewritten, but the ledger works out `billable` again for every record it has, at the first passes after a
-start. So some old records change by themselves once this version runs.
+The owner decided on 2026-12-31: what the ledger has of failed and stopped tries from before the update stays as it is.
+Customers may have been invoiced from it.
 
-**From billable to not billable**
-
-- A bot's record whose run failed or was stopped, when all of this holds:
-  - the run is still in `bots.json` (the newest 200 per bot);
-  - it says it was a practice run (`shadow`, kept since 2026-12-07, v1.171.0) or a person's try (`try`, kept since
-    2026-12-21, v1.210.0);
-  - it has a session, so a call of the agent returned: the report was unusable, another model answered, the run was
-    stopped after the answer, or a second call failed (then only the first call's records change).
-- A finished try, or a try of a draft whose session is known, that still stands as billable. The rule had these right
-  before; the ledger just did not look again until something else changed.
-
-**From not billable to billable**
-
-- A try that was posted and still stands as not billable, for the same reason.
-
-**What follows from it**
-
-- The hours of a bot's run count where its record counts. Reports with "Billable only" on, also of past months, lose
-  the hours of such a try with its cost, or gain those of a posted one.
-- A changed record goes to the cost server again when one is connected, however old it is: also one of a month that was
-  invoiced. There is no limit on age.
-
-**What does not change**
-
-- A try whose first call failed or was stopped: its session was never kept. It stays billable.
-- A failed or stopped try of a person from before v1.210.0, which does not say it was a try, and any run that is no
-  longer kept.
-- Real runs, asks, builds of the Implementer, and what a person's own sessions cost.
-- The tokens, the price, the bot and the work item of a record: only `billable` moves.
+- **How the two are told apart.** A person's try and a practice run made from now on carry `unbilledUntilPosted` in
+  `bots.json`. A failed or stopped one without it is from before.
+- **What stays.** For such an old run the ledger keeps the `billable` it has. The record does not change, is not sent to
+  the cost server again, and reports of past months keep its cost and its hours. A request of it that is read only after
+  the update gets what it got before: billable when the run's session was kept, else no bot's and not billable.
+- **What is still put right.** The older rule stays: a try that ended well and any try of a draft are not billable, and a
+  posted try is. An old record that did not follow it yet was changed at some later look of the ledger; that now happens
+  at the first passes after the update. The owner was told that these may be put right either way. Such a record goes to
+  a connected cost server again, however old it is, and the hours of the run move with it in reports with "Billable only"
+  on.
+- Only `billable` moves, never the tokens, the price, the bot or the work item.
 
 ## Known gaps
 
@@ -74,10 +58,14 @@ start. So some old records change by themselves once this version runs.
   OpenCode at its first step, so what a request cut off before that cost (if OpenCode counts it) stays as it was read.
 - A try that is thrown away before its last requests are read is no longer known. When another run of the project is
   going by then, those requests are taken for that run's, and are billed if it is a real one. Older than this change.
+- An older Shellie reads a run with the new mark, and drops the mark when it saves. After going back a version and
+  forward again, failed tries made meanwhile count as from before; what the ledger has of them then stays. The older one
+  itself bills a failed try whose session is known.
 - Not run with a real agent, nor on Windows.
 
 ## Verified
 
 Tests, seen to fail first. `triesNotBilled.test.ts` goes from the agent's call to the stored record through the real
 driver, bots' store and ledger, for both agents: a person's try, a draft and a practice run that go well, fail or are
-stopped, during the run, after it and after a restart; a try that is posted; a failed real run; an old record.
+stopped, during the run, after it and after a restart; a try that is posted; a failed real run. For runs from before
+the update: the record and its sent mark stay, and the older rule is applied.

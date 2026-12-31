@@ -203,6 +203,7 @@ describe('starting bots', () => {
       read: [],
       posted: false,
       try: true,
+      unbilledUntilPosted: true,
       feedback: null,
     });
     expect(key()).toBe(none);
@@ -257,9 +258,15 @@ describe('starting bots', () => {
       await store.finish('c1', 'r1', { outcome });
       expect(runs.triedOf!('ses_1')).toBe(false);
       for (const by of ['try', 'shadow'] as const) {
+        // From before it was not billed: the ledger keeps what it has.
         await store.finish('c1', 'r1', { [by]: true });
+        expect(runs.triedOf!('ses_1')).toBeNull();
+        await store.finish('c1', 'r1', { unbilledUntilPosted: true });
         expect(runs.triedOf!('ses_1')).toBe(true);
-        await store.finish('c1', 'r1', { [by]: undefined });
+        await store.finish('c1', 'r1', {
+          [by]: undefined,
+          unbilledUntilPosted: undefined,
+        });
       }
     }
     await store.finish('c1', 'r1', { outcome: 'posted', sessionId: 'ses_1' });

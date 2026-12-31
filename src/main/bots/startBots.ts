@@ -47,7 +47,7 @@ import type { runWithInput } from '../agents/run';
 import { parseGithubRemote } from '../trackers/github/remote';
 import type { Tracker } from '../trackers/Tracker';
 import { createOutbound, guarded } from './outbound';
-import type { BotStore } from './BotStore';
+import type { BotRun, BotStore } from './BotStore';
 import { dayWindow } from '../dreams/limit';
 import { agentCall } from './agentCall';
 import type { AskCall } from './ask/askBot';
@@ -148,19 +148,30 @@ export const buildsDirOf = (userData: string): string =>
 export const botsDirOf = (userData: string): string =>
   path.join(userData, 'bots');
 
+/** Whether a run is a try nobody posted, as `BotRuns.triedOf` says it: null leaves what the ledger has. */
+function triedIn(run: BotRun): boolean | null {
+  if (!isUnpostedTry(run)) return false;
+  // These were never billed; the others are not since the runs say so themselves.
+  const known =
+    run.outcome === 'tried' ||
+    run.draft === true ||
+    run.unbilledUntilPosted === true;
+  return known ? true : null;
+}
+
 /** What the ledger asks about bot runs: the run of a session, else the project's run that is going now. */
 export function botRunsFor(store: BotStore, userData: string): BotRuns {
   return {
     dir: botsDirOf(userData),
     triedOf: (sessionId) => {
       const run = store.bySession(sessionId)?.run;
-      return run ? isUnpostedTry(run) : null;
+      return run ? triedIn(run) : null;
     },
     triesKey: () =>
       JSON.stringify(
         store
           .allRuns()
-          .filter(isUnpostedTry)
+          .filter((r) => triedIn(r) === true)
           .map((r) => [r.sessionId, ...(r.sessions ?? [])])
           // One without a session yet changes nothing that is stored.
           .filter((ids) => ids.some((id) => id !== null)),

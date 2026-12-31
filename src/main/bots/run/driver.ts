@@ -608,6 +608,7 @@ export async function tryBot<T, F extends Folder, M extends Made>(
   const run: BotRun = {
     ...newRun(d, job, path.about(target)),
     ...(job.shadow ? {} : { try: true }),
+    unbilledUntilPosted: true,
   };
   try {
     await d.store.start(job.project, run);

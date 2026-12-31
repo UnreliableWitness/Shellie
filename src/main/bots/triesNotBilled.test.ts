@@ -9,7 +9,7 @@ import { attributionContext } from '../ledger/attribute';
 import { LedgerService } from '../ledger/LedgerService';
 import { LedgerStore } from '../ledger/LedgerStore';
 import { testPlatform } from '../test-helpers/shell';
-import { BotStore } from './BotStore';
+import { BotStore, type BotRun } from './BotStore';
 import { botLimit } from './limit';
 import { projectCalls } from './projectCalls';
 import {
@@ -295,17 +295,18 @@ describe.each(Object.keys(AGENTS) as Agent[])('a try on %s', (agent) => {
   );
 });
 
-it('an old failed try: corrected at the first pass when its session was kept, else left as it was', async () => {
-  const old = (id: string, sessionId: string | null) => ({
+describe('a run from before a failed try was not billed', () => {
+  /** A run as an older Shellie kept it: nothing on it says that it is not billed. */
+  const old = (id: string, over: Partial<BotRun> = {}): BotRun => ({
     id,
     botId: 'toy',
     itemId: 7,
     itemTitle: 'Export fails',
     startedAt: '2026-12-10T10:00:00.000Z',
-    endedAt: null,
-    outcome: 'running' as const,
+    endedAt: '2026-12-10T10:05:00.000Z',
+    outcome: 'failed',
     reason: null,
-    sessionId,
+    sessionId: id,
     model: 'claude-code:haiku',
     tokens: null,
     eur: null,
@@ -315,19 +316,65 @@ it('an old failed try: corrected at the first pass when its session was kept, el
     read: [],
     posted: false,
     feedback: null,
+    ...over,
   });
-  // As an older Shellie stored them: billable.
-  await store.start('c1', old('r1', 'known'));
-  await store.start('c1', old('r2', null));
-  unread.push(
-    { ...request('Claude Code', 'known'), sessionId: 'known' },
-    { ...request('Claude Code', 'unknown'), sessionId: 'unknown' },
+  /** The ledger and the cost server have a request of each run; then the app starts again with the runs as given. */
+  const updated = async (runs: BotRun[], stored: BotRun['outcome']) => {
+    for (const r of runs) {
+      await store.start('c1', old(r.id, { outcome: stored }));
+      unread.push({ ...request('Claude Code', r.id), sessionId: r.id });
+    }
+    await ledger.pass();
+    await kept.markSent(kept.all());
+    await kept.flushSent();
+    for (const r of runs) await store.finish('c1', r.id, r);
+    const before = kept.all();
+    newLedger();
+    await ledger.pass();
+    // And at a later look, when a new try has the ledger go over all it has.
+    await store.start(
+      'c1',
+      old('new', { outcome: 'tried', try: true, itemId: 8 }),
+    );
+    await ledger.pass();
+    return { before, sentAgain: kept.dirty(10).map((r) => r.id) };
+  };
+
+  it.each([
+    ['a failed try', { try: true }],
+    ['a stopped try', { try: true, outcome: 'stopped' }],
+    ['a failed practice run', { shadow: true }],
+    ['a stopped practice run', { shadow: true, outcome: 'stopped' }],
+    // The update closed Shellie during it: the ledger can look before the run is closed.
+    ['a try cut off by the update', { try: true, outcome: 'running' }],
+  ] as const)(
+    '%s keeps its record, and it is not sent again',
+    async (_what, over) => {
+      const { before, sentAgain } = await updated([old('r1', over)], 'failed');
+      expect(before.map((r) => r.billable)).toEqual([true]);
+      expect(kept.all()).toEqual(before);
+      expect(sentAgain).toEqual([]);
+      // What the ledger reads of it only now gets what it got before.
+      unread.push({ ...request('Claude Code', 'late'), sessionId: 'r1' });
+      await ledger.pass();
+      expect(billed()).toEqual({ r1: true, late: true });
+    },
   );
-  await ledger.pass();
-  expect(billed()).toEqual({ known: true, unknown: true });
-  for (const id of ['r1', 'r2'])
-    await store.finish('c1', id, { outcome: 'failed', try: true });
-  newLedger();
-  await ledger.pass();
-  expect(billed()).toEqual({ known: false, unknown: true });
+
+  it('one that ended well, a draft’s, or one that was posted follows the rule there was, at once', async () => {
+    const { sentAgain } = await updated(
+      [
+        old('well', { outcome: 'tried', try: true }),
+        old('draft', { draft: true, try: true }),
+      ],
+      'failed',
+    );
+    expect(billed()).toEqual({ well: false, draft: false });
+    expect(sentAgain.sort()).toEqual(['draft', 'well']);
+  });
+
+  it('one that was posted and stands as not billable is billable at once', async () => {
+    await updated([old('r1', { outcome: 'posted', try: true })], 'tried');
+    expect(billed()).toEqual({ r1: true });
+  });
 });

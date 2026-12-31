@@ -269,7 +269,7 @@ export class LedgerService {
     // A bot's run is billable, like a task's AI cost: it is work on the customer's items (owner, 2026-12-07).
     // Not what an ask about a bot or a model test cost: that is the team's own, with no run and no work item.
     // Nor a try of a bot, however it ended: trying is the team's own too. A run not known by its session (a real one
-    // that goes or failed, or one forgotten) keeps what was stored.
+    // that goes or failed, or one forgotten) keeps what was stored, and so does a failed try from before that rule.
     if (a.level === 'bot') {
       if (a.bot === '') return false;
       const tried = ctx.botTriedOf(i.s);

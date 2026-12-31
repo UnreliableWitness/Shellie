@@ -78,7 +78,10 @@ export type BotRuns = {
     /** The request was made in the project's `ask` folder: an ask or a model test, never a run's. */
     ask?: boolean,
   ) => { bot: string; itemId: number | null; itemTitle: string } | null;
-  /** Whether the session's run is a try nobody posted: true, false, or null when its run is not known. */
+  /**
+   * Whether the session's run is a try nobody posted: true, false, or null to leave what is stored (its run is not
+   * known, or is from before a failed try was not billed).
+   */
   triedOf?: (sessionId: string) => boolean | null;
   /** Changes when what `triedOf` says does: a try got its session, or was posted. */
   triesKey?: () => string;
