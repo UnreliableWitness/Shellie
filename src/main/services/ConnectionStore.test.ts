@@ -582,6 +582,19 @@ describe('GitHub connections', () => {
     expect(await again.token(b.id)).toBe('ghp_new');
   });
 
+  it('opens and saves a file from before a project could be a repository unchanged', async () => {
+    const f = file();
+    const store = new ConnectionStore(f, fakeCrypto());
+    await store.load();
+    const c = await store.save(input('Acme', null));
+    const before = JSON.parse(readFileSync(f, 'utf8'));
+    expect(before.connections[0].github).not.toHaveProperty('repository');
+    const again = new ConnectionStore(f, fakeCrypto());
+    await again.load();
+    await again.patch(c.id, { workItemOnStart: c.workItemOnStart });
+    expect(JSON.parse(readFileSync(f, 'utf8'))).toEqual(before);
+  });
+
   it('rejects an address that is not github.com and survives a reload', async () => {
     const f = file();
     const store = new ConnectionStore(f, fakeCrypto());

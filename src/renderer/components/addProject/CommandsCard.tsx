@@ -22,7 +22,8 @@ function because(i: RepoInspection | null): string | null {
   const seen = i.facts.lockfile
     ? LOCKFILE[i.facts.lockfile]
     : i.facts.dotnet[0];
-  return seen ? `because there is a ${seen}` : null;
+  if (!seen) return null;
+  return i.facts.lockfile ? `because there is a ${seen}` : `because of ${seen}`;
 }
 
 /**

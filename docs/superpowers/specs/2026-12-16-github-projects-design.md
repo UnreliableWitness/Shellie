@@ -202,7 +202,8 @@ then gets the usual "already exists" suffix.
 - The token is stored on the connection in `connections.json`, encrypted
   with safeStorage, like an Azure DevOps token.
 - Several connections may share an owner (two boards of one organization).
-  A connection without a board is allowed once per owner.
+  A connection without a board is allowed once per owner. (Since 2026-12-31 a project can be one repository, and then
+  once per repository: `2026-12-31-add-project-design.md`.)
 
 **Signing in.** Two ways on the connect screen:
 

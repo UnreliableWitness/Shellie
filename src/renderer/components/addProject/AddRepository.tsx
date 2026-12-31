@@ -213,8 +213,8 @@ export function AddRepository({
               {!here?.here && (
                 <>
                   <span className="muted">Folder</span>
-                  <div className="row">
-                    <span className="mono small grow">
+                  <div className="add-project-folder">
+                    <span className={folder ? 'mono small grow' : 'grow'}>
                       {folder ?? 'Shellie downloads it'}
                     </span>
                     <button

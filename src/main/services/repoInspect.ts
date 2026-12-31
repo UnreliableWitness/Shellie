@@ -115,7 +115,7 @@ async function commandFacts(
   else if (typeof pkg?.scripts?.start === 'string') devScript = 'start';
   return {
     lockfile,
-    dotnet: entries.filter((e) => /\.(sln|csproj)$/i.test(e)).sort(),
+    dotnet: entries.filter((e) => /\.(slnx?|csproj)$/i.test(e)).sort(),
     devScript,
   };
 }

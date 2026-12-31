@@ -2100,6 +2100,13 @@
   width: 100%;
   max-width: 680px;
 }
+/* A long list scrolls the page; it never squeezes the box above it. */
+.add-project > * {
+  flex: none;
+}
+.add-project .actions {
+  align-items: center;
+}
 .add-project p {
   margin: 0;
 }
@@ -2111,6 +2118,12 @@
 }
 .add-project-form > .actions {
   margin-top: 8px;
+}
+.add-project-folder {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
 }
 .add-project-choices summary {
   cursor: pointer;

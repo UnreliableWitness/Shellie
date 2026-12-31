@@ -291,6 +291,14 @@ describe('inspectRepo', () => {
     expect(r.proposal).toContain('dotnet restore');
   });
 
+  it('sees a solution in the newer .slnx form', async () => {
+    const repo = makeRepo();
+    commitFile(repo, 'Shop.slnx', '');
+    const r = await inspectRepo(repo, deps);
+    expect(r.facts.dotnet).toEqual(['Shop.slnx']);
+    expect(r.proposal).toContain('dotnet restore');
+  });
+
   it('takes the base branch from origin/HEAD', async () => {
     const repo = makeRepo();
     addOrigin(repo);

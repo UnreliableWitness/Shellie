@@ -145,6 +145,8 @@ export function AddSteps({
     if (allDone) open.current();
   }, [allDone]);
 
+  /** Another question comes first: the team's brain, or the commands. */
+  const waits = offer !== undefined || (repoId !== null && !settled);
   const percent = download?.state === 'fetching' ? download.percent : null;
   return (
     <>
@@ -231,7 +233,7 @@ export function AddSteps({
       <div className="actions actions-start">
         <button
           type="button"
-          className="btn btn-primary"
+          className={waits ? 'btn' : 'btn btn-primary'}
           disabled={!brainSettled}
           onClick={onOpen}
         >
