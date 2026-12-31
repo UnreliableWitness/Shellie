@@ -321,14 +321,14 @@ describe('ConnectionsSection', () => {
       within(row).getByRole('button', { name: 'Sign in with GitHub' }),
     ).toBeTruthy();
     await userEvent.click(
-      within(row).getByRole('button', { name: 'or paste a token' }),
+      within(row).getByRole('button', { name: 'or use a token' }),
     );
     await userEvent.type(
       within(row).getByLabelText('Personal access token'),
       'ghp_new',
     );
     await userEvent.click(
-      within(row).getByRole('button', { name: 'Use token' }),
+      within(row).getByRole('button', { name: 'Check' }),
     );
     await userEvent.click(
       await within(row).findByRole('button', { name: 'Save token' }),

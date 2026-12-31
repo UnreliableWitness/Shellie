@@ -163,6 +163,7 @@ export function GithubConnect({
       <div className="card connect-form">
         <GithubSignInStep
           error={error}
+          owner={kept?.github?.owner}
           onSignedIn={(a) => {
             setError(null);
             setAuth(a);

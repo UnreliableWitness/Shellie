@@ -4,10 +4,8 @@ import { errorMessage } from '../../../shared/errors';
 import { api } from '../../api';
 import { useCopied } from '../../hooks/useCopied';
 import { BusyBar } from '../brain/BusyBar';
-import { openLink } from './LinkedText';
-
-const TOKENS_PAGE =
-  'https://github.com/settings/tokens/new?scopes=repo,project,workflow,read:org&description=Shellie';
+import { useStore } from '../../store';
+import { TokenGuide } from './TokenGuide';
 
 /**
  * Step 1 of connecting a GitHub project: Sign in with GitHub (a code to type on GitHub's page) or a pasted
@@ -16,20 +14,25 @@ const TOKENS_PAGE =
 export function GithubSignInStep({
   error,
   onSignedIn,
+  owner,
   footer,
 }: {
   /** Why the last try did not work (a refused token, GitHub out of reach). */
   error: string | null;
   onSignedIn: (auth: GithubAuth) => void;
+  /** Whose repositories it is for: its organization may ask for single sign-on. */
+  owner?: string;
   /** Shown under the step, but not while the code is waited for: that view has its own Cancel. */
   footer?: ReactNode;
 }) {
   const [code, setCode] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [typing, setTyping] = useState(false);
-  const [pat, setPat] = useState('');
   const [busy, setBusy] = useState(false);
   const { copy } = useCopied();
+  const first = useStore(
+    (s) => !s.connections.some((c) => c.provider === 'github'),
+  );
   const signedIn = useRef(onSignedIn);
   signedIn.current = onSignedIn;
 
@@ -121,45 +124,15 @@ export function GithubSignInStep({
           style={{ alignSelf: 'flex-start' }}
           onClick={() => setTyping(true)}
         >
-          or paste a token
+          or use a token
         </button>
       ) : (
-        <div>
-          <label htmlFor="github-pat" className="muted">
-            Personal access token
-          </label>
-          <div className="connect-field">
-            <input
-              id="github-pat"
-              className="field mono"
-              type="password"
-              autoComplete="off"
-              autoFocus
-              value={pat}
-              onChange={(e) => setPat(e.target.value)}
-            />
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={!pat.trim()}
-              onClick={() => onSignedIn({ pat })}
-            >
-              Use token
-            </button>
-          </div>
-          <p className="small muted">
-            A classic token with <code>repo</code>, <code>project</code> and{' '}
-            <code>read:org</code>; <code>workflow</code> if tasks change
-            workflow files.{' '}
-            <a
-              href={TOKENS_PAGE}
-              className="link"
-              onClick={(e) => openLink(e, TOKENS_PAGE)}
-            >
-              Make one on GitHub &#8599;
-            </a>
-          </p>
-        </div>
+        <TokenGuide
+          host="github"
+          owner={owner}
+          first={first}
+          onToken={(pat) => onSignedIn({ pat })}
+        />
       )}
       {alert}
       {footer}

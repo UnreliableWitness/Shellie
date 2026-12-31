@@ -6,11 +6,8 @@ import {
   ProviderPicker,
   type ProviderChoice,
 } from '../components/ProviderPicker';
-import {
-  AdoTokenField,
-  adoTokensPage,
-} from '../components/connect/AdoTokenField';
 import { GithubConnect } from '../components/connect/GithubConnect';
+import { TokenGuide } from '../components/connect/TokenGuide';
 import { PageHeader, StepStrip } from '../components/ui';
 import { projectBrainOf } from '../../shared/brain';
 import type { Connection } from '../../shared/types';
@@ -37,12 +34,6 @@ function organizationOf(input: string): string | null {
   } catch {
     return null;
   }
-}
-
-/** The organization's personal access tokens page; null until the URL reads as an organization. */
-function tokensPageUrl(input: string): string | null {
-  const org = organizationOf(input);
-  return org ? adoTokensPage(org) : null;
 }
 
 /** First-run step 2 and Settings' way to add a connection: pick a tracker, test a token, pick projects. */
@@ -94,7 +85,8 @@ export function ConnectScreen() {
     pat ? message.split(pat).join('***') : message;
 
   const latest = useRef(0);
-  const test = async () => {
+  /** `token`: one the guide has just handed over. */
+  const test = async (token = pat) => {
     const id = ++latest.current;
     setTesting(true);
     setError(null);
@@ -104,7 +96,7 @@ export function ConnectScreen() {
         'connections:probe',
         connectionId
           ? { organizationUrl, connectionId }
-          : { organizationUrl, pat },
+          : { organizationUrl, pat: token },
       );
       if (id !== latest.current) return;
       setProbe(result);
@@ -113,7 +105,12 @@ export function ConnectScreen() {
       );
       setTicked(result.projects.length === 1 ? fresh.map((p) => p.name) : []);
     } catch (e) {
-      if (id === latest.current) setError(redact(errorMessage(e)));
+      if (id === latest.current)
+        setError(
+          errorMessage(e)
+            .split(token || '\0')
+            .join('***'),
+        );
     } finally {
       if (id === latest.current) setTesting(false);
     }
@@ -222,7 +219,6 @@ export function ConnectScreen() {
     }
   };
 
-  const tokensUrl = tokensPageUrl(organizationUrl);
   /** A GitHub project is saved: the store learns of it before the next step is worked out. */
   const githubSaved = async (saved: Connection) => {
     const list = await tryInvoke(
@@ -242,10 +238,8 @@ export function ConnectScreen() {
     <button
       type="button"
       className="btn btn-primary"
-      onClick={test}
-      disabled={
-        testing || !organizationUrl.trim() || (!connectionId && !pat.trim())
-      }
+      onClick={() => void test()}
+      disabled={testing}
     >
       Test
     </button>
@@ -298,18 +292,20 @@ export function ConnectScreen() {
               {existing && testButton}
             </div>
             {!existing && (
-              <>
-                <AdoTokenField
-                  id="connect-pat"
-                  value={pat}
-                  onChange={(v) => {
-                    setPat(v);
-                    stale();
-                  }}
-                  tokensUrl={tokensUrl}
-                  action={testButton}
-                />
-              </>
+              <TokenGuide
+                host="azure-devops"
+                organizationUrl={organizationOf(organizationUrl)}
+                first={!connections.some((c) => c.provider === 'azure-devops')}
+                busy={testing}
+                onToken={(token) => {
+                  setPat(token);
+                  void test(token);
+                }}
+                onEdit={() => {
+                  setPat('');
+                  stale();
+                }}
+              />
             )}
             {error && (
               <p className="connect-error" role="alert">

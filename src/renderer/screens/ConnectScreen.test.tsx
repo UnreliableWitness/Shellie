@@ -77,7 +77,7 @@ async function signIn(pat = 'secret-pat') {
     'https://dev.azure.com/unreliablewitness/',
   );
   await userEvent.type(screen.getByLabelText('Personal access token'), pat);
-  await userEvent.click(screen.getByRole('button', { name: 'Test' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Check' }));
 }
 
 beforeEach(() => open('get-started'));
@@ -109,15 +109,9 @@ describe('ConnectScreen', () => {
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
   });
 
-  it('names the Wiki (Read) scope, says when it is needed and writes no cost', async () => {
+  it('says what a ticked project becomes, and writes no cost', async () => {
     installFakeApi();
     render(<ConnectScreen />);
-    expect(screen.getByTestId('connect-scopes')).toHaveTextContent(
-      'Wiki (Read)',
-    );
-    expect(
-      screen.getByText('Wiki (Read) is only needed for a brain.'),
-    ).toBeTruthy();
     expect(
       screen.getByText(
         'Each project you tick becomes a project in Shellie with its own page and settings; add more later in Settings › Projects.',
@@ -128,26 +122,19 @@ describe('ConnectScreen', () => {
     expect(document.body.textContent).not.toMatch(/cost/i);
   });
 
-  it('lists the scopes and links to the tokens page of the organization', async () => {
-    installFakeApi();
+  it('opens the tokens page of the organization that was typed', async () => {
+    const { calls } = installFakeApi({ 'shell:openExternal': () => undefined });
     render(<ConnectScreen />);
+    const open = screen.getByRole('button', { name: /Open Azure DevOps/ });
+    expect(open).toBeDisabled();
     await userEvent.type(
       screen.getByLabelText('Organization URL'),
       'https://dev.azure.com/unreliablewitness/',
     );
-    const scopes = screen.getByTestId('connect-scopes');
-    expect(scopes).toHaveTextContent('Work Items (Read & write)');
-    expect(scopes).toHaveTextContent('Code (Read & write)');
-    expect(scopes).toHaveTextContent(
-      'Work Items (Read & write), Code (Read & write), Project and Team (Read), Wiki (Read).',
-    );
-    expect(
-      screen.getByRole('link', { name: /Open the tokens page/ }),
-    ).toHaveAttribute(
-      'href',
+    await userEvent.click(open);
+    expect(callsOf(calls, 'shell:openExternal')).toEqual([
       'https://dev.azure.com/unreliablewitness/_usersSettings/tokens',
-    );
-    expect(screen.getByRole('button', { name: 'Copy' })).toBeTruthy();
+    ]);
   });
 
   it('says what to add when the token cannot list projects', async () => {
@@ -361,13 +348,13 @@ describe('ConnectScreen', () => {
     render(<ConnectScreen />);
     await userEvent.click(screen.getByRole('radio', { name: /GitHub/ }));
     await userEvent.click(
-      screen.getByRole('button', { name: 'or paste a token' }),
+      screen.getByRole('button', { name: 'or use a token' }),
     );
     await userEvent.type(
       screen.getByLabelText('Personal access token'),
       'ghp_x',
     );
-    await userEvent.click(screen.getByRole('button', { name: 'Use token' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Check' }));
     await screen.findByText(/has no Projects boards/);
     await userEvent.click(screen.getByRole('button', { name: 'Connect' }));
     await waitFor(() =>

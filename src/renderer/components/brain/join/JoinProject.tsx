@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import type {
   JoinProject,
   JoinProjectRepository,
@@ -14,7 +14,7 @@ import { isUnderWay } from '../../../../shared/projectFetch';
 import { plural } from '../../../../shared/text';
 import { api } from '../../../api';
 import { useStore } from '../../../store';
-import { AdoTokenField, adoTokensPage } from '../../connect/AdoTokenField';
+import { TokenGuide } from '../../connect/TokenGuide';
 import { GithubSignInStep } from '../../connect/GithubSignInStep';
 import { loadLeftOut } from '../project/leftOut';
 import { RepositoryFetch } from '../project/RepositoryFetch';
@@ -155,6 +155,9 @@ export function ConnectionStep({
   onSignIn: (s: TrackerSignIn) => void;
   onPick: (connectionId: string) => void;
 }) {
+  const first = useStore(
+    (s) => !s.connections.some((c) => c.provider === 'azure-devops'),
+  );
   const conn = page.connection;
   const tracker = page.facts?.tracker;
   if (!conn || !tracker) return null;
@@ -197,51 +200,21 @@ export function ConnectionStep({
       {tracker.kind === 'github' ? (
         <GithubSignInStep error={null} onSignedIn={onSignIn} />
       ) : (
-        <AdoToken
-          organization={tracker.organization}
-          busy={busy}
-          onToken={(pat) => onSignIn({ pat })}
-        />
+        <div className="card">
+          <TokenGuide
+            host="azure-devops"
+            organizationUrl={
+              /^https?:/i.test(tracker.organization)
+                ? tracker.organization
+                : `https://dev.azure.com/${tracker.organization}`
+            }
+            first={first}
+            busy={busy}
+            onToken={(pat) => onSignIn({ pat })}
+          />
+        </div>
       )}
     </>
-  );
-}
-
-function AdoToken({
-  organization,
-  busy,
-  onToken,
-}: {
-  organization: string;
-  busy: boolean;
-  onToken: (pat: string) => void;
-}) {
-  const id = useId();
-  const [pat, setPat] = useState('');
-  return (
-    <form
-      className="card connect-form"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (pat.trim()) onToken(pat.trim());
-      }}
-    >
-      <AdoTokenField
-        id={id}
-        value={pat}
-        onChange={setPat}
-        tokensUrl={adoTokensPage(`https://dev.azure.com/${organization}`)}
-        action={
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={busy || !pat.trim()}
-          >
-            Continue
-          </button>
-        }
-      />
-    </form>
   );
 }
 

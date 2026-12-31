@@ -2056,3 +2056,63 @@
   background: var(--warn-bg);
   color: var(--warn);
 }
+
+/* How to make a personal access token, and the field for it. */
+.token-guide {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  max-width: 680px;
+}
+.token-guide > .link {
+  align-self: flex-start;
+}
+.token-guide summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.token-guide summary .small {
+  margin-left: 12px;
+  font-weight: 400;
+}
+.token-guide ol {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 12px 0 0;
+  padding-left: 22px;
+}
+.token-guide form label {
+  display: block;
+  margin-bottom: 4px;
+}
+.token-fill {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 16px;
+  align-items: center;
+  margin: 6px 0 0;
+}
+.token-fill dt {
+  color: var(--muted);
+}
+.token-fill dd {
+  margin: 0;
+}
+.token-ticks {
+  margin-top: 6px;
+  border-collapse: collapse;
+}
+.token-ticks td {
+  padding: 3px 16px 3px 0;
+  vertical-align: top;
+}
+.token-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
