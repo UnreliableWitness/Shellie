@@ -4,7 +4,7 @@ import {
   freePage,
   refuseSecret,
 } from '../../brain/lessons/lessonPages';
-import { GitError } from '../../services/GitClient';
+import { failureCode } from '../../telemetry/logFailed';
 import { commitMade, type BrainWriter } from '../pages';
 
 const NOT_WRITTEN =
@@ -15,13 +15,7 @@ const NOT_WRITTEN =
  * it: a message or a path can name the finding, and what the app logs as an error is reported.
  */
 export function logNotKept(what: string, e: unknown): void {
-  const codeOf = (x: unknown) => (x as NodeJS.ErrnoException | null)?.code;
-  // Git that did not start at all, and an audit that cannot be read, have the code in their cause.
-  const code =
-    e instanceof GitError && e.code !== null
-      ? `git ${e.code}`
-      : (codeOf(e) ?? codeOf((e as Error | null)?.cause));
-  console.error(`[bots] ${what}: ${code ?? 'no code'}`);
+  console.error(`[bots] ${what}: ${failureCode(e) ?? 'no code'}`);
 }
 
 /**

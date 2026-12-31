@@ -102,6 +102,25 @@ describe('the ask that waited for it', () => {
     );
   });
 
+  it('sends a fixed sentence when it cannot be sent: the reason can name folders', async () => {
+    api = installFakeApi({
+      'dream:adjust': () => {
+        throw new Error('.agents is a link to rules. Allow rules instead.');
+      },
+    });
+    queue('and shorter');
+    ended('changed');
+    await vi.waitFor(() =>
+      expect(useStore.getState().notices[0]?.message).toContain('.agents'),
+    );
+    expect(api.tracked).toContainEqual({
+      type: 'event',
+      name: 'notice',
+      props: { level: 'error', message: 'An ask that waited was not sent' },
+    });
+    expect(JSON.stringify(api.tracked)).not.toContain('.agents');
+  });
+
   it('goes back into the box, with the reason said, when it cannot be sent', async () => {
     api = installFakeApi({
       'dream:adjust': () => {

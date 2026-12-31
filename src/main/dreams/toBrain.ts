@@ -2,7 +2,7 @@
  * Add to the brain (spec section 5): the kept brain proposals of a dream go onto the brain's HEAD in one
  * `Brain: dream:` commit, with the dream note, the raised conflicts, the index and one log line.
  *
- * Messages are fixed phrases (`TO_BRAIN`), or name a proposal by its title (`changesLinkWords`): never git's own errors,
+ * Messages are fixed phrases (`TO_BRAIN`), or name a proposal by its title (`changesLinkRefusal`): never git's own errors,
  * a path or any brain or session text.
  */
 
@@ -37,6 +37,7 @@ import {
   renderSource,
   sha256,
 } from '../brain/sourceFile';
+import { logFailed } from '../telemetry/logFailed';
 import { withBrainLock, writeState } from '../brain/state';
 import { pathExists } from '../fsRetry';
 import { configFlags, type GitClient } from '../services/GitClient';
@@ -44,7 +45,7 @@ import {
   authorConfig,
   brainGitConfig,
   changesLink,
-  changesLinkWords,
+  changesLinkRefusal,
   commitSubject,
   unattendedConfig,
 } from './dreamGit';
@@ -63,7 +64,7 @@ export const TO_BRAIN = {
   changed: 'The page changed since; ask for a change or drop it',
 } as const;
 
-/** A refusal of Add to the brain; its message is one of `TO_BRAIN`, or `changesLinkWords`. */
+/** A refusal of Add to the brain; its message is one of `TO_BRAIN`. */
 export class ToBrainRefused extends Error {}
 
 const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
@@ -225,11 +226,11 @@ export async function addToBrain(
         // A link, or a page the brain has as one by now.
         const link = await changesLink(g, pages, ['HEAD']).catch(
           (e: unknown) => {
-            console.error('[dreams] the proposals could not be read', e);
+            logFailed('[dreams] the proposals could not be read', e);
             throw new ToBrainRefused(TO_BRAIN.failed);
           },
         );
-        if (link) throw new ToBrainRefused(changesLinkWords(link));
+        if (link) throw changesLinkRefusal(link);
         const refused = await refusedPage(g, pages);
         if (refused) throw new ToBrainRefused(TO_BRAIN[refused]);
         const touched = new Set([
@@ -409,7 +410,7 @@ async function refusedPage(
         if (isWayTarget(f, ...texts)) return 'ways';
       }
   } catch (e) {
-    console.error('[dreams] the proposals could not be read', e);
+    logFailed('[dreams] the proposals could not be read', e);
     throw new ToBrainRefused(TO_BRAIN.failed);
   }
   return null;

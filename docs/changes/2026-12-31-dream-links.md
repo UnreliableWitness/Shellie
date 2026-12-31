@@ -39,7 +39,14 @@ And in the bot that repairs a build:
 - On Windows, a file or folder that is only stored in another way (deduplicated, or in the cloud) is no longer taken for a link.
 - A folder of the repository that was replaced by a link comes back with one git command, not one for each file in it.
 
-Your own checkout, your tasks and terminals, and the brain's own folder are not touched: links there stay links.
+Your own checkout, your tasks and your terminals are not touched.
+
+What Shellie's telemetry gets:
+
+- **A refusal that names a proposal or a folder sends a fixed sentence instead.** You still read the full one. Of a git or disk
+  error in these steps only the code is sent.
+- **The same now holds for every other failed call whose reason stays on your computer** (`docs/telemetry.md` lists them). The
+  fixed sentence was sent for those before too, but the full reason went along a second time, from the app's log.
 
 ## Known gaps
 
@@ -52,8 +59,11 @@ Your own checkout, your tasks and terminals, and the brain's own folder are not 
 - With real git: links to a file and to a folder outside, in the repository and in the brain, for a dream, for an ask about a
   dream that was open already (with undo and redo), for an ask about a brain page, and for a worktree made again. What they lead
   to was unchanged each time, and the commits still hold links. The tests failed before the change.
-- Also with real git: a link that was edited, deleted, renamed, or replaced by a file or a folder, and a file or folder made a link; and allowed folders that lead to another
-  folder, by way of a second link, outside the repository, to a closed folder, and in a circle.
+- Also with real git: a link that was edited, deleted, renamed, or replaced by a file or a folder, and a file or folder made a
+  link; and allowed folders that lead to another folder, by way of a second link, outside the repository, to a closed folder,
+  and in a circle.
+- With the real telemetry client: of the refusals that name a proposal or a folder, and of the failures around them, no title,
+  folder or file name is sent.
 - The real OpenCode 1.19.3 on macOS with a stand-in for the model, so without an account or cost
   (`src/main/bots/opencodeLimits.test.ts`): what a dream wrote stayed in its worktree.
 - Files that Windows only lists as links: with a stand-in for that listing.

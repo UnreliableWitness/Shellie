@@ -20,6 +20,7 @@ import { statusPaths } from '../brain/share/gitUtil';
 import { configFlags, type GitClient } from '../services/GitClient';
 import { isOwnWorktree } from '../services/gitFiles';
 import { linkedTo, linksAt } from '../services/links';
+import { PrivateMessageError } from '../telemetry/privateMessage';
 
 /**
  * The setup test call's folders inside the dreams folder (`<dreamsDir>/.test-<random>/{wt,data}`): there the ledger
@@ -117,9 +118,12 @@ export async function changesLink(
   return null;
 }
 
-/** Why a proposal that changes a link goes nowhere, and what to do. */
-export const changesLinkWords = (p: Pick<DreamProposal, 'title'>): string =>
-  `“${oneLine(p.title)}” changes a link, and a dream may not change a link. Drop it, then try again.`;
+/** The refusal of a proposal that changes a link: the person reads its title, telemetry does not get it. */
+export const changesLinkRefusal = (p: Pick<DreamProposal, 'title'>): Error =>
+  new PrivateMessageError(
+    `“${oneLine(p.title)}” changes a link, and a dream may not change a link. Drop it, then try again.`,
+    'A proposal changes a link; its title is not sent',
+  );
 
 /**
  * The same settings for a git call in the brain or its dream worktree. The brain's pages stay byte-identical (the diff

@@ -73,12 +73,8 @@ import { readMarker } from './share/folder/layout';
 import { beginScrub } from './share/folder/scrubMarker';
 import { MarkerReads } from './share/folder/markers';
 import { withHungLooks } from './share/folder/testHelpers';
-import { NoopTelemetry } from '../telemetry/AppInsightsClient';
-import {
-  PrivateMessageError,
-  trackHandlerFailures,
-} from '../telemetry/helpers';
-import type { Handlers } from '../../shared/ipc';
+import { PrivateMessageError } from '../telemetry/privateMessage';
+import { sentTelemetry } from '../test-helpers/sentTelemetry';
 import { EMPTY_RECORD, readRecord } from './ontology/proposal';
 import type { CostRecord } from '../../shared/ledger';
 
@@ -1714,23 +1710,20 @@ describe('brain handlers', () => {
       ]);
       await fs.writeFile(page, '---\ntitle: Steering committee\n---\n# S2\n');
       await git.run(v.path, ['commit', '-q', '-am', 'Edited by hand']);
-      const sent: unknown[] = [];
-      const wrapped = trackHandlerFailures(h as unknown as Handlers, {
-        ...NoopTelemetry,
-        exception: (e, props) =>
-          sent.push({
-            message: (e as Error).message,
-            stack: (e as Error).stack,
-            props,
-          }),
-        exceptionParts: (parts, props) => sent.push({ ...parts, props }),
-      });
-      await expect(wrapped['brain:ontology:takeBack'](v.id)).rejects.toThrow(
-        /These changed since the ontology was accepted: .*steering/i,
-      );
-      expect(sent).toHaveLength(1);
-      expect(JSON.stringify(sent)).not.toMatch(/steering/i);
-      expect(JSON.stringify(sent)).toContain('brain:ontology:takeBack');
+      const t = sentTelemetry();
+      try {
+        expect(
+          await t.call('brain:ontology:takeBack', () =>
+            h['brain:ontology:takeBack'](v.id),
+          ),
+        ).toMatch(/These changed since the ontology was accepted: .*steering/i);
+        const { text, exceptions } = await t.sent();
+        expect(exceptions).toBe(1);
+        expect(text).not.toMatch(/steering/i);
+        expect(text).toContain('brain:ontology:takeBack');
+      } finally {
+        t.undo();
+      }
     });
 
     it('continue starts the back-fill again', async () => {

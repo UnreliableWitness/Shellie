@@ -1,3 +1,4 @@
+import { PrivateMessageError } from '../telemetry/privateMessage';
 import {
   existsSync,
   mkdtempSync,
@@ -597,9 +598,15 @@ describe('addToBrain', () => {
       ]);
       if (when === 'since')
         commitLink(brainDir, 'wiki/linked.md', 'billing.md');
-      await expect(addToBrain(deps(), r, 'Portal')).rejects.toThrow(
-        '“Linked” changes a link, and a dream may not change a link. Drop it, then try again.',
+      const e: unknown = await addToBrain(deps(), r, 'Portal').catch(
+        (x: unknown) => x,
       );
+      expect(e).toBeInstanceOf(PrivateMessageError);
+      expect(e).toMatchObject({
+        message:
+          '“Linked” changes a link, and a dream may not change a link. Drop it, then try again.',
+        publicMessage: expect.not.stringContaining('Linked') as string,
+      });
       // A person's own edits go in first; nothing of the dream does.
       expect(git(brainDir, 'log', '--format=%s')).not.toContain('dream:');
       expect(existsSync(path.join(brainDir, 'wiki', 'billing.md'))).toBe(false);

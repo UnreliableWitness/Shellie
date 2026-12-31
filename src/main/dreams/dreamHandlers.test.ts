@@ -46,6 +46,8 @@ import {
 import { realGitFor } from '../test-helpers/useFakeGit';
 import { brainDream, makeBrain } from '../test-helpers/brainDream';
 import { gitInTouched, TOUCHES } from '../test-helpers/gitWatch';
+import { sentTelemetry } from '../test-helpers/sentTelemetry';
+import { GitError } from '../services/GitClient';
 import { testPlatform } from '../test-helpers/shell';
 import { commitFiles } from './dreamGit';
 import {
@@ -522,6 +524,33 @@ describe('dream:save', () => {
       lastFailureAt: null,
       lastFailure: null,
     });
+  });
+
+  it('saves and stops the dream when the failures cannot be forgotten', async () => {
+    await setDreaming(ready({ enabled: true }));
+    await store.failed('r1', 'a is a link to b.');
+    status.running = {
+      repoId: 'r1',
+    } as unknown as NonNullable<DreamStatus['running']>;
+    vi.spyOn(store, 'forgetFailures').mockRejectedValue(
+      Object.assign(new Error('full'), { code: 'ENOSPC' }),
+    );
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const saved = await api().handlers['dream:save'](
+      P,
+      {
+        ...ready({ enabled: true }),
+        repos: { r1: { on: false, folders: ['AGENTS.md'], brain: false } },
+      },
+      true,
+    );
+    expect(saved.repos.r1.folders).toEqual(['AGENTS.md']);
+    expect(scheduler.stopDream).toHaveBeenCalledWith(P);
+    expect(changed()).toBe(1);
+    expect(log).toHaveBeenCalledWith(
+      '[dreams] the failures of a repo were not forgotten: ENOSPC',
+    );
+    log.mockRestore();
   });
 
   it('applies a narrowing change while on without the tick', async () => {
@@ -1989,6 +2018,56 @@ describe('a proposal of an older dream that changes a link', () => {
     expect(send).toHaveBeenCalledOnce();
   });
 
+  it('is named to the person and never in what is sent', async () => {
+    await older();
+    const a = api();
+    const t = sentTelemetry();
+    try {
+      expect(
+        await t.call('dream:openAsTask', () =>
+          a.handlers['dream:openAsTask']('r1'),
+        ),
+      ).toBe(WORDS);
+      expect(
+        await t.call('dream:pr', () =>
+          a.publish('r1', async () => ({ as: 'pushed' })),
+        ),
+      ).toBe(WORDS);
+      const { text, exceptions } = await t.sent();
+      expect(exceptions).toBe(2);
+      expect(text).toContain('A proposal changes a link');
+      expect(text).not.toContain('Rule 2');
+    } finally {
+      t.undo();
+    }
+  });
+
+  it('sends no file name when git cannot say whether there is one', async () => {
+    await older();
+    const real = GitClient.prototype.run;
+    const spy = vi
+      .spyOn(GitClient.prototype, 'run')
+      .mockImplementation(function (this: GitClient, dir, args, o) {
+        if (args.includes('ls-tree'))
+          return Promise.reject(new GitError(args, 'bad .apm/rules/b.md', 128));
+        return real.call(this, dir, args, o);
+      });
+    const t = sentTelemetry();
+    try {
+      expect(
+        await t.call('dream:openAsTask', () =>
+          api().handlers['dream:openAsTask']('r1'),
+        ),
+      ).toBe('The dream could not be opened as a task');
+      const { text } = await t.sent();
+      expect(text).toContain('git 128');
+      expect(text).not.toContain('.apm');
+    } finally {
+      t.undo();
+      spy.mockRestore();
+    }
+  });
+
   it('is not opened when it renamed one', async () => {
     const r = await older();
     const wt = r.worktreePath;
@@ -2493,6 +2572,30 @@ describe('asking for a change to a proposal', () => {
           expect(lastAsk()).toMatchObject({ outcome: 'answer' });
         },
       );
+      it('it sends no file name when the worktree cannot be made again', async () => {
+        const r = await dreamWithThree();
+        agent((wt) => touch(wt));
+        const rmdir = fsp.rmdir;
+        const spy = vi.spyOn(fsp, 'rmdir').mockImplementation((p) =>
+          String(p) === r.worktreePath
+            ? Promise.reject(
+                Object.assign(new Error('EIO: rmdir private-plan'), {
+                  code: 'EIO',
+                }),
+              )
+            : rmdir(p),
+        );
+        const t = sentTelemetry();
+        try {
+          await ask(api());
+          const { text } = await t.sent();
+          expect(text).toContain('could not be made again: EIO');
+          expect(text).not.toContain('private-plan');
+        } finally {
+          t.undo();
+          spy.mockRestore();
+        }
+      });
       it('it was stopped: the same, and it says it was stopped', async () => {
         const r = await dreamWithThree();
         const seen = gitInTouched(() => [r.worktreePath]);
@@ -2691,11 +2794,21 @@ describe('asking for a change to a proposal', () => {
       await ask(api());
       expect(inputs[0]).toContain('may also be a single file): .apm\n');
       await folders(FOLDER);
-      await expect(
-        api().handlers['dream:adjust']('r1', 'p2', 'make it shorter'),
-      ).rejects.toThrow(
-        '.apm/linked is a link to a place that a dream may not change. Choose another folder.',
-      );
+      const t = sentTelemetry();
+      try {
+        expect(
+          await t.call('dream:adjust', () =>
+            api().handlers['dream:adjust']('r1', 'p2', 'make it shorter'),
+          ),
+        ).toBe(
+          '.apm/linked is a link to a place that a dream may not change. Choose another folder.',
+        );
+        const { text } = await t.sent();
+        expect(text).toContain('The allowed folders are links');
+        expect(text).not.toContain('.apm');
+      } finally {
+        t.undo();
+      }
     });
 
     it('is a small file in a worktree that is made again after an ask', async () => {
@@ -3599,6 +3712,34 @@ describe('the brain side of a dream', () => {
     expect(
       (await a.handlers['dream:diff']('r1', 'p2')).map((f) => f.path),
     ).toEqual(['.apm/rules/b.md']);
+  });
+
+  it('a page that is a link in the brain by now is named to the person and never in what is sent', async () => {
+    await withBrain();
+    const events = vi.fn();
+    deps.event = events;
+    git(brainDir, 'config', 'core.symlinks', 'false');
+    commitLink(brainDir, 'wiki/billing.md', 'other.md');
+    const t = sentTelemetry();
+    try {
+      expect(
+        await t.call('dream:toBrain', () =>
+          api().handlers['dream:toBrain']('r1'),
+        ),
+      ).toBe(
+        '“Billing” changes a link, and a dream may not change a link. Drop it, then try again.',
+      );
+      const { text, exceptions } = await t.sent();
+      expect(exceptions).toBe(1);
+      expect(text).toContain('A proposal changes a link');
+      expect(text).not.toMatch(/billing/i);
+    } finally {
+      t.undo();
+    }
+    expect(events).toHaveBeenCalledWith(
+      'dream.to_brain',
+      expect.objectContaining({ outcome: 'failed' }),
+    );
   });
 
   it('a conflict has no diff', async () => {

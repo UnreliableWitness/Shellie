@@ -76,7 +76,7 @@ import {
   brainGitConfig,
   dropWorktree,
   changesLink,
-  changesLinkWords,
+  changesLinkRefusal,
   folderLink,
   openFolders,
   runIn,
@@ -104,6 +104,8 @@ import { citesNote, splitAllowed } from './report';
 import { addToBrain, TO_BRAIN, ToBrainRefused } from './toBrain';
 import type { DreamScheduler } from './scheduler';
 import { clip } from '../../shared/text';
+import { logFailed } from '../telemetry/logFailed';
+import { PrivateMessageError } from '../telemetry/privateMessage';
 
 export const DREAM_TEST_TIMEOUT_MS = 2 * 60_000;
 /** The test call's prompt: tiny and fixed. */
@@ -167,7 +169,7 @@ const FULL_SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 /** A dream's id as the runner makes it (`<YYYY-MM-DD>-<n>`); its branch is `dream/<id>`. */
 const DREAM_ID = /^\d{4}-\d{2}-\d{2}-\d+$/;
 
-/** A fixed phrase for the renderer. Any other error is logged and replaced by the handler's own phrase. */
+/** A fixed phrase for the renderer. A `PrivateMessageError` reaches it too; any other error is logged and replaced by the handler's own phrase. */
 class Refusal extends Error {}
 const refuse = (message: string) => new Refusal(message);
 /** A fixed phrase from the code that sends a dream's branch (`DreamApi.publish`): it reaches the renderer as it is. */
@@ -178,8 +180,8 @@ async function phrased<T>(message: string, fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (e) {
-    if (e instanceof Refusal) throw e;
-    console.error(`[dreams] ${message}`, e);
+    if (e instanceof Refusal || e instanceof PrivateMessageError) throw e;
+    logFailed(`[dreams] ${message}`, e);
     throw refuse(message);
   }
 }
@@ -929,7 +931,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       await d.git.run(wt, [...c, 'clean', '-q', '-f', '-d', '-x']);
       if (head) await d.git.run(wt, [...c, 'reset', '-q', '--hard']);
     } catch (e) {
-      console.error('[dreams] the dream worktree could not be cleaned', e);
+      logFailed('[dreams] the dream worktree could not be cleaned', e);
       throw refuse(failed);
     }
   };
@@ -1003,10 +1005,10 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       runIn(d.git, repo.path, unattendedConfig(path.join(dir, 'hooks'))),
       kept,
     ).catch((e: unknown) => {
-      console.error('[dreams] the proposals could not be read', e);
+      logFailed('[dreams] the proposals could not be read', e);
       throw refuse(failed);
     });
-    if (p) throw refuse(changesLinkWords(p));
+    if (p) throw changesLinkRefusal(p);
   };
 
   /** The repo's kept proposals: what its worktree and branch are built from. */
@@ -1217,7 +1219,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
         ]);
       } catch (e) {
         // Then it is gone, and nothing runs in it.
-        console.error('[dreams] a dream worktree could not be made again', e);
+        logFailed('[dreams] a dream worktree could not be made again', e);
       }
     }
     return touched;
@@ -1257,7 +1259,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           else outcome = done.changed ? 'changed' : 'answered';
         } catch (e) {
           if (!(e instanceof Refusal))
-            console.error('[dreams] an ask could not be finished', e);
+            logFailed('[dreams] an ask could not be finished', e);
           failed = e instanceof Refusal ? e.message : ASK.finish;
         }
       if (failed === null) return;
@@ -1369,7 +1371,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
     else log.flush();
     a.steps = log.snapshot().steps;
     await serial(() => finishAsk(repo, a, end)).catch((e: unknown) =>
-      console.error('[dreams] an ask could not be finished', e),
+      logFailed('[dreams] an ask could not be finished', e),
     );
   };
 
@@ -1627,19 +1629,6 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           // While dreaming is off nothing is sent: switching on is confirmed with every tick in its sentence.
           return narrowed(confirmedBrains(merged));
         });
-        // What a repo failed for says nothing of its new folders: it dreams again by itself. (Its state is loaded once
-        // the scheduler started.)
-        if (d.scheduler())
-          for (const [id, r] of Object.entries(saved.repos)) {
-            const was = before.repos[id]?.folders;
-            if (
-              was &&
-              d.store.repo(id).failures > 0 &&
-              (was.length !== r.folders.length ||
-                was.some((f) => !r.folders.includes(f)))
-            )
-              await d.store.forgetFailures(id);
-          }
         const wasOn = before.enabled;
         // As `dream:switchOff`: no more calls once dreaming is off or the running dream's repo is unticked.
         const running = status(project)?.running ?? null;
@@ -1650,6 +1639,26 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           (running && saved.repos[running.repoId]?.on !== true)
         )
           d.scheduler()?.stopDream(project);
+        // What a repo failed for says nothing of its new folders: it dreams again by itself. (Its state is loaded once
+        // the scheduler started.) The settings are saved whatever comes of this.
+        if (d.scheduler())
+          for (const [id, r] of Object.entries(saved.repos)) {
+            const was = before.repos[id]?.folders;
+            if (
+              was &&
+              d.store.repo(id).failures > 0 &&
+              (was.length !== r.folders.length ||
+                was.some((f) => !r.folders.includes(f)))
+            )
+              await d.store
+                .forgetFailures(id)
+                .catch((e: unknown) =>
+                  logFailed(
+                    '[dreams] the failures of a repo were not forgotten',
+                    e,
+                  ),
+                );
+          }
         d.broadcast();
         return saved;
       }),
@@ -1787,7 +1796,10 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
               folders,
             );
             if (open.length === 0)
-              throw refuse(linkNotes({ linkedFolders: linked }).join(' '));
+              throw new PrivateMessageError(
+                linkNotes({ linkedFolders: linked }).join(' '),
+                'The allowed folders are links; they are not named',
+              );
             folders = open;
           }
           // The agent reads every kept proposal as it stands, and nothing an earlier run left.
@@ -2126,7 +2138,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           )
           .catch((e: unknown) => {
             // No HEAD yet, or git failed: no warning rather than a wrong one.
-            console.error('[dreams] a folder could not be checked', e);
+            logFailed('[dreams] a folder could not be checked', e);
             return null;
           });
         return out === null || out.split('\0').includes(folder);

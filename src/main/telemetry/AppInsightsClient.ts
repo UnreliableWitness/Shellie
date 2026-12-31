@@ -1,3 +1,4 @@
+import { PrivateMessageError } from './privateMessage';
 import { scrubber } from './scrub';
 import type { TelemetryProps } from '../../shared/telemetry';
 
@@ -221,8 +222,17 @@ export class AppInsightsClient implements Telemetry {
       error instanceof Error
         ? error
         : new Error(typeof error === 'string' ? error : 'Non-error thrown');
+    // Here, and not where it is caught: Electron logs a failed call as well, and what is logged is reported too.
+    const said = e instanceof PrivateMessageError ? e.publicMessage : e.message;
     this.exceptionParts(
-      { errorType: e.name || 'Error', message: e.message, stack: e.stack },
+      {
+        errorType: e.name || 'Error',
+        message: said,
+        stack:
+          said !== e.message && e.message !== ''
+            ? e.stack?.split(e.message).join(said)
+            : e.stack,
+      },
       props,
       severity,
     );
