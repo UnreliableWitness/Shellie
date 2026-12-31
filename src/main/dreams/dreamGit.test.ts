@@ -47,12 +47,13 @@ function hook(repo: string, name: string): string {
 }
 
 describe('dreamGit', () => {
-  it('runs every dream git call with long paths on, hooks to an empty folder, no fsmonitor, no signing', () => {
+  it('runs every dream git call with long paths on, hooks to an empty folder, no fsmonitor, no signing, links as small files', () => {
     expect(unattendedConfig('/h')).toEqual([
       'core.hooksPath=/h',
       'core.fsmonitor=false',
       'commit.gpgsign=false',
       'core.longpaths=true',
+      'core.symlinks=false',
     ]);
   });
 

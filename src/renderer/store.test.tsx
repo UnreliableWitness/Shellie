@@ -370,6 +370,17 @@ describe('telemetry', () => {
   });
 });
 
+describe('a long notice', () => {
+  it('goes to main whole, which cuts it after it took out what is private', () => {
+    const { tracked } = installFakeApi();
+    const message = `${'x'.repeat(300)} end`;
+    useStore.getState().notify('error', message);
+    expect(tracked).toEqual([
+      { type: 'event', name: 'notice', props: { level: 'error', message } },
+    ]);
+  });
+});
+
 describe('home start', () => {
   it('starts on Home and Back falls back to Home', () => {
     expect(useStore.getInitialState().screen).toEqual({ kind: 'home' });

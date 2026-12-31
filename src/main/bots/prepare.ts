@@ -279,9 +279,7 @@ export async function placeRepos(
   notes: string[];
 }> {
   const { reposDir } = o;
-  // A link committed in a repo could point anywhere on this disk, and the agent would follow it: with
-  // core.symlinks off git writes it as a small file holding the link's text.
-  const config = [...unattendedConfig(o.hooks), 'core.symlinks=false'];
+  const config = unattendedConfig(o.hooks);
   const placed: string[] = [];
   const paths = new Map<string, string>();
   const commits: Record<string, string> = {};

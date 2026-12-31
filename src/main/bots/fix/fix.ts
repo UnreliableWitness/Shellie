@@ -424,6 +424,9 @@ function fixPath(
             : `${e.message}. It changed ${filesSaid(e.files)}. Its reason: ${why}`,
         );
       }
+      const files = got.left.filter(
+        (p) => !got.links.includes(p) && !got.moved.includes(p),
+      );
       return {
         fix: fixOf(b, {
           step,
@@ -435,9 +438,14 @@ function fixPath(
           state: got.commit === null ? null : 'waiting',
         }),
         notes: [
-          ...(got.left.length > got.links.length
+          ...(files.length > 0
             ? [
-                `Left as they were: ${got.left.filter((p) => !got.links.includes(p)).join(', ')} (a fix may not change ${FIX_PROTECTED_WORDS})`,
+                `Left as they were: ${files.join(', ')} (a fix may not change ${FIX_PROTECTED_WORDS})`,
+              ]
+            : []),
+          ...(got.moved.length > 0
+            ? [
+                `Links it changed were put back: ${got.moved.join(', ')} (a fix changes the file a link leads to, never the link)`,
               ]
             : []),
           ...(got.links.length > 0

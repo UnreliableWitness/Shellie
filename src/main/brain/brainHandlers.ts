@@ -164,7 +164,7 @@ import { LESSON_KEPT_MESSAGE, OUTSIDE_EDIT_MESSAGE } from './brainCommits';
 import type { BrainStore } from './BrainStore';
 import type { BrainAzure } from './azure/service';
 import type { Telemetry } from '../telemetry/AppInsightsClient';
-import { PrivateMessageError } from '../telemetry/helpers';
+import { PrivateMessageError } from '../telemetry/privateMessage';
 import type { createOntologyPass } from './ontology/pass';
 import type { BrainAsks } from './ask';
 import type { AskThreadStore } from './askThreads';

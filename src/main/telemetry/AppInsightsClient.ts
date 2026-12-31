@@ -1,3 +1,4 @@
+import { withoutPrivate } from './privateMessage';
 import { scrubber } from './scrub';
 import type { TelemetryProps } from '../../shared/telemetry';
 
@@ -376,8 +377,9 @@ export class AppInsightsClient implements Telemetry {
     });
   }
 
+  /** Every text that is sent comes through here, before it is cut: also the log's and the window's. */
   private clean(text: string): string {
-    return (this.cleaner ?? this.newCleaner())(text);
+    return (this.cleaner ?? this.newCleaner())(withoutPrivate(text));
   }
 
   /** Common context plus the caller's properties, every string scrubbed and capped. */

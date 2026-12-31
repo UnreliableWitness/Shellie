@@ -1,7 +1,8 @@
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BotPage } from '../../../shared/bots';
 import {
   buildKey,
@@ -19,6 +20,7 @@ import {
   addOrigin,
   cleanupTempRepos,
   commitFile,
+  commitLink,
   git,
   makeRepo,
 } from '../../test-helpers/gitRepo';
@@ -206,6 +208,7 @@ beforeEach(async () => {
   agent = fixes;
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   fs.rmSync(data, { recursive: true, force: true, maxRetries: 5 });
   cleanupTempRepos();
 });
@@ -603,6 +606,63 @@ describe('a run on a failed build', () => {
     });
   });
 
+  describe('a link of the repository that it changed', () => {
+    let work = '';
+    const move = (at: string) => {
+      work = at;
+      fs.writeFileSync(path.join(at, 'README.link'), 'more words\n');
+      fs.rmSync(path.join(at, 'guide'));
+      fs.mkdirSync(path.join(at, 'guide'));
+      fs.writeFileSync(path.join(at, 'guide', 'new.md'), 'x\n');
+    };
+    beforeEach(() => {
+      git(repo, 'checkout', '-q', 'feature/retry');
+      fs.mkdirSync(path.join(repo, 'docs'));
+      commitFile(repo, 'docs/a.md', 'a\n');
+      commitLink(repo, 'README.link', 'docs/a.md');
+      commitLink(repo, 'guide', 'docs');
+      git(repo, 'push', '-q', 'origin', 'feature/retry');
+      git(repo, 'checkout', '-q', 'main');
+      builds = [
+        build({ commit: git(repo, 'rev-parse', 'feature/retry').trim() }),
+      ];
+    });
+
+    it('is put back and named', async () => {
+      agent = (at, out) => {
+        fixes(at, out);
+        move(at);
+      };
+      expect(await fixItem(deps(), job())).toMatchObject({ outcome: 'posted' });
+      const { fix, notes } = store.runs('c1')[0];
+      expect(fix).toMatchObject({
+        files: ['upload.ts'],
+        left: ['README.link', 'guide'],
+      });
+      expect(notes).toContain(
+        'Links it changed were put back: README.link, guide (a fix changes the file a link leads to, never the link)',
+      );
+      expect(notes?.join('\n')).not.toContain('Left as they were');
+      const text = (f: string) => fs.readFileSync(path.join(work, f), 'utf8');
+      expect([text('README.link'), text('guide')]).toEqual([
+        'docs/a.md',
+        'docs',
+      ]);
+    });
+
+    it('is all it changed: the run fails and names it', async () => {
+      agent = (at, out) => {
+        move(at);
+        report(out, { why: 'Moved the guide.' });
+      };
+      expect(await fixItem(deps(), job())).toMatchObject({
+        outcome: 'failed',
+        reason:
+          'All it changed are links, which a fix may not hold or change. It changed README.link, guide. Its reason: Moved the guide.',
+      });
+    });
+  });
+
   it('puts back a file whose folder was made a file', async () => {
     git(repo, 'checkout', '-q', 'feature/retry');
     fs.mkdirSync(path.join(repo, 'sub'));
@@ -751,6 +811,51 @@ describe('a run on a failed build', () => {
       kept();
     });
 
+    it('in place of a large folder: git is asked once for what was there', async () => {
+      committed('docs/x', 'docs/y', 'docs/z');
+      const asked = vi.spyOn(GitClient.prototype, 'run');
+      const { fix } = await run(() => {
+        fs.rmSync(path.join(work, 'docs'), { recursive: true });
+        link('docs', outside);
+      });
+      const back = asked.mock.calls
+        .map(([, args]) => args)
+        .filter((args) => args.includes('checkout') && args.includes('--'));
+      expect(back.map((args) => args.slice(args.indexOf('--')))).toEqual([
+        ['--', 'docs'],
+      ]);
+      expect(fix).toMatchObject({ files: ['upload.ts'], left: ['docs'] });
+      expect(fs.readdirSync(path.join(work, 'docs'))).toEqual(['x', 'y', 'z']);
+    });
+
+    it('is not what only a listing calls one: such a file or folder stays', async () => {
+      // As Windows lists a file or folder that it keeps in another way.
+      const real = fsp.readdir;
+      vi.spyOn(fsp, 'readdir').mockImplementation((async (
+        ...a: Parameters<typeof real>
+      ) => {
+        const list = (await real(...a)) as unknown as fs.Dirent[];
+        for (const e of list)
+          if (e.name === 'upload.ts' || e.name === 'kept')
+            Object.assign(e, {
+              isSymbolicLink: () => true,
+              isDirectory: () => false,
+              isFile: () => false,
+            });
+        return list;
+      }) as never);
+      const { fix } = await run(() => {
+        fs.mkdirSync(path.join(work, 'kept'));
+        fs.writeFileSync(path.join(work, 'kept', 'a.ts'), 'a\n');
+        link('kept/docs', outside);
+      });
+      expect(fix).toMatchObject({
+        files: ['kept/a.ts', 'upload.ts'],
+        left: ['kept/docs'],
+      });
+      kept();
+    });
+
     it('is all it made: the run fails and names it', async () => {
       agent = (at, out) => {
         work = at;
@@ -760,7 +865,7 @@ describe('a run on a failed build', () => {
       expect(await fixItem(deps(), job())).toMatchObject({
         outcome: 'failed',
         reason:
-          'All it made are links, which a fix may not hold. It changed docs. Its reason: Linked the docs.',
+          'All it changed are links, which a fix may not hold or change. It changed docs. Its reason: Linked the docs.',
       });
       kept();
     });

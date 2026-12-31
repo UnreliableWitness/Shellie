@@ -350,6 +350,15 @@ export class DreamStore {
     });
   }
 
+  /** Its failures so far count no more: what they were about changed. */
+  forgetFailures(repoId: string): Promise<void> {
+    return this.change(repoId, (r) => {
+      r.failures = 0;
+      r.lastFailureAt = null;
+      r.lastFailure = null;
+    });
+  }
+
   succeeded(repoId: string, outcome: 'proposed' | 'nothing'): Promise<void> {
     const at = new Date(this.now()).toISOString();
     return this.change(repoId, (r) => {

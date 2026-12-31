@@ -17,6 +17,7 @@ import type {
   WorkItemRef,
 } from '../shared/types';
 import type { TrackerProvider } from '../shared/trackers';
+import { TEXT_MAX } from '../shared/telemetry';
 import { taskConnectionId } from '../shared/workspaces';
 import { api, onSettingsSaved } from './api';
 import { firstScreen } from './onboardingState';
@@ -671,7 +672,7 @@ export const useStore = create<Store>((set, get) => ({
     }
     // Main scrubs the message (paths, repo and work item names) before it is sent.
     if (level !== 'info')
-      track('notice', { level, message: message.slice(0, 200) });
+      track('notice', { level, message: message.slice(0, TEXT_MAX) });
     const id = `n${++noticeSeq}`;
     set({
       notices: [

@@ -2,11 +2,14 @@ import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
@@ -20,6 +23,7 @@ import { gitInTouched, TOUCHES } from '../test-helpers/gitWatch';
 import {
   addOrigin,
   cleanupTempRepos,
+  commitLink,
   git,
   makeRepo,
 } from '../test-helpers/gitRepo';
@@ -1273,6 +1277,270 @@ describe('new rules', () => {
   });
 });
 
+/** What is outside the repository and the brain, with the links of a commit that lead there. */
+function outsideOf(home: string, at: string) {
+  const dir = path.join(root, 'outside');
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'mine.md');
+  writeFileSync(file, 'mine\n');
+  const links = {
+    edited: `${at}/edited.md`,
+    still: `${at}/still.md`,
+    folder: `${at}/folder`,
+  };
+  commitLink(home, links.edited, file);
+  commitLink(home, links.still, file);
+  commitLink(home, links.folder, dir);
+  // A dream starts from what the remote has.
+  if (home === repo) git(repo, 'push', '-q', 'origin', 'main');
+  return {
+    links,
+    dir,
+    file,
+    asItWas: () => {
+      expect(readFileSync(file, 'utf8')).toBe('mine\n');
+      expect(readdirSync(dir)).toEqual(['mine.md']);
+    },
+  };
+}
+/** How a commit keeps `at`: its kind, and its text. */
+const keptAs = (home: string, rev: string, at: string) => [
+  git(home, 'ls-tree', rev, '--', at).split(' ')[0],
+  git(home, 'cat-file', 'blob', `${rev}:${at}`),
+];
+
+describe('a link the repository holds', () => {
+  it('that a dream changed is put back and named: what it leads to stays as it is, and so does the link', async () => {
+    const out = outsideOf(repo, '.apm/rules');
+    const { edited, still, folder } = out.links;
+    const done = await runner([
+      {
+        sessionId: 'ses_p',
+        edits: {
+          [edited]: 'old\n\nA rule of two kilobytes.\n',
+          '.apm/rules/a.md': 'A\n',
+        },
+        report: report(
+          proposal('Rule A', edited),
+          proposal('Rule B', '.apm/rules/a.md'),
+        ),
+      },
+      { sessionId: 'ses_c', verdicts: ['pass', 'pass'] },
+    ]).dream(repoArg(), opts());
+    expect(done.outcome).toBe('proposed');
+    out.asItWas();
+    const r = store.repo('r1').result!;
+    for (const at of [edited, still, folder])
+      expect(lstatSync(path.join(r.worktreePath, at)).isFile()).toBe(true);
+    expect(r.proposals.map((p) => p.files)).toEqual([['.apm/rules/a.md']]);
+    expect(r.reverted).toEqual([]);
+    expect(r.links).toEqual([{ path: edited }]);
+    expect(keptAs(repo, r.branch, edited)).toEqual(['120000', out.file]);
+    expect(keptAs(repo, r.branch, still)).toEqual(['120000', out.file]);
+    expect(keptAs(repo, r.branch, folder)).toEqual(['120000', out.dir]);
+    expect(
+      git(r.worktreePath, '-c', 'core.symlinks=false', 'status', '-s'),
+    ).toBe('');
+  });
+
+  it('that a dream made a folder of is put back as a whole and named once, also outside the allowed folders', async () => {
+    const out = outsideOf(repo, '.apm/rules');
+    commitLink(repo, 'src/linked', out.dir);
+    git(repo, 'push', '-q', 'origin', 'main');
+    const done = await runner(
+      [
+        {
+          sessionId: 'ses_p',
+          edits: { '.apm/rules/a.md': 'A\n' },
+          report: report(proposal('Rule A', '.apm/rules/a.md')),
+        },
+        { sessionId: 'ses_c', verdicts: ['pass'] },
+      ],
+      {
+        run: async (cmd, o) => {
+          for (const at of [out.links.folder, 'src/linked']) {
+            rmSync(path.join(o.cwd, at), { force: true, recursive: true });
+            mkdirSync(path.join(o.cwd, at, 'deep'), { recursive: true });
+            writeFileSync(path.join(o.cwd, at, 'deep', 'x.md'), 'x\n');
+          }
+          return runWithInput(cmd, o);
+        },
+      },
+    ).dream(repoArg(), opts());
+    expect(done.outcome).toBe('proposed');
+    const r = store.repo('r1').result!;
+    expect(r.links).toEqual([
+      { path: out.links.folder },
+      { path: 'src/linked' },
+    ]);
+    expect(r.reverted).toEqual([]);
+    expect(keptAs(repo, r.branch, 'src/linked')).toEqual(['120000', out.dir]);
+    expect(
+      git(r.worktreePath, '-c', 'core.symlinks=false', 'status', '-s'),
+    ).toBe('');
+    out.asItWas();
+  });
+
+  it('is named in the journal when changing it is all the dream did', async () => {
+    const { edited } = outsideOf(repo, '.apm/rules').links;
+    const done = await runner([
+      {
+        sessionId: 'ses_p',
+        edits: { [edited]: 'x\n' },
+        report: report(proposal('Rule A', edited)),
+      },
+      { sessionId: 'ses_c', verdicts: ['pass'] },
+    ]).dream(repoArg(), opts());
+    expect(done.outcome).toBe('nothing');
+    expect(store.journal()[0]).toMatchObject({
+      outcome: 'nothing',
+      reason: `Links it changed were put back: ${edited}. A dream changes the file a link leads to, never the link.`,
+    });
+  });
+
+  /** What the run does beside a good change, given the worktree, a link in it and a folder outside. */
+  const made = (at: string, to: string) => {
+    rmSync(at, { recursive: true, force: true });
+    // A junction needs no rights on Windows; elsewhere the kind is ignored.
+    symlinkSync(to, at, 'junction');
+  };
+  const STILL = '.apm/rules/still.md';
+  it.each<
+    [string, (at: (rel: string) => string, dir: string) => void, object[]]
+  >([
+    ['deleted', (at) => rmSync(at(STILL)), [{ path: STILL }]],
+    [
+      'renamed',
+      (at) => renameSync(at(STILL), at('.apm/rules/moved.md')),
+      [{ path: STILL }],
+    ],
+    [
+      'replaced by a file',
+      (at) => {
+        rmSync(at(STILL));
+        writeFileSync(at(STILL), 'a page\n');
+      },
+      [{ path: STILL }],
+    ],
+    [
+      'replaced by a folder',
+      (at) => {
+        rmSync(at(STILL));
+        mkdirSync(at(STILL));
+        writeFileSync(at(`${STILL}/x.md`), 'x\n');
+      },
+      [{ path: STILL }],
+    ],
+    [
+      'made of a file',
+      (at, dir) => made(at('.apm/rules/b.md'), dir),
+      [{ path: '.apm/rules/b.md', made: true }],
+    ],
+    [
+      'made of a folder',
+      (at, dir) => made(at('src'), dir),
+      [{ path: 'src', made: true }],
+    ],
+    [
+      'made anew',
+      (at, dir) => made(at('.apm/rules/new'), dir),
+      [{ path: '.apm/rules/new', made: true }],
+    ],
+  ])(
+    '%s: undone and named, and a good change beside it is kept',
+    async (_how, change, links) => {
+      const out = outsideOf(repo, '.apm/rules');
+      let first = true;
+      const done = await runner(
+        [
+          {
+            sessionId: 'ses_p',
+            edits: { '.apm/rules/a.md': 'A\n' },
+            report: report(proposal('Rule A', '.apm/rules/a.md')),
+          },
+          { sessionId: 'ses_c', verdicts: ['pass'] },
+        ],
+        {
+          run: async (cmd, o) => {
+            if (first) change((rel) => path.join(o.cwd, rel), out.dir);
+            first = false;
+            return runWithInput(cmd, o);
+          },
+        },
+      ).dream(repoArg(), opts());
+      expect(done.outcome).toBe('proposed');
+      const r = store.repo('r1').result!;
+      expect(r.links).toEqual(links);
+      expect(r.proposals.map((p) => p.files)).toEqual([['.apm/rules/a.md']]);
+      expect(git(repo, 'diff', '--name-only', r.baseSha, r.branch).trim()).toBe(
+        '.apm/rules/a.md',
+      );
+      expect(
+        git(r.worktreePath, '-c', 'core.symlinks=false', 'status', '-s'),
+      ).toBe('');
+      expect(
+        readFileSync(path.join(r.worktreePath, 'src/app.ts'), 'utf8'),
+      ).toBe('base\n');
+      out.asItWas();
+    },
+  );
+
+  describe('as a folder a dream may change', () => {
+    const allow = (...folders: string[]) => ({
+      opts: { ...opts(), folders },
+      over: { folders: () => folders },
+    });
+    beforeEach(() => {
+      commitLink(repo, 'linked', '.apm/rules');
+      commitLink(repo, 'away', '../elsewhere');
+      git(repo, 'push', '-q', 'origin', 'main');
+    });
+
+    it('is left out, and the words come with the result', async () => {
+      const a = allow('linked', '.apm');
+      const done = await runner(twoProposals(), a.over).dream(
+        repoArg(),
+        a.opts,
+      );
+      expect(done.outcome).toBe('proposed');
+      expect(store.repo('r1').result!.linkedFolders).toEqual([
+        { folder: 'linked', to: '.apm/rules', allowed: true },
+      ]);
+      expect(fake!.calls()[0].input).toContain(
+        'may also be a single file): .apm\n',
+      );
+    });
+
+    it('comes with a dream that had nothing to propose', async () => {
+      const a = allow('linked', '.apm');
+      await runner([{ sessionId: 'ses_p', report: report() }], a.over).dream(
+        repoArg(),
+        a.opts,
+      );
+      expect(store.journal()[0]).toMatchObject({
+        outcome: 'nothing',
+        reason:
+          'linked is a link to .apm/rules, which is allowed already. Remove linked.',
+      });
+    });
+
+    it('is the reason that no dream starts when it is all there is', async () => {
+      const a = allow('linked', 'away');
+      const done = await runner(twoProposals(), a.over).dream(
+        repoArg(),
+        a.opts,
+      );
+      expect(done).toEqual({
+        outcome: 'failed',
+        reason:
+          'linked is a link to .apm/rules. Allow .apm/rules instead. away is a link to a place that a dream may not change. Choose another folder.',
+      });
+      expect(fake!.calls()).toEqual([]);
+      expectNothingLeft();
+    });
+  });
+});
+
 describe('DreamRunner with a brain', () => {
   const MERGE = 'f'.repeat(40);
   const COMMIT = `c0ffee${'1'.repeat(34)}`;
@@ -1362,6 +1630,39 @@ describe('DreamRunner with a brain', () => {
       expect(brainLeft()).toEqual({ branches: [], worktrees: 1 });
     },
   );
+
+  it('a link the brain holds is put back when a dream changed it, and named with what else was put back there', async () => {
+    const out = outsideOf(brain, 'wiki');
+    const { edited, still } = out.links;
+    const r = await withBrain([
+      {
+        sessionId: 'ses_p',
+        edits: {
+          [`../brain/${edited}`]: PAGE,
+          '../brain/index.md': 'mine\n',
+          '../brain/wiki/billing.md': PAGE,
+        },
+        report: report(
+          page('Linked', edited),
+          page('Billing', 'wiki/billing.md'),
+        ),
+      },
+      { sessionId: 'ses_c', verdicts: ['pass', 'pass'] },
+    ]).dream(repoArg(), opts());
+    expect(r.outcome).toBe('proposed');
+    out.asItWas();
+    const result = store.repo('r1').result!;
+    expect(result.proposals.map((p) => p.files)).toEqual([['wiki/billing.md']]);
+    expect(result).toMatchObject({
+      reverted: [],
+      links: [{ path: edited, brain: true }],
+      brainReverted: ['index.md'],
+    });
+    const { branch, worktreePath } = result.brain!;
+    expect(lstatSync(path.join(worktreePath, still)).isFile()).toBe(true);
+    expect(keptAs(brain, branch, still)).toEqual(['120000', out.file]);
+    expect(keptAs(brain, branch, edited)).toEqual(['120000', out.file]);
+  });
 
   it('proposes a brain page and commits it on the brain dream branch', async () => {
     let diff: string | null = null;

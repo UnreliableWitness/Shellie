@@ -1,3 +1,5 @@
+import { PrivateMessageError } from './privateMessage';
+import { sentTelemetry } from '../test-helpers/sentTelemetry';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -15,7 +17,6 @@ import {
   sensitiveValues,
   telemetryOptedOut,
   timedFetch,
-  PrivateMessageError,
   trackHandlerFailures,
 } from './helpers';
 import { PerfStats } from './perf';
@@ -132,33 +133,68 @@ describe('trackHandlerFailures', () => {
     expect(calls[0][2]).toEqual({ source: 'ipc', channel: 'repos:add' });
   });
 
-  it('sends the fixed sentence of an error whose message names things, never the message itself', async () => {
-    const { t, calls } = recorder();
-    const wrapped = trackHandlerFailures(
-      {
-        'brain:ontology:takeBack': async () => {
+  it('sends the fixed sentence of an error whose message names things, once, never the message itself', async () => {
+    const said =
+      'These changed since the ontology was accepted: Steering committee';
+    const t = sentTelemetry();
+    try {
+      // The person still reads the full sentence.
+      expect(
+        await t.call('brain:ontology:takeBack', async () => {
           throw new PrivateMessageError(
-            'These changed since the ontology was accepted: Steering committee',
+            said,
             'Take back of the ontology refused.',
           );
+        }),
+      ).toBe(said);
+      const { text, exceptions } = await t.sent();
+      expect(text).toContain('Take back of the ontology refused.');
+      expect(text).toContain('brain:ontology:takeBack');
+      expect(text).not.toContain('Steering');
+      // Electron logs a failed call too: that is the same one.
+      expect(exceptions).toBe(1);
+    } finally {
+      t.undo();
+    }
+  });
+
+  it('sends the fixed sentence too for what the window says of it, in a notice or as an error', async () => {
+    const said =
+      'Steering committee could not be shared: its folder is open in the team of Robin';
+    const t = sentTelemetry();
+    const notice = (message: string) =>
+      forwardRendererTelemetry(
+        { type: 'event', name: 'notice', props: { level: 'error', message } },
+        t.client,
+      );
+    try {
+      await t.call('brain:teams:inspect', async () => {
+        throw new PrivateMessageError(said, 'A Teams folder call failed.');
+      });
+      notice(said);
+      notice(`The folder was not opened. ${said}. Try again.`);
+      // Longer than a property may be: what is cut off may not hide what it is.
+      notice(`${'x'.repeat(190)} ${said}`);
+      notice(said.slice(0, 60));
+      forwardRendererTelemetry(
+        {
+          type: 'exception',
+          errorType: 'Error',
+          message: said,
+          stack: `Error: ${said}\n    at share (app.js:1:2)`,
         },
-      } as unknown as Handlers,
-      t,
-    );
-    // The person still reads the full sentence.
-    await expect(wrapped['brain:ontology:takeBack']('b1')).rejects.toThrow(
-      'These changed since the ontology was accepted: Steering committee',
-    );
-    expect(calls).toHaveLength(1);
-    expect(calls[0][0]).toBe('exceptionParts');
-    expect(calls[0][1]).toMatchObject({
-      message: 'Take back of the ontology refused.',
-    });
-    expect(JSON.stringify(calls)).not.toContain('Steering');
-    expect(calls[0][2]).toEqual({
-      source: 'ipc',
-      channel: 'brain:ontology:takeBack',
-    });
+        t.client,
+      );
+      console.error(`[teams] ${said}`);
+      notice('Another failure');
+      const { text } = await t.sent();
+      expect(text).not.toMatch(/steering|robin/i);
+      expect(text).toContain('The folder was not opened. A Teams folder call');
+      expect(text).toContain('at share (app.js:1:2)');
+      expect(text).toContain('Another failure');
+    } finally {
+      t.undo();
+    }
   });
 
   it('adds why a stored token could not be read', async () => {

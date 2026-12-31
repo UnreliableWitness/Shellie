@@ -8,10 +8,19 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathExists, removeTree } from '../fsRetry';
 import { dayKey } from '../../shared/budget';
+import {
+  DreamRepoSchema,
+  isAllowed,
+  type DreamProposal,
+  type DreamResult,
+} from '../../shared/dreams';
+import { oneLine } from '../../shared/text';
 import { DREAM_PREFIX } from '../brain/brainCommits';
 import { statusPaths } from '../brain/share/gitUtil';
 import { configFlags, type GitClient } from '../services/GitClient';
 import { isOwnWorktree } from '../services/gitFiles';
+import { linkedTo, linksAt } from '../services/links';
+import { PrivateMessageError } from '../telemetry/privateMessage';
 
 /**
  * The setup test call's folders inside the dreams folder (`<dreamsDir>/.test-<random>/{wt,data}`): there the ledger
@@ -30,14 +39,91 @@ type Git = Pick<
   'run' | 'branchExists' | 'worktreeRemove' | 'worktreePrune'
 >;
 
-/** `-c` settings for every git call in a dream that could start a program: hooks go to an empty folder, no signing. */
+/**
+ * `-c` settings for every git call of a dream or a bot: hooks go to an empty folder, no signing, and a link the
+ * repository holds is a small file with the place it leads to. It could lead anywhere on this disk, and an agent's own
+ * rules judge a path by its name. Git keeps it a link in every commit.
+ */
 export const unattendedConfig = (emptyHooksDir: string): string[] => [
   `core.hooksPath=${emptyHooksDir}`,
   'core.fsmonitor=false',
   'commit.gpgsign=false',
   // The dream worktree sits about 100 characters deep: without this, Windows git reports long files as deleted.
   'core.longpaths=true',
+  'core.symlinks=false',
 ];
+
+/** Runs git in `dir` with these settings, for what only needs a runner (`services/links.ts`). */
+export const runIn =
+  (git: Pick<GitClient, 'run'>, dir: string, config: string[]) =>
+  (args: string[]): Promise<string> =>
+    git.run(dir, [...configFlags(config), ...args]);
+
+/** The place an allowed folder is a link to in `rev`; null for one a dream may not change, undefined for no link. */
+export async function folderLink(
+  run: (args: string[]) => Promise<string>,
+  rev: string,
+  folder: string,
+): Promise<string | null | undefined> {
+  const to = await linkedTo(run, rev, folder);
+  return typeof to === 'string' &&
+    !DreamRepoSchema.shape.folders.element.safeParse(to).success
+    ? null
+    : to;
+}
+
+/** The allowed folders a dream can change, and those that are links: it never follows one unasked. */
+export async function openFolders(
+  run: (args: string[]) => Promise<string>,
+  rev: string,
+  folders: string[],
+): Promise<{
+  open: string[];
+  linked: NonNullable<DreamResult['linkedFolders']>;
+}> {
+  const open: string[] = [];
+  const linked: { folder: string; to: string | null }[] = [];
+  for (const folder of folders) {
+    const to = await folderLink(run, rev, folder);
+    if (to === undefined) open.push(folder);
+    else linked.push({ folder, to });
+  }
+  return {
+    open,
+    linked: linked.map((l) =>
+      l.to !== null && isAllowed(open, l.to) ? { ...l, allowed: true } : l,
+    ),
+  };
+}
+
+/**
+ * The first of `proposals` whose commit changes a link, or a path that is one in the commit `now`; null when none does.
+ * A dream makes none since 2026-12-31, so it is one of an earlier version.
+ */
+export async function changesLink(
+  run: (args: string[]) => Promise<string>,
+  proposals: DreamProposal[],
+  now: string[] = [],
+): Promise<DreamProposal | null> {
+  for (const p of proposals) {
+    const from = `${p.commit}^`;
+    const files = (
+      await run(['diff', '--name-only', '--no-renames', '-z', from, p.commit])
+    )
+      .split('\0')
+      .filter(Boolean);
+    for (const rev of [...now, from, p.commit])
+      if ((await linksAt(run, rev, files)).size > 0) return p;
+  }
+  return null;
+}
+
+/** The refusal of a proposal that changes a link: the person reads its title, telemetry does not get it. */
+export const changesLinkRefusal = (p: Pick<DreamProposal, 'title'>): Error =>
+  new PrivateMessageError(
+    `“${oneLine(p.title)}” changes a link, and a dream may not change a link. Drop it, then try again.`,
+    'A proposal changes a link; its title is not sent',
+  );
 
 /**
  * The same settings for a git call in the brain or its dream worktree. The brain's pages stay byte-identical (the diff

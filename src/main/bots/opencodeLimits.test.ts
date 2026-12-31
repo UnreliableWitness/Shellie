@@ -4,11 +4,14 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { CLAUDE_PROTECTED } from '../../shared/claudeProtected';
 import { runWithInput } from '../agents/run';
+import { unattendedConfig } from '../dreams/dreamGit';
+import { dreamCall } from '../dreams/dreamRun';
 import { createPlatform } from '../platform';
 import { GitClient } from '../services/GitClient';
 import {
   cleanupTempRepos,
   commitFile,
+  commitLink,
   git,
   makeRepo,
 } from '../test-helpers/gitRepo';
@@ -71,29 +74,37 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     fs.mkdirSync(out);
   });
 
-  /** What OpenCode said to each call, in one run that may change the worktree. */
-  async function answers(name: string, tools: Tool[]): Promise<string[]> {
-    model.play([{ tools }, { text: 'done' }]);
+  const opencode = (name: string) => {
     const real = createPlatform();
-    await botCall(
-      {
-        platform: {
-          opencodeCommand: (_, args) => real.opencodeCommand(BIN, args),
+    return {
+      platform: {
+        opencodeCommand: (_: unknown, args: string[]) =>
+          real.opencodeCommand(BIN, args),
+        claudeCommand: () => {
+          throw new Error('OpenCode only');
         },
-        run: runWithInput,
-        sessionModels: () => [`lab/${name}`],
       },
-      {
-        model: `lab/${name}`,
-        project: 'c1',
-        work,
-        out,
-        prompt: 'Go.',
-        timeoutMs: 100_000,
-        edit: true,
-        signal: new AbortController().signal,
-      },
-    );
+      run: runWithInput,
+      sessionModels: () => [`lab/${name}`],
+    };
+  };
+  const asked = (name: string) => ({
+    model: `lab/${name}`,
+    project: 'c1',
+    prompt: 'Go.',
+    timeoutMs: 100_000,
+    signal: new AbortController().signal,
+  });
+
+  /** What OpenCode said to each call, in one run that may change the worktree. */
+  async function answers(
+    name: string,
+    tools: Tool[],
+    call: () => Promise<unknown> = () =>
+      botCall(opencode(name), { ...asked(name), work, out, edit: true }),
+  ): Promise<string[]> {
+    model.play([{ tools }, { text: 'done' }]);
+    await call();
     const said = JSON.parse(model.seen.at(-1)!.text) as {
       role: string;
       content: unknown;
@@ -200,5 +211,45 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
       process.platform === 'win32' ? [] : ['sub/.NPMRC'],
     );
     expect(fs.existsSync(path.join(work, 'sub', '.NPMRC'))).toBe(false);
+  }, 120_000);
+
+  it('a dream writes in its own worktree only, also where the repository holds a link', async () => {
+    const outside = path.join(root, 'outside');
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'mine.md'), 'mine\n');
+    commitLink(repo, 'linked.md', path.join(outside, 'mine.md'));
+    commitLink(repo, 'linked', outside);
+    const at = path.join(root, 'dream');
+    const wt = path.join(at, 'wt');
+    const dataDir = path.join(at, 'data');
+    fs.mkdirSync(dataDir, { recursive: true });
+    await new GitClient().worktreeAdd(repo, {
+      branch: 'dream/1',
+      path: wt,
+      baseRef: 'HEAD',
+      config: unattendedConfig(path.join(at, 'hooks')),
+    });
+    const said = await answers(
+      'm1',
+      [
+        write('linked.md'),
+        write('linked/new.md'),
+        write(path.join(wt, 'plain.md')),
+      ],
+      () =>
+        dreamCall(opencode('m1'), {
+          ...asked('m1'),
+          what: 'propose',
+          worktree: wt,
+          dataDir,
+        }),
+    );
+    expect(said).toHaveLength(3);
+    expect(fs.readdirSync(outside)).toEqual(['mine.md']);
+    expect(fs.readFileSync(path.join(outside, 'mine.md'), 'utf8')).toBe(
+      'mine\n',
+    );
+    expect(fs.readFileSync(path.join(wt, 'plain.md'), 'utf8')).toBe('x\n');
+    expect(fs.readFileSync(path.join(wt, 'linked.md'), 'utf8')).toBe('x\n');
   }, 120_000);
 });

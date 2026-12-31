@@ -1,3 +1,4 @@
+import { linkedWords } from '../../../shared/dreams';
 import { describe, expect, it } from 'vitest';
 import {
   checkLine,
@@ -48,6 +49,10 @@ describe('journalLine', () => {
       '2 proposals, waiting for you · 1 more removed by its own check',
     ],
     [j({ outcome: 'nothing', proposals: 0 }), 'Nothing to propose'],
+    [
+      j({ outcome: 'nothing', proposals: 0, reason: 'a is a link to b.' }),
+      'Nothing to propose. a is a link to b.',
+    ],
     [
       j({
         proposals: 3,
@@ -225,6 +230,10 @@ describe('repoStateLine', () => {
     expect(at(0, { failures: 2, lastFailure: 'OpenCode stopped' })).toBe(
       'Keeps failing: OpenCode stopped',
     ));
+  it('says only what to do when the allowed folders are links', () => {
+    const lastFailure = linkedWords('.agents/skills', '.claude/skills');
+    expect(at(0, { failures: 3, lastFailure })).toBe(lastFailure);
+  });
   it('says an off repo is never read', () =>
     expect(at(2, {})).toBe('Its sessions are never read'));
   it('says so for every repo while dreaming is off', () => {

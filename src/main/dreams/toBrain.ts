@@ -2,7 +2,8 @@
  * Add to the brain (spec section 5): the kept brain proposals of a dream go onto the brain's HEAD in one
  * `Brain: dream:` commit, with the dream note, the raised conflicts, the index and one log line.
  *
- * Messages are fixed phrases (`TO_BRAIN`): never git's own errors, a path or any brain or session text.
+ * Messages are fixed phrases (`TO_BRAIN`), or name a proposal by its title (`changesLinkRefusal`): never git's own errors,
+ * a path or any brain or session text.
  */
 
 import fs from 'node:fs/promises';
@@ -36,12 +37,15 @@ import {
   renderSource,
   sha256,
 } from '../brain/sourceFile';
+import { logFailed } from '../telemetry/logFailed';
 import { withBrainLock, writeState } from '../brain/state';
 import { pathExists } from '../fsRetry';
 import { configFlags, type GitClient } from '../services/GitClient';
 import {
   authorConfig,
   brainGitConfig,
+  changesLink,
+  changesLinkRefusal,
   commitSubject,
   unattendedConfig,
 } from './dreamGit';
@@ -192,10 +196,7 @@ export async function addToBrain(
           onlyForPages: isFolderHome(brain.sharing),
         });
       } catch (e) {
-        console.error(
-          '[dreams] the brain’s own edits could not be committed',
-          e,
-        );
+        logFailed('[dreams] the brain’s own edits could not be committed', e);
         throw new ToBrainRefused(TO_BRAIN.failed);
       }
       return withBrainGit(dir, async () => {
@@ -214,11 +215,19 @@ export async function addToBrain(
           g = (args) => d.git.run(dir, [...c, ...args]);
           head = (await g(['rev-parse', 'HEAD'])).trim();
         } catch (e) {
-          console.error('[dreams] the brain could not be read', e);
+          logFailed('[dreams] the brain could not be read', e);
           throw new ToBrainRefused(TO_BRAIN.failed);
         }
         // A proposal that reaches one of Shellie's own pages (by path, or by the page's type in the brain or in the
         // proposal) or a way of working refuses the whole add, before anything is written: a person drops it, then adds the rest.
+        // A link, or a page the brain has as one by now.
+        const link = await changesLink(g, pages, ['HEAD']).catch(
+          (e: unknown) => {
+            logFailed('[dreams] the proposals could not be read', e);
+            throw new ToBrainRefused(TO_BRAIN.failed);
+          },
+        );
+        if (link) throw changesLinkRefusal(link);
         const refused = await refusedPage(g, pages);
         if (refused) throw new ToBrainRefused(TO_BRAIN[refused]);
         const touched = new Set([
@@ -356,10 +365,7 @@ export async function addToBrain(
           committed = true;
           return result;
         } catch (e) {
-          console.error(
-            '[dreams] the dream could not be added to the brain',
-            e,
-          );
+          logFailed('[dreams] the dream could not be added to the brain', e);
           await putBack(g, dir, head, [...touched]);
           throw new ToBrainRefused(TO_BRAIN.failed);
         } finally {
@@ -374,7 +380,7 @@ export async function addToBrain(
     try {
       d.afterCommit(part.brainId);
     } catch (e) {
-      console.error('[dreams] after the brain commit', e);
+      logFailed('[dreams] after the brain commit', e);
     }
   return out;
 }
@@ -398,7 +404,7 @@ async function refusedPage(
         if (isWayTarget(f, ...texts)) return 'ways';
       }
   } catch (e) {
-    console.error('[dreams] the proposals could not be read', e);
+    logFailed('[dreams] the proposals could not be read', e);
     throw new ToBrainRefused(TO_BRAIN.failed);
   }
   return null;
@@ -416,7 +422,7 @@ async function putBack(
 ): Promise<void> {
   const step = (p: Promise<unknown>) =>
     p.catch((e: unknown) =>
-      console.error('[dreams] the brain could not be put back', e),
+      logFailed('[dreams] the brain could not be put back', e),
     );
   await step(g(['reset', '-q', head, '--', ...touched]));
   const tracked = new Set(

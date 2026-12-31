@@ -18,13 +18,14 @@ import type {
   DreamResult,
   DreamSighting,
 } from '../../shared/dreams';
-import { isBrainKind } from '../../shared/dreams';
+import { isBrainKind, linkNotes } from '../../shared/dreams';
 import { slugify } from '../../shared/naming';
 import { findSecrets } from '../secrets/findSecrets';
 import type { Platform } from '../platform/Platform';
 import { PageSettingsUnread } from '../services/effectiveConfig';
 import { GitError, type GitClient } from '../services/GitClient';
 import { GIT_TOUCHED, isOwnWorktree } from '../services/gitFiles';
+import { changedLinks, removeLinks } from '../services/links';
 import type { runWithInput } from '../agents/run';
 import type { DreamStore } from './DreamStore';
 import {
@@ -44,6 +45,8 @@ import {
   brainGitConfig,
   writeChangesDiff,
   type DreamMade,
+  openFolders,
+  runIn,
 } from './dreamGit';
 import {
   dreamCall,
@@ -98,7 +101,8 @@ const REASON = {
 
 export type DreamOutcome =
   | { outcome: 'proposed'; result: DreamResult }
-  | { outcome: 'nothing' }
+  /** `note`: what it says of links. */
+  | { outcome: 'nothing'; note?: string }
   | { outcome: 'interrupted'; why: 'stopped' | 'limit' | 'suspend' }
   | { outcome: 'wrong-model'; answered: string[] }
   | { outcome: 'failed'; reason: string };
@@ -362,6 +366,33 @@ export class DreamRunner {
       return sha;
     });
     this.checkStop(m);
+    // Before anything is made or asked of a model: a folder that is a link is a small file in the worktree.
+    const { open, linked } = await step(REASON.target, () =>
+      openFolders(
+        runIn(
+          git,
+          repoPath,
+          unattendedConfig(path.join(d.dreamsDir, '.no-hooks')),
+        ),
+        baseSha,
+        m.folders,
+      ),
+    );
+    if (m.material.mode !== 'brain-only' && open.length === 0)
+      throw new DreamFailed(
+        linkNotes({ linkedFolders: linked }).join(' ') || REASON.other,
+      );
+    m.folders = open;
+    /** An end without a result still says what it met. */
+    const nothing = (
+      links: NonNullable<DreamResult['links']>,
+    ): DreamOutcome => {
+      const note = linkNotes({
+        links,
+        linkedFolders: m.material.mode === 'brain-only' ? [] : linked,
+      }).join(' ');
+      return { outcome: 'nothing', ...(note ? { note } : {}) };
+    };
 
     const repoDir = path.join(d.dreamsDir, m.repo.id);
     // Nor an id the journal names: a stopped or discarded dream leaves no branch or folder, but keeps its line.
@@ -436,8 +467,13 @@ export class DreamRunner {
           });
     await writeRuleWays(m.dataDir, ways, new Date(m.startedAt).toISOString());
     const brainConfig = brainGitConfig(config);
+    // The links its runs made, by worktree: removed before git looks at it.
+    const made = new Map<string, Set<string>>();
     const changesOf = (worktree: string, reason: string, c = config) =>
       step(reason, async () => {
+        const links = made.get(worktree) ?? new Set();
+        for (const l of await removeLinks(worktree)) links.add(l);
+        made.set(worktree, links);
         const paths = await changedPaths(git, worktree, c);
         return { paths, snap: await snapshot(worktree, paths) };
       });
@@ -457,7 +493,7 @@ export class DreamRunner {
     await this.run(m, 'propose', proposePrompt(prompt));
     const proposed = await this.report(m);
     m.sightings = proposed.sightings;
-    if (proposed.proposals.length === 0) return { outcome: 'nothing' };
+    if (proposed.proposals.length === 0) return nothing([]);
     const before = await changes();
     const brainBefore = await brainChanges();
     // What the propose run changed, for the check run: the worktree already holds it, the sources as they were are
@@ -500,14 +536,42 @@ export class DreamRunner {
     // Allowed at the start and still at the end: a folder the owner removed during the run is not kept. A dream for
     // the brain only changes no file of the repo.
     const now = new Set(d.folders(m.repo.id));
+    // A link is never a dream's to move: put back wherever it is, with what was put in its place.
+    const moved = await step(REASON.changes, () =>
+      changedLinks(
+        runIn(git, m.worktree, config),
+        [...(made.get(m.worktree) ?? [])],
+        baseSha,
+        after.paths,
+      ),
+    );
+    const brainMoved = await step(REASON.brainChanges, async () =>
+      brainAfter
+        ? changedLinks(
+            runIn(git, m.brainWorktree, brainConfig),
+            [...(made.get(m.brainWorktree) ?? [])],
+            brainBase,
+            brainAfter.paths,
+          )
+        : { links: [], paths: [] },
+    );
+    const links = [
+      ...moved.links,
+      ...brainMoved.links.map((l) => ({ ...l, brain: true })),
+    ];
+    const others = (paths: string[], links: { paths: string[] }) =>
+      paths.filter((p) => !links.paths.includes(p));
     const { allowed, outside } = splitAllowed(
-      after.paths,
+      others(after.paths, moved),
       m.material.mode === 'brain-only'
         ? []
         : m.folders.filter((f) => now.has(f)),
     );
     // In the brain only pages: Shellie alone writes its sources, index, log and settings.
-    const brainSplit = splitAllowed(brainAfter?.paths ?? [], ['wiki']);
+    const brainSplit = splitAllowed(
+      others(brainAfter?.paths ?? [], brainMoved),
+      ['wiki'],
+    );
     // Who said each quote, from the task's own turns, decided before the cap and the merge: a proposal without a
     // quote of the developer counts as failed, so it takes no place and joins no kept group.
     type Quoted = DreamReport['proposals'][number]['evidence'][number];
@@ -646,7 +710,7 @@ export class DreamRunner {
       git.discardPaths(
         m.worktree,
         baseSha,
-        [...outside, ...grouped.unlisted],
+        [...moved.paths, ...outside, ...grouped.unlisted],
         config,
       ),
     );
@@ -655,12 +719,15 @@ export class DreamRunner {
         git.discardPaths(
           m.brainWorktree,
           brainBase,
-          [...brainSplit.outside, ...brainGrouped.unlisted],
+          [
+            ...brainMoved.paths,
+            ...brainSplit.outside,
+            ...brainGrouped.unlisted,
+          ],
           brainConfig,
         ),
       );
-    if (groups.length === 0 && brainGroups.length === 0)
-      return { outcome: 'nothing' };
+    if (groups.length === 0 && brainGroups.length === 0) return nothing(links);
 
     const proposals: DreamProposal[] = [];
     for (const [i, g] of groups.entries()) {
@@ -742,6 +809,13 @@ export class DreamRunner {
         sessions: sessionCount(m.material),
         proposals,
         reverted: outside,
+        ...(brainSplit.outside.length > 0
+          ? { brainReverted: brainSplit.outside }
+          : {}),
+        ...(links.length > 0 ? { links } : {}),
+        ...(linked.length > 0 && m.material.mode !== 'brain-only'
+          ? { linkedFolders: linked }
+          : {}),
         removedByCheck: m.removedByCheck,
         brain:
           m.brain && brainGroups.length > 0
@@ -953,7 +1027,7 @@ export class DreamRunner {
           proposals: o.result.proposals.length,
         };
       case 'nothing':
-        return { ...base, outcome: 'nothing', reason: null };
+        return { ...base, outcome: 'nothing', reason: o.note ?? null };
       case 'interrupted':
         return {
           ...base,

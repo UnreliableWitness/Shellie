@@ -20,6 +20,9 @@ const REPORT_SHAPE = `{
   "sightings": [{ "note": "something seen once, worth watching", "task": "task id", "quote": "the quoted line" }]
 }`;
 
+const LINK_RULE =
+  '- A file that holds only a path may be a link. Leave it as it is and change the file it leads to, if you may write there: a changed link is put back.';
+
 const rules = (
   dataDir: string,
   folders: string[],
@@ -47,6 +50,7 @@ ${
 }- And the report file ${dataDir}/report.json.
 - Never write opencode.json, opencode.jsonc or anything under .opencode/.
 - Never write a hook script, or anything in a folder named hooks: a hook runs by itself, with no one in between.
+${LINK_RULE}
 - Never run git or any shell command. Change nothing else.`;
 
 /** The brain a dream may also change: its worktree, the dream note pages cite, and its name. */
@@ -264,6 +268,7 @@ ${brainRules(b)}
 - And the note file ${o.dataDir}/adjust.json.
 - Never write opencode.json, opencode.jsonc or anything under .opencode/.
 - Never write a hook script, or anything in a folder named hooks: a hook runs by itself, with no one in between.
+${LINK_RULE}
 - Never run git or any shell command. Change nothing else.
 
 Do what the ask says and no more; keep each changed file well formed for its kind (frontmatter, name). When the ask is a question, change no file and answer it in the note.

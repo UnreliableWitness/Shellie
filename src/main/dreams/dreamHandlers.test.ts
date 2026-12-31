@@ -1,5 +1,6 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -38,12 +39,15 @@ import { SettingsStore } from '../usage/SettingsStore';
 import {
   cleanupTempRepos,
   commitFile,
+  commitLink,
   git,
   makeRepo,
 } from '../test-helpers/gitRepo';
 import { realGitFor } from '../test-helpers/useFakeGit';
 import { brainDream, makeBrain } from '../test-helpers/brainDream';
 import { gitInTouched, TOUCHES } from '../test-helpers/gitWatch';
+import { sentTelemetry } from '../test-helpers/sentTelemetry';
+import { GitError } from '../services/GitClient';
 import { testPlatform } from '../test-helpers/shell';
 import { commitFiles } from './dreamGit';
 import {
@@ -63,6 +67,9 @@ import { ASK_LEFT_BY_QUIT } from './startDreams';
 // Real git for these: a dream's proposals are commits that git picks, compares and applies as patches (dreamGit.ts,
 // tested with real git in dreamGit.test.ts and taskCode.test.ts).
 realGitFor(
+  // The in-memory git keeps no links.
+  'a link',
+  'a proposal of an older dream that changes a link',
   'a dream result',
   'dream:diff and dream:file',
   'sending a dream (Create pull request)',
@@ -496,6 +503,54 @@ describe('dream:save', () => {
   const wider = (d: DreamingSettings): DreamingSettings => ({
     ...d,
     repos: { r1: { on: true, folders: ['.apm', 'AGENTS.md'], brain: false } },
+  });
+
+  it('forgets why a repo failed when its folders change, and only then', async () => {
+    await setDreaming(ready({ enabled: true }));
+    for (let i = 0; i < 3; i++) await store.failed('r1', 'a is a link to b.');
+    const save = (over: Partial<DreamingSettings>) =>
+      api().handlers['dream:save'](
+        P,
+        { ...ready({ enabled: true }), ...over },
+        true,
+      );
+    await save({ idleMinutes: 45 });
+    expect(store.repo('r1')).toMatchObject({ failures: 3 });
+    await save({
+      repos: { r1: { on: true, folders: ['AGENTS.md'], brain: false } },
+    });
+    expect(store.repo('r1')).toMatchObject({
+      failures: 0,
+      lastFailureAt: null,
+      lastFailure: null,
+    });
+  });
+
+  it('saves and stops the dream when the failures cannot be forgotten', async () => {
+    await setDreaming(ready({ enabled: true }));
+    await store.failed('r1', 'a is a link to b.');
+    status.running = {
+      repoId: 'r1',
+    } as unknown as NonNullable<DreamStatus['running']>;
+    vi.spyOn(store, 'forgetFailures').mockRejectedValue(
+      Object.assign(new Error('full'), { code: 'ENOSPC' }),
+    );
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const saved = await api().handlers['dream:save'](
+      P,
+      {
+        ...ready({ enabled: true }),
+        repos: { r1: { on: false, folders: ['AGENTS.md'], brain: false } },
+      },
+      true,
+    );
+    expect(saved.repos.r1.folders).toEqual(['AGENTS.md']);
+    expect(scheduler.stopDream).toHaveBeenCalledWith(P);
+    expect(changed()).toBe(1);
+    expect(log).toHaveBeenCalledWith(
+      '[dreams] the failures of a repo were not forgotten: ENOSPC',
+    );
+    log.mockRestore();
   });
 
   it('applies a narrowing change while on without the tick', async () => {
@@ -1175,6 +1230,39 @@ describe('dream:folderExists', () => {
     // Not on disk only: a file in the work tree that HEAD lacks does not count.
     writeFileSync(path.join(repoPath, 'loose.md'), 'x');
     expect(await h['dream:folderExists']('r1', 'loose.md')).toBe(false);
+  });
+
+  describe('a link', () => {
+    it('says where it leads: the folder to allow, or none when a dream may not change that', async () => {
+      mkdirSync(path.join(repoPath, '.agents', 'skills'), { recursive: true });
+      commitFile(repoPath, '.agents/skills/a.md', 'a\n', 'skills');
+      commitFile(repoPath, 'AGENTS.md', 'x\n', 'agents');
+      mkdirSync(path.join(repoPath, '.claude'));
+      commitLink(repoPath, '.claude/skills', '../.agents/skills');
+      commitLink(repoPath, 'CLAUDE.md', 'AGENTS.md');
+      // By way of another link, and a folder below one.
+      commitLink(repoPath, 'twice', '.claude/skills');
+      commitLink(repoPath, 'conf', '.agents');
+      for (const [at, to] of [
+        ['out', '../elsewhere'],
+        ['abs', '/etc'],
+        ['drive', 'C:\\Users'],
+        ['whole', '.'],
+        ['round', 'round'],
+        ['closed', '.apm/hooks'],
+      ])
+        commitLink(repoPath, at, to);
+      const h = api().handlers;
+      const said = async (f: string) => h['dream:folderExists']('r1', f);
+      const skills = { link: '.agents/skills' };
+      expect(await said('.claude/skills')).toEqual(skills);
+      expect(await said('CLAUDE.md')).toEqual({ link: 'AGENTS.md' });
+      expect(await said('twice')).toEqual(skills);
+      expect(await said('conf/skills')).toEqual(skills);
+      for (const f of ['out', 'abs', 'drive', 'whole', 'round', 'closed'])
+        expect(await said(f), f).toEqual({ link: null });
+      expect(await said('.agents/skills')).toBe(true);
+    });
   });
 
   it('refuses a folder the settings refuse, and an unknown repo, before any git', async () => {
@@ -1905,6 +1993,97 @@ describe('before the old setup is split over the projects', () => {
   });
 });
 
+describe('a proposal of an older dream that changes a link', () => {
+  /** The second proposal changes a link of the repository, as a dream of an earlier version could. */
+  const older = async () => {
+    git(repoPath, 'config', 'core.symlinks', 'false');
+    mkdirSync(path.join(repoPath, '.apm', 'rules'), { recursive: true });
+    commitLink(repoPath, '.apm/rules/b.md', 'a.md');
+    return dreamWithThree();
+  };
+  const WORDS =
+    '“Rule 2” changes a link, and a dream may not change a link. Drop it, then try again.';
+
+  it('is not opened as a task or sent, and the rest is once it is dropped', async () => {
+    const r = await older();
+    const a = api();
+    const send = vi.fn(async () => ({ as: 'pushed' as const }));
+    await expect(a.handlers['dream:openAsTask']('r1')).rejects.toThrow(WORDS);
+    await expect(a.publish('r1', send)).rejects.toThrow(WORDS);
+    expect(send).not.toHaveBeenCalled();
+    expect(store.repo('r1').result).toMatchObject({ repoDone: null });
+    expect(existsSync(r.worktreePath)).toBe(true);
+    await a.handlers['dream:drop']('r1', 'p2', true);
+    await a.publish('r1', send);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it('is named to the person and never in what is sent', async () => {
+    await older();
+    const a = api();
+    const t = sentTelemetry();
+    try {
+      expect(
+        await t.call('dream:openAsTask', () =>
+          a.handlers['dream:openAsTask']('r1'),
+        ),
+      ).toBe(WORDS);
+      expect(
+        await t.call('dream:pr', () =>
+          a.publish('r1', async () => ({ as: 'pushed' })),
+        ),
+      ).toBe(WORDS);
+      const { text, exceptions } = await t.sent();
+      expect(exceptions).toBe(2);
+      expect(text).toContain('A proposal changes a link');
+      expect(text).not.toContain('Rule 2');
+    } finally {
+      t.undo();
+    }
+  });
+
+  it('sends no file name when git cannot say whether there is one', async () => {
+    await older();
+    const real = GitClient.prototype.run;
+    const spy = vi
+      .spyOn(GitClient.prototype, 'run')
+      .mockImplementation(function (this: GitClient, dir, args, o) {
+        if (args.includes('ls-tree'))
+          return Promise.reject(new GitError(args, 'bad .apm/rules/b.md', 128));
+        return real.call(this, dir, args, o);
+      });
+    const t = sentTelemetry();
+    try {
+      expect(
+        await t.call('dream:openAsTask', () =>
+          api().handlers['dream:openAsTask']('r1'),
+        ),
+      ).toBe('The dream could not be opened as a task');
+      const { text } = await t.sent();
+      expect(text).toContain('git 128');
+      expect(text).not.toContain('.apm');
+    } finally {
+      t.undo();
+      spy.mockRestore();
+    }
+  });
+
+  it('is not opened when it renamed one', async () => {
+    const r = await older();
+    const wt = r.worktreePath;
+    git(wt, 'reset', '-q', '--hard', r.baseSha);
+    git(wt, 'mv', '.apm/rules/b.md', '.apm/rules/z.md');
+    git(wt, 'commit', '-q', '-m', 'dream: Rule 2');
+    const commit = git(wt, 'rev-parse', 'HEAD').trim();
+    await store.updateResult('r1', r.id, (x) => {
+      x.proposals[1].commit = commit;
+    });
+    await expect(api().handlers['dream:openAsTask']('r1')).rejects.toThrow(
+      WORDS,
+    );
+  });
+});
+
 describe('sending a dream (Create pull request)', () => {
   const pr = { id: 7, url: 'https://example.invalid/pullrequest/7' };
   const subjects = (from: string, to: string) =>
@@ -2393,6 +2572,32 @@ describe('asking for a change to a proposal', () => {
           expect(lastAsk()).toMatchObject({ outcome: 'answer' });
         },
       );
+      it('it sends no file name when the worktree cannot be made again', async () => {
+        const r = await dreamWithThree();
+        agent((wt) => touch(wt));
+        const rmdir = fsp.rmdir;
+        // As `removeTree` names it: on Windows with a prefix.
+        const removed = path.toNamespacedPath(path.resolve(r.worktreePath));
+        const spy = vi.spyOn(fsp, 'rmdir').mockImplementation((p) =>
+          String(p) === removed
+            ? Promise.reject(
+                Object.assign(new Error('EIO: rmdir private-plan'), {
+                  code: 'EIO',
+                }),
+              )
+            : rmdir(p),
+        );
+        const t = sentTelemetry();
+        try {
+          await ask(api());
+          const { text } = await t.sent();
+          expect(text).toContain('could not be made again: EIO');
+          expect(text).not.toContain('private-plan');
+        } finally {
+          t.undo();
+          spy.mockRestore();
+        }
+      });
       it('it was stopped: the same, and it says it was stopped', async () => {
         const r = await dreamWithThree();
         const seen = gitInTouched(() => [r.worktreePath]);
@@ -2446,9 +2651,179 @@ describe('asking for a change to a proposal', () => {
       note(data, { note: 'An answer.' });
     });
     await ask(a);
-    expect(walks()).toBe(during[0] + 1);
+    // For git's own files, for links before git runs, and for links before it is put back.
+    expect(walks()).toBe(during[0] + 3);
     await a.handlers['dream:diff']('r1', 'p2');
-    expect(walks()).toBe(during[0] + 1);
+    expect(walks()).toBe(during[0] + 3);
+  });
+
+  it.each(['stopped', 'timed out'])(
+    'looks through the worktree on each action after a run that was %s, as it may still write',
+    async (how) => {
+      const r = await dreamWithThree();
+      const a = api();
+      run.mockImplementation(
+        (_cmd: unknown, o: RunOpts) =>
+          new Promise<string>((_resolve, reject) => {
+            if (how === 'timed out')
+              reject(new Error('opencode timed out after 600000 ms'));
+            o.signal.addEventListener('abort', () =>
+              reject(new Error('killed')),
+            );
+          }),
+      );
+      vi.mocked(deps.broadcast).mockClear();
+      await a.handlers['dream:adjust']('r1', 'p2', 'make it shorter');
+      await a.handlers['dream:adjustStop']('r1');
+      await ended();
+      // A git of its own, made after the end was settled.
+      mkdirSync(path.join(r.worktreePath, 'late', '.git'), { recursive: true });
+      const seen = gitInTouched(() => [r.worktreePath]);
+      await expect(
+        a.handlers['dream:adjust']('r1', 'p2', 'make it shorter'),
+      ).rejects.toThrow(/files are gone/);
+      expect(seen).toEqual([]);
+      rmSync(path.join(r.worktreePath, 'late'), { recursive: true });
+      // A run that ends by itself writes no more: then once is enough again.
+      agent((_wt, data) => note(data, { note: 'An answer.' }));
+      await ask(a);
+      const read = vi.spyOn(fsp, 'readdir');
+      await a.handlers['dream:diff']('r1', 'p2');
+      expect(read.mock.calls.map(([dir]) => dir)).not.toContain(r.worktreePath);
+    },
+  );
+
+  it('looks through the worktree again before an ask starts', async () => {
+    const r = await dreamWithThree();
+    const a = api();
+    await a.handlers['dream:diff']('r1', 'p2');
+    mkdirSync(path.join(r.worktreePath, 'late', '.git'), { recursive: true });
+    await expect(
+      a.handlers['dream:adjust']('r1', 'p2', 'make it shorter'),
+    ).rejects.toThrow(/files are gone/);
+  });
+
+  describe('a link the repository holds', () => {
+    let outside: string;
+    const LINK = '.apm/rules/linked.md';
+    const FOLDER = '.apm/linked';
+    /** A dream of an earlier version: its worktree was laid down with real links. */
+    const linked = () => {
+      outside = path.join(dir, 'outside');
+      mkdirSync(outside);
+      writeFileSync(path.join(outside, 'mine.md'), 'mine\n');
+      commitLink(repoPath, LINK, path.join(outside, 'mine.md'));
+      commitLink(repoPath, FOLDER, outside);
+      return dreamWithThree();
+    };
+    const asItWas = () => {
+      expect(readdirSync(outside)).toEqual(['mine.md']);
+      expect(readFileSync(path.join(outside, 'mine.md'), 'utf8')).toBe(
+        'mine\n',
+      );
+    };
+    const areFiles = (wt: string) =>
+      [LINK, FOLDER].map((f) => lstatSync(path.join(wt, f)).isFile());
+    const kinds = () =>
+      [LINK, FOLDER].map(
+        (f) => git(repoPath, 'ls-tree', BRANCH, '--', f).split(' ')[0],
+      );
+
+    it('is a small file before an ask of a dream that was open already runs, and proposals, undo and redo stay', async () => {
+      const r = await linked();
+      const a = api();
+      const before: boolean[][] = [];
+      agent((wt, data) => {
+        before.push(areFiles(wt));
+        writeFileSync(path.join(wt, LINK), 'x.md');
+        writeFileSync(path.join(wt, '.apm/rules/b.md'), 'shorter\n');
+        note(data, { note: 'Shorter.' });
+      });
+      await ask(a);
+      expect(before).toEqual([[true, true]]);
+      asItWas();
+      // The link it changed is put back and named.
+      expect(lastAsk()).toMatchObject({ outcome: 'changed', reverted: [LINK] });
+      expect(p2().files).toEqual(['.apm/rules/b.md']);
+      expect(result().proposals.map((p) => p.id)).toEqual(['p1', 'p2', 'p3']);
+      expect(show(`${BRANCH}:.apm/rules/b.md`)).toBe('shorter\n');
+      expect(show(`${BRANCH}:${LINK}`)).toBe(path.join(outside, 'mine.md'));
+      expect(kinds()).toEqual(['120000', '120000']);
+
+      await a.handlers['dream:adjustUndo']('r1', 'p2');
+      expect(p2().commit).toBe(r.proposals[1].commit);
+      expect(show(`${BRANCH}:.apm/rules/b.md`)).toBe('rule 2\n');
+      expect(show(`${BRANCH}:${LINK}`)).toBe(path.join(outside, 'mine.md'));
+      await a.handlers['dream:adjustRedo']('r1', 'p2');
+      expect(show(`${BRANCH}:.apm/rules/b.md`)).toBe('shorter\n');
+      expect(areFiles(r.worktreePath)).toEqual([true, true]);
+      expect(kinds()).toEqual(['120000', '120000']);
+      asItWas();
+    });
+
+    it('that a proposal’s file was put in the place of stays: nothing of it is kept', async () => {
+      await linked();
+      agent((wt) => {
+        rmSync(path.join(wt, FOLDER));
+        mkdirSync(path.join(wt, FOLDER));
+        writeFileSync(path.join(wt, FOLDER, 'new.md'), 'x\n');
+      });
+      await ask(api());
+      expect(lastAsk()).toMatchObject({
+        outcome: 'answer',
+        reverted: [FOLDER],
+      });
+      expect(kinds()).toEqual(['120000', '120000']);
+      asItWas();
+    });
+
+    it('as an allowed folder is not given to an ask, and is why none starts when it is all there is', async () => {
+      await linked();
+      commitLink(repoPath, 'later', '.apm');
+      const folders = (...f: string[]) =>
+        setDreaming(
+          ready({
+            enabled: true,
+            repos: { r1: { on: true, folders: f, brain: false } },
+          }),
+        );
+      const inputs: string[] = [];
+      agent((_wt, data, o) => {
+        inputs.push(o.input);
+        note(data, { note: 'An answer.' });
+      });
+      await folders('.apm', FOLDER);
+      await ask(api());
+      expect(inputs[0]).toContain('may also be a single file): .apm\n');
+      await folders(FOLDER);
+      const t = sentTelemetry();
+      try {
+        expect(
+          await t.call('dream:adjust', () =>
+            api().handlers['dream:adjust']('r1', 'p2', 'make it shorter'),
+          ),
+        ).toBe(
+          '.apm/linked is a link to a place that a dream may not change. Choose another folder.',
+        );
+        const { text } = await t.sent();
+        expect(text).toContain('The allowed folders are links');
+        expect(text).not.toContain('.apm');
+      } finally {
+        t.undo();
+      }
+    });
+
+    it('is a small file in a worktree that is made again after an ask', async () => {
+      const r = await linked();
+      agent((wt) => rmSync(path.join(wt, '.git')));
+      await ask(api());
+      expect(lastAsk()).toMatchObject({ outcome: 'failed' });
+      expect(areFiles(r.worktreePath)).toEqual([true, true]);
+      expect(result().proposals.map((p) => p.commit)).toEqual(
+        r.proposals.map((p) => p.commit),
+      );
+      asItWas();
+    });
   });
 
   it('a run that times out says so', async () => {
@@ -2979,6 +3354,8 @@ describe('the brain side of a dream', () => {
       repo?: boolean;
       text?: string;
       conflicts?: Parameters<typeof brainDream>[0]['conflicts'];
+      /** Links the brain holds, each with where it leads. */
+      links?: Record<string, string>;
     } = {},
   ): Promise<DreamResult> {
     const r =
@@ -2987,6 +3364,8 @@ describe('the brain side of a dream', () => {
         : await dreamWithThree();
     brainDir = path.join(dir, 'brains', 'acme');
     await makeBrain(brainDir);
+    for (const [at, to] of Object.entries(o.links ?? {}))
+      commitLink(brainDir, at, to);
     brainRec = {
       id: 'b1',
       name: 'Acme',
@@ -3337,6 +3716,34 @@ describe('the brain side of a dream', () => {
     ).toEqual(['.apm/rules/b.md']);
   });
 
+  it('a page that is a link in the brain by now is named to the person and never in what is sent', async () => {
+    await withBrain();
+    const events = vi.fn();
+    deps.event = events;
+    git(brainDir, 'config', 'core.symlinks', 'false');
+    commitLink(brainDir, 'wiki/billing.md', 'other.md');
+    const t = sentTelemetry();
+    try {
+      expect(
+        await t.call('dream:toBrain', () =>
+          api().handlers['dream:toBrain']('r1'),
+        ),
+      ).toBe(
+        '“Billing” changes a link, and a dream may not change a link. Drop it, then try again.',
+      );
+      const { text, exceptions } = await t.sent();
+      expect(exceptions).toBe(1);
+      expect(text).toContain('A proposal changes a link');
+      expect(text).not.toMatch(/billing/i);
+    } finally {
+      t.undo();
+    }
+    expect(events).toHaveBeenCalledWith(
+      'dream.to_brain',
+      expect.objectContaining({ outcome: 'failed' }),
+    );
+  });
+
   it('a conflict has no diff', async () => {
     await withBrain({ conflicts: [CONFLICT] });
     const a = api();
@@ -3404,6 +3811,37 @@ describe('the brain side of a dream', () => {
         expect(brainFile(r)).toBe(page('Per line'));
       },
     );
+
+    it('a link the repository or the brain holds is a small file before the run starts', async () => {
+      const outside = path.join(dir, 'outside.md');
+      writeFileSync(outside, 'mine\n');
+      commitLink(repoPath, 'linked.md', outside);
+      const r = await withBrain({
+        text: page('Per line'),
+        links: { 'wiki/linked.md': outside },
+      });
+      const at = [
+        path.join(r.worktreePath, 'linked.md'),
+        path.join(r.brain!.worktreePath, 'wiki/linked.md'),
+      ];
+      const were: boolean[] = [];
+      agent((brain, data) => {
+        were.push(...at.map((f) => lstatSync(f).isFile()));
+        writeFileSync(path.join(brain, 'wiki/linked.md'), page('Theirs'));
+        writeFileSync(path.join(brain, 'wiki/billing.md'), page('Per invoice'));
+        note(data, { note: 'Said per invoice.' });
+      });
+      await ask(api());
+      expect(were).toEqual([true, true]);
+      expect(readFileSync(outside, 'utf8')).toBe('mine\n');
+      expect(p4().adjustments!.at(-1)).toMatchObject({
+        outcome: 'changed',
+        reverted: ['wiki/linked.md'],
+      });
+      expect(p4().files).toEqual(['wiki/billing.md']);
+      expect(brainFile(r)).toBe(page('Per invoice'));
+      expect(git(brainDir, 'show', `${BRANCH}:wiki/linked.md`)).toBe(outside);
+    });
 
     it('an ask on a brain proposal changes only wiki pages', async () => {
       const r = await withBrain({ text: page('Per line') });

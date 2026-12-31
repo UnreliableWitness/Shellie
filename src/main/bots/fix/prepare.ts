@@ -6,7 +6,7 @@ import {
   fixRef,
   isFixProtected,
 } from '../../../shared/botFix';
-import { CLAUDE_PROTECTED, sameName } from '../../../shared/claudeProtected';
+import { CLAUDE_PROTECTED } from '../../../shared/claudeProtected';
 import type { BotRead } from '../../../shared/bots';
 import {
   changedPaths,
@@ -16,9 +16,9 @@ import {
 } from '../../dreams/dreamGit';
 import type { BotBuild } from '../../../shared/botTracker';
 import { oneLine } from '../../../shared/text';
-import { removeTree } from '../../fsRetry';
 import type { GitClient } from '../../services/GitClient';
 import { GIT_TOUCHED, isOwnWorktree } from '../../services/gitFiles';
+import { atOrIn, linksAt, removeLinks } from '../../services/links';
 import { FetchFailed, fetchBranches, NOT_FETCHED } from '../pr/prepare';
 import { NO_BRAIN_FILES, placeBrain, type BrainFiles } from '../brainFolder';
 import { cfg, placeRepo, sha } from '../prepare';
@@ -115,8 +115,7 @@ export async function prepareFix(
     throw new Error(BRANCH_MOVED);
   }
 
-  // A link committed in a repo could point anywhere on this disk: with core.symlinks off git writes it as a file.
-  const config = [...unattendedConfig(hooks), 'core.symlinks=false'];
+  const config = unattendedConfig(hooks);
   // Never a folder an earlier run edited: what it left would be this run's fix, or a trap for git.
   await fsp.rm(work, { recursive: true, force: true });
   await d.git.run(o.repoPath, ['worktree', 'prune']).catch(() => undefined);
@@ -186,7 +185,8 @@ export class NoFix extends Error {
   }
 }
 export const ONLY_PROTECTED = `All it changed are files a bot may not change: ${FIX_PROTECTED_WORDS}`;
-const ONLY_LINKS = 'All it made are links, which a fix may not hold';
+const ONLY_LINKS =
+  'All it changed are links, which a fix may not hold or change';
 /** A fix a person cannot read in full on its card is not one they can decide on. */
 export const TOO_LARGE = 'The fix is too large to show in full';
 
@@ -194,10 +194,12 @@ export type Collected = {
   /** Null when nothing was changed. */
   commit: string | null;
   files: string[];
-  /** What was put back or removed, `links` too. */
+  /** What was put back or removed, `links` and `moved` too. */
   left: string[];
   /** The links the run made. */
   links: string[];
+  /** The repository's own links that it changed. */
+  moved: string[];
   diff: string;
 };
 
@@ -225,9 +227,21 @@ export async function collectFix(
   }
   await fsp.rm(path.join(work, BUILD_DIR), { recursive: true, force: true });
   // Before git and before anything is put back: neither may go through a link to another folder.
+  // All are the run's: the repository's own are laid down as plain files.
   const links = await removeLinks(work);
-  const inLink = (p: string) => links.some((l) => atOrIn(l, p));
   const changed = await changedPaths(d.git, work, config);
+  // The repository's own that it changed: its text would be where the link leads.
+  const moved = [
+    ...(
+      await linksAt(
+        (args) => d.git.run(work, [...cfg(config), ...args], limited),
+        'HEAD',
+        changed,
+      )
+    ).keys(),
+  ].filter((l) => !links.some((x) => atOrIn(x, l)));
+  const linked = [...links, ...moved];
+  const inLink = (p: string) => linked.some((l) => atOrIn(l, p));
   const behind =
     changed.length > 0 ? await behindLinks(d.git, work, config) : [];
   const back = changed.filter(
@@ -236,7 +250,12 @@ export async function collectFix(
       isFixProtected(p, o.pipelineFile) ||
       behind.some((b) => atOrIn(b, p)),
   );
-  for (const p of back) {
+  // What was where a link is now goes back as a whole, by the name git has for it: it may hold very many files.
+  const whole = (p: string) => {
+    const l = linked.find((x) => atOrIn(x, p));
+    return l ? p.split('/').slice(0, l.split('/').length).join('/') : p;
+  };
+  for (const p of new Set(back.map(whole))) {
     const had = await d.git
       .run(work, [
         ...cfg(config),
@@ -260,20 +279,20 @@ export async function collectFix(
           if (e.code !== 'ENOTDIR') throw e;
         });
   }
-  // A folder that was made a link is named once, not by each file in it.
-  const left = [...links, ...back.filter((p) => !inLink(p))].sort();
+  // A link is named once, not by each file in the folder that was there or was put there.
+  const left = [...linked, ...back.filter((p) => !inLink(p))].sort();
   const files = changed.filter((p) => !back.includes(p));
   if (files.length === 0) {
     if (left.length > 0)
       throw new NoFix(
         left.every(
-          (p) => links.includes(p) && !isFixProtected(p, o.pipelineFile),
+          (p) => linked.includes(p) && !isFixProtected(p, o.pipelineFile),
         )
           ? ONLY_LINKS
           : ONLY_PROTECTED,
         left,
       );
-    return { commit: null, files, left, links, diff: '' };
+    return { commit: null, files, left, links, moved, diff: '' };
   }
   const commit = await commitFiles(d.git, work, {
     files,
@@ -313,36 +332,7 @@ export async function collectFix(
       .catch(() => undefined);
     throw new NoFix(TOO_LARGE);
   }
-  return { commit, files, left, links, diff };
-}
-
-/**
- * Removes every link in the worktree, a junction on Windows too, never what it leads to, and names them. All are the
- * run's: the repository's own are laid down as plain files (`core.symlinks=false`). Git on Windows takes a junction
- * for a folder, so left there it would read and write what is behind it.
- */
-async function removeLinks(work: string): Promise<string[]> {
-  const found: string[] = [];
-  const todo = [''];
-  while (todo.length > 0) {
-    const dir = todo.pop() as string;
-    for (const e of await fsp.readdir(path.join(work, dir), {
-      withFileTypes: true,
-    })) {
-      const rel = dir ? `${dir}/${e.name}` : e.name;
-      if (e.isSymbolicLink()) {
-        await removeTree(path.join(work, rel));
-        found.push(rel);
-      } else if (e.isDirectory()) todo.push(rel);
-    }
-  }
-  return found.sort();
-}
-
-/** Whether the path `p` is `at` or lies in it, as a disk may read their names. */
-function atOrIn(at: string, p: string): boolean {
-  const names = p.split('/').map(sameName);
-  return at.split('/').every((name, i) => names[i] === sameName(name));
+  return { commit, files, left, links, moved, diff };
 }
 
 const LINKS_MAX = 40;

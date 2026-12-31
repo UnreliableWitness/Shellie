@@ -1,6 +1,7 @@
 import { budgetName } from '../cost/unattendedWords';
 import { shareOf, usedOfLimit } from '../cost/limitWords';
 import {
+  failedOnLinks,
   isTaken,
   type DreamJournalEntry,
   type DreamProposal,
@@ -180,7 +181,9 @@ export function journalLine(e: DreamJournalEntry): string {
       return `${n}, waiting for you${checked}`;
     }
     case 'nothing':
-      return 'Nothing to propose';
+      return e.reason
+        ? `Nothing to propose. ${e.reason}`
+        : 'Nothing to propose';
     case 'interrupted':
       return e.reason === 'suspend'
         ? 'Stopped: the machine went to sleep'
@@ -208,7 +211,10 @@ export function repoStateLine(
     return r.newSessions > 0
       ? `${sessions(r.newSessions)} ${r.newSessions === 1 ? 'waits' : 'wait'} until you have reviewed ${dayWords(result.at, now)}'s dream`
       : `Its dream from ${whenWords(result.at, now)} waits for your review`;
-  if (failures > 0 && lastFailure) return `Keeps failing: ${lastFailure}`;
+  if (failures > 0 && lastFailure)
+    return failedOnLinks(lastFailure)
+      ? lastFailure
+      : `Keeps failing: ${lastFailure}`;
   if (r.newSessions > 0) return sessions(r.newSessions);
   if (lastDreamAt) return `Nothing new since ${whenWords(lastDreamAt, now)}`;
   return 'Nothing new yet';

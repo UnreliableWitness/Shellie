@@ -305,8 +305,7 @@ ${
   await d.git.run(o.repoPath, ['worktree', 'prune'], limited).catch(() => '');
   if (o.reads.includes('repos')) {
     if (o.signal?.aborted) throw new Error('stopped');
-    // A link committed in a repo could point anywhere on this disk: with core.symlinks off git writes it as a file.
-    const config = [...unattendedConfig(hooks), 'core.symlinks=false'];
+    const config = unattendedConfig(hooks);
     try {
       await placeRepo(
         d.git,

@@ -3,13 +3,16 @@ import { z } from 'zod';
 /** Small, non-identifying properties. Values are short strings, numbers or booleans; main scrubs every string again. */
 export type TelemetryProps = Record<string, string | number | boolean>;
 
+/** Longer than what is sent: main takes out what is private before it cuts, and a cut text could hide it. */
+export const TEXT_MAX = 2000;
+
 const name = z
   .string()
   .regex(/^[a-zA-Z][\w.:-]{0,63}$/, 'telemetry names are short identifiers');
 const props = z
   .record(
     z.string().regex(/^[a-zA-Z][\w.]{0,39}$/),
-    z.union([z.string().max(200), z.number(), z.boolean()]),
+    z.union([z.string().max(TEXT_MAX), z.number(), z.boolean()]),
   )
   .refine((p) => Object.keys(p).length <= 20, 'at most 20 properties')
   .optional();
