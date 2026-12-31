@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -6,9 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OUT_OF_USAGE } from '../brain/jobReason';
 import { BotCallFailed, BotWentQuiet } from '../bots/opencodeBot';
 import { closedCodex, closedCodexArgs, TOOLS_TOKEN } from './closedCodex';
+import { setupReason } from '../bots/run/driver';
 import { ExitError, type runWithInput } from './run';
 
 const url = 'http://127.0.0.1:5/mcp';
+const SESSION = '01a2cb16-3ac8-7312-8596-c5f83793d95c';
 /** The values that follow each `flag`. */
 const pairs = (args: string[], flag: string) =>
   args.flatMap((a, i) => (args[i - 1] === flag ? [a] : []));
@@ -61,11 +64,11 @@ describe('closedCodexArgs', () => {
   });
 
   it('holds a session that goes on to the same', () => {
-    const a = closedCodexArgs({ model: 'gpt-6.3-astra', url, resume: 'a1-b2' });
+    const a = closedCodexArgs({ model: 'gpt-6.3-astra', url, resume: SESSION });
     expect(a.slice(0, 7)).toEqual([
       'exec',
       'resume',
-      'a1-b2',
+      SESSION,
       '--json',
       '--ignore-user-config',
       '--ignore-rules',
@@ -82,7 +85,7 @@ describe('closedCodexArgs', () => {
       expect(() => closedCodexArgs({ model, url }), model).toThrow(
         BotCallFailed,
       );
-    for (const resume of ['--last', 'a b', '', "'"])
+    for (const resume of ['--last', 'nope', 'a b', '', `${SESSION}'`])
       expect(
         () => closedCodexArgs({ model: 'gpt-6', url, resume }),
         resume,
@@ -100,7 +103,6 @@ const recorded = (name: string) =>
     )
     .trim()
     .split('\n');
-const SESSION = 'a1-b2';
 const started = JSON.stringify({ type: 'thread.started', thread_id: SESSION });
 /** Until it is told to stop, as `runWithInput` does. */
 const untilStopped = (o: Options) =>
@@ -127,6 +129,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
 });
 
@@ -304,6 +307,91 @@ describe('closedCodex', () => {
     expect(e).toBeInstanceOf(BotWentQuiet);
     expect(e.reason).toContain('Codex went quiet');
     await isShut();
+  });
+
+  it('ends a run that only waits for the network, and blames nobody’s item', async () => {
+    const lines = recorded('network-gone');
+    const e = await why(
+      call(
+        async (s) => {
+          const ended = untilStopped(s.o);
+          say(s, lines.slice(0, 2));
+          // Said again and again, as Codex does: it is no sign of life.
+          const again = setInterval(() => say(s, lines.slice(2, 3)), 10);
+          return ended.finally(() => clearInterval(again));
+        },
+        { quietMs: 100 },
+      ),
+    );
+    expect(e.reason).toBe('Codex could not reach OpenAI');
+    // The auditor takes a quiet run for the item's fault.
+    expect(e).not.toBeInstanceOf(BotWentQuiet);
+    expect(setupReason(e)).toBe(e.reason);
+    await isShut();
+  });
+
+  it('says so too when the time was up while it waited', async () => {
+    const e = await why(
+      call(async (s) => {
+        say(s, recorded('network-gone'));
+        throw new Error('timed out after 60 s');
+      }),
+    );
+    expect(setupReason(e)).toBe('Codex could not reach OpenAI');
+  });
+
+  it('lets a run live that got its connection back', async () => {
+    const lines = recorded('network-back');
+    const r = await call(
+      async (s) => {
+        say(s, lines.slice(0, 3));
+        for (let i = 0; i < 6; i++) {
+          await sleep(50);
+          say(s, [JSON.stringify({ type: 'item.updated' })]);
+        }
+        return say(s, lines.slice(3));
+      },
+      { quietMs: 200 },
+    );
+    expect(r.text).toBe('DONE');
+  });
+
+  it('fails when another session answers than the one to go on with', async () => {
+    const e = await why(
+      call(
+        (s) => {
+          const ended = untilStopped(s.o);
+          say(s, recorded('good').slice(0, 1));
+          expect(s.o.signal!.aborted).toBe(true);
+          return ended;
+        },
+        { resume: SESSION },
+      ),
+    );
+    expect(e.reason).toBe('Codex did not go on with its session');
+  });
+
+  it('is not harmed by a listener that throws', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const onUsing = () => {
+      throw new Error('no');
+    };
+    const r = await call(async (s) => say(s, recorded('good')), { onUsing });
+    expect(r.text).toBe('DONE');
+    expect(log).toHaveBeenCalledTimes(1);
+  });
+
+  it('has a plain reason when Shellie’s tools cannot be served', async () => {
+    vi.spyOn(net.Server.prototype, 'listen').mockImplementation(function (
+      this: net.Server,
+    ) {
+      process.nextTick(() => this.emit('error', new Error('EADDRNOTAVAIL')));
+      return this;
+    });
+    const e = await why(call(async () => ''));
+    expect(e.reason).toBe('Shellie could not start its tools for Codex');
+    expect(e.detail).toBe('EADDRNOTAVAIL');
+    expect(seen).toBeNull();
   });
 
   it('says that it ran out of time, or could not be started', async () => {

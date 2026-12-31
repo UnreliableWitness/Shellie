@@ -103,6 +103,8 @@ export async function botProcess(
     quietMs?: number;
     signal: AbortSignal;
     onLine?: (line: string) => void;
+    /** Asked after each line: false when that line is no sign of life. */
+    isAlive?: () => boolean;
     /** As `runWithInput`'s. */
     lineMax?: number;
     /** The session, for an agent whose output does not name it as the others do. */
@@ -137,8 +139,11 @@ export async function botProcess(
       agent: { tool, session: o.session },
       lineMax: o.lineMax,
       onLine: (line) => {
-        heard();
-        o.onLine?.(line);
+        try {
+          o.onLine?.(line);
+        } finally {
+          if (o.isAlive?.() ?? true) heard();
+        }
       },
     },
   );

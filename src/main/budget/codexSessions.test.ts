@@ -356,6 +356,19 @@ describe('what one session used', () => {
   });
 });
 
+describe('a session file that is written anew', () => {
+  it('counts each request once', async () => {
+    await put(meta() + turn() + request('r1'));
+    const read = sessionMeter(home, 'root');
+    await read();
+    const file = path.join(day(), NAME);
+    await fs.writeFile(`${file}.new`, meta() + turn() + request('r1'));
+    await fs.appendFile(`${file}.new`, request('r2'));
+    await fs.rename(`${file}.new`, file);
+    expect(await read()).toHaveLength(2);
+  });
+});
+
 describe('codexHome', () => {
   it('follows CODEX_HOME, else .codex in the home folder', () => {
     expect(codexHome({ CODEX_HOME: '/c' }, '/home/me')).toBe('/c');

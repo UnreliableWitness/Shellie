@@ -51,6 +51,14 @@ describe('codexListener', () => {
       expect(failing(said).failed).toBe(why);
   });
 
+  it('does not take another refusal for a missing sign-in', () => {
+    const said = 'unexpected status 403 Forbidden: req 401 abc, not logged in';
+    expect(failing(said).failed).toBe(`Codex stopped: ${said}`);
+    expect(
+      failing('exceeded retry limit, last status: 401 Unauthorized').failed,
+    ).toContain('not signed in');
+  });
+
   it('says that the plan is used up, in words that are known as a limit', () => {
     const l = heard(recorded('limit'));
     expect(l.limit).toBe(true);
@@ -84,6 +92,20 @@ describe('codexListener', () => {
     });
   });
 
+  it('knows when Codex only waits for its connection', () => {
+    const gone = recorded('network-gone');
+    expect(heard(gone.slice(0, 2)).isWaiting).toBe(false);
+    for (let n = 3; n <= gone.length; n++)
+      expect(heard(gone.slice(0, n)).isWaiting).toBe(true);
+    const back = recorded('network-back');
+    expect(heard(back.slice(0, 3)).isWaiting).toBe(true);
+    const l = heard(back.slice(0, 4));
+    expect(l.isWaiting).toBe(false);
+    // It is not why a later stop happened.
+    expect(l.failed).toBe('Codex stopped');
+    expect(heard(back).failed).toBeNull();
+  });
+
   it('goes on after an item that is only a warning', () => {
     expect(heard(recorded('warning'))).toMatchObject({
       text: 'DONE',
@@ -107,6 +129,25 @@ describe('codexListener', () => {
           'Codex used a tool of its own, so Shellie stopped it',
         );
     }
+  });
+
+  it('says so of a tool that another server than Shellie’s serves', () => {
+    const lines = recorded('other-server');
+    const at = lines.findIndex((l) => l.includes('"server":"other"'));
+    expect(heard(lines.slice(0, at)).broke).toBeNull();
+    expect(heard(lines.slice(0, at + 1)).broke).toBe(
+      'Codex used a tool that is not Shellie’s, so Shellie stopped it',
+    );
+    // A server that calls itself as Codex does.
+    const poke = lines[at]!.replace('"other"', '"codex"');
+    expect(heard([poke]).broke).not.toBeNull();
+  });
+
+  it('lets Codex list what servers offer, which it does itself', () => {
+    expect(heard(recorded('list-resources'))).toMatchObject({
+      failed: null,
+      broke: null,
+    });
   });
 
   it('does not mind an edit that was refused: Codex prints no item for it', () => {

@@ -1,5 +1,6 @@
 import { AGENTS } from '../../shared/agents';
-import { BotCallFailed, botProcess } from '../bots/opencodeBot';
+import { errorMessage } from '../../shared/errors';
+import { BotCallFailed, botProcess, BotWentQuiet } from '../bots/opencodeBot';
 import { sessionMeter } from '../budget/codexSessions';
 import type { Platform } from '../platform/Platform';
 import type { Sized } from '../pricing/requests';
@@ -8,6 +9,8 @@ import { fileTools } from './fileTools';
 import type { FolderRules } from './folderRules';
 import { LINE_MAX, type runWithInput } from './run';
 import { startToolServer } from './toolServer';
+
+const NAME = AGENTS.codex.tab;
 
 /** The environment variable in which Codex finds the secret of Shellie's tools. */
 export const TOOLS_TOKEN = 'SHELLIE_TOOLS_TOKEN';
@@ -30,6 +33,8 @@ const OFF = [
 ];
 /** A line can hold a whole file, and is only understood whole. */
 const WHOLE_LINE_MAX = 16 * 1024 * 1024;
+/** Codex begins a new session when it is asked to go on with a name it does not know, but not with an id. */
+const SESSION_ID = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
 /** Between two looks at what the run used so far. */
 const USING_MS = 4000;
 
@@ -47,7 +52,7 @@ export function closedCodexArgs(o: {
   if (!/^\w[\w.-]*$/.test(o.model))
     throw new BotCallFailed('Not a Codex model');
   const goesOn = typeof o.resume === 'string';
-  if (goesOn && !/^\w[\w-]*$/.test(o.resume!))
+  if (goesOn && !SESSION_ID.test(o.resume!))
     throw new BotCallFailed('Not a Codex session');
   const settings = [
     "approval_policy='never'",
@@ -118,7 +123,24 @@ export async function closedCodex(
     name: 'shellie',
     tools: fileTools(o.rules),
     signal,
+  }).catch((e: unknown) => {
+    throw new BotCallFailed(
+      `Shellie could not start its tools for ${NAME}`,
+      errorMessage(e),
+    );
   });
+  const tell = (requests: Sized[]) => {
+    try {
+      o.onUsing?.(requests);
+    } catch (e) {
+      console.error('[codex] what a run used could not be handled', e);
+    }
+  };
+  /** Another session than the one to go on with. */
+  const isOther = () =>
+    typeof o.resume === 'string' &&
+    heard.session !== null &&
+    heard.session !== o.resume.toLowerCase();
   let looking: ReturnType<typeof setInterval> | undefined;
   try {
     const args = closedCodexArgs({ ...o, url: server.url });
@@ -134,13 +156,11 @@ export async function closedCodex(
     };
     let told = 0;
     looking = setInterval(() => {
-      void used()
-        .then((requests) => {
-          if (requests.length === told) return;
-          told = requests.length;
-          o.onUsing?.(requests);
-        })
-        .catch(() => undefined);
+      void used().then((requests) => {
+        if (requests.length === told) return;
+        told = requests.length;
+        tell(requests);
+      });
     }, USING_MS);
 
     let failure: unknown = null;
@@ -158,9 +178,11 @@ export async function closedCodex(
           signal,
           lineMax: WHOLE_LINE_MAX,
           session: () => heard.session,
+          // Without a network it says so for as long as it runs.
+          isAlive: () => !heard.isWaiting,
           onLine: (line) => {
             heard.take(line);
-            if (heard.broke) ending.abort();
+            if (heard.broke || isOther()) ending.abort();
             o.onLine?.(line.slice(0, LINE_MAX));
           },
         },
@@ -170,13 +192,20 @@ export async function closedCodex(
     }
     clearInterval(looking);
     const requests = await used();
-    o.onUsing?.(requests);
+    tell(requests);
 
     if (heard.broke) throw new BotCallFailed(heard.broke);
+    if (isOther())
+      throw new BotCallFailed(`${NAME} did not go on with its session`);
+    const isOutOfTime =
+      failure instanceof BotWentQuiet ||
+      (failure instanceof BotCallFailed &&
+        failure.reason.startsWith('timed out'));
+    if (isOutOfTime && heard.isWaiting)
+      throw new BotCallFailed(`${NAME} could not reach OpenAI`);
     // That it stopped by itself says less than what it printed.
     const isPlainStop =
-      failure instanceof BotCallFailed &&
-      failure.reason === `${AGENTS.codex.tab} stopped`;
+      failure instanceof BotCallFailed && failure.reason === `${NAME} stopped`;
     if (failure && !(isPlainStop && heard.failed)) throw failure;
     if (heard.failed)
       throw new BotCallFailed(

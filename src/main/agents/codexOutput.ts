@@ -1,5 +1,5 @@
 import { AGENTS } from '../../shared/agents';
-import { NOT_SIGNED_IN, OUT_OF_USAGE } from '../brain/jobReason';
+import { OUT_OF_USAGE } from '../brain/jobReason';
 
 const NAME = AGENTS.codex.tab;
 
@@ -13,6 +13,14 @@ const OWN_TOOLS = [
   'web_search',
   'collab_tool_call',
 ];
+/** What Codex does itself with the servers there are; it calls that a tool of the server `codex`. */
+const LISTS = ['list_mcp_resources', 'list_mcp_resource_templates'];
+/**
+ * How Codex begins when nobody is signed in, or no longer (0.180.0). Only its beginning counts: the rest can quote
+ * what a server said of something else.
+ */
+const NOT_SIGNED_IN =
+  /^(unexpected status 401\b|exceeded retry limit, last status: 401\b|not logged in|your access token could not be refreshed)/i;
 const REASON_MAX = 300;
 
 type CodexLine = {
@@ -20,7 +28,12 @@ type CodexLine = {
   thread_id?: unknown;
   message?: unknown;
   error?: { message?: unknown } | null;
-  item?: { type?: unknown; text?: unknown } | null;
+  item?: {
+    type?: unknown;
+    text?: unknown;
+    server?: unknown;
+    tool?: unknown;
+  } | null;
 } | null;
 
 const lineOf = (raw: string): CodexLine => {
@@ -33,6 +46,20 @@ const lineOf = (raw: string): CodexLine => {
   }
 };
 
+/** What an item says that a closed run may not do; null for all else. */
+function brokenBy(item: NonNullable<CodexLine>['item']): string | null {
+  if (OWN_TOOLS.includes(String(item?.type)))
+    return `${NAME} used a tool of its own, so Shellie stopped it`;
+  // A computer can have settings for everyone on it, and those can name servers.
+  if (
+    item?.type === 'mcp_tool_call' &&
+    item.server !== 'shellie' &&
+    !(item.server === 'codex' && LISTS.includes(String(item.tool)))
+  )
+    return `${NAME} used a tool that is not Shellie’s, so Shellie stopped it`;
+  return null;
+}
+
 export type CodexListener = {
   take: (line: string) => void;
   readonly session: string | null;
@@ -42,6 +69,8 @@ export type CodexListener = {
   readonly failed: string | null;
   /** It failed because the plan is used up. */
   readonly limit: boolean;
+  /** The last it said is that it tries to connect again. */
+  readonly isWaiting: boolean;
   /** It did something a closed run may not. */
   readonly broke: string | null;
 };
@@ -52,6 +81,7 @@ export function codexListener(): CodexListener {
   let text = '';
   let isDone = false;
   let problem = '';
+  let isWaiting = false;
   let broke: string | null = null;
   const isLimit = () => !isDone && OUT_OF_USAGE.test(problem);
   return {
@@ -60,8 +90,7 @@ export function codexListener(): CodexListener {
       if (!e) return;
       if (e.type === 'thread.started' && typeof e.thread_id === 'string')
         session = e.thread_id;
-      if (OWN_TOOLS.includes(String(e.item?.type)))
-        broke = `${NAME} used a tool of its own, so Shellie stopped it`;
+      broke ??= brokenBy(e.item);
       // An item of type `error` is only a warning: the turn goes on after it.
       if (
         e.type === 'item.completed' &&
@@ -70,13 +99,12 @@ export function codexListener(): CodexListener {
       )
         text = e.item.text;
       if (e.type === 'turn.completed') isDone = true;
-      // Said for a connection it tries again too, so only the end of the turn tells whether it failed.
-      const said = e.type === 'turn.failed' ? e.error?.message : e.message;
-      if (
-        (e.type === 'turn.failed' || e.type === 'error') &&
-        typeof said === 'string'
-      )
-        problem = said.trim();
+      // Said for a connection it tries again too: what comes after it tells that it is back.
+      const isError = e.type === 'error' || e.type === 'turn.failed';
+      const said = e.type === 'error' ? e.message : e.error?.message;
+      if (!isError) problem = '';
+      else if (typeof said === 'string') problem = said.trim();
+      isWaiting = e.type === 'error' && problem.startsWith('Reconnecting...');
     },
     get session() {
       return session;
@@ -92,6 +120,9 @@ export function codexListener(): CodexListener {
     },
     get limit() {
       return isLimit();
+    },
+    get isWaiting() {
+      return isWaiting;
     },
     get broke() {
       return broke;

@@ -405,7 +405,8 @@ export function sessionMeter(
   sessionId: string,
 ): () => Promise<Sized[]> {
   const reader = new CodexSessionReader(home, { only: sessionId });
-  const requests: Sized[] = [];
+  // By id: a file that was written anew is read whole again.
+  const requests = new Map<string, Sized>();
   let cursors: Record<string, CodexCursor> = {};
   const read = async () => {
     const r = await reader.read(cursors);
@@ -414,9 +415,9 @@ export function sessionMeter(
       const t = Object.fromEntries(
         KINDS.map((k) => [k, record[k]]),
       ) as BudgetTokens;
-      requests.push({ model: record.model, t, size: sizeOf(t) });
+      requests.set(record.id, { model: record.model, t, size: sizeOf(t) });
     }
-    return [...requests];
+    return [...requests.values()];
   };
   // One at a time, so that nothing is counted twice.
   let last = Promise.resolve<Sized[]>([]);
