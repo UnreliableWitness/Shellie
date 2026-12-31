@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { picturesReady, type BrainView } from '../../../shared/brain';
+import {
+  picturesReady,
+  UNKNOWN_AGENT,
+  type BrainView,
+} from '../../../shared/brain';
 import { ASK_SUGGESTIONS } from '../../../shared/brainAsk';
 import {
   brainUseWords,
@@ -128,8 +132,9 @@ export function BrainTab({
     trackBrain('terminal-from-tab');
     onTerminal(def);
   };
-  const agent =
-    brain.options.agent === 'opencode'
+  const agent = brain.options.newerAgent
+    ? UNKNOWN_AGENT
+    : brain.options.agent === 'opencode'
       ? `OpenCode${brain.options.opencodeModel ? `, ${brain.options.opencodeModel}` : ''}`
       : `Claude Code, ${brain.options.model}`;
   const empty = loaded && rows.length === 0;

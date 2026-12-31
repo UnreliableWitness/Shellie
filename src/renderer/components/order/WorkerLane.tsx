@@ -7,6 +7,7 @@ import {
   botModelLabel,
   botModelName,
   CLAUDE_BOT_MODELS,
+  isBotModel,
 } from '../../../shared/agentModel';
 import type { Vendor } from '../../../shared/budget';
 import type { BudgetToday } from '../../../shared/budgetToday';
@@ -263,7 +264,10 @@ export function WorkerLane({
           }
           busy={testing !== null}
           onEarlier={
-            open === 1 && second !== null && (first !== null || unnamed?.swaps)
+            open === 1 &&
+            second !== null &&
+            isBotModel(second) &&
+            (first !== null || unnamed?.swaps)
               ? () =>
                   void run('move', null, onSwap).then((ok) => ok && setOpen(0))
               : undefined

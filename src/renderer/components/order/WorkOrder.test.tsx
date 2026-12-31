@@ -503,3 +503,18 @@ it('puts the second model of a held brain first', async () => {
   await userEvent.click(inLane(l, 'Move earlier'));
   await waitFor(() => expect(swapped).toEqual(['b1']));
 });
+
+it.each([
+  ['a held brain', { agent: 'codex-next' }],
+  ['a brain on a known agent', {}],
+])(
+  'does not offer to put a second model it cannot run first, for %s',
+  async (_of, options) => {
+    show({ brain: { ...options, secondModel: 'codex:gpt-6.3-astra' } });
+    const l = await lane('Brain Shop');
+    await userEvent.click(inLane(l, /^Brain Shop, 2/));
+    expect(
+      within(l).queryByRole('button', { name: 'Move earlier' }),
+    ).not.toBeInTheDocument();
+  },
+);

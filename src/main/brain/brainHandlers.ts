@@ -1373,6 +1373,10 @@ export function createBrainHandlers(
               options: BrainOptionsSchema.parse({
                 ...b.options,
                 ...patch.options,
+                // Naming what it runs on takes the place of an agent only a newer Shellie knows.
+                ...(patch.options.agent || patch.options.model
+                  ? { newerAgent: undefined }
+                  : {}),
               }),
             }
           : {}),
@@ -1393,6 +1397,8 @@ export function createBrainHandlers(
       const first = brainModelString(o);
       // An agent only a newer Shellie knows leaves no first: the second takes its place all the same.
       if (!o.secondModel || (!first && !o.newerAgent)) return;
+      // A newer Shellie's model would read as OpenCode's own default, which nobody chose.
+      if (!isBotModel(o.secondModel)) return;
       const n = (modelAsks += 1);
       modelKept.set(`${id} `, n);
       modelKept.set(`${id} second`, n);

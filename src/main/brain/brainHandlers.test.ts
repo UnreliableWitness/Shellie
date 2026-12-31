@@ -442,6 +442,45 @@ describe('brain handlers', () => {
       expect(released).toEqual([id, id]);
     });
 
+    it('does not swap in a second model that it cannot run', async () => {
+      const { id } = await made();
+      const astra = 'codex:gpt-6.3-astra';
+      for (const newerAgent of ['codex-next', undefined]) {
+        await brains.patch(id, {
+          options: {
+            ...brains.get(id)!.options,
+            secondModel: astra,
+            newerAgent,
+          },
+        });
+        const was = brains.get(id)!.options;
+        await h['brain:swap'](id);
+        expect(brains.get(id)!.options).toEqual(was);
+      }
+      expect(released).toEqual([]);
+    });
+
+    it('lets an update that names the agent or the model take the place of a newer agent', async () => {
+      const { id } = await made();
+      for (const options of [
+        { agent: 'claude' as const },
+        { model: 'opus' as const },
+      ]) {
+        await brains.patch(id, {
+          options: { ...brains.get(id)!.options, newerAgent: 'codex-next' },
+        });
+        await h['brain:update'](id, { options });
+        expect(brains.get(id)!.options.newerAgent).toBeUndefined();
+      }
+      expect(released).toEqual([id, id]);
+      // Anything else leaves it.
+      await brains.patch(id, {
+        options: { ...brains.get(id)!.options, newerAgent: 'codex-next' },
+      });
+      await h['brain:update'](id, { options: { dailyEurCap: 2 } });
+      expect(brains.get(id)!.options.newerAgent).toBe('codex-next');
+    });
+
     it('says why a brain with a newer agent holds its jobs', async () => {
       h = createBrainHandlers({
         ...deps,
