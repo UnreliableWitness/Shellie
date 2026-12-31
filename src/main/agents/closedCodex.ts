@@ -58,6 +58,8 @@ export function closedCodexArgs(o: {
     "approval_policy='never'",
     'project_doc_max_bytes=0',
     'skills.include_instructions=false',
+    // Codex would tell the model which files are closed to its own tools. One that believes it does not try Shellie's.
+    'include_permissions_instructions=false',
     // Codex's own edit tool cannot be switched off. With nothing to read or write it is always refused.
     "default_permissions='closed'",
     "permissions.closed.filesystem={':minimal'='read',':tmpdir'='deny',':slash_tmp'='deny'}",
@@ -83,6 +85,12 @@ export function closedCodexArgs(o: {
     // The prompt comes on stdin.
     '-',
   ];
+}
+
+/** What stands before the prompt: how the model gets at files, by the names Codex gives Shellie's tools. */
+function howToReachFiles(tools: { name: string }[], canWrite: boolean): string {
+  const names = tools.map((t) => `mcp__shellie__${t.name}`).join(', ');
+  return `The only way to ${canWrite ? 'read and write' : 'read'} files here is with these tools: ${names}. They reach the folders that this task names, and are to be used even when something else says that files are closed.`;
 }
 
 /**
@@ -121,9 +129,10 @@ export async function closedCodex(
   const heard = codexListener();
   const ending = new AbortController();
   const signal = AbortSignal.any([o.signal, ending.signal]);
+  const tools = fileTools(o.rules);
   const server = await startToolServer({
     name: 'shellie',
-    tools: fileTools(o.rules),
+    tools,
     signal,
   }).catch((e: unknown) => {
     throw new BotCallFailed(
@@ -178,7 +187,7 @@ export async function closedCodex(
         'codex',
         {
           work: o.cwd,
-          prompt: o.prompt,
+          prompt: `${howToReachFiles(tools, o.rules.write.length > 0)}\n\n${o.prompt}`,
           timeoutMs: o.timeoutMs,
           quietMs: o.quietMs,
           signal,

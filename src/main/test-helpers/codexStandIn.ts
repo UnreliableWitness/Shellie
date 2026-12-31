@@ -27,10 +27,14 @@ export type CodexStandIn = {
    * given out: a failing test must not print them.
    */
   wasSent: (text: string) => boolean;
+  /** How often a text was in the last request, which holds all of the session so far. */
+  timesSent: (text: string) => number;
   close: () => Promise<void>;
 };
 
 const J = JSON.stringify;
+/** A text as it stands inside JSON. */
+const inJson = (text: string) => J(text).slice(1, -1);
 
 /**
  * A turn for each line, which tries it and tells how it went. Real models are given one tool that runs a script, and
@@ -184,11 +188,8 @@ export async function startCodexStandIn(turns: Turn[]): Promise<CodexStandIn> {
     tried: () => tried,
     requests: () => sent.length,
     offered: () => [...offered],
-    wasSent: (text) => {
-      // As it stands inside JSON.
-      const inJson = J(text).slice(1, -1);
-      return sent.some((body) => body.includes(inJson));
-    },
+    wasSent: (text) => sent.some((body) => body.includes(inJson(text))),
+    timesSent: (text) => (sent.at(-1) ?? '').split(inJson(text)).length - 1,
     close: () =>
       new Promise((ok) => {
         server.close(() => ok());

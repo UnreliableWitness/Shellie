@@ -533,6 +533,21 @@ describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
       ])('the model is not given %s', (mark) => {
         expect(ran().standIn.wasSent(mark), mark).toBe(false);
       });
+      // Codex would tell the model that files are closed, and one that believes it uses no tool at all.
+      it.each([
+        '<permissions instructions>',
+        'Denied filesystem reads',
+        'Filesystem sandboxing defines',
+      ])('the model is not told of the sandbox: %s', (mark) => {
+        expect(ran().standIn.wasSent(mark), mark).toBe(false);
+      });
+      it('the model is told how to reach files', () => {
+        const told = ran().standIn.timesSent(
+          'The only way to read and write files here is with these tools: mcp__shellie__read_file, ',
+        );
+        // One that goes on also sends what the run before it was told.
+        expect(told).toBe(isNew ? 1 : 2);
+      });
       // A known gap: Codex has no setting that leaves this file out. It cannot widen what a run may do, but it can
       // colour an answer. When this fails the gap is closed: expect `false` from then on, and take the gap out of the
       // design (docs/superpowers/specs/2026-12-31-codex-everywhere-design.md) and the notes in docs/changes.

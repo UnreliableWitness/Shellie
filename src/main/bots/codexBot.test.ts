@@ -155,7 +155,10 @@ describe('a Codex bot call', () => {
       { ...options(), onSession },
     );
     expect(r).toEqual({ sessionId: SESSION, others: [] });
-    expect(options_).toMatchObject({ cwd: work, input: 'Triage it.' });
+    expect(options_).toMatchObject({
+      cwd: work,
+      input: expect.stringMatching(/\n\nTriage it\.$/),
+    });
     expect(onSession).toHaveBeenCalledTimes(1);
   });
 

@@ -37,6 +37,7 @@ describe('closedCodexArgs', () => {
     "approval_policy='never'",
     'project_doc_max_bytes=0',
     'skills.include_instructions=false',
+    'include_permissions_instructions=false',
     "default_permissions='closed'",
     "permissions.closed.filesystem={':minimal'='read',':tmpdir'='deny',':slash_tmp'='deny'}",
     `mcp_servers.shellie={url='${url}',bearer_token_env_var='SHELLIE_TOOLS_TOKEN',required=true,default_tools_approval_mode='approve'}`,
@@ -224,12 +225,38 @@ describe('closedCodex', () => {
     });
     expect(JSON.stringify(read)).toContain('IN-WORK');
     expect(r).toEqual({ sessionId: SESSION, text: 'DONE', requests: [ONE] });
-    expect(seen!.o).toMatchObject({ cwd: work, input: 'the-prompt' });
+    expect(seen!.o.cwd).toBe(work);
     expect(seen!.o.agent!.tool).toBe('codex');
     // Codex prints it under a name of its own, so whoever counts the hours has to be told.
     expect(seen!.o.agent!.session!()).toBe(SESSION);
     await isShut();
   });
+
+  it.each([null, SESSION])(
+    'begins the prompt with how files are reached, session: %s',
+    async (resume) => {
+      const told = async (write: string[]) => {
+        await call(
+          async (s) => say(s, [started, ...recorded('good').slice(1)]),
+          {
+            resume,
+            rules: { base: work, read: [work], write },
+          },
+        );
+        return seen!.o.input;
+      };
+      const rest =
+        'They reach the folders that this task names, and are to be used even when something else says that files are closed.\n\nthe-prompt';
+      const readers =
+        'mcp__shellie__read_file, mcp__shellie__list_files, mcp__shellie__search_files';
+      expect(await told([])).toBe(
+        `The only way to read files here is with these tools: ${readers}. ${rest}`,
+      );
+      expect(await told([root])).toBe(
+        `The only way to read and write files here is with these tools: ${readers}, mcp__shellie__write_file, mcp__shellie__edit_file. ${rest}`,
+      );
+    },
+  );
 
   it('tells its session once, as soon as Codex names it', async () => {
     const onSession = vi.fn();
