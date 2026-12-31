@@ -36,6 +36,7 @@ import {
   opencodeStep,
   progressLog,
 } from '../ask/steps';
+import { CLAUDE_UNATTENDED } from '../agents/claudeUnattended';
 import { DENY_GIT, UNATTENDED } from '../agents/opencodeUnattended';
 import { jobSubject } from './brainCommits';
 import { brainJobReason } from './jobReason';
@@ -148,10 +149,14 @@ export function opencodeJobEnv(
   return {
     ...base,
     OPENCODE_CONFIG_CONTENT: JSON.stringify({
-      permission:
-        edit !== null && typeof edit === 'object'
-          ? { ...permission, edit: { ...edit, ...DENY_GIT } }
-          : permission,
+      permission: {
+        ...permission,
+        ...(edit !== null && typeof edit === 'object'
+          ? { edit: { ...edit, ...DENY_GIT } }
+          : {}),
+        // No job works with helpers, and OpenCode attaches the files that a prompt for one names.
+        task: 'deny',
+      },
       ...UNATTENDED,
     }),
   };
@@ -242,17 +247,22 @@ export async function sweepSettingsFolders(base = tmpdir()): Promise<void> {
   );
 }
 
-/** Runs `use` with a settings file holding `settings` (none when undefined); the file's folder is removed after. */
-async function withSettingsFile<T>(
+/**
+ * Runs `use` with a settings file holding `settings` and what every run without a person gets; the file's folder is
+ * removed after.
+ */
+export async function withSettingsFile<T>(
   settings: object | undefined,
-  use: (file: string | null) => Promise<T>,
+  use: (file: string) => Promise<T>,
 ): Promise<T> {
-  if (!settings) return use(null);
   await sweepSettingsFolders();
   const dir = await mkdtemp(path.join(tmpdir(), SETTINGS_PREFIX));
   try {
     const file = path.join(dir, 'settings.json');
-    await writeFile(file, JSON.stringify(settings));
+    await writeFile(
+      file,
+      JSON.stringify({ ...settings, env: CLAUDE_UNATTENDED }),
+    );
     return await use(file);
   } finally {
     await rm(dir, { recursive: true, force: true }).catch(() => undefined);
@@ -1025,13 +1035,14 @@ export class BrainJobRunner {
                 d.platform.claudeCommand(null, [
                   ...brainJobFlags(model, ownRights?.claudeTools),
                   ...(ownRights?.claudeFlags ?? []),
-                  ...(settings ? ['--settings', settings] : []),
+                  '--settings',
+                  settings,
                 ]),
                 {
                   cwd: dir,
                   input,
                   timeoutMs,
-                  env: d.env(brainId),
+                  env: { ...d.env(brainId), ...CLAUDE_UNATTENDED },
                   signal,
                   agent: { tool: 'claude-code' },
                   onLine: (line) => {

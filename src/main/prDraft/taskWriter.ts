@@ -33,6 +33,7 @@ import type { Turn } from '../sessions/sessionDigest';
 import { prHeading } from '../tasks/taskPulls';
 import type { SettingsStore } from '../usage/SettingsStore';
 import { telemetryEnv } from '../usage/telemetryEnv';
+import { withSettingsFile } from '../brain/jobs';
 import { askTab } from './askTab';
 import { pickTab, tabVerdict, type TabCandidate } from './pickTab';
 import type { HeadlessResult, PickResult } from './PrDrafts';
@@ -48,8 +49,6 @@ type TaskWriterDeps = {
   attention?: Partial<Pick<AttentionHub, 'muteNextDone' | 'unmute'>>;
   /** What each agent tab is doing; undefined in tests that don't care: no tab is asked. */
   tabActivity: () => Pick<TabActivity, 'view' | 'onState'> | undefined;
-  /** The settings file for Claude Code with these permission rules; null when there is none. */
-  claudeSettings: (o: { deny: string[] }) => string | null;
   opencodeLatestSession?: OpenCodeAsk['latestSession'];
   opencodeTurnsSince?: OpenCodeAsk['turnsSince'];
   /** False once detection said Claude Code is missing; undefined before it ran. */
@@ -132,31 +131,32 @@ export function createTaskWriter(d: TaskWriterDeps) {
     // Claude Code unless detection already said it is missing; a run that finds no claude goes on to OpenCode.
     if (d.claudeFound() !== false) {
       try {
-        const settings =
-          deny.length > 0
-            ? d.claudeSettings({ deny: denyRulesFor(deny) })
-            : null;
-        const out = await d.runAgent(
-          d.platform.claudeCommand(null, [
-            ...prSummaryFlags(d.settings.get().prSummaryModel ?? 'sonnet'),
-            ...(settings ? ['--settings', settings] : []),
-          ]),
-          {
-            cwd: w.worktreePath,
-            input: prompt,
-            timeoutMs: PR_SUMMARY_TIMEOUT_MS,
-            signal,
-            // The run's cost is the task's, like its Claude Code tabs.
-            env: {
-              ...telemetryEnv(
-                task.id,
-                d.settings.get().receiverPort,
-                d.usageDir,
-                'pr-summary',
-              ),
-              ...PR_SUMMARY_ENV,
-            },
-          },
+        const out = await withSettingsFile(
+          { permissions: { deny: denyRulesFor(deny) } },
+          (settings) =>
+            d.runAgent(
+              d.platform.claudeCommand(null, [
+                ...prSummaryFlags(d.settings.get().prSummaryModel ?? 'sonnet'),
+                '--settings',
+                settings,
+              ]),
+              {
+                cwd: w.worktreePath,
+                input: prompt,
+                timeoutMs: PR_SUMMARY_TIMEOUT_MS,
+                signal,
+                // The run's cost is the task's, like its Claude Code tabs.
+                env: {
+                  ...telemetryEnv(
+                    task.id,
+                    d.settings.get().receiverPort,
+                    d.usageDir,
+                    'pr-summary',
+                  ),
+                  ...PR_SUMMARY_ENV,
+                },
+              },
+            ),
         );
         return { text: claudeResult(out), agent: 'claude' };
       } catch (e) {

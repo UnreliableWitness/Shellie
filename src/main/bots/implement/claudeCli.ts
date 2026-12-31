@@ -26,6 +26,10 @@ import {
   usedOf,
   type ClaudeLine,
 } from '../../agents/claudeOutput';
+import {
+  CLAUDE_UNATTENDED,
+  CLAUDE_UNATTENDED_BUILD,
+} from '../../agents/claudeUnattended';
 import { obj, saidIn } from '../report';
 import {
   lastReport,
@@ -135,6 +139,7 @@ function reviewSettings(o: {
 }) {
   const inside = (folder: string) => rulePaths(folder).map((p) => `${p}/**`);
   return {
+    env: CLAUDE_UNATTENDED,
     disableAllHooks: true,
     permissions: {
       allow: [
@@ -309,7 +314,11 @@ export function claudeCli(d: {
         flags: headless(model, 'bypassPermissions'),
         deny: BUILDER_DENY,
         start: START,
-        env: { ...noPush, ...(o.practising ? NO_ACTIVE_TIME : {}) },
+        env: {
+          ...noPush,
+          ...CLAUDE_UNATTENDED_BUILD,
+          ...(o.practising ? NO_ACTIVE_TIME : {}),
+        },
       },
     });
     return {
@@ -322,6 +331,7 @@ export function claudeCli(d: {
         MIAC_TASK_ID: o.task.id,
         SHELLIE_TERMINAL_ID: '',
         ...noPush,
+        ...CLAUDE_UNATTENDED_BUILD,
       },
     };
   }
@@ -385,6 +395,7 @@ export function claudeCli(d: {
       env: {
         ...env,
         ...cmd.env,
+        ...CLAUDE_UNATTENDED,
         // The repository's instructions are for it to read, not to follow: the builder may have changed them.
         CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
       },

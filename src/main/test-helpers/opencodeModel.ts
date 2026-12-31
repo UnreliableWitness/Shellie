@@ -7,11 +7,13 @@ export type Step = {
   status?: number;
   body?: unknown;
 };
+/** A step that is only known once the ones before it have been answered. */
+export type LateStep = () => Step;
 
 /** A model for a real OpenCode, on this computer, that answers with one step of a script a request, in the words of the OpenAI protocol. */
 export function fakeModel() {
-  let steps: Step[] = [];
-  let helper: Step[] = [];
+  let steps: (Step | LateStep)[] = [];
+  let helper: (Step | LateStep)[] = [];
   const seen: { tools: string[]; text: string }[] = [];
   const server = http.createServer((req, res) => {
     let body = '';
@@ -27,7 +29,8 @@ export function fakeModel() {
         tools: (asked.tools ?? []).map((t) => t.function.name),
         text: JSON.stringify(asked.messages),
       });
-      const s = (sub ? helper : steps).shift() ?? { text: 'the end' };
+      const next = (sub ? helper : steps).shift() ?? { text: 'the end' };
+      const s = typeof next === 'function' ? next() : next;
       if (s.status) {
         res.writeHead(s.status, { 'content-type': 'application/json' });
         res.end(JSON.stringify(s.body));
@@ -69,7 +72,7 @@ export function fakeModel() {
   return {
     server,
     seen,
-    play: (s: Step[], h: Step[] = []) => {
+    play: (s: (Step | LateStep)[], h: Step[] = []) => {
       steps = s;
       helper = h;
       seen.length = 0;

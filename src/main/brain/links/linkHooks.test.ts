@@ -254,7 +254,7 @@ describe('a link pass with a stand-in agent', () => {
     await t.done(1);
   });
 
-  it('runs on Haiku with no tools at all, no settings file, its input over stdin: the repositories and the pages without front matter', async () => {
+  it('runs on Haiku with no tools at all, its input over stdin: the repositories and the pages without front matter', async () => {
     const t = setup(async () => answer(GOOD), {
       model: (_id, work) => (work === 'connections' ? 'haiku' : 'opus'),
     });
@@ -265,7 +265,6 @@ describe('a link pass with a stand-in agent', () => {
     expect(args).toContain('--tools=');
     expect(args).not.toContain('--tools');
     expect(args[args.indexOf('--model') + 1]).toBe('haiku');
-    expect(args).not.toContain('--settings');
     expect(args).not.toContain('--add-dir');
     expect(t.ended[0].ranOn).toBe('haiku');
     const input = t.calls[0].input;

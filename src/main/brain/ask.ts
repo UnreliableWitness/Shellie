@@ -26,9 +26,10 @@ import {
 } from '../ask/steps';
 import { parseJsonc } from '../jsonc';
 import { programMissing } from '../agents/run';
+import { CLAUDE_UNATTENDED } from '../agents/claudeUnattended';
 import { UNATTENDED } from '../agents/opencodeUnattended';
 import { askGiven } from './askGiven';
-import { opencodeFailure, type BrainJobDeps } from './jobs';
+import { opencodeFailure, withSettingsFile, type BrainJobDeps } from './jobs';
 import { opencodeResultWithSession } from './opencodeResult';
 import { recordRun, type RunRecorder } from './runRecorder';
 import { brainOpencodePermission } from './templates';
@@ -351,12 +352,19 @@ export class BrainAsks {
           });
         found = opencodeResultWithSession(stdout);
       } else {
-        const stdout = await d.run(
-          d.platform.claudeCommand(
-            null,
-            askClaudeFlags(d.model(brainId, 'questions'), resume),
+        const stdout = await withSettingsFile(undefined, (settings) =>
+          d.run(
+            d.platform.claudeCommand(null, [
+              ...askClaudeFlags(d.model(brainId, 'questions'), resume),
+              '--settings',
+              settings,
+            ]),
+            {
+              ...o,
+              input: askPrompt('claude', asked),
+              env: { ...d.env(brainId), ...CLAUDE_UNATTENDED },
+            },
           ),
-          { ...o, input: askPrompt('claude', asked), env: d.env(brainId) },
         );
         found = claudeStreamResult(
           resultLine === null ? stdout : `${stdout}\n${resultLine}`,

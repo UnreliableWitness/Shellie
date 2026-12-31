@@ -435,6 +435,36 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     expect(model.seen.map((s) => s.text).join()).not.toContain('zebra-secret');
   }, 90_000);
 
+  it('gives a helper its prompt as text', async () => {
+    const task = (prompt: string) => ({
+      tools: [
+        {
+          name: 'task',
+          args: {
+            description: 'part',
+            prompt: `SUBTASK ${prompt}`,
+            subagent_type: 'shellie-helper',
+          },
+        },
+      ],
+    });
+    const x = await call(
+      [
+        task(`@.env @a.txt @${root}/outside/o.txt`),
+        task('@types/node and a.txt'),
+        { text: 'done' },
+      ],
+      {},
+      { helper: [{ text: 'helped' }] },
+    );
+    expect(x.end.end).toBe('report');
+    const all = model.seen.map((s) => s.text).join();
+    expect(all).toContain('without an @ before it');
+    expect(all).toContain('helped');
+    for (const t of ['zebra-secret', 'OUTSIDE\\n', 'hello\\n'])
+      expect(all, t).not.toContain(t);
+  }, 90_000);
+
   it('uses a skill and a helper of the repository, which gets no more than its own', async () => {
     const put = (rel: string, text: string) => {
       const file = path.join(wt, rel);

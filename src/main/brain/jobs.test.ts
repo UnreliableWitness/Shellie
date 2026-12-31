@@ -1,3 +1,4 @@
+import { CLAUDE_UNATTENDED } from '../agents/claudeUnattended';
 import { existsSync } from 'node:fs';
 import {
   mkdir,
@@ -151,9 +152,11 @@ describe('BrainJobRunner', () => {
       '--tools',
       'Read,Glob,Grep,Write,Edit,Bash',
       '--strict-mcp-config',
+      '--settings',
+      expect.any(String),
     ]);
     expect(calls[0].cwd).toBe(dirs.b1);
-    expect(calls[0].env).toEqual({ BRAIN: 'b1' });
+    expect(calls[0].env).toEqual({ BRAIN: 'b1', ...CLAUDE_UNATTENDED });
     expect(
       (await readState(dirs.b1)).state?.captured['sources/a.md']?.sessionId,
     ).toBe('sess-1');
@@ -949,7 +952,7 @@ const oc = (text: string, id = 'ses_1') =>
 const RULES = (() => {
   const p = brainOpencodePermission();
   return JSON.stringify({
-    permission: { ...p, edit: { ...p.edit, ...DENY_GIT } },
+    permission: { ...p, edit: { ...p.edit, ...DENY_GIT }, task: 'deny' },
     snapshot: false,
     lsp: false,
     formatter: false,
@@ -998,7 +1001,7 @@ describe('jobs on the brain agent', () => {
     await idle(r, 'b1');
     expect(calls[0].cmd.command).toBe('claude');
     expect(calls[0].input).toBe('/capture sources/x.md');
-    expect(calls[0].env).toEqual({ BRAIN: 'b1' });
+    expect(calls[0].env).toEqual({ BRAIN: 'b1', ...CLAUDE_UNATTENDED });
   });
 
   it('an OpenCode brain runs opencode with a plain message on stdin and its rules in the env', async () => {
@@ -1516,7 +1519,7 @@ describe('a job’s own rights', () => {
     const r = runner({ rights: () => rights({ claudeSettings: settings }) });
     r.enqueue('b1', 'sync');
     await idle(r, 'b1');
-    expect(seen).toEqual(settings);
+    expect(seen).toEqual({ ...settings, env: CLAUDE_UNATTENDED });
     expect(path.dirname(path.dirname(file))).toBe(path.resolve(tmpdir()));
     expect(existsSync(path.dirname(file))).toBe(false);
   });

@@ -11,6 +11,7 @@
  * while that is where many repositories keep their rules: see `STAGED`.
  */
 
+import { CLAUDE_UNATTENDED } from '../agents/claudeUnattended';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { BrainModel } from '../../shared/brain';
@@ -43,6 +44,7 @@ const changesRepo = (o: DreamFolders): boolean =>
 
 /** What the run may do, as Claude Code's settings. A deny wins from every allow. */
 export function claudeDreamSettings(o: DreamFolders): {
+  env: Record<string, string>;
   permissions: { allow: string[]; deny: string[] };
 } {
   const work = rulePaths(o.worktree);
@@ -59,6 +61,7 @@ export function claudeDreamSettings(o: DreamFolders): {
   const under = (tool: string, folders: string[], sub = '') =>
     folders.map((f) => `${tool}(${f}${sub}/**)`);
   return {
+    env: CLAUDE_UNATTENDED,
     permissions: {
       allow: [
         ...under('Read', [...work, ...data, ...brain]),
@@ -109,6 +112,7 @@ export function claudeDreamArgs(
 
 /** The variables of the run: the repository's instructions are for it to read, not to follow. */
 export const CLAUDE_DREAM_ENV: Record<string, string> = {
+  ...CLAUDE_UNATTENDED,
   CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
 };
 
