@@ -12,6 +12,11 @@ import { errorFrom, streamProgram } from '../platform/program';
 import { GitAuthError, type GitClient } from './GitClient';
 import { nodeModulesMatch } from './nodeModules';
 import { normalizeOpenCodeAgents } from './opencodeAgents';
+import {
+  keepInstalledFor,
+  PACKAGE_RULES,
+  rulesToCompile,
+} from './packageFiles';
 import { errorMessage } from '../../shared/errors';
 import { strippableKind, stripKeys } from '../secrets/inject';
 import { replaceFile } from '../secrets/replaceFile';
@@ -84,6 +89,9 @@ export type SetupPlan = {
   /** One sentence per repository whose page commands nobody accepted on this computer: shown as a warning step. */
   commandsWait?: string[];
 };
+
+/** What installing agent packages needs to know. */
+type PackagesPlan = Pick<SetupPlan, 'repoPath' | 'worktreePath' | 'apmTargets'>;
 
 export type ExtraRestore = {
   workspaceId: string;
@@ -385,6 +393,7 @@ function terminalsDetail(label: string | null, commands: string[]): string {
 }
 
 const excludeLock = serialByKey();
+const packagesLock = serialByKey();
 /** What git must not see of a worktree. */
 const EXCLUDED = '.shellie/';
 
@@ -1002,7 +1011,7 @@ export class SetupRunner {
    * the step's time went: the installs, git before and after, and apm's own phases.
    */
   private async installAgentPackages(
-    plan: SetupPlan,
+    plan: PackagesPlan,
     log: Log,
   ): Promise<{
     detail: string;
@@ -1034,6 +1043,7 @@ export class SetupRunner {
     const failed: string[] = [];
     let firstError = '';
     let missing = false;
+    let rulesMissed = false;
     // apm's own account of where its time went, one line per phase.
     const phases: Log = Object.assign(
       (line: string) => {
@@ -1071,8 +1081,17 @@ export class SetupRunner {
         }
       }
       // Before restoreTouched, so an agent file committed in the repo goes back to how it was committed.
-      if (installed.includes('opencode'))
+      if (installed.includes('opencode')) {
         await normalizeOpenCodeAgents(plan.worktreePath, log);
+        rulesMissed = !(await timed('compile', () =>
+          this.compileRules(plan, log),
+        ));
+      }
+      if (!missing) {
+        await ensureExcluded(this.git, plan.repoPath);
+        // Also what failed: the setup said so, and a tab that opens later does not wait for it again.
+        await keepInstalledFor(plan.worktreePath, targets);
+      }
     } finally {
       if (!missing)
         restored = await timed('git', () =>
@@ -1087,7 +1106,11 @@ export class SetupRunner {
     const kept =
       restored.length > 0 ? `; kept ${restored.join(', ')} as committed` : '';
     if (failed.length === 0)
-      return { detail: `Installed for ${targets.join(', ')}${kept}`, timings };
+      return {
+        detail: `Installed for ${targets.join(', ')}${rulesMissed ? ', but OpenCode does not get their rules' : ''}${kept}`,
+        ...(rulesMissed ? { warn: true } : {}),
+        timings,
+      };
     const rest =
       installed.length > 0 ? `. Installed for ${installed.join(', ')}` : '';
     return {
@@ -1095,6 +1118,44 @@ export class SetupRunner {
       warn: true,
       timings,
     };
+  }
+
+  /** The rules of the packages in a file OpenCode is given; false when that failed. */
+  private async compileRules(plan: PackagesPlan, log: Log): Promise<boolean> {
+    const file = path.join(plan.worktreePath, PACKAGE_RULES);
+    await fs.rm(file, { force: true });
+    if (!(await rulesToCompile(plan.worktreePath))) return true;
+    await ensureExcluded(this.git, plan.repoPath);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    const cmd = `apm compile --target opencode --single-agents -o ${PACKAGE_RULES}`;
+    log(`$ ${cmd}`);
+    try {
+      await this.spawnLogged(
+        this.platform.shellCommand(cmd, 'apm'),
+        plan.worktreePath,
+        log,
+        cmd,
+      );
+      return true;
+    } catch (e) {
+      log.signal?.throwIfAborted();
+      log(errorMessage(e));
+      return false;
+    }
+  }
+
+  /** The packages of a worktree for an agent whose tab opens after the setup. One at a time in a worktree. */
+  installPackages(
+    plan: PackagesPlan,
+  ): Promise<{ detail: string; warn?: boolean }> {
+    return packagesLock(plan.worktreePath, () =>
+      this.installAgentPackages(
+        plan,
+        Object.assign((line: string) => console.info(`[apm] ${line}`), {
+          signal: undefined,
+        }),
+      ),
+    );
   }
 
   /** Tracked files that differ from HEAD (staged or not). */

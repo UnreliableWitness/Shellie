@@ -59,7 +59,7 @@ const build = (o: Partial<BuildPromptInput> = {}) =>
     job: '  Work as we do here.\n',
     out: '/out',
     itemFile: '/task/task.md',
-    brain: null,
+    brain: false,
     criteria,
     approach: 'Keep the code on the basket.',
     repositories: [
@@ -116,20 +116,12 @@ describe('what the builder is told', () => {
   });
 
   it('says where the brain is, when there is one', () => {
-    expect(build()).not.toContain('index.md');
+    expect(build()).not.toContain("The project's brain");
     expect(
       build({
-        brain: {
-          prefix: '/brain/',
-          files: {
-            sources: false,
-            ontology: false,
-            related: false,
-            ways: false,
-          },
-        },
+        brain: true,
       }),
-    ).toContain('`/brain/index.md`');
+    ).toContain('`task.md` says where it is');
   });
 
   it('tells of the tests before the change', () => {
@@ -227,7 +219,7 @@ describe('what the builder is told before it builds', () => {
     job: 'Work as we do here.',
     out: '/out',
     itemFile: '/task/task.md',
-    brain: null,
+    brain: false,
     criteria,
     approach: null,
     repositories: [{ name: 'shop-api', path: '/task/shop-api' }],
@@ -539,7 +531,7 @@ describe('what the agent is told to tidy up', () => {
 
   it('tells a new session what it is, and one that was cut off to look first', () => {
     const p = tidy({
-      fresh: { itemFile: '/task/task.md', brain: null },
+      fresh: { itemFile: '/task/task.md', brain: false },
       cutOff: true,
     });
     expect(p).toContain('You are the Implementer bot');
@@ -624,7 +616,7 @@ describe('a person who steered it', () => {
         job: 'Work.',
         out: '/out',
         itemFile: '/task/task.md',
-        brain: null,
+        brain: false,
         criteria,
         approach: null,
         repositories: [],
@@ -651,7 +643,7 @@ describe('a person who steered it', () => {
       job: 'Work as we do here.',
       out: '/out',
       itemFile: '/task/task.md',
-      brain: null,
+      brain: false,
       criteria,
       approach: null,
       repositories: [{ name: 'shop-api', path: '/task/shop-api' }],
@@ -685,7 +677,7 @@ describe('a person who steered it', () => {
       job: 'Work.',
       out: '/out',
       itemFile: '/task/task.md',
-      brain: null,
+      brain: false,
       criteria,
       approach: null,
       repositories: [],
@@ -708,7 +700,7 @@ describe('a person who steered it', () => {
       job: 'Work.',
       out: '/out',
       itemFile: '/task/task.md',
-      brain: null,
+      brain: false,
       criteria,
       approach: null,
       repositories: [],
@@ -791,7 +783,7 @@ describe('a person who steered it', () => {
         rules: [TIDY_WAY_GIVEN],
         steers: [told],
       });
-    const p = tidy({ itemFile: '/task/task.md', brain: null });
+    const p = tidy({ itemFile: '/task/task.md', brain: false });
     expect(p).toContain(TO_BUILDER);
     expect(p).toContain('The old exporter stays.');
     expect(tidy(null)).not.toContain(TO_BUILDER);

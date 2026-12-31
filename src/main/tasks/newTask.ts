@@ -57,6 +57,8 @@ type CreateOptions = {
   agreed?: string;
   /** The build of the Implementer it is made for, stored with the task: `taskOfBuild` finds it by that. */
   build?: string;
+  /** The agent of that build. */
+  buildAgent?: Task['botAgent'];
 };
 
 const assertTaskNamed = (input: CreateTaskInput) => {
@@ -310,6 +312,7 @@ export function createNewTasks(
       },
       ...(o.agreed?.trim() ? { agreed: o.agreed.trim() } : {}),
       ...(o.build ? { botBuild: o.build } : {}),
+      ...(o.buildAgent ? { botAgent: o.buildAgent } : {}),
       terminals: [],
       createdAt,
       finishedAt: null,

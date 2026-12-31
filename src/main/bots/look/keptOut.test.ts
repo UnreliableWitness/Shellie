@@ -36,7 +36,7 @@ describe('what was seen in the log', () => {
       job: 'Build.',
       out: '/out',
       itemFile: '/task.md',
-      brain: null,
+      brain: false,
       criteria: aBuild().criteria,
       approach: null,
       repositories: [{ name: 'shop', path: '/shop' }],

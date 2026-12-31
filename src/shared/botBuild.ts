@@ -291,6 +291,15 @@ const BuildRoundSchema = z.object({
   /** What of those the reviewers used, and its price. */
   reviewTokens: count.default(0),
   reviewEur: z.number().nullable().default(0),
+  /** The largest context the agent had in each part of the round: the input of one request, without its helpers. */
+  peaks: z
+    .object({
+      understand: count.optional(),
+      build: count.optional(),
+      tidy: count.optional(),
+      review: count.optional(),
+    })
+    .optional(),
   report: BuildReportSchema.nullable(),
   /** Why the builder's last report was not taken. It is asked once more; a second one uses the round up. */
   refused: z.string().nullable().default(null),
@@ -326,6 +335,8 @@ const BuildRoundSchema = z.object({
   stretches: z.array(z.tuple([z.number(), z.number()])).optional(),
 });
 export type BuildRound = z.infer<typeof BuildRoundSchema>;
+/** The parts of a round whose context is measured. */
+export type PeakPart = keyof NonNullable<BuildRound['peaks']>;
 
 const TidyLeftSchema = z.object({
   repoId: z.string(),

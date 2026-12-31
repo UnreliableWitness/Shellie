@@ -12,7 +12,9 @@ import { EvidenceList, IdeaOf } from './BuildRoute';
 import { inSentence } from './botLine';
 import {
   buildStepRows,
+  contextWords,
   isGoing,
+  largestContext,
   minutesShort,
   placeOf,
   roundsNow,
@@ -50,6 +52,23 @@ export function UsedTip({ b }: { b: BuildView }) {
     </HelpTip>
   );
 }
+
+/** What the largest context of a build is. */
+const ContextTip = ({ b }: { b: BuildView }) => (
+  <HelpTip label="Its largest context">
+    <p>
+      <strong>Context</strong> is all an agent has before it when it takes its
+      next step: what it was told, what it read and what it did. This is the
+      most it had at one moment. The fuller it gets, the easier an agent loses
+      sight of what matters.
+    </p>
+    <p>{contextWords(b).join('. ')}.</p>
+    <p>
+      The helpers an agent starts have a context of their own, which is not in
+      it. Nor is the look at the log of the running app.
+    </p>
+  </HelpTip>
+);
 
 /** What the minutes of a build are made of. */
 export const MinutesTip = ({
@@ -373,6 +392,7 @@ function SoFar({ b, hasUse }: { b: BuildView; hasUse: boolean }) {
     used.workedMs +
     (used.since ? Math.max(0, now - Date.parse(used.since)) : 0);
   if (b.rounds.length === 0) return null;
+  const context = largestContext(b);
   return (
     <p className="build-so-far">
       <strong>{isGoing(b) ? 'So far' : 'In all'}</strong>
@@ -389,6 +409,11 @@ function SoFar({ b, hasUse }: { b: BuildView; hasUse: boolean }) {
             />
           </span>
         </>
+      )}
+      {context && (
+        <span>
+          {context} <ContextTip b={b} />
+        </span>
       )}
       {changed && (
         <span>

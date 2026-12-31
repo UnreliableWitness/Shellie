@@ -942,6 +942,20 @@ describe('the task of a build', () => {
     expect(x.setup.taskOfBuild('b2')).toBeNull();
   });
 
+  it('has the agent packages of the agent that builds, which has no tab', async () => {
+    const x = await make();
+    const { path: web } = x.deps.repos.get('r1');
+    mkdirSync(web, { recursive: true });
+    writeFileSync(path.join(web, 'apm.yml'), 'name: web\n');
+    const t = await x.setup.create(x.input(), {
+      build: 'b1',
+      buildAgent: 'opencode',
+    });
+    await x.setup.setupDone(t.id, x.never);
+    const apm = x.setup.stateOf(t.id)?.steps.find((s) => s.def.kind === 'apm');
+    expect(apm?.def.detail).toMatch(/^apm install --target .*opencode$/);
+  });
+
   it("gets the ways whole, as a person's task does", async () => {
     const x = await make();
     const brain = path.join(x.deps.userData, 'brain');

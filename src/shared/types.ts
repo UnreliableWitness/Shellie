@@ -289,6 +289,8 @@ export const TaskSchema = z.object({
   agreed: z.string().optional(),
   /** The build of the Implementer this task was made for (`Build.id`); absent on every other task. */
   botBuild: z.string().optional(),
+  /** The agent that build works with, which has no tab: setup installs the agent packages for it too. */
+  botAgent: z.enum(['claude', 'opencode']).optional(),
   /**
    * The sessions of that build's builder and reviewers, which have no tab: the ledger counts their use for this task.
    * Lessons and the finding of sessions do not know them.

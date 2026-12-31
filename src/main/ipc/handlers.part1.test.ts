@@ -1104,6 +1104,46 @@ describe('handlers: create task', () => {
     ).toBe('apm install --target claude, opencode');
   });
 
+  it('installs apm packages for an agent whose tab opens later, once', async () => {
+    const { h, terminals, setupDone, input, repo, broadcasts } =
+      await harness();
+    commitFile(repo, 'apm.yml', 'name: webshop\ntargets: [claude, opencode]\n');
+    const finished = setupDone();
+    const task = await h['tasks:create'](
+      input({ startClaude: true, openShell: false }),
+    );
+    await finished;
+    const told = () =>
+      broadcasts.filter(
+        (b) =>
+          b.event === 'notice' &&
+          JSON.stringify(b.payload).includes('agent packages'),
+      );
+    const kept = () =>
+      JSON.parse(
+        readFileSync(
+          path.join(task.worktreePath, '.shellie/packages.json'),
+          'utf8',
+        ),
+      );
+    await h['terminals:open'](task.id, { kind: 'claude', label: 'Claude' });
+    await h['terminals:open'](task.id, { kind: 'copilot', label: 'Copilot' });
+    await h['terminals:open'](task.id, { kind: 'shell', label: 'sh' });
+    expect(kept()).toEqual(['claude']);
+    expect(told()).toEqual([]);
+    await h['terminals:open'](task.id, { kind: 'opencode', label: 'OC' });
+    await h['terminals:open'](task.id, { kind: 'opencode', label: 'OC' });
+    expect(kept()).toEqual(['claude', 'opencode']);
+    expect(told().map((b) => b.payload)).toEqual([
+      {
+        level: 'info',
+        message:
+          'Installing the agent packages for OpenCode. Its tab opens after that.',
+      },
+    ]);
+    await terminals.killAllForTask(task.id);
+  });
+
   it('has no apm step without apm.yml or with apm: false', async () => {
     const { h, terminals, setupDone, input, repo } = await harness();
     const first = setupDone();

@@ -18,6 +18,7 @@ import type { ItemDetails, StateCategory } from '../../shared/tracker';
 import type {
   Connection,
   Repo,
+  ShellieConfig,
   StartSettings,
   Task,
   TerminalDef,
@@ -126,6 +127,18 @@ const apmTargetsInApmYml = async (repoPath: string, targets: string[]) => {
     );
   return kept;
 };
+
+/** What apm installs for in a repository when `agents` work there: `apm` is its setting, as it may run here. */
+export const packageTargets = async (
+  repoPath: string,
+  apm: ShellieConfig['apm'],
+  agents: string[],
+): Promise<string[]> =>
+  apm === false || !(await pathExists(path.join(repoPath, 'apm.yml')))
+    ? []
+    : apm
+      ? apmTargetsOfList(apm, agents)
+      : apmTargetsInApmYml(repoPath, agents);
 
 /**
  * Why an item can no longer be started for `user`: somebody else has it, it was closed, or it was started without
@@ -552,9 +565,6 @@ export function createSetupPlans(deps: SetupPlanDeps) {
     ]);
     const brainOfTask = await setupBrain(task, repo, details);
     const defs = reopening ? restoredTerminals(task) : initialTerminals(task);
-    const hasApm =
-      config.apm !== false &&
-      (await pathExists(path.join(repo.path, 'apm.yml')));
     const repoPaths = Object.fromEntries(
       taskWorkspaces(task).flatMap((w) => {
         try {
@@ -602,11 +612,13 @@ export function createSetupPlans(deps: SetupPlanDeps) {
       cloneNodeModules:
         Boolean(platform.cloneDir) &&
         commands.some((c) => c.trim() === 'npm ci'),
-      apmTargets: hasApm
-        ? config.apm
-          ? apmTargetsOfList(config.apm, apmTargetsFor(defs))
-          : await apmTargetsInApmYml(repo.path, apmTargetsFor(defs))
-        : [],
+      apmTargets: await packageTargets(repo.path, config.apm, [
+        ...new Set([
+          ...apmTargetsFor(defs),
+          // It builds without a tab.
+          ...(task.botAgent ? [task.botAgent] : []),
+        ]),
+      ]),
       taskMd: taskMdOf(),
       taskFilePath: taskFileOf(task),
       taskMdMovedTo: (state) =>
