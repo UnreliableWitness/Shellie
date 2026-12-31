@@ -306,7 +306,12 @@ import {
 import { hasIgnoredWork } from '../tasks/ignoredWork';
 import { createAgentTabs } from '../tasks/agentTabs';
 import { itemKeyOf } from '../tasks/itemKeyOf';
-import { agentTerminal, withoutSetupTab } from '../tasks/setupPlan';
+import {
+  agentTerminal,
+  packageTargets,
+  withoutSetupTab,
+} from '../tasks/setupPlan';
+import { installedFor } from '../services/packageFiles';
 import { createTaskOps, setWorkspace } from '../tasks/taskOps';
 import {
   createTaskPulls,
@@ -2664,6 +2669,50 @@ export function createHandlers(s: Services): Handlers {
       })
       .catch(() => null);
 
+  /**
+   * The agent packages for a tab that opens after the setup, when apm did not run for its agent in this worktree yet.
+   * Setup installs for the tabs it opens. The tab opens whatever comes of it.
+   */
+  const packagesFor = async (task: Task, def: TerminalDef) => {
+    const home = activeHome(task);
+    if (
+      !isAgentKind(def.kind) ||
+      task.repoId === null ||
+      (def.workspaceId !== undefined && def.workspaceId !== home.id)
+    )
+      return;
+    const name = AGENTS[def.kind].tab;
+    try {
+      const repo = s.repos.get(task.repoId);
+      const had =
+        (await installedFor(home.worktreePath)) ??
+        // A task from before that was kept: setup did it for its tabs.
+        task.terminals.map((t) => t.kind);
+      if (had.includes(def.kind)) return;
+      if (!(await pathExists(path.join(home.worktreePath, 'apm.yml')))) return;
+      const { config } = await commandsFor(repo);
+      const apmTargets = await packageTargets(repo.path, config.apm, [
+        def.kind,
+      ]);
+      if (apmTargets.length === 0) return;
+      s.broadcast('notice', {
+        level: 'info',
+        message: `Installing the agent packages for ${name}. Its tab opens after that.`,
+      });
+      const r = await s.runner.installPackages({
+        repoPath: repo.path,
+        worktreePath: home.worktreePath,
+        apmTargets,
+      });
+      if (r.warn) s.broadcast('notice', { level: 'warn', message: r.detail });
+    } catch (e) {
+      s.broadcast('notice', {
+        level: 'warn',
+        message: `${name} opens without its agent packages: ${errorMessage(e)}`,
+      });
+    }
+  };
+
   /** Opens a tab in the task. `session`: Claude Code goes on in it instead of starting a conversation. */
   const openTab = async (
     taskId: string,
@@ -2683,6 +2732,7 @@ export function createHandlers(s: Services): Handlers {
       // OpenCode makes the id of a new one itself.
       ...(def.kind === 'opencode' && session ? { sessionId: session } : {}),
     };
+    await packagesFor(taskById(taskId), full);
     // The secrets env is prepared outside the claim (two opens at once both go through); it is spawned under a
     // second claim, and prepared again when the environment changed meanwhile (a switch, an expiry).
     let started: Promise<void>;

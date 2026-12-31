@@ -38,12 +38,20 @@ import {
   type GuardOptions,
 } from './opencodeGuard';
 import { askOpencode } from './opencodeHere';
+import {
+  agentFile,
+  narrowed,
+  packageAgents,
+  packageSkills,
+  type Rules,
+} from './opencodePackages';
 import { pluginBlock } from './opencodePlugins';
 import { providerSettings } from './opencodeProviders';
 
 /**
  * The builder and the reviewer as OpenCode. It loads a configuration that Shellie wrote for this one call and nothing of
- * the person or the repository but the sign-ins and the settings of the providers. OpenCode's rules cannot say all that
+ * the person or the repository but the sign-ins and the settings of the providers, and for the builder the skills and
+ * helpers of the repositories (`opencodePackages.ts`). OpenCode's rules cannot say all that
  * Claude Code's can, so a plugin of Shellie's own holds the agents to the rest (`opencodeGuard.ts`).
  */
 
@@ -73,15 +81,13 @@ export const cleanLeftCalls = async (): Promise<void> => {
 export const buildTitle = (mark: string): string =>
   `${BOT_JOB_TITLE} build ${mark}`;
 
-type Rules = Record<
-  string,
-  'allow' | 'deny' | Record<string, 'allow' | 'deny'>
->;
 type Folders = Pick<Unwatched, 'brain' | 'secrets'> & {
   worktrees: string[];
   /** Where it stands. */
   cwd: string;
   out: string;
+  /** The names of the helpers from the repositories. */
+  helpers: string[];
 };
 
 const each = (keys: string[], v: 'allow' | 'deny') =>
@@ -101,7 +107,10 @@ function builderRules(o: Folders, servers: Rules): Rules {
     '*': 'deny',
     ...servers,
     ...LOOKS,
-    ...(each(['todowrite', 'webfetch', 'websearch'], 'allow') as Rules),
+    ...(each(
+      ['todowrite', 'webfetch', 'websearch', 'skill'],
+      'allow',
+    ) as Rules),
     read: { '*': 'allow', ...secrets },
     // The last rule that fits counts.
     edit: {
@@ -131,6 +140,7 @@ function builderRules(o: Folders, servers: Rules): Rules {
       '*': 'deny',
       [HELPER]: 'allow',
       ...(o.brain ? { [BRAIN_AGENT]: 'allow' } : {}),
+      ...each(o.helpers, 'allow'),
     },
   };
 }
@@ -473,18 +483,27 @@ export function opencodeCli(d: {
       // What the builder noted down is not for who judges its work.
       ...(builds ? [] : worktrees.map((w) => `${w}/.shellie/**`)),
     ];
+    const theirs = builds ? await packageAgents(worktrees) : [];
     const folders: Folders = {
       cwd,
       out,
       worktrees,
       brain: given.brain,
       secrets,
+      helpers: theirs.map((a) => a.name),
     };
     const noPush = pushNowhere(await d.remotes(o.task), d.env);
+    const helper: Rules = {
+      ...builderRules(folders, serverRules),
+      task: 'deny',
+    };
     const rules: Record<string, Rules> = builds
       ? {
           [BUILDER]: builderRules(folders, serverRules),
-          [HELPER]: { ...builderRules(folders, serverRules), task: 'deny' },
+          [HELPER]: helper,
+          ...Object.fromEntries(
+            theirs.map((a) => [a.name, narrowed(helper, a.own)]),
+          ),
           ...(given.brainAgent ? { [BRAIN_AGENT]: brainRules(folders) } : {}),
         }
       : { [REVIEWER]: reviewerRules(folders, look !== undefined) };
@@ -520,6 +539,12 @@ export function opencodeCli(d: {
     const plugin = await put('guard.js', GUARD_SOURCE);
     for (const [name, content] of Object.entries(SEED))
       await put(path.join('opencode', name), content);
+    // As files and not in the configuration, where OpenCode fills in `{env:…}` and `{file:…}`.
+    for (const a of theirs)
+      await put(
+        path.join('opencode', 'agent', `${a.name}.md`),
+        agentFile(a, model),
+      );
     await fs.mkdir(path.join(home, 'home'), { mode: 0o700 });
     if (builds)
       await fs.writeFile(contextOf(o), given.context, { mode: 0o600 });
@@ -548,6 +573,7 @@ export function opencodeCli(d: {
           ? { mcp: withEnvironment(servers, guard.commandEnv) }
           : {}),
       instructions,
+      ...(builds ? { skills: { paths: await packageSkills(worktrees) } } : {}),
       // Nothing is allowed here: the guard puts the rules in.
       permission: deny,
       agent: {

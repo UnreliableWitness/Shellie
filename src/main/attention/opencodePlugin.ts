@@ -68,7 +68,7 @@ export const ShellieAttention = async () => {
 `;
 
 /** A permission entry as a pattern map: a plain action ("allow") becomes `{"*": "allow"}`. */
-const patterns = (v: unknown): Record<string, unknown> =>
+export const patterns = (v: unknown): Record<string, unknown> =>
   isRecord(v) ? v : typeof v === 'string' ? { '*': v } : {};
 
 /** An agent's own rules as OpenCode reads them: its older `tools` switches first, then `permission`; null without any. */
@@ -131,7 +131,7 @@ const LATE: Record<(typeof TOOLS)[number], string> = {
 const TAB_AGENTS = ['build', 'plan'];
 
 /** Whether a top-level key (it may hold `*` and `?`) is about `tool`. */
-const covers = (key: string, tool: string) =>
+export const covers = (key: string, tool: string) =>
   new RegExp(
     `^${key
       .replace(/[.+^${}()|[\]\\]/g, '\\$&')

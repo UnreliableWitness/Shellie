@@ -36,6 +36,7 @@ import {
 import type { discoverSecrets } from '../secrets/discover';
 import type { RunHub } from '../secrets/RunHub';
 import { colorFgBg } from '../services/claudeTheme';
+import { packageRules } from '../services/packageFiles';
 import type { CodexTask } from '../services/codexProfile';
 import type { GitClient } from '../services/GitClient';
 import type { RepoRegistry } from '../services/RepoRegistry';
@@ -113,6 +114,10 @@ export type LaunchContext = {
   /** The brain agent an OpenCode tab gets in its config (opencodeConfigContent). */
   brainAgent?: OpencodeBrainAgent;
 };
+
+/** OpenCode's start context with the rules of the agent packages, which Claude Code loads by itself. */
+const withPackageRules = (context: string, worktree: string): string =>
+  [context, packageRules(worktree)].filter(Boolean).join('\n\n');
 
 /** How one agent is started in a task's tab. */
 type AgentLauncher = {
@@ -536,10 +541,13 @@ export function createAgentLaunch(deps: AgentLaunchDeps) {
             }
           : {}),
         // Claude's start context, as instructions.
-        context: claudeContext(
-          task,
-          prepared.runNames,
-          brain && { name: brain.name, path: brain.path, agent: BRAIN_AGENT },
+        context: withPackageRules(
+          claudeContext(
+            task,
+            prepared.runNames,
+            brain && { name: brain.name, path: brain.path, agent: BRAIN_AGENT },
+          ),
+          terminalWorkspace(task, prepared.def).worktreePath,
         ),
       };
     },
@@ -905,11 +913,14 @@ export function createAgentLaunch(deps: AgentLaunchDeps) {
       copies: prepared.copyEntries
         ? { under: copyRoots(task), entries: prepared.copyEntries }
         : { under: [], entries: [] },
-      context: claudeContext(
-        task,
-        runNames,
-        b && { name: b.name, path: b.path, agent: BRAIN_AGENT },
-        start,
+      context: withPackageRules(
+        claudeContext(
+          task,
+          runNames,
+          b && { name: b.name, path: b.path, agent: BRAIN_AGENT },
+          start,
+        ),
+        cwd,
       ),
       env: {
         ...telemetryEnv(task.id, receiverPort(), usageDir),
