@@ -212,6 +212,11 @@ const RunSchema = z.object({
   draft: z.boolean().optional(),
   /** A run of a bot in shadow: on real work, found by its look, posting nothing (outcome `tried`). */
   shadow: z.boolean().optional(),
+  /**
+   * A try or a practice run that costs a customer nothing until someone posts it, however it ends. Absent on those from
+   * before that rule: what the ledger has of one that failed or was stopped stays (owner, 2026-12-31).
+   */
+  unbilledUntilPosted: z.boolean().optional(),
   /** A limit of the day ended it, or left it no room: its target is still to be done, unless it is `tooBig`. */
   limited: z.boolean().optional(),
   /** With `limited`: the target needs more than the limit gives, so it counts as the target's own failure. */

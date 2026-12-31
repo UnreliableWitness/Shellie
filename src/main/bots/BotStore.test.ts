@@ -39,6 +39,20 @@ beforeEach(async () => {
 });
 afterEach(() => fs.rm(dir, { recursive: true, force: true }));
 
+it('reads a run with a field of a newer Shellie, without that field', async () => {
+  const s = await open();
+  await s.start('p1', { ...run('r1'), try: true });
+  const file = path.join(dir, 'bots.json');
+  const kept = JSON.parse(await fs.readFile(file, 'utf8')) as {
+    projects: { p1: { runs: object[] } };
+  };
+  Object.assign(kept.projects.p1.runs[0], { ofANewerShellie: true });
+  await fs.writeFile(file, JSON.stringify(kept));
+  const again = new BotStore(dir, () => now);
+  expect((await again.load()).recovered).toBe(false);
+  expect(again.runs('p1')).toEqual([{ ...run('r1'), try: true }]);
+});
+
 describe('a change that cannot be written', () => {
   it('leaves everything as it was', async () => {
     const s = await open();
