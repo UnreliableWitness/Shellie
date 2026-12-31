@@ -466,8 +466,9 @@ describe('DreamSetupScreen: steps', () => {
       ['.', /whole repo/],
       ['/etc', /absolute/],
       ['../x', /\.\./],
-      ['.opencode/agents', /OpenCode's own configuration/],
-      ['a/hooks', /hooks folder/],
+      ['.opencode/agents', /an agent's own settings/],
+      ['a/hooks', /folder of hooks/],
+      ['.husky', /folder of hooks/],
     ] as const) {
       await userEvent.clear(field);
       await userEvent.type(field, `${bad}{Enter}`);

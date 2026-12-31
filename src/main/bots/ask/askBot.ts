@@ -7,6 +7,7 @@ import {
   isAskReply,
   type AskReply,
 } from '../../../shared/botAsk';
+import { real } from '../../agents/opencodeUnattended';
 import { BotCallFailed } from '../opencodeBot';
 import { readReport, reportSaid } from '../report';
 import { WRONG_MODEL } from '../run/driver';
@@ -41,7 +42,7 @@ export async function askBot(
   o: AskAbout & { model: string; signal: AbortSignal },
 ): Promise<AskEnd> {
   const work = path.join(d.root, 'work');
-  const out = path.join(d.root, 'out');
+  let out = path.join(d.root, 'out');
   // Nothing of an earlier ask may pass for this one's reply.
   for (const dir of [work, out]) {
     // An agent that was just ended may still hold a file for a moment (Windows).
@@ -53,6 +54,8 @@ export async function askBot(
     });
     await fs.mkdir(dir, { recursive: true });
   }
+  // As the program names it: the prompt says where the report goes.
+  out = real(out);
   // Stopped before the agent started: there is nothing to end.
   if (o.signal.aborted) return { ok: false, reason: 'stopped', stopped: true };
   let said: unknown = null;

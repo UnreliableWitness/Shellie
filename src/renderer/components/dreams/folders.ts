@@ -16,7 +16,7 @@ export function folderProblem(value: string): string | null {
   if (f === '.' || segments.includes('.'))
     return 'Name a folder or file inside the repo: "." would be the whole repo.';
   if (isProtectedPath(f))
-    return "A dream never changes OpenCode's own configuration or a hooks folder.";
+    return "A dream never changes an agent's own settings or a folder of hooks.";
   return 'Use a path inside the repo, such as .apm or AGENTS.md.';
 }
 

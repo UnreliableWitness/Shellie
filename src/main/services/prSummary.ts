@@ -2,7 +2,12 @@ import { CLAUDE_UNATTENDED, PERSON_SETTINGS } from '../agents/claudeUnattended';
 import { COMMENT_WORDS } from '../../shared/commentWords';
 import { PR_JOB_TITLE, type PrSummaryModel } from '../../shared/prDraft';
 import { clip } from '../../shared/text';
-import { UNATTENDED, unattendedEnv } from '../agents/opencodeUnattended';
+import type { PersonRules } from '../agents/opencodePerson';
+import {
+  AS_AGENT,
+  onlyTools,
+  unattendedEnv,
+} from '../agents/opencodeUnattended';
 import type { Turn } from '../sessions/sessionDigest';
 import { opencodePermission } from '../secrets/deny';
 
@@ -112,7 +117,7 @@ export function prSummaryPrompt(c: PrSummaryContext): string {
 
 /** `opencode run` for the headless writer: json events, titled so the task's own sessions leave it out; the prompt goes on stdin. */
 export function prOpencodeArgs(): string[] {
-  return ['run', '--format', 'json', '--title', PR_JOB_TITLE];
+  return ['run', '--format', 'json', ...AS_AGENT, '--title', PR_JOB_TITLE];
 }
 
 /**
@@ -124,28 +129,31 @@ export function prOpencodeEnv(
   folder: string,
   base: Record<string, string> = {},
   denyRead: readonly string[] = [],
+  person?: PersonRules,
 ): Record<string, string> {
   return {
     ...unattendedEnv(folder, base),
-    OPENCODE_CONFIG_CONTENT: JSON.stringify({
-      permission: {
-        edit: 'deny',
-        bash: 'deny',
-        webfetch: 'deny',
-        // A description needs no helper.
-        task: 'deny',
-        // The last matching rule wins: everything may be read but the secret files.
-        ...(denyRead.length > 0
-          ? {
-              read: {
-                '*': 'allow',
-                ...opencodePermission([...denyRead]).read,
-              },
-            }
-          : {}),
-      },
-      ...UNATTENDED,
-    }),
+    OPENCODE_CONFIG_CONTENT: JSON.stringify(
+      onlyTools(
+        {
+          edit: 'deny',
+          bash: 'deny',
+          webfetch: 'deny',
+          // A description needs no helper.
+          task: 'deny',
+          // The last matching rule wins: everything may be read but the secret files.
+          ...(denyRead.length > 0
+            ? {
+                read: {
+                  '*': 'allow',
+                  ...opencodePermission([...denyRead]).read,
+                },
+              }
+            : {}),
+        },
+        person,
+      ),
+    ),
   };
 }
 

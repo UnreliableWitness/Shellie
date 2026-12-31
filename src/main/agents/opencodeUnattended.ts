@@ -1,6 +1,12 @@
 import { realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {
+  narrowed,
+  opens,
+  SettingsRefusal,
+  type PersonRules,
+} from './opencodePerson';
 
 /**
  * What every OpenCode run without a person gets in its inline config, whatever it is for. A person's own terminals and
@@ -15,6 +21,71 @@ export const UNATTENDED = {
 } as const;
 
 /**
+ * The agent that such a run is on OpenCode. Its rules come last, after what the person's settings say for every agent and
+ * for OpenCode's own.
+ */
+const AGENT = 'shellie';
+
+/** Named in the command too: a person's plugin can set another default agent as it loads. */
+export const AS_AGENT = ['--agent', AGENT];
+
+/**
+ * The rules of a run, on that agent only: OpenCode answers each refusal with every rule there is for the tool, and that
+ * stays in the conversation. Nothing is open for another agent.
+ */
+export const asAgent = (permission: Record<string, unknown>, more = {}) => ({
+  permission: { '*': 'deny' },
+  default_agent: AGENT,
+  agent: { [AGENT]: { mode: 'primary', permission, ...more } },
+});
+
+/**
+ * The inline config of a run that has only the tools `permission` opens, beside those to read, load a skill and keep a list
+ * of what to do: a tool that is not named, of the person's own servers and folders too, is not offered. What the person
+ * closes in their own settings stays closed.
+ */
+export function onlyTools(permission: object, person: PersonRules = {}) {
+  const { read = {} } = permission as { read?: unknown };
+  const tools: Record<string, unknown> = {
+    glob: 'allow',
+    grep: 'allow',
+    list: 'allow',
+    skill: 'allow',
+    todowrite: 'allow',
+    ...permission,
+    read:
+      typeof read === 'string'
+        ? read
+        : {
+            '*': 'allow',
+            // OpenCode asks a person about these, and nobody is there.
+            '*.env': 'deny',
+            '*.env.*': 'deny',
+            '*.env.example': 'allow',
+            ...(read as object),
+          },
+  };
+  const only: Record<string, unknown> = {
+    // The last rule that fits wins, so this one goes first.
+    '*': 'deny',
+    ...Object.fromEntries(
+      Object.entries(tools).map(([tool, rule]) => [
+        tool,
+        narrowed(tool, rule, person, { whole: true }),
+      ]),
+    ),
+  };
+  if (opens(tools.edit) && opens(tools.read) && !opens(only.read))
+    throw new SettingsRefusal(
+      'OpenCode was not started: your own settings of OpenCode leave it no file to read',
+    );
+  return {
+    ...asAgent(only),
+    ...UNATTENDED,
+  };
+}
+
+/**
  * The global config folder as OpenCode 1.19.3 computes it on every platform (`xdg-basedir`): `$XDG_CONFIG_HOME`, or
  * `~/.config` when that is unset or empty, joined with `opencode`.
  */
@@ -25,10 +96,13 @@ function opencodeConfigDir(env: NodeJS.ProcessEnv): string {
   );
 }
 
-/** The real path (OpenCode and git report real paths; `/tmp` is `/private/tmp` on macOS), or `p` when it does not exist yet. */
+/**
+ * The real path, as OpenCode and git report it, or `p` when it does not exist yet: `/tmp` is `/private/tmp` on macOS, the
+ * letter case is the disk's, and on Windows there is no short name (`RUNNER~1`).
+ */
 export const real = (p: string): string => {
   try {
-    return realpathSync(p);
+    return realpathSync.native(p);
   } catch {
     return p;
   }

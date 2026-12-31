@@ -14,7 +14,7 @@ import {
   git,
   makeRepo,
 } from '../test-helpers/gitRepo';
-import { PR_DIFF_MAX, prepareRun } from './prepare';
+import { freshFolders, PR_DIFF_MAX, prepareRun } from './prepare';
 
 const item = toItemDetails({
   fields: {
@@ -96,6 +96,15 @@ afterEach(() => {
 });
 
 describe('preparing a run folder', () => {
+  it('names the folder for the answer as it is on the disk', async () => {
+    const link = path.join(path.dirname(root), 'link');
+    fs.mkdirSync(root, { recursive: true });
+    fs.symlinkSync(root, link, 'junction');
+    expect((await freshFolders(link)).out).toBe(
+      path.join(fs.realpathSync.native(root), 'out'),
+    );
+  });
+
   it('lays out the item, the brain, the repos and the items', async () => {
     const f = await prep();
     expect(f.work).toBe(path.join(root, 'work'));

@@ -15,7 +15,10 @@ import {
 } from '../agents/claudeOutput';
 import { opencodeResultWithSession } from '../brain/opencodeResult';
 import type { Platform } from '../platform/Platform';
-import { type runWithInput } from '../agents/run';
+import { personRules, SettingsRefusal } from '../agents/opencodePerson';
+import { unattendedEnv } from '../agents/opencodeUnattended';
+import { guardedRun } from '../agents/opencodeWriteGuard';
+import { programMissing, type runWithInput } from '../agents/run';
 import {
   CLAUDE_DREAM_ENV,
   claudeDreamArgs,
@@ -155,17 +158,38 @@ async function opencodeCall(d: DreamCallDeps, o: DreamCall): Promise<string[]> {
     undefined,
     dreamArgs(o.model, o.what, o.project),
   );
-  const env = dreamEnv(cmd.env ?? {}, {
-    model: o.model,
-    worktree: o.worktree,
-    dataDir: o.dataDir,
-    readOnlyWorktree: o.readOnlyWorktree === true,
-    ...(o.brainWorktree === undefined
-      ? {}
-      : { brainWorktree: o.brainWorktree }),
-    ...(o.brainPagesOnly ? { brainPagesOnly: true } : {}),
-  });
-  const stdout = await dreamProcess(d, cmd, env, 'OpenCode', o);
+  let env: Record<string, string>;
+  try {
+    const base = cmd.env ?? {};
+    const person = await personRules(d, {
+      cwd: o.worktree,
+      env: unattendedEnv(o.worktree, base),
+      signal: o.signal,
+    });
+    env = dreamEnv(base, {
+      person,
+      model: o.model,
+      worktree: o.worktree,
+      dataDir: o.dataDir,
+      readOnlyWorktree: o.readOnlyWorktree === true,
+      ...(o.brainWorktree === undefined
+        ? {}
+        : { brainWorktree: o.brainWorktree }),
+      ...(o.brainPagesOnly ? { brainPagesOnly: true } : {}),
+    });
+  } catch (e) {
+    if (o.signal.aborted) throw new DreamStopped();
+    if (e instanceof SettingsRefusal || programMissing(e))
+      throw new DreamFailed(runReason(e, o.timeoutMs, 'OpenCode'));
+    throw e;
+  }
+  const stdout = await dreamProcess(
+    { ...d, run: guardedRun(d.run) },
+    cmd,
+    env,
+    'OpenCode',
+    o,
+  );
   const session = sessionOf(stdout);
   return otherModels(session ? await d.sessionModels(session) : [], o.model);
 }

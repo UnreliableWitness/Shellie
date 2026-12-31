@@ -57,6 +57,9 @@ import { samePath } from '../paths';
 import { configFlags, type GitClient } from '../services/GitClient';
 import { GIT_TOUCHED, isOwnWorktree } from '../services/gitFiles';
 import { changedLinks, removeLinks } from '../services/links';
+import { personRules, SettingsRefusal } from '../agents/opencodePerson';
+import { unattendedEnv } from '../agents/opencodeUnattended';
+import { guardedRun, UnguardedRun } from '../agents/opencodeWriteGuard';
 import { programMissing, timedOut, type runWithInput } from '../agents/run';
 import type { DreamStore } from './DreamStore';
 import { DREAM_READ_TIMEOUT_MS, proposalDiff, proposalFile } from './dreamDiff';
@@ -1436,10 +1439,20 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
         undefined,
         dreamArgs(model, 'test', project),
       );
-      const env = dreamEnv(cmd.env ?? {}, { model, worktree: cwd, dataDir });
       let stdout: string;
       try {
-        stdout = await d.run(
+        const base = cmd.env ?? {};
+        const person = await personRules(d, {
+          cwd,
+          env: unattendedEnv(cwd, base),
+        });
+        const env = dreamEnv(base, {
+          person,
+          model,
+          worktree: cwd,
+          dataDir,
+        });
+        stdout = await guardedRun(d.run)(
           { ...cmd, env },
           {
             cwd,
@@ -1450,6 +1463,8 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           },
         );
       } catch (e) {
+        if (e instanceof UnguardedRun || e instanceof SettingsRefusal)
+          return { message: e.message };
         if (programMissing(e)) return { message: 'OpenCode was not found' };
         if (timedOut(e)) return { message: 'The test timed out' };
         return { message: `${model} did not answer` };

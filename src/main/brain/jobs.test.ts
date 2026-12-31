@@ -1,3 +1,4 @@
+import { rulesIn } from '../test-helpers/opencodeRules';
 import { CLAUDE_UNATTENDED } from '../agents/claudeUnattended';
 import { existsSync } from 'node:fs';
 import {
@@ -20,7 +21,8 @@ import {
   opencodeAsk,
 } from './templates';
 import { decide } from '../test-helpers/opencodeRules';
-import { unattendedEnv } from '../agents/opencodeUnattended';
+import { loadsGuard } from '../test-helpers/writeGuard';
+import { onlyTools, unattendedEnv } from '../agents/opencodeUnattended';
 import { ExitError } from '../agents/run';
 import {
   BrainJobRunner,
@@ -79,10 +81,10 @@ function runner(over: Partial<BrainJobDeps> = {}) {
         env: {},
       }),
     },
-    run: ((cmd, o) => {
+    run: loadsGuard((cmd, o) => {
       calls.push({ cmd, cwd: o.cwd, input: o.input, env: o.env });
       return run(cmd, o);
-    }) as BrainJobDeps['run'],
+    }),
     env: (id) => ({ BRAIN: id }),
     usedToday: () => tokens,
     cap: () => 500_000,
@@ -960,12 +962,9 @@ const oc = (text: string, id = 'ses_1') =>
     .join('\n');
 const RULES = (() => {
   const p = brainOpencodePermission();
-  return JSON.stringify({
-    permission: { ...p, edit: { ...p.edit, ...JOB_CLOSED }, task: 'deny' },
-    snapshot: false,
-    lsp: false,
-    formatter: false,
-  });
+  return JSON.stringify(
+    onlyTools({ ...p, edit: { ...p.edit, ...JOB_CLOSED }, task: 'deny' }),
+  );
 })();
 
 describe('opencodeJobArgs and opencodeJobEnv', () => {
@@ -974,6 +973,8 @@ describe('opencodeJobArgs and opencodeJobEnv', () => {
       'run',
       '--format',
       'json',
+      '--agent',
+      'shellie',
       '--title',
       'Shellie brain job: capture',
       '-m',
@@ -983,6 +984,8 @@ describe('opencodeJobArgs and opencodeJobEnv', () => {
       'run',
       '--format',
       'json',
+      '--agent',
+      'shellie',
       '--title',
       'Shellie brain job: lint',
     ]);
@@ -1058,9 +1061,7 @@ describe('jobs on the brain agent', () => {
       for (const t of ['Edit', 'Write'])
         for (const at of [n, `${n}/**`, `**/${n}`, `**/${n}/**`])
           expect(deny).toContain(`${t}(${at})`);
-    const { edit } = JSON.parse(
-      opencodeJobEnv('/b', {}).OPENCODE_CONFIG_CONTENT,
-    ).permission;
+    const { edit } = rulesIn(opencodeJobEnv('/b', {}).OPENCODE_CONFIG_CONTENT);
     // OpenCode looks at the case, where a disk may not.
     for (const p of [
       '.opencode/plugin/x.js',
@@ -1131,11 +1132,16 @@ describe('jobs on the brain agent', () => {
     expect(job.agent).toBe('opencode');
     await idle(r, 'b1');
     expect(calls).toHaveLength(2);
-    expect(calls[0].cmd).toEqual({
+    expect(calls[0].cmd).toMatchObject({
       command: 'opencode',
       args: opencodeJobArgs('capture', 'opencode/big-pickle'),
-      env: {},
     });
+    // Shellie's guard holds it to the same rules (`opencodeWriteGuard.ts`).
+    const { plugin, ...config } = JSON.parse(
+      calls[0].cmd.env!.OPENCODE_CONFIG_CONTENT,
+    );
+    expect(plugin).toHaveLength(1);
+    expect(JSON.stringify(config)).toBe(RULES);
     expect(calls[0].input).toBe(opencodeAsk('capture', 'sources/x.md'));
     expect(calls[0].env).toEqual({
       ...unattendedEnv(dirs.b1),

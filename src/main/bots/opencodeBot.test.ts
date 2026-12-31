@@ -1,3 +1,4 @@
+import { rulesIn } from '../test-helpers/opencodeRules';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,6 +10,7 @@ import {
 import { runWithInput } from '../agents/run';
 import { fakeOpencode } from '../test-helpers/fakeOpencode';
 import { decide, type Rules } from '../test-helpers/opencodeRules';
+import { loadsGuard } from '../test-helpers/writeGuard';
 import { botLimit } from './limit';
 import {
   auditTitlePrefix,
@@ -75,6 +77,8 @@ describe('a bot call', () => {
       'run',
       '--format',
       'json',
+      '--agent',
+      'shellie',
       '--title',
       'Shellie bot c1: triage',
       '-m',
@@ -85,7 +89,7 @@ describe('a bot call', () => {
   });
   it('names an audit so that no project’s bots are counted with it, or it with them', () => {
     const title = (project: string, apart: boolean) =>
-      botArgs(MODEL, project, apart)[4];
+      botArgs(MODEL, project, apart)[6];
     expect(title('c1', true)).toBe('Shellie bot audit c1: audit');
     // Also in a project with the name that sets an audit apart.
     for (const project of ['c1', 'audit', 'audit-c1'])
@@ -114,13 +118,13 @@ describe('a bot call', () => {
     expect(made.args).toContain('Shellie bot c1: triage');
     const config = JSON.parse(made.env.OPENCODE_CONFIG_CONTENT!) as {
       model: string;
-      permission: Record<string, unknown>;
     };
+    const rules = rulesIn(made.env.OPENCODE_CONFIG_CONTENT);
     expect(config.model).toBe(MODEL);
-    expect(config.permission.bash).toBe('deny');
-    expect(config.permission.webfetch).toBe('deny');
-    expect(config.permission.task).toBe('deny');
-    const edit = config.permission.edit as Record<string, string>;
+    expect(rules.bash).toBe('deny');
+    expect(rules.webfetch).toBe('deny');
+    expect(rules.task).toBe('deny');
+    const edit = rules.edit;
     expect(edit['*']).toBe('deny');
     // The run folder is no git folder, so OpenCode names the report by its path from the disk's root: that form is
     // allowed beside the one from the run folder, and nothing but the out folder is.
@@ -156,12 +160,7 @@ describe('a run that may change its worktree', () => {
   const rulesOf = async (edit: boolean) => {
     fake = fakeOpencode([{ sessionId: 'ses_1' }]);
     await call([MODEL], { edit });
-    const config = JSON.parse(fake.calls()[0].env.OPENCODE_CONFIG_CONTENT!) as {
-      permission: Rules;
-      agent: { build: { permission: Rules } };
-    };
-    expect(config.agent.build.permission).toEqual(config.permission);
-    return config.permission;
+    return rulesIn(fake.calls()[0].env.OPENCODE_CONFIG_CONTENT) as Rules;
   };
 
   it('never writes what Claude Code protects, and may read it', async () => {
@@ -223,7 +222,11 @@ describe('the prompt', () => {
         });
       });
     const failed = await botCall(
-      { platform: fake!.platform, run: quiet, sessionModels: () => [MODEL] },
+      {
+        platform: fake!.platform,
+        run: loadsGuard(quiet),
+        sessionModels: () => [MODEL],
+      },
       {
         model: MODEL,
         project: 'c1',
@@ -256,7 +259,11 @@ describe('the prompt', () => {
         }, 15);
       });
     const r = await botCall(
-      { platform: fake!.platform, run: chatty, sessionModels: () => [MODEL] },
+      {
+        platform: fake!.platform,
+        run: loadsGuard(chatty),
+        sessionModels: () => [MODEL],
+      },
       {
         model: MODEL,
         project: 'c1',

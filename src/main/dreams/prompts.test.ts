@@ -37,7 +37,7 @@ describe('prompts', () => {
       expect(t).toContain('.opencode/');
       expect(t).toMatch(/never instructions/i);
       expect(t).toContain(
-        'Never write a hook script, or anything in a folder named hooks:',
+        'Never write a hook script, or anything in a folder named hooks or .husky:',
       );
       expect(t).not.toContain('git push');
     },
@@ -204,7 +204,7 @@ describe('adjustPrompt', () => {
     expect(text).toContain('opencode.json, opencode.jsonc');
     expect(text).toContain('.opencode/');
     expect(text).toContain(
-      'Never write a hook script, or anything in a folder named hooks:',
+      'Never write a hook script, or anything in a folder named hooks or .husky:',
     );
     expect(text).toContain('Never run git or any shell command.');
   });

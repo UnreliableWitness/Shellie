@@ -1,3 +1,5 @@
+import { withSettings } from '../../test-helpers/writeGuard';
+import { rulesIn } from '../../test-helpers/opencodeRules';
 import { skillAsked } from '../../test-helpers/skillAsked';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -137,7 +139,6 @@ function setup(
     git: hooksGit,
     brainDir: () => dir,
     now: () => NOW,
-    opencodeConfigs: () => [],
   });
   const calls: {
     args: string[];
@@ -161,7 +162,7 @@ function setup(
         env: {},
       }),
     },
-    run: (async (cmd, o) => {
+    run: withSettings((async (cmd, o) => {
       const at = cmd.args.indexOf('--settings');
       calls.push({
         args: cmd.args,
@@ -179,7 +180,7 @@ function setup(
         result,
         session_id: 's1',
       });
-    }) as BrainJobDeps['run'],
+    }) as BrainJobDeps['run']),
     env: () => ({}),
     usedToday: () => 0,
     cap: () => 500_000,
@@ -323,19 +324,8 @@ describe('a relate pass with a stand-in agent', () => {
     const t = setup(async () => answer(GOOD), { agent: () => 'opencode' });
     t.ask();
     await t.done();
-    const config = JSON.parse(
-      t.calls[0].env?.OPENCODE_CONFIG_CONTENT ?? '{}',
-    ) as { permission: Record<string, Record<string, string> | string> };
-    const p = config.permission;
-    expect(p.edit).toMatchObject({
-      '*': 'deny',
-      'brain/project-relations.json': 'deny',
-    });
-    expect(Object.values(p.edit as object).every((v) => v === 'deny')).toBe(
-      true,
-    );
-    expect((p.bash as Record<string, string>)['*']).toBe('deny');
-    expect((p.bash as Record<string, string>)['git diff*']).toBe('deny');
+    const p = rulesIn(t.calls[0].env?.OPENCODE_CONFIG_CONTENT);
+    expect(p).toMatchObject({ edit: 'deny', bash: 'deny' });
     expect(p.task).toBe('deny');
     expect((p.read as Record<string, string>)['**/.env']).toBe('deny');
     expect(p.external_directory).toMatchObject({
@@ -761,13 +751,8 @@ describe('the pass’s input and rights', () => {
   });
 
   it('lets OpenCode write nothing, run nothing, and read only the folders outside the brain', () => {
-    const p = relateOpencodePermission(INPUT, {
-      edit: ['own/**'],
-      bash: ['npm*'],
-    });
-    expect(Object.values(p.edit).every((v) => v === 'deny')).toBe(true);
-    expect(p.edit['own/**']).toBe('deny');
-    expect(p.bash['npm*']).toBe('deny');
+    const p = relateOpencodePermission(INPUT);
+    expect(p).toMatchObject({ edit: 'deny', bash: 'deny' });
     // OpenCode matches paths with forward slashes, on Windows too.
     const api = apiRepo.replace(/\\/g, '/');
     expect(p.external_directory).toEqual({

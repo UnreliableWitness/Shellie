@@ -1,6 +1,15 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { expect, it } from 'vitest';
 import { decide } from '../test-helpers/opencodeRules';
-import { DENY_GIT, DENY_OPENCODE, inEveryCase } from './opencodeUnattended';
+import {
+  DENY_GIT,
+  DENY_OPENCODE,
+  inEveryCase,
+  onlyTools,
+  real,
+} from './opencodeUnattended';
 
 const SPELLINGS = [
   '.git',
@@ -60,4 +69,48 @@ it('closes OpenCode’s own files in every letter case, at any depth, and nothin
     'src/opencode/x.json',
   ])
     expect(decide(rules, 'edit', p), p).toBe('allow');
+});
+
+it('opens only the tools it is given, beside those to read', () => {
+  const { permission } = onlyTools({
+    edit: 'deny',
+    bash: { 'git log*': 'allow' },
+  }).agent.shellie;
+  for (const t of ['mine_look', 'own', 'webfetch', 'task'])
+    expect(decide(permission, t, 'x'), t).toBe('deny');
+  expect(decide(permission, 'external_directory', '/x/*')).toBe('deny');
+  for (const t of ['read', 'glob', 'grep', 'list', 'skill'])
+    expect(decide(permission, t, 'a.md'), t).toBe('allow');
+  expect(decide(permission, 'read', 'a/.env')).toBe('deny');
+  expect(decide(permission, 'bash', 'git log -1')).toBe('allow');
+  expect(decide(permission, 'bash', 'ls')).toBe('deny');
+  expect(
+    decide(onlyTools({ read: 'deny' }).agent.shellie.permission, 'read', 'a'),
+  ).toBe('deny');
+});
+
+it('gives a real path as the disk spells it', () => {
+  const root = fs.realpathSync.native(
+    fs.mkdtempSync(path.join(os.tmpdir(), 'shellie-real-')),
+  );
+  try {
+    fs.mkdirSync(path.join(root, 'Data'));
+    const other = path.join(root, 'data');
+    // On a disk that tells letter case apart there is no such folder.
+    expect(real(other)).toBe(
+      fs.existsSync(other) ? path.join(root, 'Data') : other,
+    );
+    expect(real(path.join(root, 'none'))).toBe(path.join(root, 'none'));
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('does not start a run that would write without reading', () => {
+  const job = (every: unknown) =>
+    onlyTools({ edit: { '*': 'allow' } }, { every });
+  for (const every of ['ask', { read: 'deny' }])
+    expect(() => job(every)).toThrow('leave it no file to read');
+  expect(() => job({ '*': 'ask', read: 'allow' })).not.toThrow();
+  expect(() => onlyTools({ edit: 'deny' }, { every: 'ask' })).not.toThrow();
 });

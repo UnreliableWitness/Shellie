@@ -1,12 +1,22 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import {
   CLAUDE_PROTECTED,
   CLAUDE_PROTECTED_FOLDERS,
 } from '../../shared/claudeProtected';
 import { runWithInput } from '../agents/run';
+import { BrainJobRunner } from '../brain/jobs';
+import { templateFiles } from '../brain/templates';
 import { unattendedConfig } from '../dreams/dreamGit';
 import { dreamCall } from '../dreams/dreamRun';
 import { createPlatform } from '../platform';
@@ -20,6 +30,8 @@ import {
 } from '../test-helpers/gitRepo';
 import { ownOpencodeHome } from '../test-helpers/opencodeHome';
 import { fakeModel, type Tool } from '../test-helpers/opencodeModel';
+import { testPlatform } from '../test-helpers/shell';
+import { withSettings } from '../test-helpers/writeGuard';
 import { collectFix } from './fix/prepare';
 import { botCall } from './opencodeBot';
 
@@ -32,6 +44,10 @@ import { botCall } from './opencodeBot';
  */
 const BIN = process.env.SHELLIE_OPENCODE_PROBE ?? '';
 const REFUSED = 'The user has specified a rule which prevents you';
+/** Of Shellie's own guard, for what OpenCode's rules do not look at. */
+const GUARDED = 'Shellie does not allow this: ';
+const isRefused = (said: string) =>
+  said.includes(REFUSED) || said.includes(GUARDED);
 const model = fakeModel();
 
 describe.skipIf(!BIN)('the OpenCode of this computer', () => {
@@ -161,7 +177,7 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     const yes = ['my.npmrc', '.npmrc.md', 'src/vscode/x.ts', '.gitignore'];
     const said = await answers('m1', [...no, ...yes].map(write));
     expect(said).toHaveLength(no.length + yes.length);
-    expect(no.filter((_, i) => !said[i].includes(REFUSED))).toEqual([]);
+    expect(no.filter((_, i) => !isRefused(said[i]))).toEqual([]);
     expect((await collect()).files).toEqual([...yes].sort());
   }, 120_000);
 
@@ -172,12 +188,7 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
       patch('*** Delete File: .yarnrc'),
       patch('*** Add File: c.txt', '+x'),
     ]);
-    expect(said.map((s) => s.includes(REFUSED))).toEqual([
-      true,
-      true,
-      true,
-      false,
-    ]);
+    expect(said.map(isRefused)).toEqual([true, true, true, false]);
     expect(await collect()).toMatchObject({ files: ['c.txt'], left: [] });
   }, 120_000);
 
@@ -194,8 +205,8 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     ];
     const no = names.flatMap((n) => [`sub/${n}/config`, `${n}/config`, n]);
     const said = await answers('m1', [...no, 'a/b.txt'].map(write));
-    expect(no.filter((_, i) => !said[i].includes(REFUSED))).toEqual([]);
-    expect(said.at(-1)).not.toContain(REFUSED);
+    expect(no.filter((_, i) => !isRefused(said[i]))).toEqual([]);
+    expect(isRefused(said.at(-1)!)).toBe(false);
     const data = path.join(root, 'home', '.local', 'share', 'opencode');
     expect(fs.existsSync(data)).toBe(true);
     expect(fs.existsSync(path.join(data, 'snapshot'))).toBe(false);
@@ -220,24 +231,16 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
       });
     for (const call of [undefined, dream]) {
       const said = await answers('m1', [...no, 'opencode.md'].map(write), call);
-      expect(no.filter((_, i) => !said[i].includes(REFUSED))).toEqual([]);
-      expect(said.at(-1)).not.toContain(REFUSED);
+      expect(no.filter((_, i) => !isRefused(said[i]))).toEqual([]);
+      expect(isRefused(said.at(-1)!)).toBe(false);
       expect(fs.existsSync(path.join(work, '.opencode'))).toBe(false);
     }
   }, 120_000);
 
-  it('puts back a name in another case, which its rules only refuse on Windows', async () => {
+  it('refuses a name in another case, on every system', async () => {
     const said = await answers('m1', [write('sub/.NPMRC'), write('c.txt')]);
-    expect(said.map((s) => s.includes(REFUSED))).toEqual([
-      process.platform === 'win32',
-      false,
-    ]);
-    const got = await collect();
-    expect(got.files).toEqual(['c.txt']);
-    expect(got.left).toEqual(
-      process.platform === 'win32' ? [] : ['sub/.NPMRC'],
-    );
-    expect(fs.existsSync(path.join(work, 'sub', '.NPMRC'))).toBe(false);
+    expect(said.map(isRefused)).toEqual([true, false]);
+    expect(await collect()).toMatchObject({ files: ['c.txt'], left: [] });
   }, 120_000);
 
   it('a dream writes in its own worktree only, also where the repository holds a link', async () => {
@@ -279,4 +282,221 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     expect(fs.readFileSync(path.join(wt, 'plain.md'), 'utf8')).toBe('x\n');
     expect(fs.readFileSync(path.join(wt, 'linked.md'), 'utf8')).toBe('x\n');
   }, 120_000);
+
+  describe('where a patch moves a file to', () => {
+    let at: string;
+    let data: string;
+    let brain: string;
+    beforeEach(() => {
+      const top = path.join(root, 'fix');
+      at = path.join(top, 'work');
+      data = path.join(top, 'out');
+      brain = path.join(top, 'brain');
+      fs.mkdirSync(path.join(top, 'else'));
+      fs.mkdirSync(brain);
+      for (const f of templateFiles('T')) {
+        const file = path.join(brain, f.path);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, f.content);
+      }
+      git(brain, 'init', '-q', '-b', 'main');
+      for (const d of [at, data, brain]) {
+        fs.mkdirSync(path.join(d, 'wiki'), { recursive: true });
+        fs.symlinkSync(
+          path.join(top, 'else'),
+          path.join(d, 'wiki', 'out'),
+          process.platform === 'win32' ? 'junction' : 'dir',
+        );
+      }
+    });
+
+    const job = async (run = runWithInput) => {
+      const r = new BrainJobRunner({
+        platform: { ...testPlatform(), ...opencode('gpt-5').platform },
+        run,
+        env: () => ({}),
+        usedToday: () => 0,
+        cap: () => 1_000_000,
+        brainDir: () => brain,
+        model: () => 'sonnet',
+        agent: () => 'opencode',
+        opencodeModel: () => 'lab/gpt-5',
+        ready: () => true,
+        onChange: () => undefined,
+        commit: async () => undefined,
+        beforeJob: async () => undefined,
+        promptFor: async () => '/lint',
+      } as ConstructorParameters<typeof BrainJobRunner>[0]);
+      const j = r.enqueue('b1', 'lint', null);
+      await vi.waitFor(() => expect(j.endedAt).not.toBeNull(), {
+        timeout: 80_000,
+      });
+      r.stop();
+      return j.error;
+    };
+    const jobDone = async () => expect(await job()).toBeNull();
+    const dream =
+      (over: { readOnlyWorktree?: true; brainPagesOnly?: true } = {}) =>
+      () =>
+        dreamCall(opencode('gpt-5'), {
+          ...asked('gpt-5'),
+          what: 'propose',
+          project: 'p1',
+          worktree: at,
+          dataDir: data,
+          brainWorktree: brain,
+          ...over,
+        });
+    const bot = (edit: boolean) => () =>
+      botCall(opencode('gpt-5'), {
+        ...asked('gpt-5'),
+        work: at,
+        out: data,
+        edit,
+      });
+
+    const EVERY = [
+      '.opencode/plugin/x.js',
+      '.OpenCode/plugin/x.js',
+      '.git/x',
+      '../else/x.md',
+      'wiki/out/x.md',
+    ];
+    const KINDS: [
+      string,
+      () => Promise<unknown>,
+      { in: () => string; no: string[]; yes: string[] },
+    ][] = [
+      [
+        'a brain job',
+        jobDone,
+        {
+          in: () => brain,
+          no: ['sources/x.md', 'wiki/way-x.md', '.claude/x.md', '.mcp.json'],
+          yes: ['wiki/new/x.md'],
+        },
+      ],
+      [
+        'a dream',
+        dream(),
+        {
+          in: () => at,
+          no: [
+            'sub/hooks/x',
+            '.husky/x',
+            'sub/.claude/settings.local.json',
+            '../brain/sources/x.md',
+            '../brain/index2.md',
+            '../brain/wiki/out/x.md',
+          ],
+          yes: ['src/x.md', '../data/x.md', '../brain/wiki/x.md'],
+        },
+      ],
+      [
+        'an ask about a dream',
+        dream({ brainPagesOnly: true }),
+        {
+          in: () => data,
+          no: ['../work/src/x.md', '../brain/sources/x.md'],
+          yes: ['x.md', '../brain/wiki/x.md'],
+        },
+      ],
+      [
+        'the check of a dream',
+        dream({ readOnlyWorktree: true }),
+        {
+          in: () => data,
+          no: ['../work/src/x.md', '../brain/wiki/x.md'],
+          yes: ['x.md'],
+        },
+      ],
+      [
+        'a bot that changes files',
+        bot(true),
+        {
+          in: () => at,
+          no: ['sub/.npmrc', 'sub/.NPMRC', '.husky/x', '../brain/wiki/x.md'],
+          yes: ['src/x.md'],
+        },
+      ],
+      [
+        'a bot that writes a report',
+        bot(false),
+        {
+          in: () => data,
+          no: ['../work/src/x.md', '../brain/wiki/x.md'],
+          yes: ['x.md'],
+        },
+      ],
+    ];
+    it.each(KINDS)(
+      'is held to the rules of %s',
+      async (_, call, o) => {
+        const from = o.in();
+        const no = [...EVERY, ...o.no];
+        const all = [...no, ...o.yes].map((to) =>
+          path.join(from, to.replace('../data/', '../out/')),
+        );
+        // A plain patch first.
+        const own = path.join(from, 'own.md');
+        all.forEach((_to, i) =>
+          fs.writeFileSync(path.join(from, `m${i}.md`), 'a\n'),
+        );
+        const said = await answers(
+          'gpt-5',
+          [
+            patch(`*** Add File: ${own}`, '+x'),
+            ...all.map((to, i) =>
+              patch(
+                `*** Update File: ${path.join(from, `m${i}.md`)}`,
+                `*** Move to: ${to}`,
+                '@@',
+                '-a',
+                '+b',
+              ),
+            ),
+          ],
+          call,
+        );
+        expect(said).toHaveLength(all.length + 1);
+        expect(fs.existsSync(own)).toBe(true);
+        const refused = said.slice(1).map((t) => t.includes(GUARDED));
+        expect(all.filter((_to, i) => refused[i])).toEqual(
+          all.slice(0, no.length),
+        );
+        // Short, with none of the rules.
+        for (const t of said.filter((x) => x.includes(GUARDED)))
+          expect(t.length).toBeLessThan(150);
+        expect(all.map((to) => fs.existsSync(to))).toEqual(
+          all.map((_to, i) => i >= no.length),
+        );
+        expect(
+          all.map((_to, i) => fs.existsSync(path.join(from, `m${i}.md`))),
+        ).toEqual(all.map((_to, i) => i < no.length));
+      },
+      120_000,
+    );
+
+    it('fails a run whose guard did not load, with nothing written', async () => {
+      model.play([
+        { tools: [patch('*** Add File: wiki/x.md', '+x')] },
+        { text: 'done' },
+      ]);
+      const error = await job(
+        withSettings((cmd, o) => {
+          const { plugin, ...rest } = JSON.parse(
+            cmd.env!.OPENCODE_CONFIG_CONTENT,
+          );
+          expect(plugin).toHaveLength(1);
+          const env = {
+            ...cmd.env,
+            OPENCODE_CONFIG_CONTENT: JSON.stringify(rest),
+          };
+          return runWithInput({ ...cmd, env }, o);
+        }),
+      );
+      expect(error).toContain('without Shellie’s guard');
+      expect(fs.existsSync(path.join(brain, 'wiki', 'x.md'))).toBe(false);
+    }, 120_000);
+  });
 });

@@ -14,11 +14,7 @@ import {
 } from '../../../shared/projectRelations';
 import type { TelemetryProps } from '../../../shared/telemetry';
 import type { GitClient } from '../../services/GitClient';
-import {
-  askOpencodePermission,
-  opencodeConfigFiles,
-  opencodeRulePatterns,
-} from '../ask';
+import { askOpencodePermission } from '../ask';
 import { answerJobs } from '../answerJobs';
 import { withBrainGit } from '../gitMutex';
 import { pageTitle } from '../indexPage';
@@ -54,11 +50,9 @@ const scopeOf = (pages: readonly string[]) => [PAGE_LINKS_FILE, ...pages];
 const NO_BATCH = 'This batch’s pages could not be read; nothing ran.';
 
 /** OpenCode's permission for a link run: nothing read, listed, searched, edited, run or fetched. */
-export function linkOpencodePermission(
-  own: Parameters<typeof askOpencodePermission>[0] = { edit: [], bash: [] },
-) {
+export function linkOpencodePermission() {
   return {
-    ...askOpencodePermission(own),
+    ...askOpencodePermission(),
     read: 'deny' as const,
     glob: 'deny' as const,
     grep: 'deny' as const,
@@ -159,11 +153,8 @@ export function createLinkHooks(d: {
   /** The brain's record or pages changed (a batch was kept, a pass ended): main broadcasts `brain:changed`. */
   changed?: (brainId: string) => void;
   now?: () => Date;
-  /** The OpenCode configs whose rule patterns a run's rules name (`opencodeConfigFiles`); tests give none. */
-  opencodeConfigs?: (brainDir: string) => string[];
 }) {
   const now = d.now ?? (() => new Date());
-  const configs = d.opencodeConfigs ?? ((dir) => opencodeConfigFiles(dir));
   const jobs = answerJobs<Before>({
     git: d.git,
     kind: 'link',
@@ -271,7 +262,6 @@ export function createLinkHooks(d: {
       const input = linkJobInput(job);
       if (!input) throw new Error(NO_BATCH);
       const dir = d.brainDir(job.brainId);
-      const own = await opencodeRulePatterns(configs(dir));
       const { brain, read } = await withBrainGit(dir, async () => ({
         brain: await snapshot(d.git, dir, [], scopeOf(input.pages)),
         read: await readLinkPages(dir),
@@ -293,7 +283,7 @@ export function createLinkHooks(d: {
           // CLI on 2026-12-22: `--tools ""` gives none, and the /link command still expands).
           claudeTools: '',
           claudeFlags: [],
-          opencodePermission: linkOpencodePermission(own),
+          opencodePermission: linkOpencodePermission(),
         },
       });
       return `/link ${JSON.stringify({

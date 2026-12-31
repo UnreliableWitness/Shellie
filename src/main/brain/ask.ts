@@ -1,7 +1,4 @@
-import { promises as fs } from 'node:fs';
 import { errorMessage } from '../../shared/errors';
-import os from 'node:os';
-import path from 'node:path';
 import {
   askPrompt,
   BRAIN_JOB_TITLE,
@@ -24,25 +21,29 @@ import {
   opencodeStep,
   progressLog,
 } from '../ask/steps';
-import { parseJsonc } from '../jsonc';
 import { programMissing } from '../agents/run';
 import {
   CLAUDE_UNATTENDED,
   denyRulesIn,
   PERSON_SETTINGS,
 } from '../agents/claudeUnattended';
-import { UNATTENDED, unattendedEnv } from '../agents/opencodeUnattended';
+import { personRules } from '../agents/opencodePerson';
+import {
+  AS_AGENT,
+  onlyTools,
+  unattendedEnv,
+} from '../agents/opencodeUnattended';
 import { pluginRefusal } from '../bots/implement/opencodePlugins';
 import { askGiven } from './askGiven';
 import {
   claudeSkillInput,
+  opencodeFailure,
   opencodeFailureOf,
   withSettingsFile,
   type BrainJobDeps,
 } from './jobs';
 import { opencodeResultWithSession } from './opencodeResult';
 import { recordRun, type RunRecorder } from './runRecorder';
-import { brainOpencodePermission } from './templates';
 
 /** The only tools an ask run has on Claude Code: it can read the brain and nothing else. */
 const ASK_TOOLS = 'Read,Glob,Grep';
@@ -87,6 +88,7 @@ export function askOpencodeArgs(
     'run',
     '--format',
     'json',
+    ...AS_AGENT,
     '--title',
     `${BRAIN_JOB_TITLE}: ask`,
     ...(m ? ['-m', m] : []),
@@ -94,105 +96,18 @@ export function askOpencodeArgs(
   ];
 }
 
-type RulePatterns = { edit: string[]; bash: string[] };
-
 /**
  * A question's rules on OpenCode: nothing is edited, no command runs, and the tools that reach outside the brain
- * (web, subagents) are taken away. OpenCode merges this with every other config it loads, where a rule for a
- * narrower pattern (`git status*`: allow) wins over `*`, so every pattern those rules name is denied by name too:
- * Shellie's own (brainOpencodePermission) and `own`, the ones found in the configs (opencodeRulePatterns).
- * Verified on OpenCode 1.19.3: with `*` alone `git status` still ran; `tools: false` changes nothing.
+ * (web, subagents) are taken away.
  */
-export function askOpencodePermission(
-  own: RulePatterns = { edit: [], bash: [] },
-): {
-  edit: Record<string, 'deny'>;
-  bash: Record<string, 'deny'>;
-  webfetch: 'deny';
-  websearch: 'deny';
-  codesearch: 'deny';
-  task: 'deny';
-} {
-  const brain = brainOpencodePermission();
-  const denied = (patterns: string[]): Record<string, 'deny'> =>
-    Object.fromEntries(['*', ...patterns].map((p) => [p, 'deny' as const]));
-  return {
-    edit: denied([...Object.keys(brain.edit), ...own.edit]),
-    bash: denied([...Object.keys(brain.bash), ...own.bash]),
-    webfetch: 'deny',
-    websearch: 'deny',
-    codesearch: 'deny',
-    task: 'deny',
-  };
-}
-
-/** Every config file an OpenCode run in the brain's folder loads: the brain's own, then the person's. */
-export function opencodeConfigFiles(
-  brainDir: string,
-  env: Record<string, string | undefined> = process.env,
-  home: string = os.homedir(),
-): string[] {
-  const global = path.join(
-    env.XDG_CONFIG_HOME || path.join(home, '.config'),
-    'opencode',
-  );
-  return [
-    path.join(brainDir, 'opencode.json'),
-    path.join(brainDir, 'opencode.jsonc'),
-    path.join(brainDir, '.opencode', 'opencode.json'),
-    path.join(brainDir, '.opencode', 'opencode.jsonc'),
-    path.join(global, 'opencode.json'),
-    path.join(global, 'opencode.jsonc'),
-    ...(env.OPENCODE_CONFIG ? [env.OPENCODE_CONFIG] : []),
-  ];
-}
-
-/**
- * The edit and bash patterns that the given OpenCode configs have rules for, their agents' rules included; a
- * missing file has none. A file that is there but cannot be read throws: a question must not run on rules Shellie
- * could not see.
- */
-export async function opencodeRulePatterns(
-  files: string[],
-): Promise<RulePatterns> {
-  const edit = new Set<string>();
-  const bash = new Set<string>();
-  const take = (permission: unknown) => {
-    if (!permission || typeof permission !== 'object') return;
-    const p = permission as { edit?: unknown; bash?: unknown };
-    if (p.edit && typeof p.edit === 'object')
-      for (const k of Object.keys(p.edit)) edit.add(k);
-    if (p.bash && typeof p.bash === 'object')
-      for (const k of Object.keys(p.bash)) bash.add(k);
-  };
-  for (const file of files) {
-    let text: string;
-    try {
-      text = await fs.readFile(file, 'utf8');
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue;
-      throw unreadable(file);
-    }
-    let config: unknown;
-    try {
-      config = parseJsonc(text);
-    } catch {
-      throw unreadable(file);
-    }
-    if (!config || typeof config !== 'object') continue;
-    const c = config as { permission?: unknown; agent?: unknown };
-    take(c.permission);
-    if (c.agent && typeof c.agent === 'object')
-      for (const a of Object.values(c.agent))
-        take((a as { permission?: unknown } | null)?.permission);
-  }
-  return { edit: [...edit], bash: [...bash] };
-}
-
-const unreadable = (file: string) =>
-  new Error(
-    `Shellie could not read ${file}, so it cannot make sure a question only reads. Fix the file, or ask in the brain's terminal.`,
-  );
+export const askOpencodePermission = () => ({
+  edit: 'deny' as const,
+  bash: 'deny' as const,
+  webfetch: 'deny' as const,
+  websearch: 'deny' as const,
+  codesearch: 'deny' as const,
+  task: 'deny' as const,
+});
 
 /** What a brain run needs from the job queue's deps: main builds it once for the queue and for questions. */
 export type BrainRunDeps = Pick<
@@ -220,8 +135,6 @@ export type BrainAsksDeps = BrainRunDeps & {
     sessionId: string | null,
     since: number,
   ) => number | null;
-  /** The patterns the OpenCode configs of a run in the folder name (opencodeRulePatterns); tests pass their own. */
-  rulePatterns?: (brainDir: string) => Promise<RulePatterns>;
   /** Told what the run is doing while it is under way (`ask:progress`). */
   progress?: (key: string, p: AskProgress) => void;
   /** The folder's state (its commit and uncommitted changes) as one string, to tell whether a question left it as it was. */
@@ -291,15 +204,8 @@ export class BrainAsks {
     let quiet = () => undefined as void;
     try {
       const cwd = d.brainDir(brainId);
-      // Read before anything runs: an OpenCode question never starts on rules Shellie could not see.
-      const own = opencode
-        ? await (
-            d.rulePatterns ??
-            ((dir: string) => opencodeRulePatterns(opencodeConfigFiles(dir)))
-          )(cwd)
-        : null;
       const before = await d.snapshot(cwd).catch(() => null);
-      // Stop pressed while the rules and the folder were read: nothing is started.
+      // Stop pressed while the folder was read: nothing is started.
       if (stop.signal.aborted) throw new Error('stopped');
       // An empty one first: what an earlier run of this asker left is not this run's.
       d.progress?.(key, NO_PROGRESS);
@@ -341,6 +247,14 @@ export class BrainAsks {
       if (opencode) {
         const refusal = await pluginRefusal(cwd);
         if (refusal) throw new Error(refusal);
+        const env = unattendedEnv(cwd, d.env(brainId));
+        const person = await personRules(d, {
+          cwd,
+          env,
+          signal: stop.signal,
+        }).catch((e: unknown) => {
+          throw stop.signal.aborted ? e : opencodeFailure(e);
+        });
         const stdout = await d
           .run(
             d.platform.opencodeCommand(
@@ -351,12 +265,12 @@ export class BrainAsks {
               ...o,
               input: askPrompt('opencode', asked),
               env: {
-                ...unattendedEnv(cwd, d.env(brainId)),
-                OPENCODE_CONFIG_CONTENT: JSON.stringify({
-                  permission: askOpencodePermission(own ?? undefined),
-                  ...UNATTENDED,
-                }),
+                ...env,
+                OPENCODE_CONFIG_CONTENT: JSON.stringify(
+                  onlyTools(askOpencodePermission(), person),
+                ),
               },
+              ownGroup: true,
             },
           )
           .catch(async (e: unknown) => {

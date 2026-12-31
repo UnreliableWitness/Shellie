@@ -1,7 +1,7 @@
 /**
  * A stand-in for `opencode run --format json` in tests: a node script, started through the real `Platform` with the
  * current node binary, that plays one scripted run per call (in order). A run reads stdin, applies file edits in its
- * folder, writes the report the prompt names, prints OpenCode-style json events with a session id, and can be told
+ * folder, loads the plugins it is given, writes the report the prompt names, prints OpenCode-style json events with a session id, and can be told
  * to sleep or exit 1.
  */
 
@@ -35,8 +35,11 @@ export type FakeCall = {
 const SCRIPT = String.raw`
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const scenarioPath = process.argv[2];
 const args = process.argv.slice(3);
+// What the person's settings are.
+if (args[0] === 'debug') return void process.stdout.write(JSON.stringify({ agent: {} }, null, 2));
 const scenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
 const counter = scenarioPath + '.n';
 const n = fs.existsSync(counter) ? Number(fs.readFileSync(counter, 'utf8')) : 0;
@@ -44,13 +47,19 @@ fs.writeFileSync(counter, String(n + 1));
 const run = scenario.runs[n] || {};
 let input = '';
 process.stdin.on('data', (d) => (input += d));
-process.stdin.on('end', () => {
+process.stdin.on('end', async () => {
+  // The run's own plugins, which can change the configuration.
+  const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || '{}');
+  for (const p of config.plugin || []) {
+    const [plugin] = Object.values(await import(pathToFileURL(p).href));
+    await (await plugin({ directory: process.cwd() })).config?.(config);
+  }
   fs.writeFileSync(scenarioPath + '.call' + n, JSON.stringify({
     args, cwd: process.cwd(), input,
     env: {
       PWD: process.env.PWD,
       OPENCODE_DISABLE_PROJECT_CONFIG: process.env.OPENCODE_DISABLE_PROJECT_CONFIG,
-      OPENCODE_CONFIG_CONTENT: process.env.OPENCODE_CONFIG_CONTENT,
+      OPENCODE_CONFIG_CONTENT: process.env.OPENCODE_CONFIG_CONTENT && JSON.stringify(config),
       OPENCODE_PERMISSION: process.env.OPENCODE_PERMISSION,
       OPENCODE_CONFIG: process.env.OPENCODE_CONFIG,
     },

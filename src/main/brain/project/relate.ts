@@ -33,7 +33,6 @@ import type { ProjectView } from '../../../shared/projectView';
 import type { TelemetryProps } from '../../../shared/telemetry';
 import type { GitClient } from '../../services/GitClient';
 import { mapLimit } from '../../async';
-import { opencodeConfigFiles, opencodeRulePatterns } from '../ask';
 import { answerJobs } from '../answerJobs';
 import { withBrainGit } from '../gitMutex';
 import type { JobRights } from '../jobs';
@@ -349,11 +348,8 @@ export function createRelateHooks(d: {
   git: Git;
   brainDir: (brainId: string) => string;
   now?: () => Date;
-  /** The OpenCode configs whose rule patterns a run's rules name (`opencodeConfigFiles`); tests give none. */
-  opencodeConfigs?: (brainDir: string) => string[];
 }) {
   const now = d.now ?? (() => new Date());
-  const configs = d.opencodeConfigs ?? ((dir) => opencodeConfigFiles(dir));
   const jobs = answerJobs<Before>({
     git: d.git,
     kind: 'relate',
@@ -422,7 +418,6 @@ export function createRelateHooks(d: {
       if (job.kind !== 'relate') return undefined;
       const input = relateInput(job);
       const dir = d.brainDir(job.brainId);
-      const own = await opencodeRulePatterns(configs(dir));
       const brain = await withBrainGit(dir, () =>
         snapshot(d.git, dir, [], BRAIN_SCOPE),
       );
@@ -442,7 +437,7 @@ export function createRelateHooks(d: {
           claudeTools: RELATE_TOOLS,
           claudeFlags: relateClaudeFlags(input),
           claudeSettings: relateClaudeSettings(input),
-          opencodePermission: relateOpencodePermission(input, own),
+          opencodePermission: relateOpencodePermission(input),
         },
       });
       return undefined;

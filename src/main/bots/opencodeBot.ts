@@ -5,7 +5,14 @@ import {
   CLAUDE_PROTECTED_FILES,
   CLAUDE_PROTECTED_FOLDERS,
 } from '../../shared/claudeProtected';
-import { denyFiles, denyNames } from '../agents/opencodeUnattended';
+import {
+  AS_AGENT,
+  denyFiles,
+  denyNames,
+  unattendedEnv,
+} from '../agents/opencodeUnattended';
+import { personRules, SettingsRefusal } from '../agents/opencodePerson';
+import { guardedRun } from '../agents/opencodeWriteGuard';
 import { errorMessage } from '../../shared/errors';
 import { isOpencodeModel } from '../../shared/brain';
 import { DreamFailed, sessionOf } from '../dreams/dreamRun';
@@ -17,7 +24,7 @@ import {
 } from '../agents/endRun';
 import { dreamEnv, otherModels } from '../dreams/opencodeDream';
 import type { Platform } from '../platform/Platform';
-import type { runWithInput } from '../agents/run';
+import { programMissing, type runWithInput } from '../agents/run';
 
 /**
  * One OpenCode run of a bot. It borrows the locked-down setup dreams run in (`dreamEnv` with a read-only worktree):
@@ -46,6 +53,7 @@ export function botArgs(
     'run',
     '--format',
     'json',
+    ...AS_AGENT,
     '--title',
     apart
       ? `${auditTitlePrefix(project)} audit`
@@ -206,24 +214,41 @@ export async function botCall(
     undefined,
     botArgs(o.model, o.project, o.apart),
   );
-  const env = dreamEnv(cmd.env ?? {}, {
-    model: o.model,
-    worktree: o.work,
-    dataDir: o.out,
-    readOnlyWorktree: o.edit !== true,
-    plainFolder: o.edit !== true,
-    // Claude Code refuses these by itself.
-    ...(o.edit === true
-      ? {
-          neverWrite: {
-            // Every run has the rules for `.git`.
-            ...denyNames(CLAUDE_PROTECTED_FOLDERS.filter((n) => n !== '.git')),
-            ...denyFiles(CLAUDE_PROTECTED_FILES),
-          },
-        }
-      : {}),
-  });
-  const stdout = await botProcess(d.run, cmd, env, 'opencode', o);
+  let env: Record<string, string>;
+  try {
+    const base = cmd.env ?? {};
+    const person = await personRules(d, {
+      cwd: o.work,
+      env: unattendedEnv(o.work, base),
+      signal: o.signal,
+    });
+    env = dreamEnv(base, {
+      person,
+      model: o.model,
+      worktree: o.work,
+      dataDir: o.out,
+      readOnlyWorktree: o.edit !== true,
+      plainFolder: o.edit !== true,
+      // Claude Code refuses these by itself.
+      ...(o.edit === true
+        ? {
+            neverWrite: {
+              // Every run has the rules for `.git`.
+              ...denyNames(
+                CLAUDE_PROTECTED_FOLDERS.filter((n) => n !== '.git'),
+              ),
+              ...denyFiles(CLAUDE_PROTECTED_FILES),
+            },
+          }
+        : {}),
+    });
+  } catch (e) {
+    if (o.signal.aborted) throw new BotCallFailed('stopped');
+    if (e instanceof SettingsRefusal || programMissing(e))
+      throw new BotCallFailed(runReason(e, o.timeoutMs, 'OpenCode'));
+    throw e;
+  }
+  const stdout = await botProcess(guardedRun(d.run), cmd, env, 'opencode', o);
   let sessionId: string | null;
   try {
     sessionId = sessionOf(stdout);

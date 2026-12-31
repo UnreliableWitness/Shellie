@@ -14,6 +14,8 @@ import type { Command, Platform } from '../platform/Platform';
 import { denyRulesFor } from '../secrets/deny';
 import type { LeakMatcher } from '../secrets/LeakMatcher';
 import type { GitClient } from '../services/GitClient';
+import { personRules } from '../agents/opencodePerson';
+import { unattendedEnv } from '../agents/opencodeUnattended';
 import {
   prOpencodeArgs,
   prOpencodeEnv,
@@ -63,6 +65,7 @@ type TaskWriterDeps = {
       timeoutMs: number;
       env?: Record<string, string>;
       signal?: AbortSignal;
+      ownGroup?: boolean;
     },
   ) => Promise<string>;
   taskById: (id: string) => Task;
@@ -186,6 +189,14 @@ export function createTaskWriter(d: TaskWriterDeps) {
         'install Claude Code, or write the text yourself',
       );
       if (refusal) throw new Error(refusal);
+      const person = await personRules(
+        { platform: d.platform, run: d.runAgent },
+        {
+          cwd: w.worktreePath,
+          env: unattendedEnv(w.worktreePath),
+          signal,
+        },
+      );
       const out = await d.runAgent(
         d.platform.opencodeCommand(undefined, prOpencodeArgs()),
         {
@@ -193,7 +204,8 @@ export function createTaskWriter(d: TaskWriterDeps) {
           input: prompt,
           timeoutMs: PR_SUMMARY_TIMEOUT_MS,
           signal,
-          env: prOpencodeEnv(w.worktreePath, {}, deny),
+          env: prOpencodeEnv(w.worktreePath, {}, deny, person),
+          ownGroup: true,
         },
       );
       return { text: opencodeResultWithSession(out).result, agent: 'opencode' };

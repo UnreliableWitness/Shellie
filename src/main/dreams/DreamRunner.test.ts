@@ -1,3 +1,5 @@
+import { withSettings } from '../test-helpers/writeGuard';
+import { rulesIn } from '../test-helpers/opencodeRules';
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
@@ -255,11 +257,13 @@ describe('DreamRunner', () => {
     ]);
     // Both runs ran in the worktree with the dream's env, the check after the propose run.
     const calls = fake!.calls();
-    expect(calls.map((c) => c.args.slice(0, 7))).toEqual([
+    expect(calls.map((c) => c.args.slice(0, 9))).toEqual([
       [
         'run',
         '--format',
         'json',
+        '--agent',
+        'shellie',
         '--title',
         'Shellie dream p1: propose',
         '-m',
@@ -269,6 +273,8 @@ describe('DreamRunner', () => {
         'run',
         '--format',
         'json',
+        '--agent',
+        'shellie',
         '--title',
         'Shellie dream p1: check',
         '-m',
@@ -906,10 +912,7 @@ describe('DreamRunner', () => {
     expect(propose.env.OPENCODE_PERMISSION).toBe('');
     expect(check.env.OPENCODE_PERMISSION).toBe('');
     const edit = (c: typeof propose) =>
-      JSON.parse(c.env.OPENCODE_CONFIG_CONTENT!).permission.edit as Record<
-        string,
-        string
-      >;
+      rulesIn(c.env.OPENCODE_CONFIG_CONTENT).edit;
     expect(edit(propose)['**']).toBe('allow');
     expect(edit(check)['**']).toBeUndefined();
   });
@@ -918,14 +921,14 @@ describe('DreamRunner', () => {
     let seen: string | null = null;
     let calls = 0;
     const r = runner(twoProposals(), {
-      run: (cmd, o) => {
+      run: withSettings((cmd, o) => {
         calls += 1;
         if (calls === 2) {
           const file = path.join(path.dirname(o.cwd), 'data', 'changes.diff');
           seen = existsSync(file) ? readFileSync(file, 'utf8') : null;
         }
         return runWithInput(cmd, o);
-      },
+      }),
     });
     const out = await r.dream(repoArg(), opts());
     // Outside the worktree: the read-only backstop does not count it, and nothing of it is committed.
@@ -1015,11 +1018,13 @@ describe('DreamRunner', () => {
   function lateRun() {
     let settle: () => void = () => undefined;
     let started = false;
-    const run = (() =>
-      new Promise<string>((_, reject) => {
-        started = true;
-        settle = () => reject(new Error('killed late'));
-      })) as DreamRunnerDeps['run'];
+    const run = withSettings(
+      (() =>
+        new Promise<string>((_, reject) => {
+          started = true;
+          settle = () => reject(new Error('killed late'));
+        })) as DreamRunnerDeps['run'],
+    );
     return { run, started: () => started, settle: () => settle() };
   }
 
@@ -1683,7 +1688,7 @@ describe('DreamRunner with a brain', () => {
         { sessionId: 'ses_c', verdicts: ['pass', 'pass'] },
       ],
       {
-        run: (cmd, o) => {
+        run: withSettings((cmd, o) => {
           calls += 1;
           if (calls === 2) {
             const file = path.join(
@@ -1694,7 +1699,7 @@ describe('DreamRunner with a brain', () => {
             diff = existsSync(file) ? readFileSync(file, 'utf8') : null;
           }
           return runWithInput(cmd, o);
-        },
+        }),
       },
     );
     const out = await r.dream(repoArg(), opts());

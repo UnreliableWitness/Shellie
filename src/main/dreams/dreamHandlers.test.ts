@@ -1,3 +1,4 @@
+import { rulesIn } from '../test-helpers/opencodeRules';
 import {
   existsSync,
   lstatSync,
@@ -49,6 +50,7 @@ import { gitInTouched, TOUCHES } from '../test-helpers/gitWatch';
 import { sentTelemetry } from '../test-helpers/sentTelemetry';
 import { GitError } from '../services/GitClient';
 import { testPlatform } from '../test-helpers/shell';
+import { loadsGuard } from '../test-helpers/writeGuard';
 import { commitFiles } from './dreamGit';
 import {
   createDreamHandlers,
@@ -179,7 +181,7 @@ beforeEach(async () => {
     projects: () => [P, 'p2'],
     git: new GitClient(),
     platform: testPlatform(),
-    run: run as unknown as DreamHandlerDeps['run'],
+    run: loadsGuard(run),
     sessionModels: vi.fn(() => answered),
     models: opencodeModelList({ ask: () => askModels(), now: Date.now }),
     dreamsWith: () => by,
@@ -3857,8 +3859,7 @@ describe('the brain side of a dream', () => {
       // In the repo's worktree, with the brain beside it, its pages the only thing it may edit.
       expect(opts).toHaveLength(1);
       expect(opts[0].cwd).toBe(r.worktreePath);
-      const permission = JSON.parse(opts[0].env.OPENCODE_CONFIG_CONTENT)
-        .permission as { edit: Record<string, string> };
+      const permission = rulesIn(opts[0].env.OPENCODE_CONFIG_CONTENT);
       expect(permission.edit['../brain/wiki/**']).toBe('allow');
       expect(permission.edit['**']).toBeUndefined();
       expect(opts[0].input).toContain(`${r.brain!.worktreePath}/SCHEMA.md`);
@@ -4003,11 +4004,7 @@ describe('the brain side of a dream', () => {
       });
       await ask(a);
       expect(opts[0].cwd).toBe(r.brain!.worktreePath);
-      const edit = (
-        JSON.parse(opts[0].env.OPENCODE_CONFIG_CONTENT).permission as {
-          edit: Record<string, string>;
-        }
-      ).edit;
+      const edit = rulesIn(opts[0].env.OPENCODE_CONFIG_CONTENT).edit;
       expect(
         Object.entries(edit)
           .filter(([, v]) => v === 'allow')

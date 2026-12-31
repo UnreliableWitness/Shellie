@@ -51,15 +51,22 @@ import {
 } from '../agents/claudeUnattended';
 import { pluginRefusal } from '../bots/implement/opencodePlugins';
 import {
+  AS_AGENT,
   DENY_GIT,
   DENY_OPENCODE,
   denyFiles,
   denyFolders,
   denyNames,
   inEveryCase,
-  UNATTENDED,
+  onlyTools,
   unattendedEnv,
 } from '../agents/opencodeUnattended';
+import {
+  personRules,
+  SettingsRefusal,
+  type PersonRules,
+} from '../agents/opencodePerson';
+import { guardedRun, UnguardedRun } from '../agents/opencodeWriteGuard';
 import { jobSubject } from './brainCommits';
 import { brainJobReason } from './jobReason';
 import { opencodeResultWithSession } from './opencodeResult';
@@ -144,6 +151,7 @@ export function opencodeJobArgs(
     'run',
     '--format',
     'json',
+    ...AS_AGENT,
     '--title',
     `${BRAIN_JOB_TITLE}: ${kind}`,
     ...(m ? ['-m', m] : []),
@@ -183,21 +191,24 @@ export function opencodeJobEnv(
   base: Record<string, string>,
   /** A job's own permissions in place of the brain's (a relate job's); left out, the brain's. */
   permission: JobRights['opencodePermission'] = brainOpencodePermission(),
+  person?: PersonRules,
 ): Record<string, string> {
   const { edit } = permission as { edit?: unknown };
   return {
     ...unattendedEnv(dir, base),
-    OPENCODE_CONFIG_CONTENT: JSON.stringify({
-      permission: {
-        ...permission,
-        ...(edit !== null && typeof edit === 'object'
-          ? { edit: { ...edit, ...JOB_CLOSED } }
-          : {}),
-        // No job works with helpers.
-        task: 'deny',
-      },
-      ...UNATTENDED,
-    }),
+    OPENCODE_CONFIG_CONTENT: JSON.stringify(
+      onlyTools(
+        {
+          ...permission,
+          ...(edit !== null && typeof edit === 'object'
+            ? { edit: { ...edit, ...JOB_CLOSED } }
+            : {}),
+          // No job works with helpers.
+          task: 'deny',
+        },
+        person,
+      ),
+    ),
   };
 }
 
@@ -206,6 +217,7 @@ export function opencodeJobEnv(
  * error (an ExitError's), so `brainJobReason` can read OpenCode's later error events too.
  */
 export function opencodeFailure(e: unknown): Error {
+  if (e instanceof UnguardedRun || e instanceof SettingsRefusal) return e;
   const code = (e as NodeJS.ErrnoException).code;
   const exit = e instanceof ExitError ? e : null;
   const failure = (message: string) =>
@@ -1109,33 +1121,43 @@ export class BrainJobRunner {
         if (model) job.ranOn = model;
         const refusal = await pluginRefusal(dir);
         if (refusal) throw new Error(refusal);
-        const stdout = await d
-          .run(
-            d.platform.opencodeCommand(
-              undefined,
-              opencodeJobArgs(job.kind, model),
+        // Rights of its own are to read only.
+        const run = ownRights ? d.run : guardedRun(d.run);
+        const base = d.env(brainId);
+        const person = await personRules(d, {
+          cwd: dir,
+          env: unattendedEnv(dir, base),
+          signal,
+        }).catch((e: unknown) => {
+          throw opencodeFailure(e);
+        });
+        const stdout = await run(
+          d.platform.opencodeCommand(
+            undefined,
+            opencodeJobArgs(job.kind, model),
+          ),
+          {
+            cwd: dir,
+            input: opencodeInput(job.kind, input),
+            timeoutMs,
+            env: opencodeJobEnv(
+              dir,
+              base,
+              // A job with rights of its own (a relate job: reading only) runs on those.
+              ownRights?.opencodePermission,
+              person,
             ),
-            {
-              cwd: dir,
-              input: opencodeInput(job.kind, input),
-              timeoutMs,
-              env: opencodeJobEnv(
-                dir,
-                d.env(brainId),
-                // A job with rights of its own (a relate job: reading only) runs on those.
-                ownRights?.opencodePermission,
-              ),
-              signal,
-              agent: { tool: 'opencode' },
-              onLine: (line) => {
-                const step = opencodeStep(line, dir);
-                if (step) log.step(step);
-              },
+            signal,
+            agent: { tool: 'opencode' },
+            ownGroup: true,
+            onLine: (line) => {
+              const step = opencodeStep(line, dir);
+              if (step) log.step(step);
             },
-          )
-          .catch(async (e: unknown) => {
-            throw await opencodeFailureOf(d, dir, model, e);
-          });
+          },
+        ).catch(async (e: unknown) => {
+          throw await opencodeFailureOf(d, dir, model, e);
+        });
         ({ result, sessionId } = opencodeResultWithSession(stdout));
       } else {
         const own =

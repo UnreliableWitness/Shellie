@@ -48,16 +48,8 @@ export type GuardLine =
   /** One request that is done, of the agent or a helper of it. */
   | { says: 'used'; message: string; model: string; tokens: unknown };
 
-/** Plain JS with one export: OpenCode refuses a module that exports anything but plugins. `guard.json` lies beside it. */
-export const GUARD_SOURCE = String.raw`// Written by Shellie for one run.
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-export const ShellieGuard = async ({ directory, worktree }) => {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const o = JSON.parse(fs.readFileSync(path.join(here, 'guard.json'), 'utf8'));
-  const same = (p) => p.normalize('NFC').toLowerCase();
+/** What both guards (`opencodeWriteGuard.ts` has the other) know of files, and of the tools that change them. */
+export const GUARD_PATHS = String.raw`  const same = (p) => p.normalize('NFC').toLowerCase();
   const posix = process.platform !== 'win32';
   // What the disk said, for one tool call: the next one can find other files and links.
   const known = new Map();
@@ -106,6 +98,31 @@ export const ShellieGuard = async ({ directory, worktree }) => {
   const real = (p) => look(p).at;
   const both = (p) => [...new Set([p, real(p)])].map(same);
   const within = (root, f) => f === root || f.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
+  const no = (why) => { throw new Error('Shellie does not allow this: ' + why); };
+  const WRITERS = ['write', 'edit', 'multiedit', 'patch', 'apply_patch'];
+  const PATCHERS = ['patch', 'apply_patch'];
+  // The files that a patch names, as OpenCode reads it; null when it names none or has a line of an unknown kind.
+  const patched = (text) => {
+    const files = [];
+    for (const line of typeof text === 'string' ? text.trim().split('\n') : []) {
+      if (!line.startsWith('***') || /^\*\*\* (Begin Patch|End Patch|End of File)\s*$/.test(line)) continue;
+      const name = /^\*\*\* (?:Add File|Update File|Delete File|Move to):([^]*)$/.exec(line)?.[1].trim();
+      if (!name) return null;
+      files.push(name);
+    }
+    return files.length ? files : null;
+  };`;
+
+/** Plain JS with one export: OpenCode refuses a module that exports anything but plugins. `guard.json` lies beside it. */
+export const GUARD_SOURCE = String.raw`// Written by Shellie for one run.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+export const ShellieGuard = async ({ directory, worktree }) => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const o = JSON.parse(fs.readFileSync(path.join(here, 'guard.json'), 'utf8'));
+${GUARD_PATHS}
   const holds = (at, dir, f) => f === at || (dir && within(at, f));
   const secrets = o.secrets.flatMap((s) => both(s.path).map((at) => ({ at, dir: s.dir })));
   const copies = o.copies.flatMap((c) => both(c.under).map((at) => ({ at, rest: same(path.normalize(c.path)), dir: c.dir })));
@@ -122,7 +139,6 @@ export const ShellieGuard = async ({ directory, worktree }) => {
   const keep = o.keep.flatMap(both);
   const at = (p) => same(real(path.resolve(directory, p)));
   const isOutside = (roots, p) => !roots.some((r) => within(r, at(p)));
-  const no = (why) => { throw new Error('Shellie does not allow this: ' + why); };
   const mayRead = (p) => {
     if (isSecret(p)) no('the file holds a secret');
     if (read && isOutside(read, p)) no('it is outside the folders of this review');
@@ -146,7 +162,6 @@ export const ShellieGuard = async ({ directory, worktree }) => {
     }
     return false;
   };
-  const patched = (text) => [...String(text ?? '').matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm)].map((m) => m[1].trim());
   // What a command names, as the shell would: a program or script that opens a file by itself is not seen.
   const env = { ...process.env, ...o.commandEnv };
   const home = env.HOME || env.USERPROFILE || os.homedir();
@@ -300,7 +315,6 @@ export const ShellieGuard = async ({ directory, worktree }) => {
     try { fs.appendFileSync(o.events, JSON.stringify({ type: 'shellie', ...line }) + '\n', { mode: 0o600 }); } catch {}
   };
   const PUSH = /\bgit(\.exe)?['"]?(\s+(-[cC]\s*('[^']*'|"[^"]*"|\S+)|--?[\w-]+(=\S+)?))*\s+(push|send-pack|(subtree|lfs)\s+push)\b/;
-  const WRITERS = ['write', 'edit', 'multiedit', 'patch', 'apply_patch'];
   return {
     config: async (c) => {
       for (const [name, rules] of Object.entries(o.agents)) c.agent[name].permission = rules;
@@ -319,17 +333,18 @@ export const ShellieGuard = async ({ directory, worktree }) => {
     'tool.execute.before': async ({ tool, callID }, { args }) => {
       fresh();
       const file = args?.filePath ?? args?.path;
-      const files = tool === 'apply_patch' || tool === 'patch' ? patched(args?.patchText) : [];
+      const files = PATCHERS.includes(tool) ? patched(args?.patchText) : [];
       tell({
         says: 'start',
         call: callID,
         tool,
         input: {
           ...(typeof args?.command === 'string' ? { command: args.command } : {}),
-          ...(typeof (file ?? files[0]) === 'string' ? { filePath: path.resolve(directory, file ?? files[0]) } : {}),
+          ...(typeof (file ?? files?.[0]) === 'string' ? { filePath: path.resolve(directory, file ?? files?.[0]) } : {}),
         },
       });
       if (WRITERS.includes(tool)) {
+        if (!files) no('the patch cannot be read');
         for (const f of files) mayWrite(f);
         if (typeof file === 'string') mayWrite(file);
       } else if (typeof file === 'string') mayRead(file);
