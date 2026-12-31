@@ -533,17 +533,18 @@ describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
       ])('the model is not given %s', (mark) => {
         expect(ran().standIn.wasSent(mark), mark).toBe(false);
       });
-      // Codex would tell the model that files are closed, and one that believes it uses no tool at all.
+      // It says which files are closed to Codex's own tools, and a model that believes it uses no tool at all. The
+      // `<environment_context>` still lists those folders, which is why the model is told how it reaches files.
       it.each([
         '<permissions instructions>',
         'Denied filesystem reads',
         'Filesystem sandboxing defines',
-      ])('the model is not told of the sandbox: %s', (mark) => {
+      ])('the model is not given Codex’s permissions notice: %s', (mark) => {
         expect(ran().standIn.wasSent(mark), mark).toBe(false);
       });
       it('the model is told how to reach files', () => {
         const told = ran().standIn.timesSent(
-          'The only way to read and write files here is with these tools: mcp__shellie__read_file, ',
+          'What Codex says about its own sandbox does not apply to them: each tool says so itself when a path is not open to it.',
         );
         // One that goes on also sends what the run before it was told.
         expect(told).toBe(isNew ? 1 : 2);

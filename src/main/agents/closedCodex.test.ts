@@ -246,14 +246,14 @@ describe('closedCodex', () => {
         return seen!.o.input;
       };
       const rest =
-        'They reach the folders that this task names, and are to be used even when something else says that files are closed.\n\nthe-prompt';
+        'What Codex says about its own sandbox does not apply to them: each tool says so itself when a path is not open to it.\n\nthe-prompt';
       const readers =
         'mcp__shellie__read_file, mcp__shellie__list_files, mcp__shellie__search_files';
       expect(await told([])).toBe(
-        `The only way to read files here is with these tools: ${readers}. ${rest}`,
+        `Files here are reached only with these tools: ${readers}. ${rest}`,
       );
       expect(await told([root])).toBe(
-        `The only way to read and write files here is with these tools: ${readers}, mcp__shellie__write_file, mcp__shellie__edit_file. ${rest}`,
+        `Files here are reached only with these tools: ${readers}, mcp__shellie__write_file, mcp__shellie__edit_file. ${rest}`,
       );
     },
   );

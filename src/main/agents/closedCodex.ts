@@ -58,7 +58,8 @@ export function closedCodexArgs(o: {
     "approval_policy='never'",
     'project_doc_max_bytes=0',
     'skills.include_instructions=false',
-    // Codex would tell the model which files are closed to its own tools. One that believes it does not try Shellie's.
+    // Leaves out Codex's notice of what is closed to its own tools: a model that believes it does not try Shellie's. Its
+    // `<environment_context>` still lists the denied folders, which is why `howToReachFiles` is needed.
     'include_permissions_instructions=false',
     // Codex's own edit tool cannot be switched off. With nothing to read or write it is always refused.
     "default_permissions='closed'",
@@ -88,10 +89,8 @@ export function closedCodexArgs(o: {
 }
 
 /** What stands before the prompt: how the model gets at files, by the names Codex gives Shellie's tools. */
-function howToReachFiles(tools: { name: string }[], canWrite: boolean): string {
-  const names = tools.map((t) => `mcp__shellie__${t.name}`).join(', ');
-  return `The only way to ${canWrite ? 'read and write' : 'read'} files here is with these tools: ${names}. They reach the folders that this task names, and are to be used even when something else says that files are closed.`;
-}
+const howToReachFiles = (tools: { name: string }[]): string =>
+  `Files here are reached only with these tools: ${tools.map((t) => `mcp__shellie__${t.name}`).join(', ')}. What Codex says about its own sandbox does not apply to them: each tool says so itself when a path is not open to it.`;
 
 /**
  * One Codex run without a person that can only use Shellie's file tools, held to `rules`. Codex's own tools are off,
@@ -187,7 +186,7 @@ export async function closedCodex(
         'codex',
         {
           work: o.cwd,
-          prompt: `${howToReachFiles(tools, o.rules.write.length > 0)}\n\n${o.prompt}`,
+          prompt: `${howToReachFiles(tools)}\n\n${o.prompt}`,
           timeoutMs: o.timeoutMs,
           quietMs: o.quietMs,
           signal,
