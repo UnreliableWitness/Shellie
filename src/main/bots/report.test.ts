@@ -138,7 +138,12 @@ describe('a report said instead of written', () => {
       message: { content: [{ type: 'tool_use' }, { type: 'text', text }] },
     });
 
-  it('is found in the text OpenCode or Claude Code printed, fenced or bare', () => {
+  const codex = (type: string, text: string) =>
+    JSON.stringify({ type: 'item.completed', item: { type, text } });
+
+  it('is found in the text an agent printed, fenced or bare', () => {
+    expect(reportSaid(codex('agent_message', fenced))).toEqual(report);
+    expect(reportSaid(codex('reasoning', fenced))).toBeNull();
     expect(reportSaid(opencode(fenced))).toEqual(report);
     expect(reportSaid(claude(fenced))).toEqual(report);
     // Another kind's report is known by what that kind says it holds.

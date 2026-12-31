@@ -2,7 +2,7 @@
 
 import type { Vendor } from './budget';
 import { tokensOf, VENDORS, vendorOf } from './budget';
-import { type PlanLimit, planLimitOf } from './planLimit';
+import { PLAN_VENDOR, type PlanLimit, planLimitOf } from './planLimit';
 import type { DayLimit } from './dayLimit';
 import type { BudgetView } from './budgetView';
 import { botAgentOf } from './bots';
@@ -12,8 +12,14 @@ import { dayKey } from './time';
 /** The budget a run on this model is paid from; null when it is not known. */
 export function vendorOfModel(model: string | null): Vendor | null {
   if (!model) return null;
-  if (botAgentOf(model) === 'claude') return 'claude';
-  return vendorOf({ tool: 'opencode', provider: model.split('/')[0]! });
+  const agent = botAgentOf(model);
+  switch (agent) {
+    case 'claude':
+    case 'codex':
+      return PLAN_VENDOR[agent];
+    case 'opencode':
+      return vendorOf({ tool: 'opencode', provider: model.split('/')[0]! });
+  }
 }
 
 /** The limit of the person's plan that stops a run on this model; OpenCode does not run on one. */
@@ -21,9 +27,7 @@ export const planLimitOfModel = (
   limits: readonly PlanLimit[] | undefined,
   model: string | null,
 ): PlanLimit | null =>
-  model && botAgentOf(model) === 'claude'
-    ? planLimitOf(limits, { agent: 'claude', model })
-    : null;
+  model ? planLimitOf(limits, { agent: botAgentOf(model), model }) : null;
 
 /**
  * Why unattended work may not start: its monthly budget is used up, or today's share of it, or its agent reached the

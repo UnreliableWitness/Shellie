@@ -26,6 +26,7 @@ import { lookAudit } from './look';
 import { createAuditStore } from './AuditStore';
 import { isAbout, makeShop, PLANTED, sortOut } from './past/shop';
 import { prepareAudit } from './prepare';
+import { realCodex } from '../../test-helpers/codex';
 
 /**
  * A whole round of the Security auditor for real: the plan, then a look at every part, each with its second read, on
@@ -139,6 +140,7 @@ describe.skipIf(!MODEL)('a real round of the Security auditor', () => {
             logs,
             platform: createPlatform(),
             run: runWithInput,
+            codex: realCodex(),
             reader,
           },
           PROJECT,

@@ -15,6 +15,7 @@ import { sessionIn } from '../time/AgentRuns';
 import { agentCall } from './agentCall';
 import { hideSecrets, secretsOf } from './audit/report';
 import type { BotStore } from './BotStore';
+import type { CodexHere } from './codexHere';
 import { dayRoom, roomLeft, withCeiling, type Room } from './ceiling';
 import type { botLimit } from './limit';
 import { maskLine } from './maskLine';
@@ -72,11 +73,15 @@ export function projectCalls(
     settings: () => BotsAll;
     limit: ReturnType<typeof botLimit>;
     logs: RunLogs;
-    platform: Pick<Platform, 'opencodeCommand' | 'claudeCommand'>;
+    platform: Pick<
+      Platform,
+      'opencodeCommand' | 'claudeCommand' | 'codexCommand'
+    >;
     run: typeof runWithInput;
     reader: Pick<OpenCodeAsk, 'sessionModels'>;
     /** Another command line than plain `claude` (a fake in tests). */
     claudeBase?: string;
+    codex: CodexHere;
     /** A line of a run's output, for the screens. */
     onLine?: (project: string, runId: string, line: string) => void;
   },
@@ -86,13 +91,13 @@ export function projectCalls(
   const { store, limit, logs, onLine } = d;
   const mask = apart ? runMask() : undefined;
   const settings = () => botsOf(d.settings(), project);
-  /** What the calls reported themselves (Claude Code's do), added up. */
+  /** What the calls reported themselves (all but OpenCode's do), added up. */
   let reportedUse: Used | null = null;
   const between = (since: number, until: number) =>
     apart
       ? limit.between(project, since, until, auditTitlePrefix)
       : limit.between(project, since, until);
-  // What the run reported itself (Claude Code does, when it ends); else OpenCode's database, by the minutes.
+  // What the run reported itself (all but OpenCode do, when they end); else OpenCode's database, by the minutes.
   const usage = async (since: number, until: number) =>
     reportedUse ?? (await between(since, until));
 
@@ -137,13 +142,13 @@ export function projectCalls(
       );
       try {
         const since = Date.now();
-        // What the agent says it used as it goes (Claude Code); else OpenCode's database, by the minutes.
+        // What the agent says it used as it goes (all but OpenCode); else OpenCode's database, by the minutes.
         let using: Used | null = null;
         const today = apart ? null : await limit.usage(project);
         const onComputer = apart ? null : await limit.computerUsage();
         const bot = await botRoom(o.runId);
-        // A try is not billed, also when it fails: its session has to be known before that. Only a try's is told, so
-        // that what a failed real run costs a customer stays as it was.
+        // A try is not billed, also when it fails: its session has to be known before that. Only a try's is told
+        // here, so that what a failed real run costs a customer stays as it was. Codex tells it of every run (`...o`).
         const run = store.run(project, o.runId);
         let untold = run !== null && isUnpostedTry(run);
         const r = await withCeiling({
@@ -163,6 +168,7 @@ export function projectCalls(
                 run: d.run,
                 sessionModels: (id) => d.reader.sessionModels(id),
                 claudeBase: d.claudeBase,
+                codex: d.codex,
                 // Whether the run ends well or not: what it used counts for the run and against the day.
                 onUsed: (used) => {
                   reportedUse = reportedUse ? addUsed(reportedUse, used) : used;

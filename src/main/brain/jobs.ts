@@ -1,4 +1,4 @@
-import { botAgentOf, claudeModelOf } from '../../shared/agentModel';
+import { brainAgentOf, claudeModelOf } from '../../shared/agentModel';
 import type { BudgetStop } from '../../shared/unattended';
 import { OWN_WORK_SHARE } from '../../shared/brain';
 import { WORK_OF, type BrainWork } from '../../shared/brainWork';
@@ -750,7 +750,7 @@ export class BrainJobRunner {
     const instead = this.insteadOf(brainId, job);
     if (instead) job.instead = instead;
     else delete job.instead;
-    job.agent = instead ? botAgentOf(instead.by) : this.agentOf(brainId);
+    job.agent = (instead && brainAgentOf(instead.by)) ?? this.agentOf(brainId);
     l.busy = true;
     l.current = job;
     // From now on Stop reaches the job, also while it waits for the brain's lock.

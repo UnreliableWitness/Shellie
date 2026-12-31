@@ -7,7 +7,9 @@ import type { RoomToday } from '../../../shared/roomToday';
 import type { SetupCheck, SetupFix, SetupReport } from '../../../shared/setup';
 import { onlyAgent } from '../../../shared/terminals';
 import { type AppSettings, defaultSettings } from '../../../shared/usage';
+import type { Connection } from '../../../shared/types';
 import { useStore } from '../../store';
+import { botCard, botsView } from '../../test-helpers/botFixtures';
 import { type FakeHandlers, installFakeApi } from '../../test-helpers/fakeApi';
 import { SetupList } from '../setup/SetupList';
 import { CodingAgents } from './CodingAgents';
@@ -174,8 +176,45 @@ it('is honest about what an agent cannot do', async () => {
   ).toBeDisabled();
   expect(copilot).toHaveTextContent('It cannot read the work item.');
   expect(copilot).toHaveTextContent('It picks its model itself.');
-  expect(copilot).toHaveTextContent('Not with Copilot CLI');
+  expect(copilot).toHaveTextContent(
+    'Not with Copilot CLI. Bots run on Claude Code, OpenCode or Codex, brains on Claude Code or OpenCode.',
+  );
 });
+
+it.each(['0.180.0', '0.179.0'])(
+  'says which bots run on Codex %s, and that a brain does not yet',
+  async (version) => {
+    useStore.setState({
+      connections: [{ id: 'c1', name: 'Shop' } as Connection],
+    });
+    const v = botsView({ bots: [botCard()] });
+    show({
+      api: {
+        'agents:detect': () =>
+          ({
+            agents: { codex: { found: true, version, path: '/bin/codex' } },
+          }) as never,
+        'bot:get': () => ({
+          ...v,
+          settings: {
+            ...v.settings,
+            enabled: true,
+            agents: { triage: 'codex:gpt-6.3-astra' },
+          },
+        }),
+      },
+    });
+    const codex = await row('Codex CLI');
+    await waitFor(() => expect(codex).toHaveTextContent('Also: Triage'));
+    await open('Codex CLI');
+    expect(codex).toHaveTextContent(
+      'Triage. You choose that on Who does the work. Only bots: a brain does not run on Codex yet.',
+    );
+    const old = 'Bots need Codex 0.180.0 or later.';
+    if (version === '0.180.0') expect(codex).not.toHaveTextContent(old);
+    else await waitFor(() => expect(codex).toHaveTextContent(old));
+  },
+);
 
 it('adds an agent: install, sign in, then its part', async () => {
   const { calls, emit } = show();

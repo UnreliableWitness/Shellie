@@ -1,16 +1,27 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultBots, NO_PRICE } from '../../../shared/bots';
 import type { BotCard, BotsView } from '../../../shared/botView';
 import { useStore } from '../../store';
 import { botCard, botsView, MODEL } from '../../test-helpers/botFixtures';
 import { installFakeApi } from '../../test-helpers/fakeApi';
+import { forgetLook } from '../models/useAgents';
 import { AgentPicker } from './AgentPicker';
 
 const HAIKU = 'claude-code:haiku';
 const SONNET = 'claude-code:sonnet';
-const found = (opencode = true) => {
+const ASTRA = 'codex:gpt-6.3-astra';
+const LUNA = 'codex:gpt-5.6-luna';
+/** `codex`: its version; null when it is not there. */
+const found = (opencode = true, codex: string | null = null) => {
   const here = { found: true, version: '1', path: '/bin/x' };
   const gone = { found: false, version: null, path: null };
   return {
@@ -19,7 +30,7 @@ const found = (opencode = true) => {
       claude: here,
       copilot: gone,
       opencode: opencode ? here : gone,
-      codex: gone,
+      codex: codex === null ? gone : { ...here, version: codex },
     },
     shell: { label: 'zsh' },
   };
@@ -80,9 +91,10 @@ const later = <T,>() => {
   return { promise, answer, fail };
 };
 
-beforeEach(() =>
-  useStore.setState({ screen: { kind: 'bot', botId: 'triage' }, notices: [] }),
-);
+beforeEach(() => {
+  forgetLook();
+  useStore.setState({ screen: { kind: 'bot', botId: 'triage' }, notices: [] });
+});
 
 describe('the agent picker', () => {
   it('a bot that follows the default says which that is, with no model to pick', async () => {
@@ -273,9 +285,224 @@ describe('the agent picker', () => {
   it('an agent that is not on this computer is listed and cannot be picked', async () => {
     show(viewWith(null), { 'agents:detect': () => found(false) });
     expect(
-      await screen.findByRole('option', { name: 'OpenCode (not found)' }),
+      await screen.findByRole('option', {
+        name: 'OpenCode (not on this computer)',
+      }),
     ).toBeDisabled();
     expect(screen.getByRole('option', { name: 'Claude Code' })).toBeEnabled();
+  });
+
+  describe('with Codex', () => {
+    const codex = (version: string | null = '0.180.0'): Extra => ({
+      'agents:detect': () => found(true, version),
+      'agents:codexModels': () => ['gpt-6.3-astra', 'gpt-5.6-luna'],
+    });
+    const option = (name: string | RegExp) =>
+      screen.findByRole('option', { name });
+
+    it('a bot can get one of the models Codex lists, tested as Codex’s', async () => {
+      const api = show(viewWith(null), codex());
+      await pick(agent(), 'codex');
+      await option('gpt-5.6-luna');
+      expect(
+        within(model())
+          .getAllByRole('option')
+          .map((o) => o.textContent),
+      ).toEqual(['Choose a model', 'gpt-6.3-astra', 'gpt-5.6-luna']);
+      await pick(model(), LUNA);
+      expect(api.sent('bot:test')).toEqual([['c1', LUNA, 'triage']]);
+      expect(api.tracked).toEqual([
+        {
+          type: 'event',
+          name: 'bot.agent',
+          props: { agent: 'codex', from: 'cockpit', ok: true },
+        },
+      ]);
+    });
+
+    it('the default of this computer can be Codex, and a bot that follows it says so', async () => {
+      const api = show(viewWith(null), codex(), null);
+      await option('Codex');
+      await pick(agent(), 'codex');
+      await option('gpt-6.3-astra');
+      await pick(model(), ASTRA);
+      expect(api.sent('bot:test')).toEqual([['c1', ASTRA]]);
+      api.unmount();
+      show(viewWith(null, ASTRA), codex());
+      expect(agent()).toHaveDisplayValue(
+        'This computer’s default (Codex, gpt-6.3-astra)',
+      );
+      expect(await screen.findByText('Tested, ready')).toBeVisible();
+    });
+
+    it('a saved model of Codex shows as Codex with that model', async () => {
+      show(viewWith(ASTRA), codex());
+      await option('gpt-5.6-luna');
+      expect(agent()).toHaveDisplayValue('Codex');
+      expect(model()).toHaveDisplayValue('gpt-6.3-astra');
+      expect(screen.getByRole('status')).toHaveTextContent('Tested, ready');
+    });
+
+    it('an older one, and one that is not there, cannot be picked and say why', async () => {
+      const old = show(viewWith(null), codex('0.179.0'));
+      expect(
+        await option('Codex (Needs Codex 0.180.0 or later)'),
+      ).toBeDisabled();
+      old.unmount();
+      show(viewWith(null), codex(null));
+      expect(await option('Codex (not on this computer)')).toBeDisabled();
+    });
+
+    it.each([
+      [
+        '0.179.0',
+        'This needs Codex 0.180.0 or later, and this computer has 0.179.0.',
+      ],
+      [null, 'Codex is not on this computer.'],
+    ])(
+      'a bot on it, itself or by the default, says so where Codex is %s',
+      async (version, why) => {
+        const own = show(viewWith(ASTRA), codex(version));
+        expect(await screen.findByText(why)).toBeVisible();
+        expect(agent()).toHaveValue('codex');
+        expect(model()).toHaveValue(ASTRA);
+        own.unmount();
+        show(viewWith(null, ASTRA), codex(version));
+        expect(await screen.findByText(why)).toBeVisible();
+      },
+    );
+
+    const looks = (api: ReturnType<typeof show>) =>
+      api.sent('agents:detect').filter(([again]) => again).length;
+    /** Codex is only there for who looks past the kept answer. */
+    const now = (was: string | null): Extra => ({
+      ...codex(),
+      'agents:detect': (force) => found(true, force ? '0.181.0' : was),
+    });
+
+    it.each(['0.179.0', null])(
+      'one that is %s is looked at again once a person opens the picker',
+      async (was) => {
+        const api = show(viewWith(null), now(was));
+        expect(await option(/^Codex \(/)).toBeDisabled();
+        expect(looks(api)).toBe(0);
+        await userEvent.click(agent());
+        await waitFor(async () => expect(await option('Codex')).toBeEnabled());
+        expect(looks(api)).toBe(1);
+      },
+    );
+
+    it.each([ASTRA, null])(
+      'and by itself where a bot (%s) or the default uses it',
+      async (own) => {
+        const api = show(viewWith(own, ASTRA), now(null));
+        await waitFor(() => expect(looks(api)).toBe(1));
+        expect(await screen.findByText('Tested, ready')).toBeVisible();
+      },
+    );
+
+    it('pickers that open together share one look; a later return to the window looks again', async () => {
+      const api = show(viewWith(ASTRA), codex(null));
+      render(
+        <AgentPicker
+          project="c1"
+          view={viewWith(ASTRA)}
+          botId="triage"
+          from="cockpit"
+        />,
+      );
+      await waitFor(() =>
+        expect(
+          screen.getAllByText('Codex is not on this computer.'),
+        ).toHaveLength(2),
+      );
+      await waitFor(() => expect(looks(api)).toBe(1));
+      const back = () => act(async () => void fireEvent.focus(window));
+      await back();
+      expect(looks(api)).toBe(1);
+      const at = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+      try {
+        await back();
+        expect(looks(api)).toBe(2);
+      } finally {
+        at.mockRestore();
+      }
+    });
+
+    it('its list is read again on return to the window, until there is one', async () => {
+      let list: string[] | null = null;
+      const api = show(viewWith(null), {
+        ...codex(),
+        'agents:codexModels': () => list,
+      });
+      await option('Codex');
+      await pick(agent(), 'codex');
+      await screen.findByText(/^Open Codex once/);
+      list = ['gpt-6.3-astra'];
+      await act(async () => void fireEvent.focus(window));
+      expect(await option('gpt-6.3-astra')).toBeVisible();
+      await act(async () => void fireEvent.focus(window));
+      expect(api.sent('agents:codexModels')).toHaveLength(2);
+    });
+
+    it('a hold is said before a missing list', async () => {
+      show(
+        viewWith(ASTRA, HAIKU, {
+          hold: { why: 'agent-off', reason: 'No usage left' },
+        }),
+        { ...codex(), 'agents:codexModels': () => null },
+      );
+      await option('Codex');
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Switched off here after failing. Test it again.',
+      );
+    });
+
+    it('a saved model Codex lost is marked, and said to be tried still', async () => {
+      show(viewWith('codex:gpt-5-old'), codex());
+      expect(await option('gpt-5-old (not listed any more)')).toBeVisible();
+      expect(screen.getByRole('status')).toHaveTextContent(
+        'Codex does not list this model any more. The bot still tries it; choose another if it fails.',
+      );
+    });
+
+    it('a default does not start on one that is too old', async () => {
+      const both = found(false, '0.179.0');
+      const old = {
+        ...both,
+        agents: { ...both.agents, claude: both.agents.copilot },
+      };
+      show(
+        viewWith(null, null),
+        { ...codex(), 'agents:detect': () => old },
+        null,
+      );
+      await option('Codex (Needs Codex 0.180.0 or later)');
+      expect(agent()).toHaveValue('claude');
+    });
+
+    it('one that never read its list says what to do', async () => {
+      show(viewWith(null), { ...codex(), 'agents:codexModels': () => null });
+      await option('Codex');
+      await pick(agent(), 'codex');
+      expect(
+        await screen.findByText('Open Codex once, so that it lists its models'),
+      ).toBeVisible();
+    });
+
+    it('is where a default starts when it is the only one here', async () => {
+      const both = found(false, '0.180.0');
+      const only = {
+        ...both,
+        agents: { ...both.agents, claude: both.agents.copilot },
+      };
+      show(
+        viewWith(null, null),
+        { ...codex(), 'agents:detect': () => only },
+        null,
+      );
+      await waitFor(() => expect(agent()).toHaveValue('codex'));
+    });
   });
 
   it('OpenCode’s list while it is read, and when it cannot be read: the saved model stays', async () => {

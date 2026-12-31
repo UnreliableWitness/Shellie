@@ -42,7 +42,6 @@ import {
   LOOK_MARK,
   type BuildAgentCall,
 } from './buildAgent';
-import { botAgentOf } from '../../../shared/agentModel';
 import type { BuildTeller, Came, MaskPart } from './buildLive';
 import {
   buildOnPrompt,
@@ -660,7 +659,7 @@ export function createSteps(d: StepsDeps): PipelineSteps {
           startItem: 'after',
           agreed: agreedOf(b),
           build: b.id,
-          buildAgent: botAgentOf(b.model),
+          buildAgent: b.agent,
         });
         return { ok: true, taskId: task.id };
       } catch (e) {

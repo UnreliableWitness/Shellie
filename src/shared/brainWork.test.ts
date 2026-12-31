@@ -63,4 +63,9 @@ describe('a model for each kind of brain work', () => {
       opencodeModel: 'zai/glm-5',
     });
   });
+
+  it('a brain cannot take a Codex model yet', () => {
+    const o = options({ model: 'opus' });
+    expect(brainModelPatch(o, null, 'codex:gpt-6.3-astra')).toEqual({});
+  });
 });

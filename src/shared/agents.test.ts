@@ -4,6 +4,8 @@ import {
   AGENT_PICK_ORDER,
   AGENTS,
   isBriefedKind,
+  codexOff,
+  whyNoCodex,
   whyNoOpencode,
 } from './agents';
 import { AGENT_TOOLS, perTool, TOOL_NAME } from './agentTools';
@@ -32,6 +34,35 @@ describe('whether the OpenCode of this computer can build', () => {
     expect(whyNoOpencode({ ...none, timedOut: true })).toContain(
       'could not find out',
     );
+  });
+});
+
+describe('whether the Codex of this computer can work by itself', () => {
+  it('goes by its version, and says when it is not there', () => {
+    const codex = (version: string | null) =>
+      whyNoCodex({ found: true, version, path: '/bin/codex' });
+    expect(codex('0.180.0')).toBeNull();
+    expect(codex('0.181.2')).toBeNull();
+    expect(codex('0.179.9')).toBe(
+      'This needs Codex 0.180.0 or later, and this computer has 0.179.9.',
+    );
+    expect(codex(null)).toContain('cannot tell which version');
+    expect(whyNoCodex(null)).toBe('Shellie is still looking for Codex.');
+    expect(whyNoCodex({ found: false, version: null, path: null })).toBe(
+      'Codex is not on this computer.',
+    );
+  });
+});
+
+describe('why Codex is off, in a few words', () => {
+  it('is said of an older one and of none, not of one nobody could look at', () => {
+    const none = { found: false, version: null, path: null };
+    const old = { found: true, version: '0.179.0', path: '/bin/codex' };
+    expect(codexOff(old)).toBe('Needs Codex 0.180.0 or later');
+    expect(codexOff(none)).toBe('not on this computer');
+    expect(codexOff({ ...old, version: '0.180.0' })).toBeNull();
+    expect(codexOff(null)).toBeNull();
+    expect(codexOff({ ...none, timedOut: true })).toBeNull();
   });
 });
 

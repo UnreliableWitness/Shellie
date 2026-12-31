@@ -18,6 +18,7 @@ import { botLimit } from '../limit';
 import { pushFix } from './act';
 import { fixItem, lookBuilds, type FixDeps } from './fix';
 import { collectFix, prepareFix } from './prepare';
+import { realCodex } from '../../test-helpers/codex';
 
 /**
  * One real run of the CI fixer: the real Azure DevOps test project, a real pipeline on a hosted agent, a real model,
@@ -283,6 +284,7 @@ describe.skipIf(!MODEL)('a real CI fixer run', () => {
               {
                 platform: createPlatform(),
                 run: runWithInput,
+                codex: realCodex(),
                 sessionModels: (sid) => reader.sessionModels(sid),
                 onUsed: (u) => {
                   used = u;

@@ -29,6 +29,7 @@ import { createDraftStore } from '../ask/draftStore';
 import { createBotHandlers } from '../botHandlers';
 import { BotStore } from '../BotStore';
 import { botRunsFor, botsDirOf, startBots } from '../startBots';
+import { noCodex } from '../../test-helpers/codex';
 
 /**
  * What the Security auditor finds stays in `audit.json` and its logs, on this computer. Whole runs as the app makes
@@ -226,6 +227,7 @@ beforeEach(async () => {
     git: new GitClient(),
     platform: { claudeCommand: () => ({ file: 'claude', args: [] }) } as never,
     run: agent,
+    codex: noCodex,
     reader: {
       dreamTokens: () => ({ tokens: 0, requests: [] }),
       sessionModels: () => [],

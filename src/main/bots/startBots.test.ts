@@ -38,6 +38,7 @@ import {
   remoteRepoName,
   startBots,
 } from './startBots';
+import { noCodex } from '../test-helpers/codex';
 
 let dir: string;
 let store: BotStore;
@@ -58,6 +59,7 @@ const start = (over: Partial<Parameters<typeof startBots>[0]> = {}) =>
       },
     } as never,
     platform: {} as never,
+    codex: noCodex,
     run: (async () => {
       asked.push('run');
       return '';

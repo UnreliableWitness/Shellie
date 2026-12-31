@@ -12,6 +12,8 @@ export type Sized = {
   t: BudgetTokens;
   /** The input of one request, which picks its price. */
   size: number;
+  /** It was asked for in the dearer, faster lane, which has prices of its own. */
+  fast?: true;
 };
 
 export const sizeOf = (t: BudgetTokens): number =>
@@ -38,9 +40,10 @@ export function priceEur(
   model: string,
   t: BudgetTokens,
   size = sizeOf(t),
+  fast = false,
 ): number | null {
   return (
-    priceRecord(priceBook.rates(), modelOf(model), false, t, size)?.costEur ??
+    priceRecord(priceBook.rates(), modelOf(model), fast, t, size)?.costEur ??
     null
   );
 }
@@ -51,7 +54,7 @@ export type PriceEur = typeof priceEur;
 export function eurOf(requests: Sized[], price: PriceEur = priceEur) {
   let eur: number | null = 0;
   for (const r of requests) {
-    const p = price(r.model, r.t, r.size);
+    const p = price(r.model, r.t, r.size, r.fast);
     eur = eur === null || p === null ? null : eur + p;
   }
   return eur;
@@ -116,7 +119,7 @@ export function withTold(
     }
     const share = noTokens();
     for (const k of KINDS) share[k] = rest[k] / own.length;
-    for (const r of own) all.push({ model: r.model, t: share, size: r.size });
+    for (const r of own) all.push({ ...r, t: share });
   }
   return all;
 }

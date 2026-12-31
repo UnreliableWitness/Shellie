@@ -1,0 +1,5 @@
+{"type":"thread.started","thread_id":"01a2cb18-0e99-7fc0-bb87-de8f9b4807c9"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"web_search","call_id":"ws1","query":"x","action":{"type":"search","query":"x"}}}
+{"type":"item.completed","item":{"id":"item_0","type":"web_search","call_id":"ws1","query":"x","action":{"type":"search","query":"x"}}}
+{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":40,"cache_write_input_tokens":0,"output_tokens":10,"reasoning_output_tokens":0}}

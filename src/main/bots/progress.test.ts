@@ -89,6 +89,30 @@ describe('what a bot run is doing', () => {
     ).toBeNull();
   });
 
+  it('reads Codex’s lines of Shellie’s tools too', () => {
+    const codex = (tool: string, args: object, server = 'shellie') =>
+      stepOf(
+        JSON.stringify({
+          type: 'item.started',
+          item: { type: 'mcp_tool_call', server, tool, arguments: args },
+        }),
+      );
+    expect(codex('read_file', { path: 'brain/index.md' })).toEqual({
+      step: 'Reading the brain: index.md',
+      read: 'brain/index.md',
+    });
+    expect(
+      codex('search_files', { text: 'x', folder: `${W}/brain` })?.step,
+    ).toBe('Searching the brain');
+    expect(codex('list_files', {})?.step).toBe('Searching the code');
+    expect(codex('write_file', { path: '/x/out/report.json' })?.step).toBe(
+      'Writing what it found',
+    );
+    expect(codex('edit_file', { path: 'repos/a.ts' })?.step).toBe(
+      'Writing what it found',
+    );
+    expect(codex('read_file', { path: 'item.md' }, 'other')).toBeNull();
+  });
   it('says nothing for what is not a step', () => {
     expect(stepOf('not json')).toBeNull();
     expect(stepOf(JSON.stringify({ type: 'step_start' }))).toBeNull();

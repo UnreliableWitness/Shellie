@@ -38,6 +38,7 @@ import type { BotJob } from '../run/driver';
 import { writeTags } from '../run/itemLock';
 import { implementerTurns } from './turns';
 import { createImplementWiring } from './wiring';
+import { realCodex } from '../../test-helpers/codex';
 
 /**
  * The Implementer's check for real: a real test project, a real model, and the look, runs and tags as the app makes
@@ -167,6 +168,7 @@ async function computer(side: Side, data: string, name: string) {
             {
               platform: createPlatform(),
               run: runWithInput,
+              codex: realCodex(),
               sessionModels: (sid) => reader.sessionModels(sid),
               onUsed: (u) => {
                 used = u;

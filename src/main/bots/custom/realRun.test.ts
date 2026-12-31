@@ -16,6 +16,7 @@ import { BotStore } from '../BotStore';
 import { botLimit } from '../limit';
 import { prepareRun } from '../prepare';
 import { customItem } from './custom';
+import { realCodex } from '../../test-helpers/codex';
 
 /**
  * One real run of Scope guard, the first bot made of blocks: the real Azure DevOps test project, a real model, the
@@ -149,6 +150,7 @@ describe.skipIf(!MODEL)('a real Scope guard run', () => {
                 {
                   platform: createPlatform(),
                   run: runWithInput,
+                  codex: realCodex(),
                   sessionModels: (sid) => reader.sessionModels(sid),
                   onUsed: (u) => {
                     used = u;

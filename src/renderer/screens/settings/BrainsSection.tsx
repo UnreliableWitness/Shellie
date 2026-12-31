@@ -7,6 +7,7 @@ import {
   agentReady,
   NEWER_AGENT_WORDS,
   BRAIN_AGENT_LABELS,
+  BRAIN_AGENTS,
   writeReady,
   type Brain,
   type BrainAgent,
@@ -85,7 +86,6 @@ const TOGGLES: {
   },
 ];
 
-const BRAIN_AGENTS: BrainAgent[] = ['claude', 'opencode'];
 const NO_AGENT_NOTE =
   "Neither Claude Code nor OpenCode was found on this machine; the brain's jobs will fail until one is installed.";
 

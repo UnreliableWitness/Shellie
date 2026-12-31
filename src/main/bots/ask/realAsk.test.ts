@@ -15,6 +15,7 @@ import { createPlatform } from '../../platform';
 import { runWithInput } from '../../agents/run';
 import { agentCall } from '../agentCall';
 import { askBot } from './askBot';
+import { realCodex } from '../../test-helpers/codex';
 
 /**
  * One real ask about the Triage bot: a real model, the call as the app makes it. Never part of the suite; it needs
@@ -38,6 +39,7 @@ describe.skipIf(!MODEL)('a real ask about a bot', () => {
             {
               platform: createPlatform(),
               run: runWithInput,
+              codex: realCodex(),
               sessionModels: (sid) => reader.sessionModels(sid),
               onUsed: (u) => console.log('used', u),
             },
@@ -71,6 +73,7 @@ describe.skipIf(!MODEL)('a real ask about a bot', () => {
               {
                 platform: createPlatform(),
                 run: runWithInput,
+                codex: realCodex(),
                 sessionModels: (sid) => reader.sessionModels(sid),
               },
               { project: 'real', ...o },
@@ -129,6 +132,7 @@ describe.skipIf(!MODEL)('a real ask about a bot', () => {
             {
               platform: createPlatform(),
               run: runWithInput,
+              codex: realCodex(),
               sessionModels: (sid) => reader.sessionModels(sid),
             },
             { project: 'real', ...o },
@@ -174,6 +178,7 @@ describe.skipIf(!MODEL)('a real ask about a bot', () => {
               {
                 platform: createPlatform(),
                 run: runWithInput,
+                codex: realCodex(),
                 sessionModels: (sid) => reader.sessionModels(sid),
               },
               { project: 'real', ...o },

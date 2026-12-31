@@ -1,0 +1,375 @@
+import { spawnSync } from 'node:child_process';
+import { promises as fs, mkdtempSync, realpathSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  isWindowsTrick,
+  judge,
+  realDisk,
+  type Disk,
+  type FolderRules,
+} from './folderRules';
+
+const OUTSIDE = 'That is outside the folders of this work.';
+/** This disk, with the Windows rules on or off. */
+const onWindows: Disk = { ...realDisk, isWindows: true };
+const onMac: Disk = { ...realDisk, isWindows: false };
+const root = mkdtempSync(path.join(os.tmpdir(), 'folder-rules-'));
+const real = realpathSync.native(root);
+const at = (...p: string[]) => path.join(root, ...p);
+const work = at('work');
+const out = at('out');
+/** The run reads both folders and writes in `out`. */
+const rules: FolderRules = { base: work, read: [work], write: [out] };
+/** The run may change `work` too, but not what git and Claude Code keep there. */
+const edits: FolderRules = {
+  base: work,
+  read: [],
+  write: [work],
+  neverWrite: ['.git', '.claude'],
+};
+
+beforeAll(async () => {
+  for (const dir of ['work/sub', 'work/.git', 'out', 'outside', 'work2'])
+    await fs.mkdir(at(dir), { recursive: true });
+  await fs.writeFile(at('work/a.txt'), 'a');
+  await fs.writeFile(at('outside/s.txt'), 'secret');
+  await fs.writeFile(at('work2/x'), 'x');
+  // A junction needs no rights on Windows; elsewhere the kind is ignored.
+  await fs.symlink(at('outside'), at('work/link-out'), 'junction');
+  await fs.symlink(at('outside'), at('out/link-out'), 'junction');
+  await fs.symlink(at('gone'), at('out/link-gone'), 'junction');
+  await fs.symlink(at('work/.git'), at('work/plain'), 'junction');
+  await fs.symlink(at('work/sub'), at('work/.claude'), 'junction');
+});
+afterAll(() => fs.rm(root, { recursive: true, force: true }));
+
+describe('judge', () => {
+  it.each([
+    ['a file', 'a.txt'],
+    ['a way round', './sub/../a.txt'],
+    ['an absolute path', at('work/a.txt')],
+    ['the real absolute path', path.join(real, 'work', 'a.txt')],
+  ])('reads %s', async (_, asked) => {
+    expect(await judge(rules, 'read', asked)).toEqual({
+      ok: true,
+      file: path.join(real, 'work', 'a.txt'),
+    });
+  });
+
+  it.each([
+    ['..', '../outside/s.txt'],
+    ['an absolute path outside', at('outside/s.txt')],
+    ['a folder whose name starts the same', '../work2/x'],
+    ['its absolute path', at('work2/x')],
+    ['a link that leads out', 'link-out/s.txt'],
+    ['what is not there, outside', '../outside/none.txt'],
+    ['what is not there, behind a link', 'link-out/none.txt'],
+    ['the folder above', '..'],
+    ['the root of the disk', path.parse(root).root],
+  ])('does not read %s', async (_, asked) => {
+    expect(await judge(rules, 'read', asked)).toEqual({
+      ok: false,
+      why: OUTSIDE,
+    });
+  });
+
+  it.each([
+    ['nothing', ''],
+    ['a zero byte', 'a.txt\0.png'],
+    ['a very long path', 'a/'.repeat(5000)],
+  ])('refuses %s', async (_, asked) => {
+    expect((await judge(rules, 'read', asked)).ok).toBe(false);
+  });
+
+  it('writes a new file in new folders', async () => {
+    expect(await judge(rules, 'write', at('out/new/deep/file.md'))).toEqual({
+      ok: true,
+      file: path.join(real, 'out', 'new', 'deep', 'file.md'),
+    });
+  });
+
+  it('reads what may be written', async () => {
+    expect((await judge(rules, 'read', at('out/new.md'))).ok).toBe(true);
+  });
+
+  it.each([
+    ['behind a link that leads out', at('out/link-out/new.txt')],
+    ['through a link to what is not there', at('out/link-gone')],
+    ['below a link to what is not there', at('out/link-gone/new.txt')],
+    ['outside', at('outside/new.txt')],
+  ])('does not write %s', async (_, asked) => {
+    expect(await judge(rules, 'write', asked)).toEqual({
+      ok: false,
+      why: OUTSIDE,
+    });
+  });
+
+  it('does not write where it may only read', async () => {
+    expect(await judge(rules, 'write', 'a.txt')).toEqual({
+      ok: false,
+      why: 'That may be read but not written.',
+    });
+  });
+
+  it.each([
+    ['.git/config'],
+    ['.git'],
+    ['sub/.GIT/hooks/x'],
+    ['.claude/settings.json'],
+    ['sub/.claude/new/settings.json'],
+    [at('work/.git/config')],
+    // Links inside the folder, by either name.
+    ['plain/config'],
+    ['.claude/x'],
+    // Other ways to write the same name: a long s, and a character that is not shown.
+    ['sub/.\u017fecret/x'],
+    ['sub/.gi\u200ct/x'],
+  ])('never writes %s', async (asked) => {
+    const r = await judge(
+      { ...edits, neverWrite: ['.git', '.claude', '.secret'] },
+      'write',
+      asked,
+    );
+    expect(r).toEqual({
+      ok: false,
+      why: expect.stringMatching(
+        /^This file may not be changed: .+ is protected\.$/,
+      ),
+    });
+  });
+
+  it('writes beside a closed name, and reads what is closed for writing', async () => {
+    expect((await judge(edits, 'write', '.gitignore')).ok).toBe(true);
+    expect((await judge(edits, 'write', '.git/../b.txt')).ok).toBe(true);
+    expect((await judge(edits, 'read', '.git/config')).ok).toBe(true);
+  });
+
+  it('looks for a closed name below the folder, not above it', async () => {
+    const inner = at('work/.git/tree');
+    await fs.mkdir(inner);
+    const r = { ...edits, base: inner, write: [inner] };
+    expect((await judge(r, 'write', 'a.txt')).ok).toBe(true);
+    expect((await judge(r, 'write', '.git')).ok).toBe(false);
+  });
+
+  it('gives nothing for a folder that is not absolute', async () => {
+    const r = { base: process.cwd(), read: [''], write: [] };
+    expect((await judge(r, 'read', 'package.json')).ok).toBe(false);
+  });
+
+  it('judges by the text of Windows only there', async () => {
+    const asked = 'a.txt:hidden';
+    expect((await judge(rules, 'read', asked, onWindows)).ok).toBe(false);
+    expect((await judge(rules, 'read', asked, onMac)).ok).toBe(true);
+    expect((await judge(rules, 'read', 'a.txt', onWindows)).ok).toBe(true);
+  });
+
+  // Elsewhere such a target is an ordinary name, so the link works and only the rule can refuse it.
+  it.runIf(process.platform !== 'win32')(
+    'reads the target of a link before following it, on Windows only',
+    async () => {
+      const share = '\\\\server\\share';
+      await fs.mkdir(at('work', share));
+      await fs.writeFile(at('work', share, 's.txt'), 's');
+      await fs.symlink(share, at('work/to-share'));
+      await fs.symlink('to-share', at('work/chain'));
+      for (const asked of ['to-share/s.txt', 'chain/s.txt', 'chain']) {
+        expect(await judge(rules, 'read', asked, onWindows)).toEqual({
+          ok: false,
+          why: OUTSIDE,
+        });
+        expect((await judge(rules, 'read', asked, onMac)).ok).toBe(true);
+      }
+    },
+  );
+
+  describe.runIf(process.platform === 'win32')('on Windows', () => {
+    it('reads a file by another case', async () => {
+      expect(await judge(rules, 'read', 'A.TXT')).toEqual({
+        ok: true,
+        file: path.join(real, 'work', 'a.txt'),
+      });
+    });
+
+    it.each([
+      ['a hidden stream', 'a.txt:hidden'],
+      ['a device path', `\\\\?\\${at('outside', 's.txt')}`],
+      ['a share', '\\\\localhost\\c$\\x'],
+      ['a device', 'CON'],
+    ])('does not read %s', async (_, asked) => {
+      expect((await judge(rules, 'read', asked)).ok).toBe(false);
+    });
+
+    it('does not read by the short name of the folder outside', async () => {
+      // The same as the long name where the disk makes no short names.
+      const short = spawnSync(
+        'cmd.exe',
+        ['/d', '/s', '/c', `"for %I in ("${at('outside')}") do @echo %~sI"`],
+        {
+          encoding: 'utf8',
+          windowsHide: true,
+          windowsVerbatimArguments: true,
+        },
+      ).stdout.trim();
+      expect(short).toMatch(/^[a-z]:\\/i);
+      expect(await judge(rules, 'read', `${short}\\s.txt`)).toEqual({
+        ok: false,
+        why: OUTSIDE,
+      });
+    });
+  });
+});
+
+/**
+ * A disk as Windows shows it: `Z:` is mapped to a share, `C:\\code` is the person's own link to that share, and the
+ * share holds links. `contacted` has what was asked of `\\\\evil`: that is what gives the sign-in away.
+ */
+function windowsDisk(
+  links: Record<string, string>,
+): Disk & { contacted: string[] } {
+  const contacted: string[] = [];
+  const files = ['C:\\', '\\\\nas\\code\\work', '\\\\nas\\code\\work\\a.txt'];
+  const all: Record<string, string> = { 'C:\\code': '\\\\nas\\code', ...links };
+  const missing = () => Object.assign(new Error('none'), { code: 'ENOENT' });
+  const long = (file: string) => {
+    if (/evil/i.test(file)) contacted.push(file);
+    return file
+      .replace(/^Z:\\/i, '\\\\nas\\code\\')
+      .replace(/^C:\\code\\/i, '\\\\nas\\code\\');
+  };
+  return {
+    contacted,
+    isWindows: true,
+    path: path.win32,
+    realpath: async (file) => {
+      let at = long(file);
+      for (let i = 0; i < 9; i++)
+        for (const [link, to] of Object.entries(all))
+          if (at === link || at.startsWith(`${link}\\`))
+            at = long(
+              path.win32.resolve(path.win32.dirname(link), to) +
+                at.slice(link.length),
+            );
+      if (!files.includes(at)) throw missing();
+      return at;
+    },
+    lstat: async (file) => {
+      const at = long(file);
+      if (!(at in all) && !files.includes(at)) throw missing();
+      return { isSymbolicLink: () => at in all };
+    },
+    readlink: async (file) => all[long(file)]!,
+  };
+}
+
+describe('judge on a Windows share', () => {
+  const file = '\\\\nas\\code\\work\\a.txt';
+
+  it.each(['Z:\\work', 'C:\\code\\work', '\\\\nas\\code\\work'])(
+    'knows the run folder %s by its real path too',
+    async (base) => {
+      const r: FolderRules = { base, read: [], write: [base] };
+      const disk = windowsDisk({});
+      for (const asked of ['a.txt', `${base}\\a.txt`, file])
+        for (const use of ['read', 'write'] as const)
+          expect(await judge(r, use, asked, disk)).toEqual({ ok: true, file });
+      expect((await judge(r, 'read', '\\\\nas\\code\\x', disk)).ok).toBe(false);
+    },
+  );
+
+  it.each([
+    ['a link', { away: '\\\\evil\\share' }],
+    ['a link with slashes', { away: '//evil/share' }],
+    ['a link by a device path', { away: '\\\\?\\UNC\\evil\\share' }],
+    [
+      'a chain of links',
+      { away: 'two', two: '.\\three', three: '\\\\evil\\share' },
+    ],
+    ['a chain that leaves the folder', { away: 'C:\\two' }],
+  ])('never asks the other computer of %s', async (_, links) => {
+    const work = '\\\\nas\\code\\work\\';
+    const disk = windowsDisk({
+      'C:\\two': '\\\\evil\\share',
+      ...Object.fromEntries(
+        Object.entries(links).map(([name, to]) => [work + name, to]),
+      ),
+    });
+    const r: FolderRules = { base: 'Z:\\work', read: [], write: ['Z:\\work'] };
+    for (const asked of ['away', 'away\\s.txt', `${work}away`])
+      for (const use of ['read', 'write'] as const)
+        expect(await judge(r, use, asked, disk)).toEqual({
+          ok: false,
+          why: OUTSIDE,
+        });
+    expect(disk.contacted).toEqual([]);
+  });
+
+  it('follows a link that stays inside, and ends on links in a circle', async () => {
+    const work = '\\\\nas\\code\\work\\';
+    const disk = windowsDisk({ [`${work}near`]: 'a.txt' });
+    const r: FolderRules = { base: 'Z:\\work', read: ['Z:\\work'], write: [] };
+    expect(await judge(r, 'read', 'near', disk)).toEqual({ ok: true, file });
+    const round = windowsDisk({ [`${work}x`]: 'y', [`${work}y`]: 'x' });
+    expect((await judge(r, 'read', 'x', round)).ok).toBe(false);
+  });
+});
+
+describe('isWindowsTrick', () => {
+  it.each([
+    'a.txt:hidden',
+    'a.txt::$DATA',
+    'C:a.txt',
+    'C:\\work\\a.txt:hidden',
+    '\\\\?\\C:\\outside\\s.txt',
+    '//?/C:/outside/s.txt',
+    '\\\\.\\C:',
+    '\\\\.\\pipe\\x',
+    '\\??\\C:\\outside',
+    '\\\\localhost\\c$\\x',
+    '//localhost/c$/x',
+    '/\\localhost\\c$\\x',
+    'CON',
+    'sub/nul',
+    'aux.txt',
+    'COM1.log',
+    'lpt\u00b9',
+    'NUL .txt',
+    'conin$',
+    '.git.',
+    '.git ',
+    '.git./config',
+    'sub /a.txt',
+    '...',
+    'a\tb',
+    'a*',
+  ])('refuses %j', (asked) => {
+    expect(isWindowsTrick(asked, ['C:\\work'])).toBe(true);
+  });
+
+  it.each([
+    'a.txt',
+    '.\\sub\\..\\a.txt',
+    '../a.txt',
+    'C:\\work\\a.txt',
+    'c:/work/a.txt',
+    'console.ts',
+    'com10.txt',
+    'nullable/auxiliary.md',
+    '.gitignore',
+    'a b (1) [id] $x.tsx',
+    'sub/',
+  ])('lets %j through', (asked) => {
+    expect(isWindowsTrick(asked, ['C:\\work'])).toBe(false);
+  });
+
+  it('knows a run folder that is on a share', () => {
+    const folders = ['\\\\nas\\code\\work'];
+    expect(isWindowsTrick('\\\\NAS\\code\\work\\a.txt', folders)).toBe(false);
+    expect(isWindowsTrick('//nas/code/work/a.txt', folders)).toBe(false);
+    expect(isWindowsTrick('\\\\nas\\code\\work2\\a.txt', folders)).toBe(true);
+    expect(isWindowsTrick('\\\\nas\\code\\work\\..\\x', folders)).toBe(true);
+    expect(isWindowsTrick('\\\\nas\\code\\work\\a:b', folders)).toBe(true);
+  });
+});

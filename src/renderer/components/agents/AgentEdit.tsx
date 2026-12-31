@@ -1,5 +1,12 @@
-import type { ReactNode } from 'react';
-import { AGENTS, agentCard, type AgentId } from '../../../shared/agents';
+import { type ReactNode, useEffect } from 'react';
+import {
+  AGENTS,
+  agentCard,
+  type AgentId,
+  CODEX_CLOSED_FROM,
+  codexOff,
+} from '../../../shared/agents';
+import { BRAIN_AGENT_LABELS, BRAIN_AGENTS } from '../../../shared/brain';
 import {
   type AgentRole,
   modelOf,
@@ -24,6 +31,7 @@ import {
   useModelTest,
 } from '../models/taskModels';
 import { ModelTestNote } from '../models/ModelTestNote';
+import { useDetected } from '../models/useAgents';
 import { Choice } from '../order/StepEditor';
 
 /** Saves one change of the settings; false when that failed. */
@@ -80,6 +88,29 @@ function Fact({ name, children }: { name: string; children: ReactNode }) {
       <span className="muted">{name}</span>
       <div>{children}</div>
     </div>
+  );
+}
+
+/** "Claude Code, OpenCode or Codex". */
+const orList = (names: string[]): string =>
+  `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`;
+
+/** What Codex cannot do for bots and brains that the others can. */
+function CodexForBots() {
+  const { detected, wantCodex } = useDetected();
+  useEffect(wantCodex, [wantCodex]);
+  const isOld = codexOff(detected?.agents.codex ?? null) !== null;
+  return (
+    <>
+      {' '}
+      Only bots: a brain does not run on Codex yet.
+      {isOld && (
+        <span className="text-warn">
+          {' '}
+          Bots need Codex {CODEX_CLOSED_FROM} or later.
+        </span>
+      )}
+    </>
   );
 }
 
@@ -180,11 +211,11 @@ export function AgentEdit({
       )}
       <Fact name="Bots and brains">
         {workers === null ? (
-          `Not with ${tab}: they run on ${BOT_AGENTS.map((a) => BOT_AGENT_LABELS[a]).join(' or ')}.`
+          `Not with ${tab}. Bots run on ${orList(BOT_AGENTS.map((a) => BOT_AGENT_LABELS[a]))}, brains on ${orList(BRAIN_AGENTS.map((a) => BRAIN_AGENT_LABELS[a]))}.`
         ) : (
           <>
             {workers.length > 0 ? `${words(workers)}. ` : 'None on it now. '}
-            You choose that on {toOrder}.
+            You choose that on {toOrder}.{id === 'codex' && <CodexForBots />}
           </>
         )}
       </Fact>

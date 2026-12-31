@@ -1,5 +1,38 @@
 import { describe, expect, it } from 'vitest';
-import { botModelLabel, brainModelString } from './agentModel';
+import {
+  botAgentOf,
+  botModelLabel,
+  botModelName,
+  brainAgentOf,
+  brainModelString,
+  codexModelOf,
+  isBotModel,
+} from './agentModel';
+
+describe('a Codex model of a bot', () => {
+  const model = 'codex:gpt-6.3-astra';
+  it('is one string, as every bot’s model', () => {
+    expect(botAgentOf(model)).toBe('codex');
+    expect(codexModelOf(model)).toBe('gpt-6.3-astra');
+    expect(isBotModel(model)).toBe(true);
+    expect(botModelName(model)).toBe('gpt-6.3-astra');
+    expect(botModelLabel(model)).toBe('Codex · gpt-6.3-astra');
+  });
+  it('is nothing that could be more than a name on a command line', () => {
+    for (const odd of ['codex:', 'codex:gpt 6', 'codex:-m', "codex:a'b"]) {
+      expect(isBotModel(odd), odd).toBe(false);
+      expect(codexModelOf(odd), odd).toBeNull();
+    }
+    expect(codexModelOf('openai/gpt-6')).toBeNull();
+    expect(codexModelOf(null)).toBeNull();
+  });
+  it('is not one a brain can take yet', () => {
+    expect(brainAgentOf(model)).toBeNull();
+    expect(brainAgentOf('claude-code:opus')).toBe('claude');
+    expect(brainAgentOf('zai/glm-5')).toBe('opencode');
+    expect(brainAgentOf('claude-code:nope')).toBeNull();
+  });
+});
 
 describe('brainModelString', () => {
   it('is the agent and model a brain runs on, as bots and dreams name them', () => {

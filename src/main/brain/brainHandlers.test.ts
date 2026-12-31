@@ -495,6 +495,20 @@ describe('brain handlers', () => {
       );
     });
 
+    it('takes no Codex model yet, though a bot can run with it', async () => {
+      const testModel = vi.fn(async () => null);
+      h = createBrainHandlers({ ...deps, testModel });
+      const { id } = await made();
+      const model = 'codex:gpt-6.3-astra';
+      const refused = {
+        ok: false,
+        message: `${model} is not a model a brain can run with`,
+      };
+      expect(await h['brain:model'](id, null, model)).toEqual(refused);
+      expect(await h['brain:second'](id, model)).toEqual(refused);
+      expect(testModel).not.toHaveBeenCalled();
+    });
+
     it('keeps a second model of any agent that answers, and drops it again', async () => {
       const testModel = vi.fn(async (m: string) =>
         m === 'zai/glm-5' ? null : { message: 'No such model' },

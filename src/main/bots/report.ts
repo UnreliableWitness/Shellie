@@ -129,7 +129,7 @@ export async function readReport(outDir: string): Promise<unknown> {
   }
 }
 
-/** The text of one line an agent printed: OpenCode's text parts, Claude Code's messages and its result. */
+/** The text of one line an agent printed: OpenCode's text parts, Claude Code's messages and its result, Codex's messages. */
 export function saidIn(line: string): string[] {
   let l: Record<string, unknown> | null;
   try {
@@ -139,6 +139,10 @@ export function saidIn(line: string): string[] {
   }
   if (!l) return [];
   if (l.type === 'text') return [text(obj(l.part)?.text) ?? ''];
+  if (l.type === 'item.completed') {
+    const item = obj(l.item);
+    return item?.type === 'agent_message' ? [text(item.text) ?? ''] : [];
+  }
   if (l.type === 'result') return [text(l.result) ?? ''];
   if (l.type !== 'assistant') return [];
   const content = obj(l.message)?.content;

@@ -854,7 +854,13 @@ export function botDoes(bot: Pick<BotPage, 'id' | 'kind' | 'job'>): string {
 export const whyNoBuild = (
   model: string,
   opencode: string | null,
-): string | null => (botAgentOf(model) === 'opencode' ? opencode : null);
+): string | null =>
+  ({
+    claude: null,
+    opencode,
+    codex:
+      'The Implementer cannot build with Codex yet: building takes commands, and a bot on Codex cannot run any.',
+  })[botAgentOf(model)];
 
 /** Why a bot is held under a limit in euros, and why its model cannot be tried or chosen then. */
 export const NO_PRICE =

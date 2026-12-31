@@ -121,6 +121,7 @@ describe('vendorOfModel', () => {
     expect(vendorOfModel('claude-code:sonnet')).toBe('claude');
     expect(vendorOfModel('anthropic/claude-sonnet-5-5')).toBe('claude');
     expect(vendorOfModel('github-copilot/gpt-5')).toBe('copilot');
+    expect(vendorOfModel('codex:gpt-6.3-astra')).toBe('openai');
     expect(vendorOfModel('zai/glm-5')).toBe('other');
     expect(vendorOfModel(null)).toBeNull();
   });

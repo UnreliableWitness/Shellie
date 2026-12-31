@@ -11,6 +11,8 @@ Agents triage GitHub issues, implement them as pull requests and review those PR
 | Weekly | `agents-weekly.yml` | once a week (Sunday 00:17 UTC): looks back at how the agents' own work ended and proposes rules to learn; looks for what gets slower, what is not used, flaky tests and weaknesses ([below](#the-weekly-agent)) |
 | Nightly | `agents-nightly.yml` | once a night (03:27 UTC): files issues for problems in App Insights telemetry and for simpler code in the day's merges ([below](#the-nightly-agent)) |
 
+`codex-weekly.yml` is no agent: each Monday (05:00 UTC) it lets the newest Codex try to get out of the closed run Shellie's bots get, against a stand-in for the model. When it gets out, one issue is opened. CI does the same with a pinned version (`codex limits`).
+
 They run on the owner's **Claude subscription**, never on an API key, and only on free GitHub runners. Nothing they do costs money beyond the subscription.
 
 ## One-time setup (owner)

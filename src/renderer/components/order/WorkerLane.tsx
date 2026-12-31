@@ -1,20 +1,20 @@
 import { type ReactNode, useState } from 'react';
-import type { AgentsDetected } from '../../../shared/agents';
 import {
   BOT_AGENT_LABELS,
-  BOT_AGENTS,
   botAgentOf,
   botModelLabel,
   botModelName,
-  CLAUDE_BOT_MODELS,
+  brainAgentOf,
   isBotModel,
+  type BotAgent,
 } from '../../../shared/agentModel';
 import type { Vendor } from '../../../shared/budget';
 import type { BudgetToday } from '../../../shared/budgetToday';
 import { atLimitWords, type PlanLimit } from '../../../shared/planLimit';
 import { type BudgetStop, vendorOfModel } from '../../../shared/unattended';
 import { track } from '../../telemetry';
-import { failure } from '../models/ModelChoice';
+import { failure, listSays, modelsOf, offHere } from '../models/ModelChoice';
+import type { Here, Listed } from '../models/useAgents';
 import { Lane, type LaneCard } from './Lane';
 import { type Option, StepEditor } from './StepEditor';
 import type { CardState } from './taskRow';
@@ -27,11 +27,8 @@ export type Budgets = {
   limit: (model: string | null) => PlanLimit | null;
 };
 
-/** The agents of this computer and OpenCode's models, as `useAgents` reads them. */
-export type AgentsHere = {
-  listed: string[] | null | undefined;
-  detected: AgentsDetected | null;
-};
+/** The agents of this computer and the models they list, as `useAgents` reads them. */
+export type AgentsHere = Here & { listed: Listed };
 
 /** The choice of agent that follows this computer's default. */
 const DEFAULT = 'default';
@@ -47,6 +44,7 @@ const STOPPED: Record<Exclude<BudgetStop, 'plan'>, string> = {
  */
 export function WorkerLane({
   work,
+  offered,
   name,
   note,
   first,
@@ -54,16 +52,19 @@ export function WorkerLane({
   standard,
   second,
   held,
+  firstHeld = null,
   secondHeld = null,
   onFirst,
   onSecond,
   onSwap,
   single,
   budgets,
-  agents: { listed, detected },
+  agents: { listed, detected, wantCodex },
   children,
 }: {
   work: 'bot' | 'brain';
+  /** The agents to choose from: a brain runs on fewer than a bot. */
+  offered: readonly BotAgent[];
   name: string;
   note?: string;
   /** What it runs on; null when nothing is chosen. */
@@ -81,6 +82,8 @@ export function WorkerLane({
   second: string | null;
   /** Another reason than a budget that it does not run. */
   held: string | null;
+  /** Why its first model alone cannot run. A budget that holds it hands over to the second all the same. */
+  firstHeld?: string | null;
   /** The same for its second model alone. */
   secondHeld?: string | null;
   /** Each tests and keeps the model; resolves to why not, or null. */
@@ -96,7 +99,9 @@ export function WorkerLane({
 }) {
   const [open, setOpen] = useState<number | null>(null);
   /** The agent looked at while no model of it is picked. */
-  const [looking, setLooking] = useState<string | null>(null);
+  const [looking, setLooking] = useState<BotAgent | typeof DEFAULT | null>(
+    null,
+  );
   const [testing, setTesting] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -105,7 +110,7 @@ export function WorkerLane({
   const active = held
     ? -1
     : !stop[0]
-      ? !runs
+      ? !runs || firstHeld
         ? -1
         : 0
       : second && !stop[1] && !secondHeld
@@ -119,6 +124,7 @@ export function WorkerLane({
     stop[0] !== 'plan';
   const stateOf = (i: number): CardState => {
     if (i === 0 && held) return { tone: 'warn', text: held };
+    if (i === 0 && firstHeld) return { tone: 'warn', text: firstHeld };
     if (i === 1 && secondHeld) return { tone: 'warn', text: secondHeld };
     const s = stop[i];
     const limit = budgets.limit(i === 0 ? first : second);
@@ -154,6 +160,7 @@ export function WorkerLane({
   ];
 
   const show = (i: number | null) => {
+    if (i !== null && offered.includes('codex')) wantCodex();
     setOpen(i);
     setLooking(null);
     setProblem(null);
@@ -190,15 +197,17 @@ export function WorkerLane({
           },
         ]
       : []),
-    ...BOT_AGENTS.map((a) => ({
+    ...offered.map((a) => ({
       value: a,
       label: BOT_AGENT_LABELS[a],
-      ...(detected && !detected.agents[a].found
-        ? { off: 'not on this computer' }
-        : {}),
+      off: offHere(a, detected) ?? undefined,
     })),
   ];
-  const known = agent === 'claude' ? CLAUDE_BOT_MODELS : (listed ?? []);
+  // A stored model can be of an agent that is not offered here: only that one shows.
+  const lists = offered.find((a) => a === agent);
+  const known = lists ? modelsOf(lists, listed) : [];
+  const ofList =
+    lists && offHere(lists, detected) === null ? listSays(lists, listed) : null;
   const mine = cur !== null && botAgentOf(cur) === agent ? cur : null;
   const models =
     agent === null || agent === DEFAULT
@@ -223,7 +232,7 @@ export function WorkerLane({
       }
       addLabel="Add a second"
       end={
-        held || !runs
+        held || !runs || (firstHeld && !stop[0])
           ? null
           : active === 1
             ? { tone: 'muted', text: `Moved to ${botModelLabel(second!)}` }
@@ -255,7 +264,7 @@ export function WorkerLane({
             if (a === DEFAULT)
               return void run('default', null, () => standard!.choose());
             setProblem(null);
-            setLooking(a);
+            setLooking(a as BotAgent);
           }}
           models={models}
           model={mine}
@@ -266,7 +275,9 @@ export function WorkerLane({
           onEarlier={
             open === 1 &&
             second !== null &&
-            isBotModel(second) &&
+            (work === 'brain'
+              ? brainAgentOf(second) !== null
+              : isBotModel(second)) &&
             (first !== null || unnamed?.swaps)
               ? () =>
                   void run('move', null, onSwap).then((ok) => ok && setOpen(0))
@@ -298,11 +309,13 @@ export function WorkerLane({
             <p role="alert" className="text-red small">
               Not changed: {problem}
             </p>
-          ) : agent === 'opencode' && listed === undefined ? (
-            <p className="muted small">Reading OpenCode&rsquo;s models…</p>
-          ) : agent === 'opencode' && listed === null ? (
-            <p className="text-warn small">
-              OpenCode&rsquo;s models could not be read.
+          ) : ofList !== null ? (
+            <p
+              className={
+                ofList.tone === 'warn' ? 'text-warn small' : 'muted small'
+              }
+            >
+              {ofList.text}
             </p>
           ) : looking !== null ? (
             <p className="muted small">

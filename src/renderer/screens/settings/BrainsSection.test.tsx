@@ -445,6 +445,8 @@ describe('archiving', () => {
       screen.getByRole('option', { name: 'OpenCode (found)' }),
     ).toBeInTheDocument();
     expect(screen.queryByText(NEITHER)).not.toBeInTheDocument();
+    // A brain does not run on Codex yet.
+    expect(within(agent).getAllByRole('option')).toHaveLength(2);
   });
 
   it('pre-selects OpenCode when only it is found', async () => {

@@ -91,7 +91,7 @@ export class ExitError extends Error {
 const KILL_WAIT_MS = 2000;
 
 /** The longest line `onLine` is given, unless `lineMax` says otherwise. */
-const LINE_MAX = 65_536;
+export const LINE_MAX = 65_536;
 
 /**
  * Cuts text that arrives in pieces into lines; `end` gives an unterminated last one. `giveState` is given each part of

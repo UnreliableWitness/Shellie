@@ -194,17 +194,45 @@ const isBefore = (version: string, first: string): boolean => {
   return at === -1 ? version.includes('-') : !(a[at] > b[at]);
 };
 
-/** Why the OpenCode of this computer cannot build, in a sentence; null when it can. `null`: not looked for yet. */
-export function whyNoOpencode(probe: AgentProbe | null): string | null {
-  if (probe === null) return 'Shellie is still looking for OpenCode.';
+/** Why an agent of this computer cannot do some work, in a sentence; null when it can. */
+function whyNot(
+  probe: AgentProbe | null,
+  name: string,
+  from: string,
+  work: string,
+): string | null {
+  if (probe === null) return `Shellie is still looking for ${name}.`;
   if (!probe.found)
     return probe.timedOut
-      ? 'Shellie could not find out whether OpenCode is on this computer.'
-      : 'OpenCode is not on this computer.';
-  const needs = `Building needs OpenCode ${OPENCODE_BUILDS_FROM} or later`;
+      ? `Shellie could not find out whether ${name} is on this computer.`
+      : `${name} is not on this computer.`;
+  const needs = `${work} needs ${name} ${from} or later`;
   if (probe.version === null)
     return `${needs}, and Shellie cannot tell which version is on this computer.`;
-  return isBefore(probe.version, OPENCODE_BUILDS_FROM)
+  return isBefore(probe.version, from)
     ? `${needs}, and this computer has ${probe.version}.`
     : null;
+}
+
+/** Why the OpenCode of this computer cannot build, in a sentence; null when it can. `null`: not looked for yet. */
+export const whyNoOpencode = (probe: AgentProbe | null): string | null =>
+  whyNot(probe, AGENTS.opencode.tab, OPENCODE_BUILDS_FROM, 'Building');
+
+/** The first Codex that was seen to keep to the limits of a closed run. */
+export const CODEX_CLOSED_FROM = '0.180.0';
+
+/** Why the Codex of this computer cannot work without a person, as `whyNoOpencode`. */
+export const whyNoCodex = (probe: AgentProbe | null): string | null =>
+  whyNot(probe, AGENTS.codex.tab, CODEX_CLOSED_FROM, 'This');
+
+/**
+ * The same in a few words, beside Codex in a list; null when it can be picked. One nobody could look at is not off:
+ * a test says what is wrong with it.
+ */
+export function codexOff(probe: AgentProbe | null): string | null {
+  if (probe === null || probe.timedOut || whyNoCodex(probe) === null)
+    return null;
+  return probe.found
+    ? `Needs Codex ${CODEX_CLOSED_FROM} or later`
+    : 'not on this computer';
 }

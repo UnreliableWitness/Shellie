@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { botLimit } from './limit';
+import { botLimit, botModelPriced } from './limit';
+
+it('knows whether a model has a price, whichever agent it is of', () => {
+  expect(botModelPriced('claude-code:sonnet')).toBe(true);
+  expect(botModelPriced('codex:gpt-6.3-astra')).toBe(true);
+  expect(botModelPriced('codex:gpt-nobody-knows')).toBe(false);
+  expect(botModelPriced('nobody/knows')).toBe(false);
+});
 
 describe('this computer’s limit for all projects', () => {
   const reader = (byProject: Record<string, number>) => ({

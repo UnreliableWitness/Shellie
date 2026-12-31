@@ -1,9 +1,4 @@
-import {
-  botAgentOf,
-  brainModelString,
-  claudeModelOf,
-  isBotModel,
-} from './agentModel';
+import { brainAgentOf, brainModelString, claudeModelOf } from './agentModel';
 import {
   opencodeModelArg,
   type BrainJobKind,
@@ -63,7 +58,7 @@ type Models = Pick<
 /** The model a person chose for this work; null when none, or one of the agent the brain no longer runs on. */
 export function chosenWorkModel(o: Models, work: BrainWork): string | null {
   const m = o.workModels?.[work];
-  return m && isBotModel(m) && botAgentOf(m) === o.agent ? m : null;
+  return m && brainAgentOf(m) === o.agent ? m : null;
 }
 
 /**
@@ -108,7 +103,8 @@ export function brainModelPatch(
     const { [work]: _was, ...rest } = o.workModels ?? {};
     return { workModels: model ? { ...rest, [work]: model } : rest };
   }
-  if (!model) return {};
+  // None of its agents has this model: the brain stays as it is.
+  if (!model || brainAgentOf(model) === null) return {};
   const claude = claudeModelOf(model);
   // A person's choice takes the place of an agent only a newer Shellie knows.
   return {

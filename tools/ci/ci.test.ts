@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
   PER_FILE_SECONDS,
@@ -5,6 +6,14 @@ import {
   splitByTime,
   timingsFor,
 } from './shards.mjs';
+import { codexLimitsNeeded } from './codex-limits-needed.mjs';
+import {
+  brokenOn,
+  isTold,
+  issueBody,
+  STEP,
+  TITLE,
+} from './codex-weekly-issue.mjs';
 import { repoPath, secondsFromReports, systemOf } from './test-timings.mjs';
 import { windowsTestsNeeded } from './windows-tests-needed.mjs';
 import table from './test-timings.json';
@@ -134,5 +143,84 @@ describe('windowsTestsNeeded', () => {
     expect(
       windowsTestsNeeded(Array.from({ length: 3000 }, () => 'docs/a.md')),
     ).toBe(true);
+  });
+});
+
+describe('codexLimitsNeeded', () => {
+  it('tries the real Codex for what a closed run is made of', () => {
+    for (const f of [
+      'src/main/agents/closedCodex.ts',
+      'src/main/platform/windows.ts',
+      'src/main/bots/opencodeBot.ts',
+      'src/main/test-helpers/codexStandIn.ts',
+      'src/main/budget/codexSessions.ts',
+      'src/main/fsRetry.ts',
+      'package.json',
+      'package-lock.json',
+      '.github/workflows/ci.yml',
+    ])
+      expect(codexLimitsNeeded(['docs/a.md', f]), f).toBe(true);
+  });
+
+  it('not for anything else, but when the list is empty or cut off', () => {
+    expect(
+      codexLimitsNeeded([
+        'src/renderer/App.tsx',
+        'src/main/git.ts',
+        'src/main/bots/triage.ts',
+        '.github/workflows/agents-pr.yml',
+      ]),
+    ).toBe(false);
+    expect(codexLimitsNeeded([])).toBe(true);
+    expect(
+      codexLimitsNeeded(Array.from({ length: 3000 }, () => 'docs/a.md')),
+    ).toBe(true);
+  });
+});
+
+describe('the weekly look at the newest Codex', () => {
+  const job = (os: string, conclusion: string | null, name = STEP) => ({
+    name: `codex limits (${os})`,
+    steps: [
+      { name: 'Set up job', conclusion: 'success' },
+      { name, conclusion },
+    ],
+  });
+
+  it('names the systems where Codex got out', () => {
+    const mac = job('macos-latest', 'failure');
+    const win = job('windows-latest', 'failure');
+    expect(brokenOn([mac, win])).toEqual(['macOS', 'Windows']);
+    expect(brokenOn([job('macos-latest', 'success'), win])).toEqual([
+      'Windows',
+    ]);
+    expect(issueBody(['macOS', 'Windows'], 'https://x/runs/1')).toMatch(
+      /\*\*macOS and Windows\*\*[^]*https:\/\/x\/runs\/1/,
+    );
+  });
+
+  it('does not blame Codex when it was never tried', () => {
+    expect(
+      brokenOn([
+        job('macos-latest', 'failure', 'Run npm ci'),
+        job('windows-latest', 'skipped'),
+        { name: 'tell' },
+      ]),
+    ).toEqual([]);
+  });
+
+  it('counts only an open issue of its own', () => {
+    const own = { title: TITLE, login: 'github-actions[bot]' };
+    expect(isTold([{ ...own, title: 'Else' }, own])).toBe(true);
+    // Anyone can open an issue here, and one with this title would silence the alarm.
+    expect(isTold([{ ...own, login: 'github-actions' }])).toBe(false);
+    expect(isTold([{ ...own, login: 'a-stranger' }])).toBe(false);
+    expect(isTold([{ ...own, title: 'Else' }])).toBe(false);
+    expect(isTold([])).toBe(false);
+  });
+
+  it('looks for the step by the name it has in the workflow', () => {
+    const workflow = readFileSync('.github/workflows/codex-weekly.yml', 'utf8');
+    expect(workflow).toContain(`- name: ${STEP}\n`);
   });
 });

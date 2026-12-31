@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { botGrant } from '../../../shared/bots';
+import { botGrant, GRANT_BEFORE_BUILDS } from '../../../shared/bots';
 import type { BotsView } from '../../../shared/botView';
 import type { BuildingView } from '../../../shared/buildView';
 import { buildingView, sampleBuilding } from '../../test-helpers/buildFixtures';
-import { buildLines } from './buildHere';
+import { asksToBuild, buildLines } from './buildHere';
 
 const lines = (v: BotsView) => buildLines(v, v.bots[0]);
 const off = (v: BotsView): BotsView => ({
@@ -64,6 +64,31 @@ describe('what the page says of building here', () => {
       'This computer builds one item at a time, and #7 Basket in Shop has its turn.',
     );
   });
+  it.each(['', GRANT_BEFORE_BUILDS])(
+    'says with Codex why it does not build, and asks no OK for that (OK: "%s")',
+    (grant) => {
+      const v = buildingView();
+      const model = 'codex:gpt-6.3-astra';
+      const [card] = v.bots;
+      const onCodex: BotsView = {
+        ...v,
+        bots: [{ ...card, agent: { own: model, model } }],
+        settings: {
+          ...v.settings,
+          agents: { implementer: model },
+          accepted: { implementer: grant || botGrant(card.bot) },
+        },
+      };
+      expect(asksToBuild(onCodex, onCodex.bots[0])).toBe(false);
+      expect(lines(onCodex)).toEqual([
+        {
+          tone: 'warn',
+          text: 'The Implementer cannot build with Codex yet: building takes commands, and a bot on Codex cannot run any. With Codex the bot checks and asks, and what is clear waits. Choose Claude Code for it, and it builds too.',
+          agent: true,
+        },
+      ]);
+    },
+  );
   it('leads to the build whose failed setup holds a repository', () => {
     const v = allowed(buildingView());
     const resting = [

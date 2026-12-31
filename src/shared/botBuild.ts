@@ -7,7 +7,7 @@ import { LookedSchema } from './botLook';
 import { AskedSchema, changeAsked, openAsked, type Ask } from './botAsked';
 import { z } from 'zod';
 import type { ImplementResult } from './botImplement';
-import { BOT_AGENTS } from './bots';
+import { BUILD_AGENTS } from './agentModel';
 import { plural } from './text';
 import { PullRequestRefSchema } from './types';
 
@@ -473,7 +473,7 @@ export const BuildSchema = z.object({
     title: z.string(),
     url: z.string().nullable(),
   }),
-  agent: z.enum(BOT_AGENTS),
+  agent: z.enum(BUILD_AGENTS),
   model: z.string(),
   /** Nothing is written to the tracker and nothing is pushed until a person says so. */
   practising: z.boolean(),

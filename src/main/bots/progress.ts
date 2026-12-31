@@ -33,6 +33,22 @@ export type AgentLine = {
   };
   /** Claude Code: a message whose content holds the tool calls. */
   message?: { content?: unknown };
+  /** Codex: a call of one of Shellie's tools, when it starts and when it is done. */
+  item?: {
+    type?: unknown;
+    server?: unknown;
+    tool?: unknown;
+    arguments?: unknown;
+  };
+};
+
+/** Shellie's file tools, which Codex has, by the name the other agents have for the same. */
+const SAME_TOOL: Record<string, string> = {
+  read_file: 'read',
+  list_files: 'glob',
+  search_files: 'grep',
+  write_file: 'write',
+  edit_file: 'edit',
 };
 
 /** The tool call of a line, whichever agent printed it: the tool's name in lower case and what it was given. */
@@ -48,6 +64,14 @@ export function toolUseOf(e: AgentLine): {
       input: e.part.state?.input ?? {},
       done: ['completed', 'error'].includes(String(e.part.state?.status)),
     };
+  if (e.item?.type === 'mcp_tool_call' && e.item.server === 'shellie') {
+    const tool = String(e.item.tool);
+    return {
+      tool: SAME_TOOL[tool] ?? tool,
+      input: (e.item.arguments ?? {}) as Record<string, unknown>,
+      done: e.type === 'item.completed',
+    };
+  }
   if (e.type !== 'assistant' || !Array.isArray(e.message?.content)) return null;
   const calls = (
     e.message.content as { type?: unknown; name?: unknown; input?: unknown }[]
@@ -71,7 +95,9 @@ export function stepOf(line: string): BotStep | null {
   const used = toolUseOf(e);
   if (!used) return null;
   const { tool, input } = used;
-  const rel = inWork(input.filePath ?? input.file_path ?? input.path);
+  const rel = inWork(
+    input.filePath ?? input.file_path ?? input.path ?? input.folder,
+  );
   switch (tool) {
     case 'read': {
       if (rel === null) return null;

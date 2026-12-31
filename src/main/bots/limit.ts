@@ -6,7 +6,12 @@ import {
 } from '../../shared/dayLimit';
 import type { DreamLimit, DreamUsage } from '../../shared/dreams';
 import type { OpenCodeAsk } from '../budget/openCodeRemote';
-import { claudeModelOf } from '../../shared/bots';
+import {
+  botAgentOf,
+  claudeModelOf,
+  codexModelOf,
+  type BotAgent,
+} from '../../shared/bots';
 import { dayWindow, hasPrice, overLimit } from '../dreams/limit';
 import {
   eurOf,
@@ -17,9 +22,15 @@ import { botTitlePrefix } from './opencodeBot';
 
 type Reader = Pick<OpenCodeAsk, 'dreamTokens'>;
 
-/** Whether a run with the model can be counted in euros. Claude's three families are all priced. */
+const IS_PRICED: Record<BotAgent, (model: string) => boolean> = {
+  // Its three families are all priced.
+  claude: (model) => claudeModelOf(model) !== null,
+  opencode: hasPrice,
+  codex: (model) => hasPrice(codexModelOf(model) ?? model),
+};
+/** Whether a run with the model can be counted in euros. */
 export const botModelPriced = (model: string): boolean =>
-  claudeModelOf(model) !== null || hasPrice(model);
+  IS_PRICED[botAgentOf(model)](model);
 
 /** What the sessions with the title used between two moments, priced the way the ledger prices a record. */
 async function botUsage(
@@ -44,7 +55,7 @@ async function botUsage(
 export function botLimit(deps: {
   reader: Reader;
   priceEur?: PriceEur;
-  /** What the project's runs reported themselves on a day (Claude Code's do; OpenCode's use is read from its database). */
+  /** What the project's runs reported themselves on a day (OpenCode's do not: their use is read from its database). */
   reported?: (
     project: string,
     day: string,

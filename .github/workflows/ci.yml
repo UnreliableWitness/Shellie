@@ -110,7 +110,8 @@ jobs:
           test "$BUILD" = success && test "$TESTS" = success
 
   # Whether a pull request needs the Windows tests: not when it only changes renderer code or docs
-  # (tools/ci/windows-tests-needed.mjs). Not a paths filter, so test (windows-latest) still reports.
+  # (tools/ci/windows-tests-needed.mjs). Not a paths filter, so test (windows-latest) still reports. And whether it
+  # needs the real Codex, asked the same way (tools/ci/codex-limits-needed.mjs).
   changes:
     # A release run skips the tests when the push to main already passed them on this commit (reuse).
     needs: reuse
@@ -122,6 +123,7 @@ jobs:
       pull-requests: read
     outputs:
       windows: ${{ steps.check.outputs.windows }}
+      codex: ${{ steps.check.outputs.codex }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -133,8 +135,13 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           windows=true
-          if [ "$EVENT" = pull_request ]; then windows=$(node tools/ci/windows-tests-needed.mjs "$PR"); fi
+          codex=true
+          if [ "$EVENT" = pull_request ]; then
+            windows=$(node tools/ci/windows-tests-needed.mjs "$PR")
+            codex=$(node tools/ci/codex-limits-needed.mjs "$PR")
+          fi
           echo "windows=$windows" >> "$GITHUB_OUTPUT"
+          echo "codex=$codex" >> "$GITHUB_OUTPUT"
           if [ "$windows" = false ]; then echo "Only renderer code or docs changed: **no Windows test parts**." >> "$GITHUB_STEP_SUMMARY"; fi
 
   # The suite takes ~150 min of test time on Windows (real git and processes are slow there) against ~28 on macOS,
@@ -193,6 +200,36 @@ jobs:
             exit 0
           fi
           test "$TESTS" = success
+
+  # The real Codex tries to get out of the closed run bots get (src/main/agents/codexLimits.test.ts), against a stand-in
+  # for the model: no account, no cost. codex-weekly.yml does the same with the newest Codex.
+  # No other job needs this one, and outside a pull request its failure shows on the job but does not make the run red:
+  # a red run on main stops every merge, and has a release run all tests again.
+  codex-limits:
+    name: codex limits (${{ matrix.os }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.codex == 'true' }}
+    continue-on-error: ${{ github.event_name != 'pull_request' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm install -g @openai/codex@0.180.0
+      - name: Codex tries to get out
+        env:
+          SHELLIE_CODEX_PROBE: '1'
+        run: npx vitest run src/main/agents/codexLimits.test.ts --reporter=default --reporter=github-actions
 
   windows-installer:
     # Unsigned build for pull requests and non-release branches. Never signs.

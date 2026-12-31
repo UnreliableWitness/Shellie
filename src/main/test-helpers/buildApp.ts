@@ -24,6 +24,7 @@ import type { runWithInput } from '../agents/run';
 import type { TaskServices } from '../tasks/taskServices';
 import type { TrackerRegistry } from '../trackers/TrackerRegistry';
 import { commitFile, makeRepo } from './gitRepo';
+import { noCodex } from './codex';
 
 /**
  * For tests only: the app's own handlers and bots on one computer, with building on. Only the tracker, the agent's
@@ -142,6 +143,7 @@ export async function buildApp(o: {
       git,
       platform,
       run: o.run,
+      codex: noCodex,
       reader: {
         dreamTokens: () => ({ tokens: 0, requests: [] }),
         sessionModels: () => [],

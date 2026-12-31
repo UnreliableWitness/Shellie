@@ -148,7 +148,7 @@ export async function claudeBotCall(
   const meter = messageMeter();
   let stdout: string;
   try {
-    stdout = await botProcess(d.run, cmd, cmd.env ?? {}, NAME, {
+    stdout = await botProcess(d.run, cmd, cmd.env ?? {}, 'claude', {
       ...o,
       onLine: (line) => {
         if (line.includes('"assistant"')) {

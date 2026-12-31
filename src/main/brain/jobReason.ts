@@ -10,9 +10,10 @@ import { programMissing, timedOut } from '../agents/run';
 /**
  * Claude Code not signed in: "Not logged in · Please run /login" (2.1.352, 2026-12-21, with an empty config folder),
  * "Invalid API key · Please run /login", an expired OAuth token, an API 401. OpenCode: a provider without its key.
+ * Codex: a 401, or "Your access token could not be refreshed. Please log out and sign in again." (0.180.0).
  */
-const NOT_SIGNED_IN =
-  /not logged in|please run \/login|invalid api key|oauth token (has )?expired|authentication_error|authentication_failed|\b401\b|unauthori[sz]ed|api key is missing|LoadAPIKeyError|ProviderAuthError/i;
+export const NOT_SIGNED_IN =
+  /not logged in|sign in again|please run \/login|invalid api key|oauth token (has )?expired|authentication_error|authentication_failed|\b401\b|unauthori[sz]ed|api key is missing|LoadAPIKeyError|ProviderAuthError/i;
 /**
  * "Claude AI usage limit reached|<time>", a session, weekly or 5-hour limit, "You've hit your limit" or "your 5-hour limit", out of extra usage,
  * a rate limit or an API 429, OpenCode's "Free usage limit reached". Not a context limit ("Context limit reached") or a

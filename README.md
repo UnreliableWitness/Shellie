@@ -120,13 +120,13 @@ A brain is a plain git folder of Markdown. It is yours, on your machine, and rea
   <img src="docs/screenshots/bots.png" alt="The Bots page: a change to the brain waiting for a yes or no, and the project's bots with their runs and cost" width="100%" />
 </p>
 
-They run on your own computer, on the agent and model you choose, and you see what each one did and cost. Every
-colleague allows a bot before it runs in their name, a new one can practise before it goes live, and none of them can
-merge. Need another? **Say what it should do** and Shellie drafts it.
+They run on your own computer, on the agent and model you choose (Claude Code, OpenCode or Codex), and you see what each
+one did and cost. Every colleague allows a bot before it runs in their name, a new one can practise before it goes live,
+and none of them can merge. Need another? **Say what it should do** and Shellie drafts it.
 
 There is also an **Implementer**: for a small, low-risk bug or task it works as a senior developer of your team. It
 asks on the item when something is unclear, builds in a task of its own, and leaves the pull request for a person to
-open.
+open. On Codex it only checks and asks for now; it builds on Claude Code or OpenCode.
 
 ## Dreams that make your agents better
 

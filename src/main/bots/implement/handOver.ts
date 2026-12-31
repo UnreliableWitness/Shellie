@@ -15,6 +15,7 @@ import {
 } from '../../../shared/botTags';
 import type { ImplementResult, NotBuilt } from '../../../shared/botImplement';
 import { jobKey, type BotItem } from '../../../shared/botTracker';
+import { BUILD_AGENTS } from '../../../shared/agentModel';
 import { botAgentOf, type BotPage } from '../../../shared/bots';
 import type { Task } from '../../../shared/types';
 import type { MarksPart } from '../../trackers/Tracker';
@@ -97,6 +98,9 @@ export function buildOf(
   const marks = CHECK_MARKS.filter(
     (tag) => tag !== IMPLEMENTER_MARKS.asked && hasTag(item.tags, tag),
   );
+  const agent = BUILD_AGENTS.find((a) => a === botAgentOf(job.model));
+  // `whyNoBuild` said so before.
+  if (!agent) throw new Error('This agent cannot build.');
   return {
     id: d.newId(),
     project: job.project,
@@ -109,7 +113,7 @@ export function buildOf(
       title: item.title,
       url: d.workItemUrl(item.id, item.repo),
     },
-    agent: botAgentOf(job.model),
+    agent,
     model: job.model,
     practising: o.practising === true,
     ...(run.wish !== undefined ? { person: true as const } : {}),

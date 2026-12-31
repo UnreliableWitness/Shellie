@@ -18,6 +18,7 @@ import { BotStore } from '../BotStore';
 import { botLimit } from '../limit';
 import { lookPrs, prItem, type PrDeps } from './pr';
 import { preparePr } from './prepare';
+import { realCodex } from '../../test-helpers/codex';
 
 /**
  * One real run of the Pull request reviewer: the real Azure DevOps test project, a real model, the engine as the
@@ -197,6 +198,7 @@ describe.skipIf(!MODEL)('a real Pull request reviewer run', () => {
             {
               platform: createPlatform(),
               run: runWithInput,
+              codex: realCodex(),
               sessionModels: (sid) => reader.sessionModels(sid),
               onUsed: (u) => {
                 used = u;

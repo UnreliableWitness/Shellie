@@ -1,3 +1,4 @@
+import { AGENTS } from '../../shared/agents';
 import { BOT_JOB_TITLE } from '../../shared/bots';
 import { errorMessage } from '../../shared/errors';
 import { isOpencodeModel } from '../../shared/brain';
@@ -94,7 +95,7 @@ export async function botProcess(
   run: typeof runWithInput,
   cmd: Parameters<typeof runWithInput>[0],
   env: Record<string, string>,
-  agent: string,
+  agent: 'claude' | 'opencode' | 'codex',
   o: {
     work: string;
     prompt: string;
@@ -102,8 +103,15 @@ export async function botProcess(
     quietMs?: number;
     signal: AbortSignal;
     onLine?: (line: string) => void;
+    /** Asked after each line: false when that line is no sign of life. */
+    isAlive?: () => boolean;
+    /** As `runWithInput`'s. */
+    lineMax?: number;
+    /** The session, for an agent whose output does not name it as the others do. */
+    session?: () => string | null;
   },
 ): Promise<string> {
+  const { tool, tab: name } = AGENTS[agent];
   // Told to stop, or quiet for too long: either ends the process.
   const ending = new AbortController();
   const stop = () => ending.abort();
@@ -128,10 +136,14 @@ export async function botProcess(
       timeoutMs: o.timeoutMs,
       env,
       signal: ending.signal,
-      agent: { tool: agent === 'OpenCode' ? 'opencode' : 'claude-code' },
+      agent: { tool, session: o.session },
+      lineMax: o.lineMax,
       onLine: (line) => {
-        heard();
-        o.onLine?.(line);
+        try {
+          o.onLine?.(line);
+        } finally {
+          if (o.isAlive?.() ?? true) heard();
+        }
       },
     },
   );
@@ -141,14 +153,14 @@ export async function botProcess(
   } catch (e) {
     if (wentQuiet && !o.signal.aborted) {
       await settledWithin(running, RUN_GRACE_MS);
-      throw new BotWentQuiet(agent);
+      throw new BotWentQuiet(name);
     }
     if (o.signal.aborted) {
       // Give the process time to end before its folder is used again.
       await settledWithin(running, RUN_GRACE_MS);
       throw new BotCallFailed('stopped');
     }
-    throw new BotCallFailed(runReason(e, o.timeoutMs, agent), errorMessage(e));
+    throw new BotCallFailed(runReason(e, o.timeoutMs, name), errorMessage(e));
   } finally {
     clearTimeout(quiet);
     o.signal.removeEventListener('abort', stop);
@@ -193,7 +205,7 @@ export async function botCall(
     readOnlyWorktree: o.edit !== true,
     plainFolder: o.edit !== true,
   });
-  const stdout = await botProcess(d.run, cmd, env, 'OpenCode', o);
+  const stdout = await botProcess(d.run, cmd, env, 'opencode', o);
   let sessionId: string | null;
   try {
     sessionId = sessionOf(stdout);
