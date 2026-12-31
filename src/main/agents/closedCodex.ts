@@ -1,0 +1,191 @@
+import { AGENTS } from '../../shared/agents';
+import { BotCallFailed, botProcess } from '../bots/opencodeBot';
+import { sessionMeter } from '../budget/codexSessions';
+import type { Platform } from '../platform/Platform';
+import type { Sized } from '../pricing/requests';
+import { codexListener } from './codexOutput';
+import { fileTools } from './fileTools';
+import type { FolderRules } from './folderRules';
+import { LINE_MAX, type runWithInput } from './run';
+import { startToolServer } from './toolServer';
+
+/** The environment variable in which Codex finds the secret of Shellie's tools. */
+export const TOOLS_TOKEN = 'SHELLIE_TOOLS_TOKEN';
+
+/** All that Codex could do by itself. */
+const OFF = [
+  'shell_tool',
+  'unified_exec',
+  'apps',
+  'plugins',
+  'hooks',
+  'multi_agent',
+  'multi_agent_v2',
+  'image_generation',
+  'browser_use',
+  'computer_use',
+  'goals',
+  'view_image',
+  'skill_mcp_dependency_install',
+];
+/** A line can hold a whole file, and is only understood whole. */
+const WHOLE_LINE_MAX = 16 * 1024 * 1024;
+/** Between two looks at what the run used so far. */
+const USING_MS = 4000;
+
+/**
+ * The arguments of a run that has only Shellie's tools. The person's own settings are left out, and what is set here
+ * holds for this run alone. Values stand in single quotes: double ones do not survive npm's `.cmd` file on Windows.
+ */
+export function closedCodexArgs(o: {
+  model: string;
+  /** Where Shellie serves its tools. */
+  url: string;
+  /** The session to go on with. */
+  resume?: string | null;
+}): string[] {
+  if (!/^\w[\w.-]*$/.test(o.model))
+    throw new BotCallFailed('Not a Codex model');
+  const goesOn = typeof o.resume === 'string';
+  if (goesOn && !/^\w[\w-]*$/.test(o.resume!))
+    throw new BotCallFailed('Not a Codex session');
+  const settings = [
+    "approval_policy='never'",
+    'project_doc_max_bytes=0',
+    'skills.include_instructions=false',
+    // Codex's own edit tool cannot be switched off. With nothing to read or write it is always refused.
+    "default_permissions='closed'",
+    "permissions.closed.filesystem={':minimal'='read',':tmpdir'='deny',':slash_tmp'='deny'}",
+    // Required: without Shellie's tools the run does not start.
+    `mcp_servers.shellie={url='${o.url}',bearer_token_env_var='${TOOLS_TOKEN}',required=true,default_tools_approval_mode='approve'}`,
+    // What `--no-subagents` says, which `exec resume` does not know.
+    ...(goesOn ? ['agents.enabled=false'] : []),
+  ];
+  return [
+    'exec',
+    ...(goesOn ? ['resume', o.resume!] : []),
+    '--json',
+    '--ignore-user-config',
+    '--ignore-rules',
+    '--skip-git-repo-check',
+    ...(goesOn ? [] : ['--no-subagents']),
+    ...OFF.flatMap((f) => ['--disable', f]),
+    '--web-search',
+    'disabled',
+    '-m',
+    o.model,
+    ...settings.flatMap((s) => ['-c', s]),
+    // The prompt comes on stdin.
+    '-',
+  ];
+}
+
+/**
+ * One Codex run without a person that can only use Shellie's file tools, held to `rules`. Codex's own tools are off,
+ * and a run that uses one anyway is ended. Throws `BotCallFailed`.
+ */
+export async function closedCodex(
+  d: {
+    platform: Pick<Platform, 'codexCommand'>;
+    /** It MUST kill the process when `signal` aborts (`runWithInput` does). */
+    run: typeof runWithInput;
+    /** Codex's own folder, where it keeps the session. Shellie only reads there. */
+    home: string;
+    /** For tests only: points Codex at a stand-in for the model. */
+    extraArgs?: string[];
+  },
+  o: {
+    model: string;
+    rules: FolderRules;
+    /** Where Codex runs. The ledger tells by it whose session it is. */
+    cwd: string;
+    prompt: string;
+    timeoutMs: number;
+    quietMs?: number;
+    /** The session to go on with. */
+    resume?: string | null;
+    signal: AbortSignal;
+    /** Every line Codex prints; a very long one is cut. */
+    onLine?: (line: string) => void;
+    /** All requests of the run so far, now and then, and once more when it ended, well or not. */
+    onUsing?: (requests: Sized[]) => void;
+  },
+): Promise<{ sessionId: string | null; text: string; requests: Sized[] }> {
+  const heard = codexListener();
+  const ending = new AbortController();
+  const signal = AbortSignal.any([o.signal, ending.signal]);
+  const server = await startToolServer({
+    name: 'shellie',
+    tools: fileTools(o.rules),
+    signal,
+  });
+  let looking: ReturnType<typeof setInterval> | undefined;
+  try {
+    const args = closedCodexArgs({ ...o, url: server.url });
+    args.splice(-1, 0, ...(d.extraArgs ?? []));
+    const cmd = d.platform.codexCommand(undefined, args);
+
+    let meter = o.resume ? sessionMeter(d.home, o.resume) : null;
+    // A session that goes on holds what its earlier runs used too.
+    const before = meter ? (await meter()).length : 0;
+    const used = async () => {
+      if (heard.session) meter ??= sessionMeter(d.home, heard.session);
+      return meter ? (await meter()).slice(before) : [];
+    };
+    let told = 0;
+    looking = setInterval(() => {
+      void used()
+        .then((requests) => {
+          if (requests.length === told) return;
+          told = requests.length;
+          o.onUsing?.(requests);
+        })
+        .catch(() => undefined);
+    }, USING_MS);
+
+    let failure: unknown = null;
+    try {
+      await botProcess(
+        d.run,
+        cmd,
+        { ...cmd.env, [TOOLS_TOKEN]: server.token },
+        'codex',
+        {
+          work: o.cwd,
+          prompt: o.prompt,
+          timeoutMs: o.timeoutMs,
+          quietMs: o.quietMs,
+          signal,
+          lineMax: WHOLE_LINE_MAX,
+          session: () => heard.session,
+          onLine: (line) => {
+            heard.take(line);
+            if (heard.broke) ending.abort();
+            o.onLine?.(line.slice(0, LINE_MAX));
+          },
+        },
+      );
+    } catch (e) {
+      failure = e;
+    }
+    clearInterval(looking);
+    const requests = await used();
+    o.onUsing?.(requests);
+
+    if (heard.broke) throw new BotCallFailed(heard.broke);
+    // That it stopped by itself says less than what it printed.
+    const isPlainStop =
+      failure instanceof BotCallFailed &&
+      failure.reason === `${AGENTS.codex.tab} stopped`;
+    if (failure && !(isPlainStop && heard.failed)) throw failure;
+    if (heard.failed)
+      throw new BotCallFailed(
+        heard.failed,
+        failure instanceof BotCallFailed ? failure.detail : undefined,
+      );
+    return { sessionId: heard.session, text: heard.text, requests };
+  } finally {
+    clearInterval(looking);
+    await server.close();
+  }
+}

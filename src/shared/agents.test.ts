@@ -4,6 +4,7 @@ import {
   AGENT_PICK_ORDER,
   AGENTS,
   isBriefedKind,
+  whyNoCodex,
   whyNoOpencode,
 } from './agents';
 import { AGENT_TOOLS, perTool, TOOL_NAME } from './agentTools';
@@ -31,6 +32,23 @@ describe('whether the OpenCode of this computer can build', () => {
     expect(whyNoOpencode(none)).toBe('OpenCode is not on this computer.');
     expect(whyNoOpencode({ ...none, timedOut: true })).toContain(
       'could not find out',
+    );
+  });
+});
+
+describe('whether the Codex of this computer can work by itself', () => {
+  it('goes by its version, and says when it is not there', () => {
+    const codex = (version: string | null) =>
+      whyNoCodex({ found: true, version, path: '/bin/codex' });
+    expect(codex('0.180.0')).toBeNull();
+    expect(codex('0.181.2')).toBeNull();
+    expect(codex('0.179.9')).toBe(
+      'This needs Codex 0.180.0 or later, and this computer has 0.179.9.',
+    );
+    expect(codex(null)).toContain('cannot tell which version');
+    expect(whyNoCodex(null)).toBe('Shellie is still looking for Codex.');
+    expect(whyNoCodex({ found: false, version: null, path: null })).toBe(
+      'Codex is not on this computer.',
     );
   });
 });

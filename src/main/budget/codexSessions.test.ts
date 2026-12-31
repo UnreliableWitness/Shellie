@@ -7,6 +7,8 @@ import {
   codexHome,
   CodexSessionReader,
   latestCodexSession,
+  sessionMeter,
+  sessionRequests,
 } from './codexSessions';
 
 let home: string;
@@ -314,6 +316,43 @@ describe('CodexSessionReader', () => {
     expect((await r.read(a.cursors)).records).toMatchObject([
       { id: 'cx:r2', cwd: '/work', sessionId: 'root' },
     ]);
+  });
+});
+
+describe('what one session used', () => {
+  const small = {
+    inputTokens: 500,
+    cacheReadTokens: 400,
+    cacheWrite5mTokens: 100,
+    cacheWrite1hTokens: 0,
+    outputTokens: 50,
+  };
+
+  it('gives its requests as they are priced, and those of no other session', async () => {
+    await put(meta() + turn() + request('r1') + request('r2'));
+    await put(meta({ id: 'x' }) + turn() + request('r3'), 'rollout-1-x.jsonl');
+    const one = { model: 'gpt-6.2-sol', t: small, size: 1000 };
+    expect(await sessionRequests(home, 'root')).toEqual([one, one]);
+  });
+
+  it('has none without a file', async () => {
+    expect(await sessionRequests(home, 'root')).toEqual([]);
+    expect(await sessionRequests(`${home}/no`, 'root')).toEqual([]);
+  });
+
+  it('is followed by reading only what was added', async () => {
+    await put(meta() + turn() + request('r1'));
+    const read = sessionMeter(home, 'root');
+    expect(await read()).toHaveLength(1);
+    // Of the same length, so only a second reading would tell.
+    const file = path.join(day(), NAME);
+    const was = await fs.readFile(file, 'utf8');
+    await fs.writeFile(file, was.replaceAll('gpt-6.2-sol', 'gpt-0.0-sol'));
+    await add(request('r2'));
+    // Two at once count nothing twice.
+    const [a, b] = await Promise.all([read(), read()]);
+    expect(a.map((r) => r.model)).toEqual(['gpt-6.2-sol', 'gpt-6.2-sol']);
+    expect(b).toEqual(a);
   });
 });
 

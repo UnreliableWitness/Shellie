@@ -1,0 +1,6 @@
+{"type":"thread.started","thread_id":"01a2cb18-1168-7301-a0dd-85c0b8c0fe50"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"collab_tool_call","tool":"spawn_agent","sender_thread_id":"01a2cb18-1168-7301-a0dd-85c0b8c0fe50","receiver_thread_ids":["01a2cb18-117e-71f2-b31e-ece9d07188be"],"prompt":null,"agents_states":{},"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_0","type":"collab_tool_call","tool":"spawn_agent","sender_thread_id":"01a2cb18-1168-7301-a0dd-85c0b8c0fe50","receiver_thread_ids":["01a2cb18-117e-71f2-b31e-ece9d07188be"],"prompt":null,"agents_states":{},"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"DONE"}}
+{"type":"turn.completed","usage":{"input_tokens":200,"cached_input_tokens":80,"cache_write_input_tokens":0,"output_tokens":20,"reasoning_output_tokens":0}}

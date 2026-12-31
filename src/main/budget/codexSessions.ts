@@ -3,10 +3,11 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { zstdDecompress } from 'node:zlib';
 import { z } from 'zod';
-import type { BudgetRecord } from '../../shared/budget';
+import type { BudgetRecord, BudgetTokens } from '../../shared/budget';
 import type { PlanSaid } from '../../shared/planLimit';
 import { tick } from '../async';
 import { samePath } from '../paths';
+import { KINDS, sizeOf, type Sized } from '../pricing/requests';
 
 const unzstd = promisify(zstdDecompress);
 
@@ -211,17 +212,22 @@ function request(
 
 type Listed = { file: string; st: Stats; zst: boolean };
 
-/** Every session under `dir` by its name; a plain file goes before its compressed twin. */
-async function list(dir: string, into: Map<string, Listed>): Promise<void> {
+/** Every session under `dir` by its name, or `only` that one; a plain file goes before its compressed twin. */
+async function list(
+  dir: string,
+  into: Map<string, Listed>,
+  only?: string,
+): Promise<void> {
   const entries = await fs
     .readdir(dir, { withFileTypes: true })
     .catch(() => []);
   for (const e of entries) {
     const file = path.join(dir, e.name);
-    if (e.isDirectory()) await list(file, into);
+    if (e.isDirectory()) await list(file, into, only);
     const name = /^(.+\.jsonl)(\.zst)?$/.exec(e.name);
     if (!e.isFile() || !name || (name[2] && into.get(name[1]!)?.zst === false))
       continue;
+    if (only !== undefined && !name[1]!.endsWith(`-${only}.jsonl`)) continue;
     try {
       into.set(name[1]!, { file, st: await fs.stat(file), zst: !!name[2] });
     } catch {
@@ -322,7 +328,11 @@ export async function latestCodexSession(
 export class CodexSessionReader {
   constructor(
     private readonly home: string,
-    private readonly opts: { since?: number } = {},
+    private readonly opts: {
+      since?: number;
+      /** The id of the one session to follow. */
+      only?: string;
+    } = {},
   ) {}
 
   async read(cursors: Record<string, CodexCursor>): Promise<CodexRead> {
@@ -335,7 +345,7 @@ export class CodexSessionReader {
     };
     const files = new Map<string, Listed>();
     for (const dir of ['sessions', 'archived_sessions'])
-      await list(path.join(this.home, dir), files);
+      await list(path.join(this.home, dir), files, this.opts.only);
     out.found = files.size > 0;
     for (const [name, f] of files) {
       const prev = cursors[name];
@@ -388,3 +398,33 @@ export class CodexSessionReader {
     return { ...now, offset, said };
   }
 }
+
+/** Follows what one session used: each call gives all its requests so far, and reads only what was added. */
+export function sessionMeter(
+  home: string,
+  sessionId: string,
+): () => Promise<Sized[]> {
+  const reader = new CodexSessionReader(home, { only: sessionId });
+  const requests: Sized[] = [];
+  let cursors: Record<string, CodexCursor> = {};
+  const read = async () => {
+    const r = await reader.read(cursors);
+    cursors = r.cursors;
+    for (const record of r.records) {
+      const t = Object.fromEntries(
+        KINDS.map((k) => [k, record[k]]),
+      ) as BudgetTokens;
+      requests.push({ model: record.model, t, size: sizeOf(t) });
+    }
+    return [...requests];
+  };
+  // One at a time, so that nothing is counted twice.
+  let last = Promise.resolve<Sized[]>([]);
+  return () => (last = last.then(read, read));
+}
+
+/** What one session used, each request as it is priced. */
+export const sessionRequests = (
+  home: string,
+  sessionId: string,
+): Promise<Sized[]> => sessionMeter(home, sessionId)();
