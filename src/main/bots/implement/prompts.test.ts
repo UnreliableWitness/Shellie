@@ -54,6 +54,15 @@ describe('what the Implementer is told for its check', () => {
     expect(again).toContain(`\`${IMPLEMENTER_SIGNATURE}\``);
   });
 
+  it('takes "fix it anyway" as the answer, also when the item looked fixed', () => {
+    const again = prompt({ round: 1 });
+    expect(again).toContain('"fix it anyway"');
+    expect(again).toContain('That settles every question you asked');
+    // The rule that asks whether an item can be closed must not win from the answer to it.
+    for (const p of [prompt(), again])
+      expect(p).toContain('unless a comment says to do it anyway');
+  });
+
   it('offers every verdict in every round', () => {
     for (const round of [0, 1]) {
       const p = prompt({ round });
