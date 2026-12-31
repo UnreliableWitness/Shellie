@@ -27,13 +27,14 @@ import { tryItem, type TriageDeps } from './triage';
  *   SHELLIE_CODEX_TRIAL=<folder> npx vitest run src/main/bots/codexTrial.test.ts
  *   SHELLIE_CODEX_TRIAL_ISSUES=384,386   only these
  *   SHELLIE_CODEX_TRIAL_AGENT=codex      only this agent (`claude` or `codex`)
+ *   SHELLIE_CODEX_TRIAL_ROUND=r2         put in the names of the results, before the run's number
  *
  * `<folder>/items.json` holds the items, each with the commit the code was at when it was written; the code comes
  * from this checkout. Each run leaves `<folder>/results/<issue>-<agent>-<n>.json` and, beside it, what the agent
  * printed. One run of each agent at a time. A plan at its limit ends the trial.
  *
- * Choose a folder outside the temporary folders: Codex tells its model that those are closed (`closedCodexArgs`), and the
- * model may then give up without trying Shellie's tools (seen 2026-12-31).
+ * Choose a folder outside the temporary folders and outside any repository, as the app's data folder is: a closed run of
+ * Codex has a rule of its own for temporary folders.
  */
 const ROOT = process.env.SHELLIE_CODEX_TRIAL ?? '';
 const ONLY = (process.env.SHELLIE_CODEX_TRIAL_ISSUES ?? '')
@@ -41,6 +42,7 @@ const ONLY = (process.env.SHELLIE_CODEX_TRIAL_ISSUES ?? '')
   .filter(Boolean)
   .map(Number);
 const AGENT = process.env.SHELLIE_CODEX_TRIAL_AGENT;
+const ROUND = process.env.SHELLIE_CODEX_TRIAL_ROUND;
 const MODELS = {
   claude: 'claude-code:sonnet',
   codex: 'codex:gpt-6.3-astra',
@@ -254,9 +256,11 @@ describe.skipIf(!ROOT)('Triage on Claude Code and on Codex', () => {
     const results = path.join(ROOT, 'results');
     fs.mkdirSync(results, { recursive: true });
     let n = 1;
-    const base = () => path.join(results, `${item.number}-${agent}-${n}`);
+    const id = () =>
+      [item.number, agent, ...(ROUND ? [ROUND] : []), n].join('-');
+    const base = () => path.join(results, id());
     while (fs.existsSync(`${base()}.json`)) n += 1;
-    const dir = path.join(ROOT, 'runs', `${item.number}-${agent}-${n}`);
+    const dir = path.join(ROOT, 'runs', id());
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
     const git = new GitClient();
     const clone = await cloneAt(git, path.join(dir, 'from'), item);
@@ -284,7 +288,8 @@ describe.skipIf(!ROOT)('Triage on Claude Code and on Codex', () => {
           prepareRun(
             { git, baseBranch: async () => 'main' },
             {
-              root: path.join(dir, 'bot'),
+              // As in the app: in its data folder, by the connection.
+              root: path.join(dir, 'data', 'bots', 'trial'),
               brainDir: brain,
               repos: [{ name: REPO, path: clone }],
               ...o,
@@ -311,7 +316,7 @@ describe.skipIf(!ROOT)('Triage on Claude Code and on Codex', () => {
         wait: async () => undefined,
         random: () => 0,
         now: Date.now,
-        newId: () => `${item.number}-${agent}-${n}`,
+        newId: id,
         onLine: (_id, line) => {
           fs.appendFileSync(`${base()}.jsonl`, `${line}\n`);
           heard.take(line);
