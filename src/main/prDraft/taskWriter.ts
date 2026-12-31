@@ -33,6 +33,8 @@ import type { Turn } from '../sessions/sessionDigest';
 import { prHeading } from '../tasks/taskPulls';
 import type { SettingsStore } from '../usage/SettingsStore';
 import { telemetryEnv } from '../usage/telemetryEnv';
+import { HAS_PLUGIN, startsPlugin } from '../bots/implement/opencodePlugins';
+import { denyRulesIn } from '../agents/claudeUnattended';
 import { withSettingsFile } from '../brain/jobs';
 import { askTab } from './askTab';
 import { pickTab, tabVerdict, type TabCandidate } from './pickTab';
@@ -132,7 +134,14 @@ export function createTaskWriter(d: TaskWriterDeps) {
     if (d.claudeFound() !== false) {
       try {
         const out = await withSettingsFile(
-          { permissions: { deny: denyRulesFor(deny) } },
+          {
+            permissions: {
+              deny: [
+                ...denyRulesFor(deny),
+                ...(await denyRulesIn(w.worktreePath)),
+              ],
+            },
+          },
           (settings) =>
             d.runAgent(
               d.platform.claudeCommand(null, [
@@ -171,6 +180,7 @@ export function createTaskWriter(d: TaskWriterDeps) {
     if (signal.aborted)
       return { error: 'Skipped', reason: 'skipped', agent: null };
     try {
+      if (await startsPlugin(w.worktreePath)) throw new Error(HAS_PLUGIN);
       const out = await d.runAgent(
         d.platform.opencodeCommand(undefined, prOpencodeArgs()),
         {
@@ -178,7 +188,7 @@ export function createTaskWriter(d: TaskWriterDeps) {
           input: prompt,
           timeoutMs: PR_SUMMARY_TIMEOUT_MS,
           signal,
-          env: prOpencodeEnv({}, deny),
+          env: prOpencodeEnv(w.worktreePath, {}, deny),
         },
       );
       return { text: opencodeResultWithSession(out).result, agent: 'opencode' };

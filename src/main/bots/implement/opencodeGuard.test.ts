@@ -101,20 +101,22 @@ describe('Shellie’s guard in OpenCode', () => {
   it('gives a helper its prompt as text: a file is named without an @', async () => {
     const { tries } = await guard();
     fs.writeFileSync(path.join(wt, 'a.txt'), 'x');
+    fs.mkdirSync(path.join(wt, 'b'));
+    fs.writeFileSync(path.join(wt, 'b', 'b.txt'), 'x');
     fs.writeFileSync(path.join(root, 'elsewhere', 'o.txt'), 'x');
     const no =
       'Shellie does not allow this: name a file in a prompt without an @ before it';
     for (const prompt of [
       'Look at @a.txt.',
-      'Look (@.env, then go on)',
+      'Look (@b/b.txt, then go on)',
       `Read @${root}/elsewhere/o.txt`,
       '@../elsewhere/o.txt',
       'x@!@a.txt',
-      'All of @secrets',
+      'All of @b',
     ])
       expect(await tries('task', { prompt }), prompt).toBe(no);
     for (const prompt of [
-      'Look at a.txt and .env.example',
+      'Look at a.txt and b/b.txt',
       'npm install @types/node, for @nobody or me@example.invalid',
       'import x from "@/not/there"',
       'An @ alone',

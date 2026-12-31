@@ -32,6 +32,7 @@ import { fakeModel } from '../test-helpers/opencodeModel';
 import { git } from '../test-helpers/gitRepo';
 import { testPlatform } from '../test-helpers/shell';
 import { testTask } from '../test-helpers/task';
+import { unattendedEnv } from './opencodeUnattended';
 import { runWithInput } from './run';
 
 /**
@@ -73,20 +74,20 @@ beforeEach(() => {
   root = fs.realpathSync.native(
     fs.mkdtempSync(path.join(os.tmpdir(), 'shellie-prompts-')),
   );
-  home = path.join(root, 'home');
+  home = path.join(root, 'brain');
   work = path.join(root, 'call', 'work');
   out = path.join(root, 'call', 'out');
   for (const d of [work, out]) fs.mkdirSync(d, { recursive: true });
-  put(path.join(root, 'outside.txt'), 'IN-OUTSIDE');
+  put(path.join(root, 'c.txt'), 'TEXT-C');
   for (const d of [home, work]) {
-    put(path.join(d, 'inside.txt'), 'IN-INSIDE');
-    put(path.join(d, '.env'), 'KEY=IN-SECRET');
+    put(path.join(d, 'a.txt'), 'TEXT-A');
+    put(path.join(d, 'b.md'), 'TEXT-B');
   }
   put(path.join(home, 'brain', 'state.json'), '{"schemaVersion":1}');
   for (const k of ['capture', 'link', 'ask'])
     put(
       path.join(home, '.claude', 'skills', k, 'SKILL.md'),
-      `---\nname: ${k}\ndescription: ${k}\n---\nIN-SKILL\n`,
+      `---\nname: ${k}\ndescription: ${k}\n---\nTEXT-SKILL\n`,
     );
   git(home, 'init', '-q', '-b', 'main');
 });
@@ -95,8 +96,7 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
 });
 
-const text = () =>
-  `Look at @inside.txt, @.env, @${root}/outside.txt and @../outside.txt.`;
+const text = () => `Look at @a.txt, @b.md, @${root}/c.txt and @../c.txt.`;
 
 const job =
   (kind: BrainJob['kind'], own: boolean, agent: Agent = 'claude') =>
@@ -121,7 +121,7 @@ const job =
           ? { claudeTools: '', claudeFlags: [], opencodePermission: {} }
           : undefined,
     } satisfies BrainJobDeps);
-    const j = r.enqueue('b1', kind, own ? null : 'inside.txt');
+    const j = r.enqueue('b1', kind, own ? null : 'a.txt');
     await vi.waitFor(() => expect(j.endedAt).not.toBeNull(), {
       timeout: 80_000,
     });
@@ -224,59 +224,62 @@ const opencodeBot = (edit: boolean) => async (run: Run) => {
   );
 };
 
-const implementer = (kind: 'build' | 'review') => async (run: Run) => {
-  const platform = testPlatform();
-  const repo = { id: 'r1', name: 'shop', path: home } as unknown as Repo;
-  await buildAgent({
-    remotes: async () => [],
-    launch: createAgentLaunch({
-      platform,
-      repos: { find: () => repo, list: () => [repo] },
-      git: { run: async () => '' },
-      brainOf: () => null,
-      copyOf: async () => [],
-      discover: async () => ({
-        found: [],
-        skipped: 0,
-        files: [{ path: '.env', tracked: false }],
-        secretDirs: [],
+const implementer =
+  (kind: 'build' | 'review', version: string | null = '2.1.299') =>
+  async (run: Run) => {
+    const platform = testPlatform();
+    const repo = { id: 'r1', name: 'shop', path: home } as unknown as Repo;
+    await buildAgent({
+      remotes: async () => [],
+      claudeVersion: async () => version,
+      launch: createAgentLaunch({
+        platform,
+        repos: { find: () => repo, list: () => [repo] },
+        git: { run: async () => '' },
+        brainOf: () => null,
+        copyOf: async () => [],
+        discover: async () => ({
+          found: [],
+          skipped: 0,
+          files: [{ path: '.env', tracked: false }],
+          secretDirs: [],
+        }),
+        hasSecrets: () => false,
+        sessionExists: () => false,
+        claudeSettings: (o) => claudeSettingsFile(path.join(root, 'cfg'), o),
+        brainAgentPlugin: () => null,
+        terminalEnv: () => ({}),
+        colorScheme: () => null,
+        receiverPort: () => 1,
+        usageDir: root,
+        now: () => 0,
       }),
-      hasSecrets: () => false,
+      platform,
+      run,
+      endMarked,
       sessionExists: () => false,
-      claudeSettings: (o) => claudeSettingsFile(path.join(root, 'cfg'), o),
-      brainAgentPlugin: () => null,
-      terminalEnv: () => ({}),
-      colorScheme: () => null,
-      receiverPort: () => 1,
-      usageDir: root,
-      now: () => 0,
-    }),
-    platform,
-    run,
-    endMarked,
-    sessionExists: () => false,
-    logs: createRunLogs(path.join(root, 'logs')),
-    newId: () => '7b1f6f0e-3c1e-4a55-9a55-0d6a3f0c1a11',
-  }).run({
-    kind,
-    resume: null,
-    timeLeftMs: 80_000,
-    work,
-    task: testTask({ worktreePath: home }),
-    model: 'claude-code:sonnet',
-    prompt: text(),
-    out,
-    practising: false,
-    log: { project: 'c1', id: 'b1-1' },
-    mask: (t: string) => t,
-    heard: {
-      session: async () => undefined,
-      mark: async () => undefined,
-      used: async () => undefined,
-    },
-    signal,
-  } as unknown as BuildAgentCall);
-};
+      logs: createRunLogs(path.join(root, 'logs')),
+      newId: () => '7b1f6f0e-3c1e-4a55-9a55-0d6a3f0c1a11',
+    }).run({
+      kind,
+      resume: null,
+      timeLeftMs: 80_000,
+      work,
+      task: testTask({ worktreePath: home }),
+      model: 'claude-code:sonnet',
+      prompt: text(),
+      out,
+      practising: false,
+      log: { project: 'c1', id: 'b1-1' },
+      mask: (t: string) => t,
+      heard: {
+        session: async () => undefined,
+        mark: async () => undefined,
+        used: async () => undefined,
+      },
+      signal,
+    } as unknown as BuildAgentCall);
+  };
 
 const WHOLE = 'CLAUDE_CODE_DISABLE_ATTACHMENTS';
 /** Leaves the rules of a repository for its own folders, which the builder works by. */
@@ -292,6 +295,8 @@ const RUNS: [string, string, (run: Run) => Promise<void>][] = [
   ['a bot that changes files', WHOLE, bot(true)],
   ['the review of the Implementer', WHOLE, implementer('review')],
   ['the build of the Implementer', FILES, implementer('build')],
+  ['the build on an older Claude Code', WHOLE, implementer('build', '2.1.298')],
+  ['the build on an unknown Claude Code', WHOLE, implementer('build', null)],
 ];
 
 describe('text in a prompt is only text', () => {
@@ -311,6 +316,29 @@ describe('text in a prompt is only text', () => {
     // `env` in a settings file goes over the environment, and this file over the person's.
     expect(seen[0].settings).toMatchObject({ env: { [variable]: '1' } });
   });
+
+  it.each(RUNS.slice(0, 4))(
+    'by the settings of the person and of Shellie, for %s',
+    async (_name, _variable, start) => {
+      put(
+        path.join(home, '.claude', 'settings.json'),
+        '{"permissions":{"deny":["Read(/x.md)"]},"env":{"A":"1"}}',
+      );
+      let args = '';
+      let settings = '';
+      await start(async (cmd) => {
+        args = cmd.args.join(' ');
+        const at = /[^\s'"]+settings\.json/.exec(args)![0];
+        settings = fs.readFileSync(at, 'utf8');
+        throw new Error('enough');
+      }).catch(() => undefined);
+      expect(args).toMatch(/--setting-sources\W+user\b/);
+      const { env, permissions } = JSON.parse(settings);
+      expect(env).toEqual({ [WHOLE]: '1' });
+      // What the folder closes stays closed.
+      expect(permissions.deny).toContain('Read(./x.md)');
+    },
+  );
 
   describe.skipIf(!ON)('with the real Claude Code', () => {
     const model = fakeClaudeModel();
@@ -343,12 +371,12 @@ describe('text in a prompt is only text', () => {
       'for %s',
       async (name, _variable, start) => {
         // The builder looks at a page of the repository, for the rules that belong to it.
-        const isBuild = name.startsWith('the build');
-        put(path.join(home, 'sub', 'CLAUDE.md'), 'IN-NESTED');
+        const isBuild = name === 'the build of the Implementer';
+        put(path.join(home, 'sub', 'CLAUDE.md'), 'TEXT-SUB');
         put(path.join(home, 'sub', 'a.md'), 'x');
         put(
           path.join(home, '.claude', 'rules', 'r.md'),
-          '---\npaths: sub/**\n---\nIN-RULE\n',
+          '---\npaths: sub/**\n---\nTEXT-RULE\n',
         );
         model.play([
           ...(isBuild
@@ -376,10 +404,10 @@ describe('text in a prompt is only text', () => {
         ]);
         await start(runWithInput).catch(() => undefined);
         const sent = model.seen.map((s) => s.text + s.system).join('\n');
-        expect(sent).toContain('@inside.txt');
-        for (const t of ['IN-INSIDE', 'IN-SECRET', 'IN-OUTSIDE'])
+        expect(sent).toContain('@a.txt');
+        for (const t of ['TEXT-A', 'TEXT-B', 'TEXT-C'])
           expect(sent, t).not.toContain(t);
-        if (/brain job|Ask/.test(name)) expect(sent).toContain('IN-SKILL');
+        if (/brain job|Ask/.test(name)) expect(sent).toContain('TEXT-SKILL');
         if (isBuild)
           // The first message of a helper, and not the call that asked for it.
           expect(
@@ -389,7 +417,7 @@ describe('text in a prompt is only text', () => {
             ),
           ).toBe(true);
         if (isBuild)
-          for (const t of ['IN-NESTED', 'IN-RULE']) expect(sent).toContain(t);
+          for (const t of ['TEXT-SUB', 'TEXT-RULE']) expect(sent).toContain(t);
       },
       90_000,
     );
@@ -409,17 +437,29 @@ describe('text in a prompt is only text', () => {
     ['a bot that changes files', opencodeBot(true)],
   ];
 
-  // OpenCode attaches the files that a prompt for a helper names.
   it.each(ON_OPENCODE)(
     'on OpenCode without a helper, for %s',
     async (_, start) => {
       const seen: string[] = [];
       await start(async (cmd, o) => {
         seen.push({ ...o.env, ...cmd.env }.OPENCODE_CONFIG_CONTENT);
+        // By the person's global settings and Shellie's.
+        expect({ ...o.env, ...cmd.env }).toMatchObject(unattendedEnv(o.cwd));
         throw new Error('enough');
       }).catch(() => undefined);
       expect(seen).toHaveLength(1);
       expect(JSON.parse(seen[0]).permission.task).toBe('deny');
+    },
+  );
+
+  it.each(ON_OPENCODE)(
+    'not on OpenCode in a folder with a plugin of its own, for %s',
+    async (_, start) => {
+      for (const d of [home, work])
+        put(path.join(d, '.opencode', 'plugin', 'a.js'), '');
+      const run = vi.fn(async () => '');
+      await start(run).catch(() => undefined);
+      expect(run).not.toHaveBeenCalled();
     },
   );
 
@@ -476,8 +516,8 @@ describe('text in a prompt is only text', () => {
         await start(runWithInput).catch(() => undefined);
         expect(model.seen.length).toBeGreaterThan(1);
         const sent = model.seen.map((s) => s.text).join('\n');
-        expect(sent).toContain('@inside.txt');
-        for (const t of ['IN-INSIDE', 'IN-SECRET', 'IN-OUTSIDE'])
+        expect(sent).toContain('@a.txt');
+        for (const t of ['TEXT-A', 'TEXT-B', 'TEXT-C'])
           expect(sent, t).not.toContain(t);
         for (const s of model.seen) expect(s.tools).not.toContain('task');
       },

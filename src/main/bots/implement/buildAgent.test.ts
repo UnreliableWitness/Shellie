@@ -9,7 +9,7 @@ import { shimSafePrompt } from '../../platform/windows';
 import type { Repo } from '../../../shared/types';
 import { endMarked } from '../../platform';
 import { claudeSettingsFile } from '../../services/claudeTheme';
-import { CLAUDE_UNATTENDED_BUILD } from '../../agents/claudeUnattended';
+import { CLAUDE_UNATTENDED } from '../../agents/claudeUnattended';
 import { runWithInput } from '../../agents/run';
 import { createAgentLaunch } from '../../tasks/agentLaunch';
 import { isWindows, testPlatform } from '../../test-helpers/shell';
@@ -392,7 +392,7 @@ describe('how the builder is started', () => {
       const n = Number(told.GIT_CONFIG_COUNT) - 3;
       expect(told).toEqual({
         ...pushNowhere([], { GIT_CONFIG_COUNT: n }),
-        ...CLAUDE_UNATTENDED_BUILD,
+        ...CLAUDE_UNATTENDED,
         OTEL_METRICS_EXPORTER: 'none',
       });
       expect(x.started().env).toMatchObject(told);

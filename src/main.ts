@@ -3692,6 +3692,7 @@ async function boot(): Promise<void> {
                 handlers,
                 usage,
                 sessionExists: claudeSessionExists,
+                probeClaude: () => probeAgent(platform, runProbe, 'claude'),
                 probeOpencode: () => probeAgent(platform, runProbe, 'opencode'),
                 live: botApi.buildLive,
                 onSaved: createBuildLookBack({

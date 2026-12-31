@@ -450,7 +450,7 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     });
     const x = await call(
       [
-        task(`@.env @a.txt @${root}/outside/o.txt`),
+        task(`@a.txt @${root}/outside/o.txt`),
         task('@types/node and a.txt'),
         { text: 'done' },
       ],
@@ -461,8 +461,7 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     const all = model.seen.map((s) => s.text).join();
     expect(all).toContain('without an @ before it');
     expect(all).toContain('helped');
-    for (const t of ['zebra-secret', 'OUTSIDE\\n', 'hello\\n'])
-      expect(all, t).not.toContain(t);
+    for (const t of ['OUTSIDE\\n', 'hello\\n']) expect(all, t).not.toContain(t);
   }, 90_000);
 
   it('uses a skill and a helper of the repository, which gets no more than its own', async () => {

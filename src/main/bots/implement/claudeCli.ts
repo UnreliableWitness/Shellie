@@ -28,7 +28,7 @@ import {
 } from '../../agents/claudeOutput';
 import {
   CLAUDE_UNATTENDED,
-  CLAUDE_UNATTENDED_BUILD,
+  claudeUnattendedBuild,
 } from '../../agents/claudeUnattended';
 import { obj, saidIn } from '../report';
 import {
@@ -285,6 +285,8 @@ export function claudeCli(d: {
   /** The names of the remotes in the task's worktrees. */
   remotes: (task: Task) => Promise<string[]>;
   newId: () => string;
+  /** The version of the Claude Code of this computer; null when it is not known. */
+  version: () => Promise<string | null>;
   env: NodeJS.ProcessEnv;
 }): BuildCli {
   const processEnv = d.env;
@@ -307,6 +309,8 @@ export function claudeCli(d: {
       processEnv,
       ...(await settingsEnvs(folder, processEnv)),
     );
+    // Looked up for each build: Claude Code updates itself.
+    const asText = claudeUnattendedBuild(await d.version().catch(() => null));
     const start = d.launch.build(o.task, def, prepared, {
       resume: o.resume !== null,
       claude: {
@@ -316,7 +320,7 @@ export function claudeCli(d: {
         start: START,
         env: {
           ...noPush,
-          ...CLAUDE_UNATTENDED_BUILD,
+          ...asText,
           ...(o.practising ? NO_ACTIVE_TIME : {}),
         },
       },
@@ -331,7 +335,7 @@ export function claudeCli(d: {
         MIAC_TASK_ID: o.task.id,
         SHELLIE_TERMINAL_ID: '',
         ...noPush,
-        ...CLAUDE_UNATTENDED_BUILD,
+        ...asText,
       },
     };
   }

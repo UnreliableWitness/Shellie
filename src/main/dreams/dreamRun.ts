@@ -26,6 +26,7 @@ import {
 } from './claudeDream';
 import type { TaskSessions } from './material';
 import { dreamArgs, dreamEnv, otherModels } from './opencodeDream';
+import { HAS_PLUGIN, startsPlugin } from '../bots/implement/opencodePlugins';
 import {
   abortable,
   RUN_GRACE_MS,
@@ -148,6 +149,7 @@ export const dreamCall = (d: DreamCallDeps, o: DreamCall): Promise<string[]> =>
 
 /** On OpenCode: its environment is applied last, as spawning spreads process.env, then the env given, then the command's own. */
 async function opencodeCall(d: DreamCallDeps, o: DreamCall): Promise<string[]> {
+  if (await startsPlugin(o.worktree)) throw new DreamFailed(HAS_PLUGIN);
   const cmd = d.platform.opencodeCommand(
     undefined,
     dreamArgs(o.model, o.what, o.project),

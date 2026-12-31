@@ -1,24 +1,30 @@
 # Text in a prompt is only text
 
-When Shellie starts an agent by itself, the text in its prompt is only text. This holds for brain jobs, Ask, pull request texts, dreams, the bots, and the review and the build of the Implementer.
+When Shellie starts an agent by itself, the text in its prompt is only text, and the agent works by the person's own settings and Shellie's. This holds for brain jobs, Ask, pull request texts, dreams, the bots and the review of the Implementer. In the build of the Implementer the text is only text too; there Claude Code works by the repository's settings, as in a tab.
 
-A person's own tabs and terminals work as before.
+A person's own tabs and terminals are not part of this.
 
 ## How it works
 
-- **Claude Code.** `src/main/agents/claudeUnattended.ts` holds what each of these runs gets, as `opencodeUnattended.ts` does for OpenCode. It is given in the environment and in the settings file of the run, which goes before the person's own settings.
-- **The build of the Implementer** gets a narrower one, so the `CLAUDE.md` files and the rules that a repository has for its own folders still count there. It needs Claude Code 2.1.299 or newer.
-- **Settings file.** Brain jobs, Ask and pull request texts always hand Claude Code a settings file of their own, which is removed after the run.
-- **OpenCode.** Brain jobs and pull request texts start no helpers, as was so for Ask, dreams and the bots. The builder of the Implementer does work with helpers: it names a file in their prompt without an `@`, and is told so when it does not.
+- **One place for each agent**: `src/main/agents/claudeUnattended.ts` and `opencodeUnattended.ts` hold what a run without a person gets.
+- **Claude Code, text**: a variable, given in the environment and in the settings file of the run, which goes before the person's own settings. The build gets a narrower one from Claude Code 2.1.299 on, so the `CLAUDE.md` files and rules that a repository has for its own folders count there. On an older version, or one that is not known, it gets the same as the others.
+- **Claude Code, settings**: brain jobs, Ask and pull request texts read the person's settings and not those of the folder. Shellie gives the brain's rules and the text of its skill itself, and keeps to the deny rules in the folder's settings.
+- **OpenCode**: these runs read the person's global settings and not those of the folder. They start no helpers. Only the builder of the Implementer does, and a file is named without an `@` in a helper's prompt.
+- **OpenCode plugins**: OpenCode is not started in a folder that has a plugin of its own. The run says so, and to remove the plugin or choose Claude Code.
+
+## What to know
+
+- A provider or model that only a repository's or a brain's own `opencode.json` has is not there for these runs. Put it in your own OpenCode settings. A brain job and Ask say when the chosen model is not found.
+- In the same way, variables, sign-in helpers and allow rules that only the folder's `.claude` settings have do not count in brain jobs, Ask and pull request texts.
+- A `CLAUDE.md` or `AGENTS.md` that someone put in a brain is not read by its jobs. Shellie makes none.
 
 ## Verified
 
 - `src/main/agents/unattendedPrompts.test.ts` starts each kind of run as the app does and looks at what it is given.
 - The same with the real Claude Code 2.1.358 and OpenCode 1.19.3 on macOS, a stand-in for the model and folders of their own. How to run it is in the file; run it again for a new version. The Implementer on OpenCode is in `opencodeProbe.test.ts`.
-- Skills, reading pictures, and a repository's rules in the build still work.
+- With both programs: a brain's skills, its rules and the deny rules of its folder hold.
 
 ## Known gaps
 
 - Not run on Windows.
-- `CLAUDE.md` files in subfolders and rules for certain paths no longer load by themselves in the runs of Claude Code other than the build.
 - Settings that a company manages for its computers go before those of Shellie.

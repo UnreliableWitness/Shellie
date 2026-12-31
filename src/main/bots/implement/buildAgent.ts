@@ -99,6 +99,8 @@ export type BuildAgentDeps = {
   endMarked: typeof endMarked;
   /** Whether Claude Code still has the session, as tabs ask it. */
   sessionExists: (id: string) => boolean;
+  /** The version of the Claude Code of this computer; null, or left out, when it is not known. */
+  claudeVersion?: () => Promise<string | null>;
   /** Left out, OpenCode cannot build or review. */
   opencode?: Omit<Parameters<typeof opencodeCli>[0], 'env' | 'remotes'>;
   /** The names of the remotes a worktree has. */
@@ -131,6 +133,7 @@ export function buildAgent(d: BuildAgentDeps) {
     sessionExists: d.sessionExists,
     remotes,
     newId,
+    version: d.claudeVersion ?? (async () => null),
     env: d.env ?? process.env,
   });
   const opencode = d.opencode

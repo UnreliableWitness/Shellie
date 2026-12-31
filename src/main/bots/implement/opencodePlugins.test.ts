@@ -10,7 +10,12 @@ import {
   makeRepo,
 } from '../../test-helpers/gitRepo';
 import { isWindows } from '../../test-helpers/shell';
-import { isInGit, pluginBlock, pluginIn } from './opencodePlugins';
+import {
+  isInGit,
+  pluginBlock,
+  pluginIn,
+  startsPlugin,
+} from './opencodePlugins';
 
 let folder: string;
 beforeEach(() => {
@@ -82,6 +87,16 @@ describe('the OpenCode plugins of a repository', () => {
       }
     },
   );
+
+  it('looks for a run in the folders above too, up to the top of the repository', async () => {
+    const at = path.join(folder, 'a', 'b');
+    fs.mkdirSync(at, { recursive: true });
+    expect(await startsPlugin(at)).toBe(false);
+    put('.opencode/plugin/x.js');
+    expect(await startsPlugin(at)).toBe(true);
+    fs.mkdirSync(path.join(folder, 'a', '.git'));
+    expect(await startsPlugin(at)).toBe(false);
+  });
 
   it('knows whether git has what was found, itself or by a link to it', async () => {
     const repo = makeRepo('shop');

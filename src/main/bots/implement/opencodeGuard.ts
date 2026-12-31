@@ -132,8 +132,7 @@ export const ShellieGuard = async ({ directory, worktree }) => {
     if (isOutside(write, p)) no('it is outside the folders you may write in');
     if (keep.some((k) => both(path.resolve(directory, p)).some((f) => within(k, f)))) no('this file is not yours to change');
   };
-  // OpenCode attaches a file or folder that a helper's prompt names with an @, without a look at any rule. The names are
-  // found as OpenCode finds them, but from every @ in the text.
+  // A file is named without an @ in a helper's prompt.
   const attaches = (prompt) => {
     for (let i = prompt.indexOf('@'); i >= 0; i = prompt.indexOf('@', i + 1)) {
       const name = /^\.?[^\s\x60,.]*(?:\.[^\s\x60,.]+)*/.exec(prompt.slice(i + 1))[0];

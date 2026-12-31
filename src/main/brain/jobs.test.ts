@@ -14,8 +14,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BRAIN_JOB_KINDS } from '../../shared/brain';
 import type { BudgetStop } from '../../shared/unattended';
 import type { Command } from '../platform/Platform';
-import { brainOpencodePermission, opencodeAsk } from './templates';
-import { DENY_GIT } from '../agents/opencodeUnattended';
+import {
+  BRAIN_CLAUDE_PERMISSIONS,
+  brainOpencodePermission,
+  opencodeAsk,
+} from './templates';
+import { DENY_GIT, unattendedEnv } from '../agents/opencodeUnattended';
 import { ExitError } from '../agents/run';
 import {
   BrainJobRunner,
@@ -152,6 +156,8 @@ describe('BrainJobRunner', () => {
       '--tools',
       'Read,Glob,Grep,Write,Edit,Bash',
       '--strict-mcp-config',
+      '--setting-sources',
+      'user',
       '--settings',
       expect.any(String),
     ]);
@@ -985,15 +991,61 @@ describe('opencodeJobArgs and opencodeJobEnv', () => {
 
   it("sets the brain's rules as the inline config, replacing an inherited one", () => {
     expect(
-      opencodeJobEnv({
+      opencodeJobEnv('/b', {
         A: '1',
         OPENCODE_CONFIG_CONTENT: '{"permission":{"edit":"allow"}}',
       }),
-    ).toEqual({ A: '1', OPENCODE_CONFIG_CONTENT: RULES });
+    ).toEqual({
+      ...unattendedEnv('/b'),
+      A: '1',
+      OPENCODE_CONFIG_CONTENT: RULES,
+    });
   });
 });
 
 describe('jobs on the brain agent', () => {
+  it('gives Claude Code the text of the skill, then the argument', async () => {
+    const at = path.join(dirs.b1, '.claude', 'skills', 'capture');
+    await mkdir(at, { recursive: true });
+    await writeFile(
+      path.join(at, 'SKILL.md'),
+      '---\nname: capture\n---\nRead the source.\n',
+    );
+    const r = runner();
+    r.enqueue('b1', 'capture', 'sources/x.md');
+    await idle(r, 'b1');
+    expect(calls[0].input).toBe(
+      'Follow the `capture` skill of this brain exactly. Its text:\n\nRead the source.\n\nARGUMENTS: sources/x.md',
+    );
+    expect(calls[1].input).toBe('/lint');
+  });
+
+  it('says that OpenCode does not have the chosen model', async () => {
+    let list = 'lab/m1\n';
+    run = async (cmd) => {
+      if (cmd.args.includes('models')) return list;
+      throw new ExitError(
+        'exit 1',
+        1,
+        '{"type":"error","error":{"data":{"message":"Unexpected server error. Check server logs for details."}}}',
+      );
+    };
+    const r = runner({
+      agent: () => 'opencode',
+      opencodeModel: () => 'lab/gone',
+    });
+    const job = r.enqueue('b1', 'sync');
+    await idle(r, 'b1');
+    expect(job.error).toContain('Model not found: lab/gone.');
+    expect(job.reason).toBe('model-not-offered');
+    // The model is there, or the list is not: what OpenCode said stands.
+    for (list of ['lab/gone', '']) {
+      const other = r.enqueue('b1', 'sync');
+      await idle(r, 'b1');
+      expect(other.error).toContain('Unexpected server error');
+    }
+  });
+
   it('a Claude brain runs as before and the job says claude', async () => {
     const r = runner();
     const job = r.enqueue('b1', 'capture', 'sources/x.md');
@@ -1025,6 +1077,7 @@ describe('jobs on the brain agent', () => {
     });
     expect(calls[0].input).toBe(opencodeAsk('capture', 'sources/x.md'));
     expect(calls[0].env).toEqual({
+      ...unattendedEnv(dirs.b1),
       BRAIN: 'b1',
       OPENCODE_CONFIG_CONTENT: RULES,
     });
@@ -1519,7 +1572,13 @@ describe('a job’s own rights', () => {
     const r = runner({ rights: () => rights({ claudeSettings: settings }) });
     r.enqueue('b1', 'sync');
     await idle(r, 'b1');
-    expect(seen).toEqual({ ...settings, env: CLAUDE_UNATTENDED });
+    expect(seen).toEqual({
+      permissions: {
+        allow: BRAIN_CLAUDE_PERMISSIONS.allow,
+        deny: [...BRAIN_CLAUDE_PERMISSIONS.deny, ...settings.permissions.deny],
+      },
+      env: CLAUDE_UNATTENDED,
+    });
     expect(path.dirname(path.dirname(file))).toBe(path.resolve(tmpdir()));
     expect(existsSync(path.dirname(file))).toBe(false);
   });
@@ -1548,7 +1607,7 @@ describe('a job’s own rights', () => {
       throw new ExitError('boom', 1, '');
     };
     const r = runner({
-      rights: () => rights({ claudeSettings: { permissions: {} } }),
+      rights: () => rights({ claudeSettings: { permissions: { deny: [] } } }),
     });
     r.enqueue('b1', 'sync');
     await idle(r, 'b1');

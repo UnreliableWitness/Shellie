@@ -1,3 +1,4 @@
+import os from 'node:os';
 import {
   AGENT_IDS,
   type AgentId,
@@ -5,6 +6,7 @@ import {
   type AgentsDetected,
 } from '../../shared/agents';
 import { isOpencodeModel } from '../../shared/brain';
+import { unattendedEnv } from '../agents/opencodeUnattended';
 import type { Command, Platform } from '../platform/Platform';
 import { errorFrom, execProgram } from '../platform/program';
 
@@ -98,14 +100,15 @@ export async function detectAgents(
   };
 }
 
-/** `opencode models`: its `provider/model` lines; null when it failed, listed none or is not there. Never cached. */
+/** `opencode models`, as a run without a person knows them: its `provider/model` lines; null when it failed, listed none or is not there. Never cached. */
 export async function opencodeModels(
   platform: Pick<Platform, 'opencodeCommand'>,
   probe: ProbeRunner,
 ): Promise<string[] | null> {
   try {
+    const cmd = platform.opencodeCommand(undefined, ['models']);
     const { code, stdout } = await probe(
-      platform.opencodeCommand(undefined, ['models']),
+      { ...cmd, env: { ...cmd.env, ...unattendedEnv(os.homedir()) } },
       15_000,
     );
     if (code !== 0) return null;

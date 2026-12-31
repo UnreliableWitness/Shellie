@@ -1,3 +1,4 @@
+import { skillAsked } from '../../test-helpers/skillAsked';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -159,8 +160,9 @@ function setup(
       }),
     },
     run: (async (cmd, o) => {
-      calls.push({ args: cmd.args, input: o.input, env: o.env });
-      const result = await agent(o.input, calls.length);
+      const input = skillAsked(o.input);
+      calls.push({ args: cmd.args, input, env: o.env });
+      const result = await agent(input, calls.length);
       return JSON.stringify({
         type: 'result',
         subtype: 'success',

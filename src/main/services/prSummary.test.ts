@@ -163,7 +163,7 @@ describe('the OpenCode writer', () => {
   });
 
   it('may only read: edit, bash and webfetch are denied', () => {
-    const env = prOpencodeEnv({ A: '1' });
+    const env = prOpencodeEnv('/w', { A: '1' });
     expect(env.A).toBe('1');
     expect(JSON.parse(env.OPENCODE_CONFIG_CONTENT)).toEqual({
       permission: {
@@ -177,8 +177,8 @@ describe('the OpenCode writer', () => {
       formatter: false,
     });
     expect(
-      JSON.parse(prOpencodeEnv({}, ['.env']).OPENCODE_CONFIG_CONTENT).permission
-        .read,
+      JSON.parse(prOpencodeEnv('/w', {}, ['.env']).OPENCODE_CONFIG_CONTENT)
+        .permission.read,
     ).toEqual({ '*': 'allow', '.env': 'deny' });
   });
 });

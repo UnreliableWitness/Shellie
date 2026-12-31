@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { botAgentOf } from '../../../shared/bots';
 import { parseJsonc } from '../../jsonc';
@@ -7,7 +8,7 @@ import { obj } from '../report';
 /**
  * The OpenCode plugins of a repository itself. OpenCode runs them inside its own process whatever it is told (1.19.3:
  * neither `OPENCODE_DISABLE_PROJECT_CONFIG` nor `OPENCODE_PURE` keeps them out), where they can change the rules it
- * holds an agent to. So OpenCode does not build in such a repository.
+ * holds an agent to. So OpenCode does no work without a person in such a repository.
  */
 const FOLDERS = ['.opencode/plugin', '.opencode/plugins'];
 const FILES = ['', '.opencode/'].flatMap((d) => [
@@ -49,6 +50,27 @@ export async function pluginIn(folder: string): Promise<string | null> {
     }
   }
   return null;
+}
+
+/** Said when a run without a person is not started for such a plugin. */
+export const HAS_PLUGIN =
+  'OpenCode was not started: this folder has an OpenCode plugin of its own. Remove the plugin, or choose Claude Code.';
+
+/**
+ * Whether OpenCode would start a plugin of the folder it runs in: it looks there and in the folders above, up to the
+ * top of the repository. The person's own, in their home folder, are theirs.
+ */
+export async function startsPlugin(folder: string): Promise<boolean> {
+  const home = os.homedir();
+  for (let at = path.resolve(folder); at !== home; at = path.dirname(at)) {
+    if (await pluginIn(at)) return true;
+    const isTop = await fs.stat(path.join(at, '.git')).then(
+      () => true,
+      () => false,
+    );
+    if (isTop || path.dirname(at) === at) break;
+  }
+  return false;
 }
 
 /** Whether a worktree would get the file too: git has it, or a link on the way to it. */

@@ -1,3 +1,5 @@
+import { unattendedEnv } from '../agents/opencodeUnattended';
+import os from 'node:os';
 import { describe, expect, it } from 'vitest';
 import type { Platform } from '../platform/Platform';
 import { detectAgents, opencodeModels, runProbe } from './agentDetector';
@@ -214,7 +216,11 @@ describe('opencodeModels', () => {
     });
     expect(list).toEqual(['zai/glm-5', 'anthropic/x']);
     expect(asked).toEqual({
-      cmd: { command: 'opencode', args: ['models'] },
+      cmd: {
+        command: 'opencode',
+        args: ['models'],
+        env: unattendedEnv(os.homedir()),
+      },
       ms: 15_000,
     });
   });
