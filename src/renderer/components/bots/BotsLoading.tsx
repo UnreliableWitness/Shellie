@@ -44,7 +44,10 @@ export function BotsLoading(p: {
                 type="button"
                 className="btn"
                 onClick={() =>
-                  useStore.getState().go({ kind: 'connect', from: 'settings' })
+                  useStore.getState().go({
+                    kind: 'add-project',
+                    returnTo: useStore.getState().screen,
+                  })
                 }
               >
                 Add a project

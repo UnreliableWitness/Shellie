@@ -59,7 +59,9 @@ export function ConnectScreen() {
     (screen.kind === 'connect' && screen.provider) || 'azure-devops',
   );
   const [organizationUrl, setOrganizationUrl] = useState(
-    existing?.organizationUrl ?? '',
+    existing?.organizationUrl ??
+      (screen.kind === 'connect' ? screen.organizationUrl : undefined) ??
+      '',
   );
   const [pat, setPat] = useState('');
   const [probe, setProbe] = useState<Probe | null>(null);

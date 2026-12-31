@@ -1,7 +1,7 @@
 import type { SetupState } from '../../shared/types';
 
 // Glyphs built from code points to keep the source pure ASCII.
-const ICON = {
+export const ICON = {
   todo: String.fromCharCode(0x25cb),
   running: String.fromCharCode(0x25cf),
   done: String.fromCharCode(0x2713),

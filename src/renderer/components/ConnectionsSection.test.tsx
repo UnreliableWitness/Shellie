@@ -327,9 +327,7 @@ describe('ConnectionsSection', () => {
       within(row).getByLabelText('Personal access token'),
       'ghp_new',
     );
-    await userEvent.click(
-      within(row).getByRole('button', { name: 'Check' }),
-    );
+    await userEvent.click(within(row).getByRole('button', { name: 'Check' }));
     await userEvent.click(
       await within(row).findByRole('button', { name: 'Save token' }),
     );
