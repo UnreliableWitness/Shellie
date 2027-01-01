@@ -1,8 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { currentLook, currentPaint, onPaintChange, setLook } from './look';
+import {
+  currentLook,
+  currentPaint,
+  firstLook,
+  onPaintChange,
+  setLook,
+} from './look';
 
 afterEach(() => {
   delete document.documentElement.dataset.look;
+  sessionStorage.clear();
 });
 
 describe('setLook', () => {
@@ -16,6 +23,11 @@ describe('setLook', () => {
     off();
     setLook('loud');
     expect(changed).toHaveBeenCalledTimes(1);
+  });
+  it('starts in the look given along, and after a reload in the one the window had', () => {
+    expect(firstLook('loud')).toBe('loud');
+    setLook('classic');
+    expect(firstLook('loud')).toBe('classic');
   });
   it('is Calm until one is set', () => {
     expect(currentLook()).toBe('calm');

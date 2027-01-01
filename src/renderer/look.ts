@@ -9,9 +9,16 @@ const listeners = new Set<() => void>();
 
 export const currentLook = (): Look => lookOf(root().dataset.look);
 
-/** Puts the window in a look: at the start the one main gave along, later the one in the settings. */
+/** Kept as long as the window is: a reload would otherwise start in the look the window was made with. */
+const KEPT = 'shellie-look';
+/** The look of the first frame: the one this window had before a reload, else the one main gave along. */
+export const firstLook = (given: Look): Look =>
+  lookOf(sessionStorage.getItem(KEPT) ?? given);
+
+/** Puts the window in a look: at the start the first one, later the one in the settings. */
 export function setLook(look: Look): void {
   if (root().dataset.look === look) return;
+  sessionStorage.setItem(KEPT, look);
   root().dataset.look = look;
   for (const l of listeners) l();
 }

@@ -23,6 +23,10 @@
   background: var(--field, var(--area-none));
   color: var(--text);
 }
+/* The page's blue is faint on some of the fields. */
+:root[data-look='loud'] .pagehead :focus-visible {
+  outline-color: var(--on-area);
+}
 /* These cards start right under the title. */
 :root[data-look='loud'] .pagehead + .home-bands {
   margin-top: 12px;

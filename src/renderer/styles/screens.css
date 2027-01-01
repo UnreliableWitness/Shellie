@@ -1032,7 +1032,7 @@
 .week-card[data-booked='true'] {
   background-image: repeating-linear-gradient(
     135deg,
-    color-mix(in srgb, var(--on-accent) 32%, transparent) 0 5px,
+    color-mix(in srgb, var(--on-fill) 32%, transparent) 0 5px,
     transparent 5px 10px
   );
   opacity: 0.8;

@@ -34,6 +34,8 @@ Each part of Shellie has a colour. Its item in the left bar has it when selected
 | cost | cyan | AI and cost, Week |
 | none | graphite | Tasks, Settings, setting up |
 
+In Loud a page without the shared page header has no band: a task, the live view, Get started and Add project.
+
 Text on an area's colour is `--on-area`, or `--on-area-soft` for the quieter words.
 
 ## Icons

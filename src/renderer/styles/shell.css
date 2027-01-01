@@ -265,6 +265,9 @@ button.projecttile:hover {
 }
 /* On a page of an area the selected item has that area's colour (area.ts), and needs no bar at its left. */
 :root:not([data-look='classic']) [data-area] .navitem[aria-current='page'] {
+  --muted: var(--on-area-soft);
+  --green: var(--on-area);
+  --accent: var(--on-area);
   color: var(--on-area);
 }
 :root:not([data-look='classic'])

@@ -174,6 +174,34 @@ describe('status washes', () => {
   });
 });
 
+describe('hours booked by hand', () => {
+  // screens.css stripes the card with 32% of --on-fill. In light some series have white text, as they always had.
+  it.each(
+    (['calm dark', 'classic dark'] as const).flatMap((name) =>
+      ['1', '2', '3', '4', '5', '6', '7', '8'].map((n): [SetName, string] => [
+        name,
+        n,
+      ]),
+    ),
+  )(
+    '%s: the text on a striped card of series %s is at least 4.5:1',
+    (name, n) => {
+      const t = SETS[name];
+      const [white, on] = [
+        parseColor(t['--on-fill']),
+        parseColor(t[`--series-${n}`]),
+      ];
+      const striped = `rgb(${[0, 1, 2].map((i) => white[i] * 0.32 + on[i] * 0.68).join(', ')})`;
+      expect(
+        contrast(`--on-series-${n}`, '--striped', {
+          ...t,
+          '--striped': striped,
+        }),
+      ).toBeGreaterThanOrEqual(4.5);
+    },
+  );
+});
+
 describe('status words in Loud’s field', () => {
   // look-loud.css mixes 40% of the status colour into the field's own text colour.
   it.each(

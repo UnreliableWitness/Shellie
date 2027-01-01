@@ -29,6 +29,12 @@
   position: absolute;
   opacity: 0;
 }
+/* High contrast takes the border's colour and the shadow away. */
+@media (forced-colors: active) {
+  .look:has(:checked) {
+    outline: 2px solid Highlight;
+  }
+}
 .look-name {
   margin-top: 8px;
   font-weight: 600;

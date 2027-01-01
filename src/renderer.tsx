@@ -11,7 +11,7 @@ import {
   installLongTaskTracking,
   installStallTracking,
 } from './renderer/telemetry';
-import { setLook } from './renderer/look';
+import { firstLook, setLook } from './renderer/look';
 import { installWindowChrome } from './renderer/windowChrome';
 // The terminal's code comes later (pagesLoader.ts); its styles stay here, ahead of ours, which override some.
 import '@xterm/xterm/css/xterm.css';
@@ -23,6 +23,6 @@ installLongTaskTracking();
 installStallTracking();
 if (window.shellie) {
   installWindowChrome(window.shellie);
-  setLook(window.shellie.look);
+  setLook(firstLook(window.shellie.look));
 }
 createRoot(document.getElementById('root')!).render(<App />);
