@@ -8,7 +8,7 @@ import { JoinGit } from '../components/brain/join/JoinGit';
 import { placeToOpen } from '../components/brain/join/joinRun';
 import { JoinTeams } from '../components/brain/join/JoinTeams';
 import { PageHeader } from '../components/ui';
-import { useStore } from '../store';
+import { useStore, type Screen } from '../store';
 
 /**
  * Joining a colleague's brain: by a `shellie://join` link or repo address (`link`, the git guide), or from the Teams
@@ -23,12 +23,15 @@ export function BrainJoinScreen({
   way,
   via,
   from,
+  back: toList,
 }: {
   link?: string;
   folder?: string;
   way?: 'teams' | 'git';
   via?: 'link' | 'card';
   from?: 'get-started';
+  /** The list the join was chosen from. */
+  back?: Screen;
 }) {
   const go = useStore((s) => s.go);
   const back = useStore((s) => s.back);
@@ -76,7 +79,13 @@ export function BrainJoinScreen({
           via={via ?? 'link'}
           from={from}
           entered={pressed}
-          onBack={from ? leave : () => go({ kind: 'home' })}
+          onBack={
+            toList
+              ? () => go(toList)
+              : from
+                ? leave
+                : () => go({ kind: 'home' })
+          }
           onTeams={toTeams}
           onProjectPage={setProject}
         />

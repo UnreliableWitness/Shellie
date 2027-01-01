@@ -332,6 +332,25 @@ describe('brain handlers', () => {
     expect(made).toEqual([v.id]);
   });
 
+  it('create gives the brain an id of its own, and a brain folder keeps the one it was shared with', async () => {
+    const v = await h['brain:create'](NEW);
+    const id = brains.get(v.id)?.projectId;
+    expect(id).toEqual(expect.any(String));
+    const again = await h['brain:create']({ ...NEW, path: v.path });
+    expect(brains.get(again.id)?.projectId).not.toBe(id);
+    await writeOrigin(v.path, {
+      format: 1,
+      organizationUrl: 'https://github.com/acme',
+      project: 'Shop',
+      name: 'Shop',
+      keeper: { installId: 'i', name: 'Ann' },
+      sharedAt: '2027-01-01T09:00:00.000Z',
+      projectId: 'p-1',
+    });
+    const shared = await h['brain:create']({ ...NEW, path: v.path });
+    expect(brains.get(shared.id)?.projectId).toBe('p-1');
+  });
+
   it('create scaffolds a brain under userData and lists it', async () => {
     const v = await h['brain:create'](NEW);
     expect(v.path).toBe(path.join(userData, 'brains', v.id));
@@ -3745,6 +3764,16 @@ describe('brain handlers', () => {
     ).toEqual([v.id]);
   });
 
+  it('does not restore a brain into a project that has one by now', async () => {
+    const v = await h['brain:create'](NEW);
+    await h['brain:update'](v.id, { archived: true });
+    await h['brain:create'](NEW);
+    await expect(h['brain:update'](v.id, { archived: false })).rejects.toThrow(
+      'This project has a brain already. Archive that one first.',
+    );
+    expect(brains.get(v.id)?.archived).toBe(true);
+  });
+
   it('rebuilds index.md from the pages when a job commits, and on brain:get when no job runs', async () => {
     const v = await h['brain:create'](NEW);
     const index = () => fs.readFile(path.join(v.path, 'index.md'), 'utf8');
@@ -4495,13 +4524,44 @@ describe('brain handlers', () => {
     let forgot = 0;
     const signedIn = createBrainHandlers({
       ...deps,
-      githubConnect: { token: () => 'gho_secret', forget: () => forgot++ },
+      githubConnect: {
+        token: () => 'gho_secret',
+        login: () => 'anna',
+        forget: () => forgot++,
+      },
     });
     // With a sign-in the join goes on (and fails on the link here); made or not, the join lets go of its token.
     await expect(
       signedIn['brain:join']('not a link', undefined, 'link', project),
     ).rejects.toThrow('This is not a Shellie join link');
     expect(forgot).toBe(1);
+  });
+
+  it('another account and an invitation work with a sign-in that was only just made', async () => {
+    const accepted: unknown[] = [];
+    let held: string | null = 'gho_held';
+    const own = createBrainHandlers({
+      ...deps,
+      github: {
+        store: {
+          user: () => null,
+          token: async () => null,
+          clear: async () => undefined,
+          set: async () => undefined,
+        },
+        api: { accept: async (...a: unknown[]) => void accepted.push(a) },
+        signOut: async () => undefined,
+      } as never,
+      githubConnect: {
+        token: () => held,
+        login: () => held && 'anna',
+        forget: () => (held = null),
+      },
+    });
+    await own['brain:githubSignIn:acceptInvitation'](7);
+    expect(accepted).toEqual([['gho_held', 7]]);
+    await own['brain:githubSignIn:signOut']();
+    expect(held).toBeNull();
   });
 
   it('says whether a join of a link runs in main, and that it sets up a project page', async () => {

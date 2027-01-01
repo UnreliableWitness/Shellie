@@ -1,3 +1,4 @@
+import { openAddProject } from '../openAddProject';
 import {
   Add16Regular,
   Add20Regular,
@@ -563,9 +564,8 @@ function ProjectTile({ rail }: { rail: boolean }) {
   useEffect(() => {
     if (!open) return;
     const items = [
-      ...(menu.current?.querySelectorAll<HTMLElement>(
-        '[role="menuitemradio"]',
-      ) ?? []),
+      ...(menu.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ??
+        []),
     ];
     (
       items.find((i) => i.getAttribute('aria-checked') === 'true') ?? items[0]
@@ -578,9 +578,8 @@ function ProjectTile({ rail }: { rail: boolean }) {
   }, [open]);
   const onMenuKey = (e: KeyboardEvent) => {
     const items = [
-      ...(menu.current?.querySelectorAll<HTMLElement>(
-        '[role="menuitemradio"]',
-      ) ?? []),
+      ...(menu.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ??
+        []),
     ];
     const at = items.indexOf(document.activeElement as HTMLElement);
     const move = (to: number) => {
@@ -596,7 +595,7 @@ function ProjectTile({ rail }: { rail: boolean }) {
     else if (e.key === 'End') move(-1);
     else if (e.key === 'Tab') setOpen(false);
   };
-  // Rendered only with two or more projects, so there is always an active one.
+  // Rendered only with a project, so there is always an active one.
   const name = connection?.project ?? '';
   const avatar = (
     <span
@@ -616,7 +615,11 @@ function ProjectTile({ rail }: { rail: boolean }) {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Project ${name}, switch project`}
-        title={`${name} (next project: ${shortcutLabel(NEXT_PROJECT_SHORTCUT, modKey)})`}
+        title={
+          connections.length > 1
+            ? `${name} (next project: ${shortcutLabel(NEXT_PROJECT_SHORTCUT, modKey)})`
+            : name
+        }
         onClick={() => setOpen(!open)}
       >
         {avatar}
@@ -649,6 +652,20 @@ function ProjectTile({ rail }: { rail: boolean }) {
               <span className="small muted">{c.name}</span>
             </button>
           ))}
+          <div role="separator" className="menu-sep" />
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            className="menu-item taskmenu-item"
+            onClick={() => {
+              close(false);
+              openAddProject('switcher');
+            }}
+          >
+            <Add16Regular aria-hidden="true" />
+            <span className="menu-title">Add project</span>
+          </button>
         </div>
       )}
     </div>
@@ -752,9 +769,9 @@ export function TaskNav() {
   );
   const { brains, toRead } = useProjectBrains();
   // Quiet while the connection is fine: the line shows only when something is wrong.
-  const footer = !connection
-    ? { color: 'var(--disabled)', text: 'Azure DevOps: not connected' }
-    : connection.status === 'ok'
+  // Without a project the button to add one says so.
+  const footer =
+    !connection || connection.status === 'ok'
       ? null
       : {
           color: 'var(--red)',
@@ -817,8 +834,23 @@ export function TaskNav() {
         current={screen.kind === 'home'}
         onClick={() => go({ kind: 'home' })}
       />
-      {/* One project needs no switcher. From here to the tasks, every line is of the active project. */}
-      {connections.length > 1 && <ProjectTile rail={rail} />}
+      {/* From here to the tasks, every line is of the active project. Its menu is where another one is added. */}
+      {connections.length > 0 ? (
+        <ProjectTile rail={rail} />
+      ) : (
+        <div className="nav-add-project">
+          <button
+            type="button"
+            className="btn"
+            aria-label={rail ? 'Add your first project' : undefined}
+            title={rail ? 'Add your first project' : undefined}
+            onClick={() => openAddProject('nav')}
+          >
+            <Add16Regular aria-hidden="true" />
+            {!rail && 'Add your first project'}
+          </button>
+        </div>
+      )}
       {connection && (
         <NavItem
           icon={<Home20Regular aria-hidden="true" />}

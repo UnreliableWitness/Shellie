@@ -7,7 +7,7 @@ import { OpenCodeReader, openCodeDbPath } from '../budget/openCode';
 import type { OpenCodeAsk } from '../budget/openCodeRemote';
 import { isFile, pathExists } from '../fsRetry';
 import { isInside, samePath } from '../paths';
-import { connectionForRemote } from '../services/azureRepos';
+import { connectionForRemote, type WorksOn } from '../services/azureRepos';
 import type { GitClient } from '../services/GitClient';
 import type { RepoRegistry } from '../services/RepoRegistry';
 import type { TaskStore } from '../services/TaskStore';
@@ -26,6 +26,8 @@ type WorkspaceDetectorDeps = {
   git: GitClient;
   repos: RepoRegistry;
   connections: () => Connection[];
+  /** What each project works on; absent: the repository it was made from. */
+  worksOn?: () => Promise<WorksOn>;
   /** Claude Code's projects folder (`claudeProjectsDir()`). */
   projectsDir: () => string;
   reader?: SessionLogReader;
@@ -288,8 +290,12 @@ export class WorkspaceDetector {
     const remote = await this.d.git.remoteUrl(c.repoPath, 'origin');
     const repo = await this.d.repos.addDiscovered(
       c.repoPath,
-      connectionForRemote(remote, this.d.connections(), this.d.repos.list())
-        ?.id ?? null,
+      connectionForRemote(
+        remote,
+        this.d.connections(),
+        this.d.repos.list(),
+        await this.d.worksOn?.(),
+      )?.id ?? null,
     );
     const baseRef = await this.d.git.defaultBaseRef(c.worktreePath);
     const workspace: Workspace = {

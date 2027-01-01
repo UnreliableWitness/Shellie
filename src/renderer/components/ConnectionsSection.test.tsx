@@ -79,10 +79,14 @@ describe('Settings › Projects', () => {
 
   it('adds a project on its own page', async () => {
     installFakeApi();
+    useStore.setState({ screen: { kind: 'settings' } });
     render(<ConnectionsSection />);
     expect(screen.getByText('No projects yet')).toBeVisible();
     await userEvent.click(screen.getByRole('button', { name: 'Add project' }));
-    expect(useStore.getState().screen).toEqual({ kind: 'add-project' });
+    expect(useStore.getState().screen).toEqual({
+      kind: 'add-project',
+      returnTo: { kind: 'settings' },
+    });
   });
 
   it('says so when someone works without a project, still with Add project', async () => {

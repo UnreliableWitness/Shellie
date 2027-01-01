@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fakeGithub, type FakeAnswer } from '../test-helpers/fakeGithub';
 import { TrackerError } from '../trackers/TrackerError';
-import { connectProbe } from './connectProbe';
+import { blockedBy, connectProbe } from './connectProbe';
 
 const ME = { 'GET /user': { body: { login: 'anna-x', name: 'Anna' } } };
 
@@ -79,6 +79,23 @@ describe('connectProbe', () => {
       missingScopes: [],
     });
     expect(gh.calls.every((c) => c.auth === 'Bearer ghp_x')).toBe(true);
+  });
+
+  it('says who the person is, with the address GitHub keeps for who hides theirs', async () => {
+    const who = (body: object) =>
+      connectProbe(
+        'ghp_x',
+        fakeGithub({ 'GET /user': { body } }).fetch,
+      ).person();
+    expect(
+      await who({ id: 7, login: 'anna-x', name: 'Anna', email: 'a@b.be' }),
+    ).toEqual({ name: 'Anna', email: 'a@b.be' });
+    expect(
+      await who({ id: 7, login: 'anna-x', name: null, email: null }),
+    ).toEqual({
+      name: 'anna-x',
+      email: '7+anna-x@users.noreply.github.com',
+    });
   });
 
   it('says which scopes the token lacks', async () => {
@@ -253,6 +270,7 @@ describe('repositories', () => {
       [LIST]: {
         body: [
           repo('kwito'),
+          repo('shop-brain', { topics: ['shellie-brain'] }),
           repo('old', { archived: true }),
           repo('new', {
             has_issues: false,
@@ -277,7 +295,9 @@ describe('repositories', () => {
           issues: true,
           mayPush: false,
           pushedAt: '2026-12-30T10:00:00Z',
+          brain: false,
         },
+        expect.objectContaining({ name: 'shop-brain', brain: true }),
         expect.objectContaining({
           owner: 'anna-x',
           ownerKind: 'user',
@@ -287,6 +307,40 @@ describe('repositories', () => {
         }),
       ],
     });
+  });
+
+  it('gives the brains of an owner, and how many it could not read', async () => {
+    const gh = fakeGithub({
+      'GET /orgs/acme/repos?type=all&per_page=100': {
+        body: [
+          repo('kwito'),
+          repo('shop-brain', { topics: ['shellie-brain'] }),
+          repo('shut-brain', { topics: ['shellie-brain'] }),
+          repo('empty', { topics: ['shellie-brain'] }),
+        ],
+      },
+      'GET /repos/acme/shop-brain/contents/brain/origin.json': {
+        body: {
+          content: Buffer.from(
+            JSON.stringify({
+              format: 1,
+              organizationUrl: 'https://github.com/acme',
+              project: 'Shop',
+              name: 'Shop brain',
+              keeper: { installId: 'i', name: 'Ann' },
+              sharedAt: '2027-01-01T09:00:00.000Z',
+            }),
+          ).toString('base64'),
+        },
+      },
+      'GET /repos/acme/shut-brain/contents/brain/origin.json': { status: 502 },
+    });
+    const r = await connectProbe('ghp_x', gh.fetch).brains(
+      'acme',
+      'organization',
+    );
+    expect(r.unread).toBe(1);
+    expect(r.brains.map((b) => b.name)).toEqual(['Shop brain']);
   });
 
   it('says when there are more than it shows', async () => {
@@ -338,5 +392,70 @@ describe('repositories', () => {
       hint: 'sso',
       message: expect.stringContaining('https://github.com/orgs/acme/sso'),
     });
+  });
+});
+
+describe('an organization that keeps Shellie out', () => {
+  const RESTRICTED = {
+    status: 403,
+    body: {
+      message:
+        'Although you appear to have the correct authorization credentials, the `acme` organization has enabled OAuth App access restrictions, meaning that data access to third-parties is limited.',
+    },
+  };
+  const SSO = {
+    status: 403,
+    headers: {
+      'x-github-sso': 'required; url=https://github.com/orgs/corp/sso?a=1',
+    },
+    body: { message: 'Resource protected by organization SAML enforcement.' },
+  };
+
+  it('tells an approval from a company sign-in, and leaves the others out', async () => {
+    const gh = fakeGithub({
+      'GET /orgs/acme/repos?per_page=1': RESTRICTED,
+      'GET /orgs/corp/repos?per_page=1': SSO,
+      'GET /orgs/open/repos?per_page=1': { body: [] },
+      'GET /orgs/odd/repos?per_page=1': {
+        status: 500,
+        body: { message: 'Oops' },
+      },
+    });
+    expect(
+      await connectProbe('ghp_x', gh.fetch).blocked([
+        'acme',
+        'corp',
+        'open',
+        'odd',
+      ]),
+    ).toEqual([
+      { owner: 'acme', why: 'approval', url: null },
+      {
+        owner: 'corp',
+        why: 'sign-in',
+        url: 'https://github.com/orgs/corp/sso?a=1',
+      },
+    ]);
+  });
+
+  it('says it of one repository too', async () => {
+    const gh = fakeGithub({
+      'GET /repos/acme/kwito': RESTRICTED,
+      'GET /repos/corp/site': SSO,
+    });
+    const why = (owner: string, name: string) =>
+      connectProbe('ghp_x', gh.fetch)
+        .repository(owner, name)
+        .then(
+          () => null,
+          (e: unknown) => blockedBy(e, owner),
+        );
+    expect(await why('acme', 'kwito')).toEqual({
+      owner: 'acme',
+      why: 'approval',
+      url: null,
+    });
+    expect((await why('corp', 'site'))?.why).toBe('sign-in');
+    expect(await why('acme', 'gone')).toBeNull();
   });
 });

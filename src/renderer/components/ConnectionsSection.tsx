@@ -1,3 +1,4 @@
+import { openAddProject } from '../openAddProject';
 import { useEffect, useState } from 'react';
 import { errorMessage } from '../../shared/errors';
 import type { Connection } from '../../shared/types';
@@ -130,7 +131,6 @@ function ProjectRow({ connection: c }: { connection: Connection }) {
 /** Settings › Projects: every project with its account and state, and the way to add one. */
 export function ConnectionsSection() {
   const connections = useStore((s) => s.connections);
-  const go = useStore((s) => s.go);
   const without = useStore((s) => s.settings?.onboarding?.tracker === 'none');
   return (
     <SettingsCategory
@@ -140,7 +140,7 @@ export function ConnectionsSection() {
         <button
           type="button"
           className="btn"
-          onClick={() => go({ kind: 'add-project' })}
+          onClick={() => openAddProject('settings')}
         >
           Add project
         </button>

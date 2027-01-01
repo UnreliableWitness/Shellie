@@ -10,7 +10,8 @@ import { BrainSchema, type Brain } from '../../../shared/brain';
 import type { Connection } from '../../../shared/types';
 import { GitClient } from '../../services/GitClient';
 import { scaffoldBrain } from '../scaffold';
-import { createOwnPages } from './ownPages';
+import { repositoriesStarted } from '../../projects/projectRepositories';
+import { addPages, createOwnPages } from './ownPages';
 import { readShelliePages } from './pages';
 
 const scratch: string[] = [];
@@ -57,14 +58,15 @@ async function setup(connection: Connection = CONNECTION) {
       patch: async (_id, p) => (brain = { ...brain, ...p }),
     },
     connection: (id) => (id === 'c1' ? connection : null),
-    repository: async () => {
+    repositories: async (c) => {
       github.asked++;
       if (github.down) throw new Error('unreachable');
-      return {
-        name: 'kwito',
-        address: 'https://github.com/acme/kwito.git',
+      return repositoriesStarted(c).map(({ name, role }) => ({
+        name,
+        address: `https://github.com/acme/${name}.git`,
         defaultBranch: 'develop',
-      };
+        role,
+      }));
     },
     changed: (id) => changed.push(id),
     now: () => new Date('2026-12-31T10:00:00Z'),
@@ -103,6 +105,73 @@ describe('the pages of a project made from its repository', () => {
     expect(t.brain().ownPagesWait).toBeUndefined();
   });
 
+  it('writes every repository it started with in that commit, with what each is for', async () => {
+    const t = await setup({
+      ...CONNECTION,
+      github: {
+        ...CONNECTION.github!,
+        startsWith: [
+          { name: 'kwito', role: 'work' },
+          { name: 'web', role: 'work' },
+          { name: 'docs', role: 'reference' },
+        ],
+      },
+    });
+    const before = await t.commits();
+    t.github.down = true;
+    await t.own.created(t.brain());
+    expect((await readShelliePages(t.folder)).repositories.size).toBe(0);
+    t.github.down = false;
+    await t.own.retry();
+    expect(await t.commits()).toBe(before + 1);
+    const { repositories } = await readShelliePages(t.folder);
+    const roles = [...repositories].map(([rel, text]) => {
+      const p = readRepositoryPage(text);
+      return [rel, p.ok && p.facts.role];
+    });
+    expect(roles).toEqual([
+      ['wiki/shellie-repo-acme-docs.md', 'reference'],
+      ['wiki/shellie-repo-acme-kwito.md', 'work'],
+      ['wiki/shellie-repo-acme-web.md', 'work'],
+    ]);
+  });
+
+  it('writes what is still missing when one repository got its page meanwhile', async () => {
+    const t = await setup({
+      ...CONNECTION,
+      github: {
+        ...CONNECTION.github!,
+        startsWith: [
+          { name: 'kwito', role: 'work' },
+          { name: 'docs', role: 'reference' },
+        ],
+      },
+    });
+    t.github.down = true;
+    await t.own.created(t.brain());
+    await addPages({ git, now: new Date('2026-12-31T10:00:00Z') }, t.brain(), [
+      {
+        name: 'kwito',
+        address: 'https://github.com/acme/kwito.git',
+        defaultBranch: 'mine',
+        role: 'work',
+      },
+    ]);
+    t.github.down = false;
+    await t.own.retry();
+    const pages = await readShelliePages(t.folder);
+    expect(pages.project).not.toBeNull();
+    expect([...pages.repositories.keys()].sort()).toEqual([
+      'wiki/shellie-repo-acme-docs.md',
+      'wiki/shellie-repo-acme-kwito.md',
+    ]);
+    const kwito = readRepositoryPage(
+      pages.repositories.get('wiki/shellie-repo-acme-kwito.md')!,
+    );
+    expect(kwito.ok && kwito.facts.defaultBranch).toBe('mine');
+    expect(t.brain().ownPagesWait).toBeUndefined();
+  });
+
   it('waits when GitHub cannot be reached and writes them the next time', async () => {
     const t = await setup();
     t.github.down = true;
@@ -134,5 +203,37 @@ describe('the pages of a project made from its repository', () => {
     await t.own.created(t.brain());
     expect(t.github.asked).toBe(0);
     expect(t.brain().ownPagesWait).toBeUndefined();
+  });
+});
+
+describe('addPages', () => {
+  const web = {
+    name: 'web',
+    address: 'https://github.com/acme/web.git',
+    defaultBranch: 'main',
+    role: 'work' as const,
+  };
+
+  it('writes only the pages that are missing, in one commit', async () => {
+    const t = await setup();
+    await t.own.created(t.brain());
+    const before = await t.commits();
+    const was = (await readShelliePages(t.folder)).repositories.get(
+      'wiki/shellie-repo-acme-kwito.md',
+    );
+    const now = new Date('2027-01-01T10:00:00Z');
+    const kwito = { ...web, name: 'kwito', role: 'reference' as const };
+    kwito.address = 'https://github.com/acme/kwito';
+    expect(await addPages({ git, now }, t.brain(), [kwito, web])).toBe(true);
+    const { repositories } = await readShelliePages(t.folder);
+    expect(repositories.get('wiki/shellie-repo-acme-kwito.md')).toBe(was);
+    const page = readRepositoryPage(
+      repositories.get('wiki/shellie-repo-acme-web.md')!,
+    );
+    expect(page.ok && page.facts.role).toBe('work');
+    expect(await t.commits()).toBe(before + 1);
+    // All there: nothing to write.
+    expect(await addPages({ git, now }, t.brain(), [kwito, web])).toBe(false);
+    expect(await t.commits()).toBe(before + 1);
   });
 });

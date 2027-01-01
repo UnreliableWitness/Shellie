@@ -164,7 +164,6 @@ describe('NeedsYouCard', () => {
       kind: 'brain',
       brainId: 'b1',
       focus: 'project',
-      repoId: 'r1',
     });
   });
 

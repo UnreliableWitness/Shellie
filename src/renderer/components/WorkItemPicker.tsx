@@ -1,3 +1,4 @@
+import { addRepositoryScreen } from '../addRepository';
 import { Failed, Loading } from './ui/LoadState';
 import { useEffect, useRef, useState } from 'react';
 import type { WorkItemRef, WorkItemSummary } from '../../shared/types';
@@ -222,12 +223,16 @@ export function WorkItemPicker({
                         type="button"
                         className="link"
                         onClick={() =>
-                          go({
-                            kind: 'add-repo',
-                            from: 'settings',
-                            connectionId,
-                            returnTo: useStore.getState().screen,
-                          })
+                          go(
+                            addRepositoryScreen(
+                              useStore.getState().connections,
+                              connectionId,
+                              {
+                                repository: w.project,
+                                returnTo: useStore.getState().screen,
+                              },
+                            ),
+                          )
                         }
                       >
                         Add its repository

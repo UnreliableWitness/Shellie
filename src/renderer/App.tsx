@@ -14,6 +14,7 @@ import { useTimeFocus } from './hooks/useTimeFocus';
 import { useShortcuts } from './hooks/useShortcuts';
 import { NeedsProvider } from './home/useNeeds';
 import { dreamAskEnded } from './dreamAskEnded';
+import { dropSignInElsewhere } from './openAddProject';
 import { followJoins } from './components/brain/join/joinRun';
 import { useReadingFeed } from './hooks/useReadingFeed';
 import { useAskThreads } from './hooks/useAskThreads';
@@ -134,6 +135,7 @@ function Page({ pages, failed }: { pages: Pages | null; failed: boolean }) {
           way={screen.way}
           via={screen.via}
           from={screen.from}
+          back={screen.back}
         />
       );
     case 'task':
@@ -266,6 +268,7 @@ export function App() {
   useReadingFeed();
   useAskThreads();
   useEffect(followJoins, []);
+  useEffect(dropSignInElsewhere, []);
 
   useEffect(() => {
     void load().catch((e: Error) => notify('error', e.message));

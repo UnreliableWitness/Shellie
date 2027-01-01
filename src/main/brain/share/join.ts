@@ -37,7 +37,6 @@ import {
   addressName,
   readProjectPage,
   readRepositoryPage,
-  repositoryPageName,
   repositoryPageStem,
   type FormProblem,
 } from '../../../shared/projectPages';
@@ -50,6 +49,7 @@ import {
   organizationOf,
   parseAzureReposRemote,
 } from '../../services/azureRepos';
+import { repositoriesIn, worksOn } from '../../trackers/github/brainPages';
 import {
   brainRepos,
   repoText,
@@ -62,6 +62,7 @@ import { azureHeaderScope, extraHeaderEnv } from '../../services/gitAuth';
 import { pathExists, renameWithRetry } from '../../fsRetry';
 import {
   connectionForProject,
+  nameIsFree,
   type ConnectionForProjectDeps,
 } from '../../projects/connectionFromProject';
 import {
@@ -120,6 +121,8 @@ export type JoinDeps = {
     client: Pick<GitHubClient, 'rest' | 'restAll'>;
     scope: GitHubOwner;
   };
+  /** The identities a GitHub project works on (`repositoriesOf`); absent: the one it was made from. */
+  repositoriesOf?: (c: JoinConnection) => Promise<string[]>;
   /** The GitHub CLI's accounts and the typed tokens, for a repo home; absent: only git as it is on the machine. */
   signIn?: RepoSignInDeps;
   /** Shellie's own GitHub sign-in, for what a preview says of a github.com repo; absent: not offered. */
@@ -142,6 +145,8 @@ export type JoinProjectDeps = {
    * repository, task, brain, bot setting or fetch); true when it was removed.
    */
   forget: (connectionId: string) => Promise<boolean>;
+  /** Names a project made from a repository as its brain does; absent: it keeps its name. */
+  rename?: (connectionId: string, project: string) => Promise<void>;
   /** The registered repositories: one whose remote is a page's repository is here already. */
   repos: () => { path: string }[];
   /** A folder's `origin` remote (`gitRemoteUrl`). */
@@ -239,6 +244,43 @@ const taken = (d: JoinDeps, c: JoinConnection, project: string): boolean =>
   azureOnly(c)
     ? haveBrain(d, c.id, project)
     : d.brains.list().some((b) => !b.archived && b.connectionId === c.id);
+
+const HAVE_BRAIN = 'You already have a brain for this project';
+
+/** The live brain of a project made from a repository on this computer, when it is another than the one of `i`. */
+function otherBrain(
+  d: JoinDeps,
+  c: JoinConnection | null,
+  i: Pick<Opened, 'origin' | 'repo'>,
+): Brain | null {
+  if (!c?.github?.repository) return null;
+  const live = d.brains
+    .list()
+    .filter((b) => !b.archived && b.connectionId === c.id);
+  const mine = live.some(
+    (b) =>
+      (b.projectId && b.projectId === i.origin.projectId) ||
+      b.sharing?.remoteUrl === i.repo.remoteUrl,
+  );
+  return mine ? null : (live[0] ?? null);
+}
+
+/** Refuses a project that has a live brain, unless it is the person's own (`replaces`) and only theirs. */
+function assertRoom(
+  d: JoinDeps,
+  i: Opened,
+  c: JoinConnection,
+  project: string,
+  replaces: string | undefined,
+): void {
+  if (!taken(d, c, project)) return;
+  const other = otherBrain(d, c, i);
+  if (!other || other.id !== replaces) throw new Error(HAVE_BRAIN);
+  if (other.sharing)
+    throw new Error(
+      'This project already has a brain that is shared with others.',
+    );
+}
 
 /** The token for the link's organization: one typed at the link, a connection there, or the brain home. */
 function tokenFor(
@@ -434,10 +476,11 @@ async function ownHome(
   own: OwnRepo,
   origin: Origin,
   c: JoinConnection,
+  o: { same: boolean },
 ): Promise<Pick<BrainSharing, 'home' | 'signIn'>> {
   if (!own.connectionId) return { home: 'repo', signIn: own.signIn };
   let reader = false;
-  if (matchProject(origin, c) !== 'no') {
+  if (o.same || matchProject(origin, c) !== 'no') {
     if (c.id === own.connectionId) return { home: 'customer' };
     const opened = await openAs(d, own.address, c);
     if (opened && !('readOnly' in opened)) return { home: 'customer' };
@@ -623,6 +666,8 @@ export async function previewJoin(
     signInForTracker?: SignInForProject;
     /** The clone this join screen's last preview made (`JoinPreview.joinKey`): used again when it is of this link. */
     joinKey?: string;
+    /** The project picked when several have a repository of the brain. */
+    connectionId?: string;
   } = {},
 ): Promise<JoinPreview> {
   const i = await inspect(d, link, o.pat);
@@ -647,13 +692,17 @@ export async function previewJoin(
     ...(i.own ? { own: true } : {}),
     ...(i.github ? { github: i.github } : {}),
   };
-  if (!d.project || i.alreadyHave) return preview;
+  // A brain of the person's own may give its place: the page tells of it.
+  if (!d.project || (i.alreadyHave && !otherBrain(d, i.connection, i)))
+    return preview;
   const w = await waitingClone(d, d.project, link, i, o.joinKey);
   const projectPage = await previewProject(
+    d,
     d.project,
     w.dir,
     i,
     o.signInForTracker,
+    o.connectionId,
   );
   const c = projectPage?.connection;
   const there =
@@ -770,7 +819,7 @@ async function refreshClone(
 const SAME_ADDRESS = 'Another repository page has the same address.';
 
 /** The project as its pages in a brain's folder say; null for skills older than version 20 or no project page. */
-type ProjectPages = Omit<JoinProject, 'connection'>;
+type ProjectPages = Omit<JoinProject, 'connection' | 'ownBrain' | 'alsoHere'>;
 
 /** The project's name as its page says it: the Azure DevOps project, or the project's own name for GitHub. */
 const pageProjectName = (f: NonNullable<JoinProject['facts']>) =>
@@ -873,30 +922,117 @@ async function trackerSignIn(
 }
 
 async function previewProject(
+  d: JoinDeps,
   p: JoinProjectDeps,
   dir: string,
   i: Opened,
   given: SignInForProject | undefined,
+  chosen: string | undefined,
 ): Promise<JoinProject | null> {
   const read = await projectPagesIn(dir, i.origin);
   if (!read) return null;
   const facts = read.facts;
-  const [connection, here] = await Promise.all([
+  const found = facts ? await havingOf(d, i, read) : NONE;
+  const [answer, here] = await Promise.all([
     facts
       ? trackerSignIn(i, facts, given).then((signIn) =>
-          connectionForProject(p.connection, facts, signIn, { dry: true }),
+          connectionForProject(p.connection, facts, signIn, {
+            dry: true,
+            having: found.having,
+          }),
         )
       : null,
     hereIdentities(p),
   ]);
+  const connection: JoinProject['connection'] =
+    answer?.state === 'several' &&
+    answer.connections.some((c) => c.id === chosen)
+      ? { state: 'there', connectionId: chosen! }
+      : answer;
+  const on =
+    connection?.state === 'there'
+      ? (d.connections.list().find((c) => c.id === connection.connectionId) ??
+        null)
+      : null;
+  const other = otherBrain(d, on, i);
   return {
     ...read,
     connection,
+    ownBrain: other && {
+      id: other.id,
+      name: other.name,
+      project: other.project,
+      shared: !!other.sharing,
+    },
+    // With several to choose from, each of them is a choice.
+    alsoHere:
+      connection?.state === 'several'
+        ? []
+        : found.sharing.filter((c) => c.id !== on?.id).map((c) => c.project),
     repositories: read.repositories.map((r) => ({
       ...r,
       here: r.identity !== '' && here.has(r.identity),
     })),
   };
+}
+
+type Having = {
+  /** The connections the join may land on. */
+  having: string[];
+  /** Every project made from a repository, of the same owner, with a repository the brain works on. */
+  sharing: JoinConnection[];
+};
+const NONE: Having = { having: [], sharing: [] };
+
+/**
+ * The projects on this computer that have a repository the brain works on. A brain of a board or of a whole owner is
+ * not joined on one of them: that project has no such board.
+ */
+async function havingOf(
+  d: JoinDeps,
+  i: Opened,
+  read: ProjectPages,
+): Promise<Having> {
+  const t = read.facts?.tracker;
+  if (t?.kind !== 'github') return NONE;
+  const works = new Set(
+    read.repositories.flatMap((r) =>
+      r.role === 'work' && r.identity ? [r.identity] : [],
+    ),
+  );
+  if (t.repository) {
+    const began = remoteIdentity(
+      `https://github.com/${t.owner}/${t.repository}`,
+    );
+    if (began && !read.repositories.some((r) => r.identity === began))
+      works.add(began);
+  }
+  const mine = d.connections
+    .list()
+    .filter((c) => c.github?.repository && sameName(c.github.owner, t.owner));
+  const worked = await Promise.all(
+    mine.map(async (c) => {
+      const made = remoteIdentity(
+        `https://github.com/${c.github!.owner}/${c.github!.repository}`,
+      );
+      return (await d.repositoriesOf?.(c)) ?? (made ? [made] : []);
+    }),
+  );
+  // One that holds this very brain is it, whatever its own pages say by now.
+  const sharing = mine.filter(
+    (c, n) =>
+      worked[n].some((id) => works.has(id)) ||
+      d.brains
+        .list()
+        .some(
+          (b) =>
+            !b.archived &&
+            b.connectionId === c.id &&
+            !!b.projectId &&
+            b.projectId === i.origin.projectId,
+        ),
+  );
+  return { having: t.repository ? sharing.map((c) => c.id) : [], sharing };
 }
 
 /** The page's problems in one sentence each, for a join that stops on them. */
@@ -913,10 +1049,12 @@ async function projectConnection(
   facts: NonNullable<JoinProject['facts']>,
   signIn: SignInForProject,
   chosen: string | undefined,
+  having: string[],
 ): Promise<{ id: string; made: boolean }> {
   if (chosen) {
     const r = await connectionForProject(p.connection, facts, null, {
       dry: true,
+      having,
     });
     const ours =
       (r.state === 'there' && r.connectionId === chosen) ||
@@ -925,7 +1063,9 @@ async function projectConnection(
       throw new Error("That connection is not the project page's tracker.");
     return { id: chosen, made: false };
   }
-  const r = await connectionForProject(p.connection, facts, signIn);
+  const r = await connectionForProject(p.connection, facts, signIn, {
+    having,
+  });
   switch (r.state) {
     case 'there':
       return { id: r.connectionId, made: false };
@@ -1052,6 +1192,7 @@ export async function joinBrain(
         read.facts,
         await trackerSignIn(i, read.facts, o.project.signInForTracker),
         o.project.connectionId,
+        (await havingOf(d, i, read)).having,
       );
       if (c.made) made = c.id;
       connection = d.connections.list().find((x) => x.id === c.id) ?? null;
@@ -1059,15 +1200,36 @@ export async function joinBrain(
     if (!connection) throw new NoConnectionError(origin.project);
     // A brain with a project page goes under its connection's project: the one a task of that connection looks for. So
     // does a GitHub project's, whose board may have another name by now.
-    const project =
-      read || !azureOnly(connection) ? connection.project : origin.project;
-    if (taken(d, connection, project))
-      throw new Error('You already have a brain for this project');
+    const name = read?.facts && p?.rename ? read.facts.name.trim() : '';
+    // The project takes the team's name, unless another of that owner has it here.
+    const rename =
+      !!name &&
+      !!connection.github?.repository &&
+      connection.project !== name &&
+      nameIsFree(
+        d.connections.list(),
+        connection.github.owner,
+        name,
+        connection.id,
+      );
+    const project = rename
+      ? name
+      : read || !azureOnly(connection)
+        ? connection.project
+        : origin.project;
+    assertRoom(d, i, connection, project, o.project?.replaces);
     brain = await joinAs(d, i, connection, {
       pat: o.pat,
       project,
       staged,
-      own: i.own && (await ownHome(d, i.own, origin, connection)),
+      own:
+        i.own &&
+        (await ownHome(d, i.own, origin, connection, {
+          // It has a repository of the brain, whatever it was made from.
+          same: read !== null && !!connection.github?.repository,
+        })),
+      replaces: o.project?.replaces,
+      rename: rename ? p?.rename : undefined,
     });
   } catch (e) {
     // Nothing half made stays: the brain's copy, and the connection this join made unless something uses it now.
@@ -1100,10 +1262,14 @@ async function joinAs(
     staged: string | null;
     /** The home of a brain joined by its address (`ownHome`). */
     own: Pick<BrainSharing, 'home' | 'signIn'> | undefined;
+    /** The person's own brain whose place it takes. */
+    replaces: string | undefined;
+    /** Gives the connection the name in `project`. */
+    rename: JoinProjectDeps['rename'];
   },
 ): Promise<Brain> {
   const { origin, repo } = i;
-  const { pat, project, staged, own } = o;
+  const { pat, project, staged, own, replaces, rename } = o;
   return joinOnce(connection.id, project, async () => {
     const now = (d.now ?? (() => new Date()))();
     const id = randomUUID();
@@ -1138,6 +1304,7 @@ async function joinAs(
         name: origin.name,
         connectionId: connection.id,
         project,
+        projectId: origin.projectId,
         path: dir,
         ...sharedWiki(shared, await readConfluenceFile(dir)),
         templatesVersion: shared?.templatesVersion ?? 0,
@@ -1160,13 +1327,21 @@ async function joinAs(
       });
       await withBrainGit(dir, async () => {
         await commitJoin(d.git, dir, installId, person, now);
-        if (taken(d, connection, project))
-          throw new Error('You already have a brain for this project');
+        assertRoom(d, i, connection, project, replaces);
         const typed = pat?.trim();
         if (own?.signIn?.kind === 'token' && typed)
           await d.signIn?.tokens.set(id, typed);
         // Recorded last, inside the git queue: BrainSync's push after it finds a shared brain.
-        await d.brains.add(brain);
+        const undo = await d.brains.join(brain, {
+          archives: replaces,
+          renames: !!rename,
+        });
+        try {
+          await rename?.(connection.id, project);
+        } catch (e) {
+          await undo();
+          throw e;
+        }
         // A typed token becomes the brain home, never a customer organization, and only once the join has worked.
         if (typed && home === 'company' && !d.home.get())
           try {
@@ -1176,7 +1351,8 @@ async function joinAs(
               pat: typed,
             });
           } catch (e) {
-            await d.brains.remove(id);
+            await undo();
+            if (rename) await rename(connection.id, connection.project);
             throw e;
           }
       });
@@ -1234,7 +1410,7 @@ async function clone(
 
 type DiscoverDeps = Pick<
   JoinDeps,
-  'brains' | 'connections' | 'ado' | 'githubProject' | 'now'
+  'brains' | 'connections' | 'ado' | 'githubProject' | 'repositoriesOf' | 'now'
 >;
 
 /** The repo an address names, however it is written: https or ssh, any casing, with or without `.git`. */
@@ -1312,25 +1488,6 @@ const passes = (e: unknown): boolean =>
   (e instanceof TrackerError &&
     (e.kind === 'unreachable' || (e.status ?? 0) >= 500));
 
-/** Whether the brain in `repo` has a page for the project's repository `name`; false when it cannot be read. */
-async function knowsRepository(
-  client: Parameters<typeof repoText>[0],
-  owner: string,
-  repo: string,
-  name: string,
-): Promise<boolean> {
-  const identity = remoteIdentity(`https://github.com/${owner}/${name}`);
-  if (!identity) return false;
-  const text = await repoText(
-    client,
-    owner,
-    repo,
-    repositoryPageName(identity, new Map()),
-  ).catch(() => null);
-  const page = text === null ? null : readRepositoryPage(text);
-  return !!page?.ok && remoteIdentity(page.facts.address) === identity;
-}
-
 /** In a GitHub project: the brains of the project itself first, then those that may be of it. */
 async function discoverOnGithub(
   d: DiscoverDeps,
@@ -1357,17 +1514,33 @@ async function discoverOnGithub(
       }),
     })),
   );
+  const began = c.github?.repository
+    ? remoteIdentity(`https://github.com/${scope.owner}/${c.github.repository}`)
+    : null;
+  const repositories = began
+    ? await (d.repositoriesOf?.(c) ?? Promise.resolve([began]))
+    : undefined;
+  const side = { ...c, repositories };
   for (const { text, name, remoteUrl } of read) {
     const origin = text === null ? null : parseOrigin(text);
-    const match = origin ? matchProject(origin, c) : 'no';
-    if (!origin || match === 'no') continue;
-    // An older brain names no repository: it is offered only when it knows this project's.
+    if (!origin) continue;
+    let match = matchProject(origin, side);
+    // A project of repositories is told by what the brain works on, so its pages are looked at.
     if (
-      c.github?.repository &&
-      match === 'maybe' &&
-      !(await knowsRepository(client, scope.owner, name, c.github.repository))
-    )
-      continue;
+      began &&
+      match !== 'same' &&
+      sameOrg(origin.organizationUrl, c.organizationUrl)
+    ) {
+      const works = await repositoriesIn(client, scope.owner, name).then(
+        worksOn,
+        (e: unknown) => {
+          if (passes(e)) unread();
+          return null;
+        },
+      );
+      match = works?.length ? matchProject(origin, side, works) : 'no';
+    }
+    if (match === 'no') continue;
     const brain = {
       repositoryId: '',
       name: origin.name,

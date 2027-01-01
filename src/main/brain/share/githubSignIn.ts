@@ -293,6 +293,7 @@ type GithubSignInDeps = {
 };
 
 export type GithubSignIn = GithubAccess & {
+  store: GithubSignInDeps['store'];
   /** Asks GitHub a code, opens its page in the browser and follows the flow; states go out by `broadcast`. */
   start(): Promise<{ userCode: string; verificationUri: string }>;
   cancel(): void;

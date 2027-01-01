@@ -1,5 +1,6 @@
 /** Azure Repos remotes, PR availability and PR text. Pure: no I/O. */
 
+import { remoteIdentity } from '../../shared/remoteIdentity';
 import { ENVIRONMENT_LABEL, type Environment } from '../../shared/secrets';
 import type { TrackerProvider } from '../../shared/trackers';
 import type { Connection } from '../../shared/types';
@@ -62,10 +63,13 @@ export function matchConnection<
   );
 }
 
+/** What each project works on (`repositoriesListed`), by connection id. */
+export type WorksOn = ReadonlyMap<string, readonly string[]>;
+
 /**
  * The connection a discovered repository links to: an Azure Repos remote by `matchConnection`; a GitHub remote to its
- * owner's GitHub connection. Several connections of one owner: the one made from this repository, else the one whose
- * linked repos include its name; else null (unlinked).
+ * owner's project that works on it, to none when several do. Else the project that links a repository of its name, else
+ * the owner's only project that lists no repositories; else null (unlinked).
  */
 export function connectionForRemote<
   C extends Pick<
@@ -78,6 +82,7 @@ export function connectionForRemote<
   remoteUrl: string | null,
   connections: C[],
   linkedRepos: { name: string; connectionId: string | null }[],
+  worksOn: WorksOn = new Map(),
 ): C | null {
   const azure = matchConnection(remoteUrl, connections);
   if (azure) return azure;
@@ -88,18 +93,44 @@ export function connectionForRemote<
       c.provider === 'github' &&
       c.github?.owner.toLowerCase() === gh.owner.toLowerCase(),
   );
+  const working = workingOn(remoteUrl, owners, worksOn);
+  if (working.length > 0) return working.length === 1 ? working[0] : null;
   const name = gh.name.toLowerCase();
-  const wide = owners.filter((c) => !c.github?.repository);
+  const wide = owners.filter((c) => listedFor(c, worksOn).length === 0);
   return (
-    owners.find((c) => c.github?.repository?.toLowerCase() === name) ??
     owners.find((c) =>
       linkedRepos.some(
         (r) => r.connectionId === c.id && r.name.toLowerCase() === name,
       ),
-    ) ??
-    // A project made from one repository takes no other by itself.
-    (wide.length === 1 ? wide[0] : null)
+    ) ?? (wide.length === 1 ? wide[0] : null)
   );
+}
+
+type Listing = Pick<Connection, 'id'> & {
+  github?: { owner: string; repository?: string };
+};
+
+/** What a project works on; one whose list was not read: the repository it was made from. */
+function listedFor(c: Listing, worksOn: WorksOn): readonly string[] {
+  const { owner, repository } = c.github ?? {};
+  return (
+    worksOn.get(c.id) ??
+    (repository
+      ? [remoteIdentity(`https://github.com/${owner}/${repository}`) ?? '']
+      : [])
+  );
+}
+
+/** The projects that work on the repository of a remote. */
+export function workingOn<C extends Listing>(
+  remoteUrl: string | null,
+  connections: C[],
+  worksOn: WorksOn,
+): C[] {
+  const id = remoteUrl ? remoteIdentity(remoteUrl) : null;
+  return id
+    ? connections.filter((c) => listedFor(c, worksOn).includes(id))
+    : [];
 }
 
 export function prAvailability(input: {

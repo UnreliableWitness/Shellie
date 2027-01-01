@@ -35,7 +35,13 @@ import type {
   SourceType,
 } from './brain';
 import type { BrainUse } from './brainUse';
-import type { RepositoryChoice } from './addProject';
+import type {
+  AddedRepository,
+  PickedRepository,
+  BlockedOwner,
+  RepositoryChoice,
+  TeamBrains,
+} from './addProject';
 import type { FetchState } from './projectFetch';
 import type { KeptEntry, ProjectReport } from './projectReport';
 import type { KeepCheck, RemovalCheck } from './workAtRisk';
@@ -513,12 +519,29 @@ export type Channels = {
       missingScopes: string[];
       repositories: RepositoryChoice[];
       more: boolean;
+      /** The account's organizations that hide theirs. */
+      blocked: BlockedOwner[];
     };
   };
-  /** One repository by its owner and name (a pasted link). */
+  /** One repository by its owner and name (a pasted link), or why its owner hides it. */
   'addProject:find': {
     args: [auth: GithubAuth, owner: string, name: string];
-    result: RepositoryChoice;
+    result: RepositoryChoice | BlockedOwner;
+  };
+  /** The brains a team shared under an owner; kept for some minutes unless `fresh`. */
+  'addProject:brains': {
+    args: [
+      auth: GithubAuth,
+      owner: string,
+      ownerKind: 'organization' | 'user',
+      fresh?: boolean,
+    ];
+    result: TeamBrains;
+  };
+  /** The name and email of a GitHub project's sign-in, to put on commits; null for another project. */
+  'addProject:person': {
+    args: [connectionId: string];
+    result: { name: string; email: string } | null;
   };
   /** The project a repository has here already, and its folder on this computer. */
   'addProject:state': {
@@ -528,21 +551,37 @@ export type Channels = {
       here: { repoId: string; folder: string } | null;
     };
   };
-  /** Makes a project from a repository: saves it with the sign-in, then links the folder that is here or downloads it. */
+  /**
+   * Makes a project of one or several repositories of one owner: saves it with the sign-in, then links the folders that
+   * are here and downloads the others. What is wrong with one of them is said before anything is saved.
+   */
   'addProject:add': {
     args: [
       input: {
         auth: GithubAuth;
         owner: string;
-        name: string;
         title: string;
+        repositories: PickedRepository[];
         board: GithubBoard | null;
-        /** A folder of the person's own to use instead of a download. */
-        folder: string | null;
         workItemOnStart: StartSettings;
       },
     ];
-    result: { connection: Connection; repository: 'downloading' | 'here' };
+    result: { connection: Connection; repositories: AddedRepository[] };
+  };
+  /**
+   * Adds repositories to a GitHub project that is there. `everyone`: to its brain first, so the team gets them too;
+   * `note`: why they are on this computer only.
+   */
+  'addProject:into': {
+    args: [
+      input: {
+        connectionId: string;
+        auth: GithubAuth;
+        repositories: PickedRepository[];
+        everyone: boolean;
+      },
+    ];
+    result: { repositories: AddedRepository[]; note: string | null };
   };
   'github:connect:start': {
     args: [];
@@ -550,6 +589,8 @@ export type Channels = {
   };
   /** Stops the sign-in and drops its token. */
   'github:connect:cancel': { args: []; result: void };
+  /** Who signed in with it and made no project yet; null without one. */
+  'github:connect:held': { args: []; result: string | null };
   /** Opens GitHub's device page (https://github.com/login/device). */
   'github:connect:openPage': { args: []; result: void };
   /** Who the token is, the owners it can connect (the user first) and the scopes it lacks. */
@@ -1927,6 +1968,7 @@ export type Channels = {
       pat?: string,
       signInForTracker?: TrackerSignIn,
       joinKey?: string,
+      connectionId?: string,
     ];
     result: JoinPreview;
   };

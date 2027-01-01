@@ -244,8 +244,9 @@ import { registerIpc } from './main/ipc/register';
 import { FetchQueue } from './main/projects/FetchQueue';
 import { fetchRepository } from './main/projects/fetchRepository';
 import { createProjectHandlers } from './main/projects/projectHandlers';
-import { ownRepositoryItem } from './main/projects/addProject';
-import { createOwnPages } from './main/brain/project/ownPages';
+import { ownRepositoryItems } from './main/projects/addProject';
+import { repositoriesStarted } from './main/projects/projectRepositories';
+import { addPages, createOwnPages } from './main/brain/project/ownPages';
 import { connectProbe } from './main/github/connectProbe';
 import { migrateDataFolder } from './main/migrate/dataFolder';
 import {
@@ -261,7 +262,7 @@ import {
   VENDORS,
   type Vendor,
 } from './shared/budget';
-import { sleep, withTimeout } from './main/async';
+import { mapLimit, sleep, withTimeout } from './main/async';
 import { BudgetService, inShellieFor } from './main/budget/BudgetService';
 import { effectiveBudget } from './main/budget/serverBudgets';
 import { planLimitOfModel } from './shared/unattended';
@@ -2600,16 +2601,18 @@ async function boot(): Promise<void> {
     remoteCache = new RemoteCache(gitRemoteUrl(git));
     const registeredRemoteUrl = remoteCache.remoteUrl;
     // Repositories fetched into a project's folder sign in with that project's connection first.
-    /** The first pages of the brain of a project made from its repository. */
+    /** The first pages of the brain of a project made from its repositories. */
     const ownPages = createOwnPages({
       git,
       brains,
       connection: (id) => connections.find(id),
-      repository: async (c) =>
-        connectProbe(await connections.token(c.id)).repository(
-          c.github!.owner,
-          c.github!.repository!,
-        ),
+      repositories: async (c) => {
+        const probe = connectProbe(await connections.token(c.id));
+        return mapLimit(repositoriesStarted(c), 3, async ({ name, role }) => ({
+          ...(await probe.repository(c.github!.owner, name)),
+          role,
+        }));
+      },
       changed: (brainId) => broadcast('brain:changed', { brainId }),
       now: () => new Date(),
     });
@@ -2885,9 +2888,9 @@ async function boot(): Promise<void> {
         },
         brainDirOf: (connectionId) =>
           brainOfConnection(connectionId)?.path ?? null,
-        ownRepository: (connectionId) => {
+        ownRepositories: (connectionId) => {
           const c = connections.find(connectionId);
-          return c ? ownRepositoryItem(c) : null;
+          return c ? ownRepositoryItems(c) : [];
         },
         reports: projectReports,
         settings: {
@@ -3016,6 +3019,26 @@ async function boot(): Promise<void> {
         },
         remoteUrl: registeredRemoteUrl,
         ownPages,
+        projectPages: {
+          brainOf: async (connectionId) => {
+            const b = brainOfConnection(connectionId);
+            if (!b) return 'none';
+            if (shellieOutdated(b)) return 'newer';
+            if (!projectReady(b)) return 'old';
+            // A brain whose first pages wait gets them now.
+            await ownPages.retry(connectionId);
+            const pages = await readShelliePages(b.path);
+            return pages.repositories.size > 0 ? 'ready' : 'undescribed';
+          },
+          addPages: async (connectionId, repositories) => {
+            const b = brainOfConnection(connectionId);
+            if (
+              b &&
+              (await addPages({ git, now: new Date() }, b, repositories))
+            )
+              broadcast('brain:changed', { brainId: b.id });
+          },
+        },
         // A joined project's repositories: fetched by the same queue as the Project view's Fetch.
         projectFetch: (connectionId, items) =>
           fetchQueue

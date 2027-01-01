@@ -40,6 +40,8 @@ export type ConnectSignIn = {
   openPage(): Promise<void>;
   /** The approved token, or null. */
   token(): string | null;
+  /** The account of the approved token, or null. */
+  login(): string | null;
   /** Drops the token once the connection is saved. */
   forget(): void;
 };
@@ -54,6 +56,7 @@ export function createConnectSignIn(d: ConnectSignInDeps): ConnectSignIn {
   /** The sign-in under way; an older one finds itself replaced (`mine !== current`) and does nothing more. */
   let current: object | null = null;
   let token: string | null = null;
+  let account: string | null = null;
   const say = (
     state: GithubConnectState['state'],
     login: string | null = null,
@@ -63,6 +66,7 @@ export function createConnectSignIn(d: ConnectSignInDeps): ConnectSignIn {
     d.flow.cancel();
     current = null;
     token = null;
+    account = null;
   };
   const reset = () => {
     stop();
@@ -117,6 +121,7 @@ export function createConnectSignIn(d: ConnectSignInDeps): ConnectSignIn {
           return;
         }
         token = e.token;
+        account = login;
         say('signed-in', login);
       });
       return { userCode: s.userCode, verificationUri: s.verificationUri };
@@ -126,6 +131,7 @@ export function createConnectSignIn(d: ConnectSignInDeps): ConnectSignIn {
       await d.openExternal(DEVICE_PAGE).catch(() => undefined);
     },
     token: () => token,
+    login: () => account,
     forget: reset,
   };
 }

@@ -232,7 +232,10 @@ describe('shareBrain', () => {
       name: 'Acme',
       keeper: { installId: INSTALL, name: 'Dries' },
       sharedAt: NOW.toISOString(),
+      // A brain from before ids gets one when it is shared, and keeps it.
+      projectId: expect.any(String),
     });
+    expect((await readOrigin(dir))?.projectId).toBe(brains.get('a')?.projectId);
     expect((await readMembers(dir))?.members).toEqual([
       { installId: INSTALL, name: 'Dries', joinedAt: NOW.toISOString() },
     ]);
@@ -813,6 +816,19 @@ describe('shareBrain to a GitHub project', () => {
       'Enter a repo name',
     );
     expect(asked).toEqual([]);
+  });
+});
+
+describe("the brain's id", () => {
+  it('goes along as it is when the brain has one', async () => {
+    await brains.patch('a', { projectId: 'p-1' });
+    await shareBrain(deps(), {
+      brainId: 'a',
+      home: 'company',
+      repoName: 'Acme brain',
+    });
+    expect((await readOrigin(dir))?.projectId).toBe('p-1');
+    expect(brains.get('a')?.projectId).toBe('p-1');
   });
 });
 

@@ -1039,6 +1039,7 @@ describe('Issues page (a GitHub project)', () => {
     organizationUrl: 'https://github.com/acme',
     project: 'Shellie Test',
     provider: 'github',
+    github: { owner: 'acme', ownerKind: 'organization', board: null },
   };
   const issue = (id: number, title: string, repoName: string) =>
     item(id, 'Issue', title, {
@@ -1216,9 +1217,10 @@ describe('Issues page (a GitHub project)', () => {
       within(docs).getByRole('button', { name: 'Add its repository' }),
     );
     expect(useStore.getState().screen).toEqual({
-      kind: 'add-repo',
-      from: 'settings',
-      connectionId: 'g1',
+      kind: 'add-project',
+      step: 'choose',
+      into: 'g1',
+      link: 'https://github.com/acme/docs',
       returnTo,
     });
   });

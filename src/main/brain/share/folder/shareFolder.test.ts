@@ -141,6 +141,9 @@ describe('shareBrainToFolder', () => {
       lastPushAt: now.toISOString(),
       folder: { path: target, id: marker?.id, installDir: ANNA },
     });
+    const id = anna.brains.get('a')?.projectId;
+    expect(id).toEqual(expect.any(String));
+    expect((await readOrigin(dir))?.projectId).toBe(id);
     expect((await readOrigin(dir))?.keeper).toEqual({
       installId: 'a1a1a1aa-1111',
       name: 'Anna',

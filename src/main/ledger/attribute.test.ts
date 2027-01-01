@@ -296,6 +296,26 @@ describe('GitHub cost records', () => {
     });
   });
 
+  it('a task keeps its row when its project gets another name', () => {
+    const wi = { id: '4', type: 'Bug', title: 'x', url: null, project: 'web' };
+    const tasks = [
+      task({ id: 't1', repoId: 'r2', workItem: wi }),
+      task({ id: 't2', repoId: 'r2', workItem: null }),
+    ];
+    const at = (project: string) => {
+      const c = attributionContext(
+        tasks,
+        ghRepos,
+        [{ ...gh, project }],
+        () => [],
+        [],
+        dreamsDir,
+      );
+      return ['t1', 't2'].map((taskId) => attribute(rec({ taskId }), c));
+    };
+    expect(at('Shop')).toEqual(at('web'));
+  });
+
   it('a task with no work item names its first workspace repository', () => {
     const t = task({ id: 't1', repoId: 'r2', workItem: null });
     expect(attribute(rec({ taskId: 't1' }), ctx([t]))).toMatchObject({

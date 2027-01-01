@@ -73,11 +73,12 @@ export function tellStart(
 /**
  * Creates a task for a work item with the repo's .shellie.yml defaults, the tabs chosen in Settings and the repo's
  * default environment, the same as New task with nothing changed. An `agent` opens that agent instead of the ones
- * ticked in Settings (the shell stays as Settings has it), so apm installs for it too (#313).
+ * ticked in Settings (the shell stays as Settings has it), so apm installs for it too (#313). `what` is a work item, or
+ * the name of a task of the person's own.
  */
 export async function startTaskFor(
   repoId: string,
-  workItem: WorkItemRef,
+  what: WorkItemRef | { name: string },
   notify: (level: 'error' | 'info' | 'warn', message: string) => void,
   agent?: AgentId,
 ): Promise<Task | undefined> {
@@ -117,7 +118,9 @@ export async function startTaskFor(
         defaultTaskInput({
           repoId,
           config,
-          workItem,
+          ...('id' in what
+            ? { workItem: what }
+            : { workItem: null, name: what.name }),
           tabs: setupTabsFrom(tabs),
           moved,
           models: agent ? models : openModels(models, taskOrder, agentModels),

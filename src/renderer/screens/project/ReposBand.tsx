@@ -1,3 +1,4 @@
+import { addRepositoryScreen } from '../../addRepository';
 import { useMemo } from 'react';
 import { projectBrainOf } from '../../../shared/brain';
 import { projectRepos } from '../../../shared/projectRepos';
@@ -43,9 +44,7 @@ export function ReposBand({ connection }: { connection: Connection }) {
           <button
             type="button"
             className="btn"
-            onClick={() =>
-              go({ kind: 'add-repo', from: 'settings', connectionId: id })
-            }
+            onClick={() => go(addRepositoryScreen(connections, id, {}))}
           >
             Add repository
           </button>

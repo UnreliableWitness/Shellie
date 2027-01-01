@@ -30,9 +30,15 @@ import type { Connection, ConnectionInput } from '../../../shared/types';
 import { BrainStore } from '../BrainStore';
 import { taskBrainOf } from '../context';
 import { LeftOutStore } from '../project/leftOutStore';
-import { scaffoldBrain } from '../scaffold';
+import { isBrainFolder, scaffoldBrain } from '../scaffold';
 import { writeConfluenceFile } from './confluenceFile';
-import { readMembers, upsertMember, writeOrigin, writeShared } from './files';
+import {
+  readMembers,
+  readOrigin,
+  upsertMember,
+  writeOrigin,
+  writeShared,
+} from './files';
 import {
   discoverCustomerBrains,
   joinBrain,
@@ -415,6 +421,20 @@ describe('joinBrain', () => {
     expect((await git.run(b.path, ['status', '--porcelain'])).trim()).toBe('');
     // The sync pushes it; the join itself does not.
     expect(await serverFile('brain/members.json')).not.toContain('install-2');
+  });
+
+  it('keeps the id the brain was shared with, and joins one from before ids', async () => {
+    const old = await joinBrain(deps(), companyLink, {});
+    expect(old.projectId).toBeUndefined();
+    await brains.remove(old.id);
+    const keeper = path.join(root, 'keeper');
+    const origin = await readOrigin(keeper);
+    if (!origin) throw new Error('no origin');
+    await writeOrigin(keeper, { ...origin, projectId: 'p-1' });
+    await git.run(keeper, ['commit', '-q', '-am', 'Brain: id']);
+    await git.run(keeper, ['push', '-q', 'origin', 'HEAD:main']);
+    const b = await joinBrain(deps(), companyLink, {});
+    expect(b.projectId).toBe('p-1');
   });
 
   it('takes a Confluence choice from its own file', async () => {
@@ -1183,6 +1203,282 @@ describe('a brain with a project page', () => {
     });
   });
 
+  describe('of a project of several repositories', () => {
+    const ADDRESS = 'https://github.com/acme/shop-brain.git';
+    let renamed: [string, string][];
+    const own = (repository: string, over: Partial<Connection> = {}) =>
+      conn({
+        id: repository,
+        provider: 'github',
+        organizationUrl: 'https://github.com/acme',
+        project: repository,
+        github: {
+          owner: 'acme',
+          ownerKind: 'organization',
+          board: null,
+          repository,
+        },
+        ...over,
+      });
+    const github = () => {
+      const g = new GitClient();
+      const run = g.run.bind(g);
+      vi.spyOn(g, 'run').mockImplementation((cwd, args, opts) =>
+        run(
+          cwd,
+          args.map((a) => (a === ADDRESS ? server : a)),
+          opts,
+        ),
+      );
+      return g;
+    };
+    const joinDeps = (over: Partial<JoinDeps> = {}) => {
+      const d = projectDeps({ git: github(), ...over });
+      d.project!.rename = async (id, project) => {
+        renamed.push([id, project]);
+        conns = conns.map((c) => (c.id === id ? { ...c, project } : c));
+      };
+      return d;
+    };
+    /** A brain of the person's own for `connectionId`, with a file of its own. */
+    const ownBrain = async (
+      connectionId: string,
+      over: Partial<Parameters<typeof BrainSchema.parse>[0] & object> = {},
+    ) => {
+      const dir = path.join(root, 'own');
+      await scaffoldBrain(git, dir, 'Mine');
+      await brains.add(
+        BrainSchema.parse({
+          id: 'mine',
+          name: 'Mine',
+          path: dir,
+          createdAt: '2026-12-31T09:00:00.000Z',
+          connectionId,
+          project: connectionId,
+          ...over,
+        }),
+      );
+      return dir;
+    };
+    const live = () =>
+      brains
+        .list()
+        .filter((b) => !b.archived)
+        .map((b) => b.name);
+
+    beforeEach(async () => {
+      renamed = [];
+      // It began with api, and works on api and web.
+      await writeOrigin(path.join(root, 'keeper'), {
+        format: 1,
+        organizationUrl: 'https://github.com/acme',
+        project: 'Shop',
+        name: 'Shop brain',
+        keeper: { installId: 'install-1', name: 'Dries' },
+        sharedAt: '2026-11-13T10:00:00.000Z',
+        repository: 'api',
+        projectId: 'p-1',
+      });
+      await keeperDescribes({
+        tracker: {
+          kind: 'github',
+          owner: 'acme',
+          board: null,
+          repository: 'api',
+        },
+        name: 'Shop',
+      });
+    });
+
+    it('lands on the project that has one of its repositories, which then goes by the team’s name', async () => {
+      conns = [own('web')];
+      const d = joinDeps();
+      const p = await previewJoin(d, ADDRESS);
+      expect(p).toMatchObject({
+        connectionId: 'web',
+        alreadyHave: false,
+        projectPage: { ownBrain: null, alsoHere: [] },
+      });
+      const b = await joinBrain(d, ADDRESS, { project: choose(p) });
+      expect(b).toMatchObject({
+        connectionId: 'web',
+        project: 'Shop',
+        sharing: { home: 'customer' },
+      });
+      expect(renamed).toEqual([['web', 'Shop']]);
+      expect(savedConnections).toEqual([]);
+    });
+
+    it('takes the place of a brain of the person’s own only when they say so, and keeps that one', async () => {
+      conns = [own('web')];
+      const mine = await ownBrain('web', { projectId: 'p-mine' });
+      const d = joinDeps();
+      const p = await previewJoin(d, ADDRESS);
+      expect(p.projectPage?.ownBrain).toEqual({
+        id: 'mine',
+        name: 'Mine',
+        project: 'web',
+        shared: false,
+      });
+      await expect(
+        joinBrain(d, ADDRESS, { project: choose(p) }),
+      ).rejects.toThrow('You already have a brain for this project');
+      expect(live()).toEqual(['Mine']);
+      const again = await previewJoin(d, ADDRESS);
+      await joinBrain(d, ADDRESS, {
+        project: choose(again, { replaces: 'mine' }),
+      });
+      expect(live()).toEqual(['Shop brain']);
+      // Kept under the project's new name, so it can be restored there.
+      expect(brains.get('mine')).toMatchObject({
+        archived: true,
+        project: 'Shop',
+      });
+      expect(await isBrainFolder(mine)).toBe(true);
+      expect((await git.run(mine, ['remote'])).trim()).toBe('');
+    });
+
+    it('tells of the person’s own brain also when the two began with the same repository', async () => {
+      conns = [own('api')];
+      await ownBrain('api');
+      const d = joinDeps();
+      const p = await previewJoin(d, ADDRESS);
+      expect(p.projectPage?.ownBrain?.id).toBe('mine');
+      const b = await joinBrain(d, ADDRESS, {
+        project: choose(p, { replaces: 'mine' }),
+      });
+      expect(live()).toEqual(['Shop brain']);
+      // The brain that is here now is this one: there is nothing to replace.
+      const again = await previewJoin(d, ADDRESS);
+      expect(again).toMatchObject({ alreadyHave: true });
+      expect(again.projectPage).toBeUndefined();
+      await expect(
+        joinBrain(d, ADDRESS, { project: choose(p, { replaces: b.id }) }),
+      ).rejects.toThrow('You already have a brain for this project');
+      expect(live()).toEqual(['Shop brain']);
+    });
+
+    it('puts everything back when the project cannot be renamed', async () => {
+      conns = [own('web')];
+      await ownBrain('web');
+      const d = joinDeps();
+      const p = await previewJoin(d, ADDRESS);
+      d.project!.rename = async () => {
+        throw new Error('disk full');
+      };
+      await expect(
+        joinBrain(d, ADDRESS, { project: choose(p, { replaces: 'mine' }) }),
+      ).rejects.toThrow('disk full');
+      expect(live()).toEqual(['Mine']);
+      expect(brains.get('mine')?.project).toBe('web');
+      expect(await brainFolders()).toEqual([]);
+    });
+
+    it('never takes the place of one that is shared with others', async () => {
+      conns = [own('web')];
+      await ownBrain('web', {
+        sharing: {
+          home: 'customer',
+          remoteUrl: 'https://github.com/acme/other-brain.git',
+          repositoryId: '',
+          homeOrganizationUrl: 'https://github.com/acme',
+          homeProject: 'other-brain',
+          joinedAt: '2026-11-01T09:00:00.000Z',
+          lastPullAt: null,
+          lastPushAt: null,
+          status: 'ok',
+          heldFile: null,
+        },
+      });
+      const d = joinDeps();
+      const p = await previewJoin(d, ADDRESS);
+      expect(p.projectPage?.ownBrain?.shared).toBe(true);
+      await expect(
+        joinBrain(d, ADDRESS, { project: choose(p, { replaces: 'mine' }) }),
+      ).rejects.toThrow(
+        'This project already has a brain that is shared with others.',
+      );
+      expect(live()).toEqual(['Mine']);
+      expect(renamed).toEqual([]);
+    });
+
+    it.each(['before', 'after'])(
+      'leaves the own brain and the name as they were when it fails %s the new one is recorded',
+      async (when) => {
+        conns = [own('web')];
+        await ownBrain('web');
+        const d = joinDeps();
+        const p = await previewJoin(d, ADDRESS);
+        if (when === 'before')
+          d.installId = async () => {
+            throw new Error('no install id');
+          };
+        else
+          vi.spyOn(brains, 'join').mockRejectedValueOnce(
+            new Error('disk full'),
+          );
+        await expect(
+          joinBrain(d, ADDRESS, { project: choose(p, { replaces: 'mine' }) }),
+        ).rejects.toThrow(when === 'before' ? 'no install id' : 'disk full');
+        expect(live()).toEqual(['Mine']);
+        expect(brains.get('mine')?.project).toBe('web');
+        expect(conns[0].project).toBe('web');
+        expect(await brainFolders()).toEqual([]);
+      },
+    );
+
+    it('asks which of two own projects to join it on, and leaves the other', async () => {
+      conns = [own('web'), own('api')];
+      const d = joinDeps();
+      const p = await previewJoin(d, ADDRESS);
+      expect(p.projectPage?.connection).toMatchObject({
+        state: 'several',
+        connections: [{ id: 'web' }, { id: 'api' }],
+      });
+      const chosen = await previewJoin(d, ADDRESS, {
+        connectionId: 'web',
+        joinKey: p.joinKey,
+      });
+      expect(chosen).toMatchObject({
+        connectionId: 'web',
+        projectPage: {
+          connection: { state: 'there', connectionId: 'web' },
+          alsoHere: ['api'],
+        },
+      });
+      await joinBrain(d, ADDRESS, {
+        project: choose(chosen, { connectionId: 'web' }),
+      });
+      expect(conns.map((c) => c.project)).toEqual(['Shop', 'api']);
+    });
+
+    it('keeps the project’s own name when another project of that owner has the team’s', async () => {
+      conns = [own('web'), own('other', { project: 'shop' })];
+      const d = joinDeps();
+      const p = await previewJoin(d, ADDRESS);
+      const b = await joinBrain(d, ADDRESS, { project: choose(p) });
+      expect(b.project).toBe('web');
+      expect(renamed).toEqual([]);
+    });
+
+    it('names a new project as the page does', async () => {
+      const d = joinDeps();
+      d.project!.connection.githubFetch = async (url) =>
+        new Response(
+          JSON.stringify(
+            String(url).endsWith('/user')
+              ? { login: 'ann' }
+              : [{ login: 'acme' }],
+          ),
+        );
+      const p = await previewJoin(d, ADDRESS);
+      await joinBrain(d, ADDRESS, {
+        project: choose(p, { signInForTracker: { pat: PAT } }),
+      });
+      expect(savedConnections.map((c) => c.project)).toEqual(['Shop']);
+    });
+  });
+
   it('joins a brain with older skills as today, and needs the project added first', async () => {
     await keeperDescribes({ templatesVersion: 19 });
     const d = projectDeps();
@@ -1258,7 +1554,7 @@ describe('a brain with a project page', () => {
     const d = projectDeps();
     const p = await previewJoin(d, customerLink, { pat: PAT });
     const add = vi
-      .spyOn(brains, 'add')
+      .spyOn(brains, 'join')
       .mockRejectedValueOnce(new Error('disk full'));
     await expect(
       joinBrain(d, customerLink, {
@@ -1287,7 +1583,7 @@ describe('a brain with a project page', () => {
     inUse = true;
     const d = projectDeps();
     const p = await previewJoin(d, customerLink, { pat: PAT });
-    vi.spyOn(brains, 'add').mockRejectedValueOnce(new Error('disk full'));
+    vi.spyOn(brains, 'join').mockRejectedValueOnce(new Error('disk full'));
     await expect(
       joinBrain(d, customerLink, { pat: PAT, project: choose(p) }),
     ).rejects.toThrow(
@@ -1629,14 +1925,23 @@ describe('a brain of a GitHub project', () => {
         },
       };
       /** An older brain, whose folder has these pages. */
-      const older = (pages: Record<string, string | Error>) => {
+      const older = (
+        pages: Record<string, string | Error>,
+        origin: Partial<Origin> = { board: undefined, project: 'acme' },
+      ) => {
         const client = {
           rest: async (_method: string, at: string) => {
+            if (at.endsWith('/git/trees/HEAD:wiki'))
+              return {
+                truncated: false,
+                tree: Object.keys(pages).map((p) => ({
+                  path: p.replace('wiki/', ''),
+                  type: 'blob',
+                })),
+              };
             const file = decodeURIComponent(at.split('/contents/')[1]);
             const found =
-              file === 'brain/origin.json'
-                ? text({ board: undefined, project: 'acme' })
-                : pages[file];
+              file === 'brain/origin.json' ? text(origin) : pages[file];
             if (found instanceof Error) throw found;
             if (!found) throw new TrackerError('not-found', 'Not Found', 404);
             return { content: Buffer.from(found).toString('base64') };
@@ -1656,8 +1961,8 @@ describe('a brain of a GitHub project', () => {
           scope: { owner: 'acme', ownerKind: 'organization' as const },
         });
       };
-      const page = (address: string) =>
-        `---\ntitle: k\nsummary: s\ntype: shellieRepository\naddress: ${address}\nrole: work\ndefaultBranch: main\nneeds: []\nsources: []\n---\n\nB\n`;
+      const page = (address: string, role = 'work') =>
+        `---\ntitle: k\nsummary: s\ntype: shellieRepository\naddress: ${address}\nrole: ${role}\ndefaultBranch: main\nneeds: []\nsources: []\n---\n\nB\n`;
       const PAGE = 'wiki/shellie-repo-acme-kwito.md';
 
       it('offers an older brain only when it has a page for that repository', async () => {
@@ -1674,6 +1979,40 @@ describe('a brain of a GitHub project', () => {
             kwito,
           ),
         ).toEqual([]);
+      });
+
+      it('offers the brain of a project that began with another repository and works on this one', async () => {
+        const origin = { board: undefined, project: 'Shop', repository: 'api' };
+        const api = page('https://github.com/acme/api');
+        const with_ = (role: string) => ({
+          'wiki/shellie-repo-acme-api.md': api,
+          [PAGE]: page('https://github.com/acme/kwito', role),
+        });
+        expect(await find(older(with_('work'), origin), kwito)).toHaveLength(1);
+        // One that only looks it up is another project.
+        expect(await find(older(with_('reference'), origin), kwito)).toEqual(
+          [],
+        );
+      });
+
+      it('offers it for any repository the project here works on', async () => {
+        const github = older(
+          { 'wiki/shellie-repo-acme-api.md': page('github.com:acme/api') },
+          { board: undefined, project: 'Shop', repository: 'api' },
+        );
+        const ask = (repositoriesOf?: JoinDeps['repositoriesOf']) =>
+          discoverCustomerBrains(
+            on([kwito], git, { githubProject: github, repositoriesOf }),
+            kwito.id,
+            { cache: new Map() },
+          );
+        expect(await ask()).toEqual([]);
+        expect(
+          await ask(async () => [
+            'github.com/acme/kwito',
+            'github.com/acme/api',
+          ]),
+        ).toHaveLength(1);
       });
 
       it('offers none whose page cannot be read', async () => {

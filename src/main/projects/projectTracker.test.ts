@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   connectionTracker,
+  differs,
   isTrackerOf,
   trackerSentence,
 } from './projectTracker';
@@ -28,6 +29,12 @@ describe('a tracker that names its repository', () => {
     expect(isTrackerOf(page('Kwito'), connection('kwito'))).toBe(true);
     expect(isTrackerOf(page('kwito'), connection('droog'))).toBe(false);
     expect(isTrackerOf(page('kwito'), connection())).toBe(false);
+  });
+
+  it('is no difference with a project that began with another repository', () => {
+    const brain = connectionTracker(connection('web'))!.tracker;
+    expect(differs(page('api'), brain)).toBe(false);
+    expect(differs({ ...page('api'), owner: 'other' }, brain)).toBe(true);
   });
 
   it('without one, a page fits any project of its owner', () => {

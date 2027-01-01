@@ -391,4 +391,41 @@ describe('connectionForRemote', () => {
     expect(connectionForRemote(web, [kwito], [])).toBeNull();
     expect(connectionForRemote(web, [kwito, gh('a')], [])?.id).toBe('a');
   });
+
+  describe('with what each project works on', () => {
+    const web = 'git@github.com:Acme/Web.git';
+    const from = (id: string, repository: string) => ({
+      ...gh(id),
+      github: { owner: 'acme', repository },
+    });
+    const works = (o: Record<string, string[]>) =>
+      new Map(
+        Object.entries(o).map(([id, names]) => [
+          id,
+          names.map((n) => `github.com/acme/${n}`),
+        ]),
+      );
+    it('links to the one project whose brain works on it, whatever it began with', () => {
+      const list = [from('a', 'api'), from('b', 'docs')];
+      const on = works({ a: ['api', 'web'], b: ['docs'] });
+      expect(connectionForRemote(web, list, [], on)?.id).toBe('a');
+    });
+    it('links to none when two work on it', () => {
+      const list = [from('a', 'web'), from('b', 'docs')];
+      const on = works({ a: ['web'], b: ['docs', 'web'] });
+      expect(connectionForRemote(web, list, [], on)).toBeNull();
+    });
+    it('links to the owner’s only project that lists no repositories', () => {
+      const list = [from('a', 'api'), gh('wide')];
+      const on = works({ a: ['api'], wide: [] });
+      expect(connectionForRemote(web, list, [], on)?.id).toBe('wide');
+      // Its brain lists others: it does not take one it does not name.
+      const listed = works({ a: ['api'], wide: ['docs'] });
+      expect(connectionForRemote(web, list, [], listed)).toBeNull();
+    });
+    it('not to the project that began with it, when its brain says otherwise', () => {
+      const on = works({ a: ['api'] });
+      expect(connectionForRemote(web, [from('a', 'web')], [], on)).toBeNull();
+    });
+  });
 });

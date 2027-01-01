@@ -16,7 +16,6 @@ import {
   isUnderWay,
   type FetchItem,
   type FetchState,
-  type FetchStep,
 } from '../../shared/projectFetch';
 import { isBranchName } from '../../shared/projectPages';
 import { checkAddress } from '../../shared/remoteIdentity';
@@ -620,7 +619,7 @@ export class FetchQueue {
         folder: e.folder,
         defaultBranch: e.defaultBranch,
         signal,
-        onProgress: (p) => this.progress(e, p.step, p.percent),
+        onProgress: (p) => this.progress(e, p),
       })
       .catch((err: unknown): FetchResult => ({
         ok: false,
@@ -693,9 +692,9 @@ export class FetchQueue {
     );
   }
 
-  private progress(e: Entry, step: FetchStep, percent: number | null): void {
+  private progress(e: Entry, p: FetchProgress): void {
     if (e.state.state !== 'fetching') return;
-    e.state = { state: 'fetching', step, percent };
+    e.state = { state: 'fetching', ...p };
     this.d.changed(e.connectionId);
   }
 }

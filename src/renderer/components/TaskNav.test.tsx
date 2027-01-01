@@ -417,22 +417,6 @@ describe('the quiet nav', () => {
     expect(line).toHaveAttribute('aria-current', 'page');
   });
 
-  it('shows the project switcher only with a second project', () => {
-    installFakeApi();
-    useStore.setState({
-      connections: [conn('c1', 'Shellie')],
-      connectionId: 'c1',
-    });
-    const { unmount } = render(<TaskNav />);
-    expect(screen.queryByRole('button', { name: /Shellie/ })).toBeNull();
-    unmount();
-    useStore.setState({
-      connections: [conn('c1', 'Shellie'), conn('c2', 'Oslo')],
-    });
-    render(<TaskNav />);
-    expect(screen.getByRole('button', { name: /Shellie/ })).toBeInTheDocument();
-  });
-
   it('has a line per brain, with a dot while it has something to read, and a Settings line', async () => {
     installFakeApi({ 'brain:list': () => [listedBrain()] });
     useStore.setState({
@@ -1380,10 +1364,10 @@ describe('TaskNav', () => {
     useStore.setState({ navCollapsed: false });
   });
 
-  it('says so in the footer when there is no connection', () => {
+  it('has no footer line while there is no project: the button to add one says so', () => {
     installFakeApi();
     render(<TaskNav />);
-    expect(screen.getByText('Azure DevOps: not connected')).toBeInTheDocument();
+    expect(screen.queryByText(/not connected/)).toBeNull();
   });
 
   it('renders rows with id or name, state lines and selects on click', async () => {
@@ -1592,9 +1576,10 @@ describe('TaskNav', () => {
     expect(items[0]).toHaveFocus();
     await userEvent.keyboard('{ArrowDown}');
     expect(items[1]).toHaveFocus();
-    await userEvent.keyboard('{ArrowDown}');
+    // Past the projects comes Add project, then round again.
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}');
     expect(items[0]).toHaveFocus();
-    await userEvent.keyboard('{ArrowUp}');
+    await userEvent.keyboard('{ArrowUp}{ArrowUp}');
     expect(items[1]).toHaveFocus();
     await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('menu')).toBeNull();
@@ -2066,5 +2051,71 @@ describe('TaskNav edge light', () => {
     expect(document.querySelector('.railitem .navglow-busy')).not.toBeNull();
     expect(document.querySelector('.rail-dot')).toBeNull();
     useStore.setState({ navCollapsed: false });
+  });
+});
+
+describe('the place to add a project', () => {
+  const nav = (connections: ReturnType<typeof conn>[], rail = false) => {
+    const { tracked } = installFakeApi();
+    useStore.setState({
+      screen: { kind: 'sprint' },
+      connections,
+      connectionId: connections[0]?.id ?? null,
+      selectedTaskId: null,
+      navCollapsed: rail,
+    });
+    render(<TaskNav />);
+    return tracked;
+  };
+  const opened = (from: string) => ({
+    type: 'event',
+    name: 'project.addOpened',
+    props: { from },
+  });
+
+  it('is the end of the project’s menu, with one project too', async () => {
+    const tracked = nav([conn('c1', 'Shellie')]);
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Project Shellie, switch project' }),
+    );
+    const menu = screen.getByRole('menu', { name: 'Projects' });
+    expect(within(menu).getAllByRole('menuitemradio')).toHaveLength(1);
+    const add = within(menu).getByRole('menuitem', { name: 'Add project' });
+    expect(add.previousElementSibling).toHaveAttribute('role', 'separator');
+    await userEvent.keyboard('{ArrowDown}');
+    expect(add).toHaveFocus();
+    await userEvent.keyboard('{Home}');
+    expect(add).not.toHaveFocus();
+    await userEvent.keyboard('{End}');
+    expect(add).toHaveFocus();
+    await userEvent.keyboard('{Enter}');
+    expect(useStore.getState().screen).toEqual({
+      kind: 'add-project',
+      returnTo: { kind: 'sprint' },
+    });
+    expect(tracked).toContainEqual(opened('switcher'));
+  });
+
+  it.each([false, true])(
+    'is a button of its own without a project (rail: %s)',
+    async (rail) => {
+      const tracked = nav([], rail);
+      await userEvent.click(
+        screen.getByRole('button', { name: 'Add your first project' }),
+      );
+      expect(useStore.getState().screen.kind).toBe('add-project');
+      expect(tracked).toContainEqual(opened('nav'));
+    },
+  );
+
+  it('pressed on the page itself, Cancel still goes back to before it', async () => {
+    nav([]);
+    const add = screen.getByRole('button', { name: 'Add your first project' });
+    await userEvent.click(add);
+    await userEvent.click(add);
+    expect(useStore.getState().screen).toEqual({
+      kind: 'add-project',
+      returnTo: { kind: 'sprint' },
+    });
   });
 });

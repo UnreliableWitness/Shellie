@@ -87,6 +87,22 @@ describe('globalCommands', () => {
     expect(useStore.getState().screen).toEqual({ kind: 'home' });
   });
 
+  it('adds a project, with one and without, found by what people call it', () => {
+    for (const connections of [[connection('c1', 'Rome')], []]) {
+      useStore.setState({ connections, screen: { kind: 'home' } });
+      const add = commands().find((c) => c.id === 'goto.addProject')!;
+      expect(add.title).toBe('Add project');
+      expect(add.keywords).toEqual(
+        expect.arrayContaining(['repository', 'connect']),
+      );
+      add.run();
+      expect(useStore.getState().screen).toEqual({
+        kind: 'add-project',
+        returnTo: { kind: 'home' },
+      });
+    }
+  });
+
   it('goes where a place command says', () => {
     commands()
       .find((c) => c.id === 'goto.sprint')

@@ -564,12 +564,19 @@ describe('The project’s Home', () => {
     fake();
     useStore.setState({ connections: [], connectionId: null, repos: [] });
     render(<Shell />);
-    const empty = (await screen.findByText('Add a project in Settings'))
-      .parentElement as HTMLElement;
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Is your team already using Shellie?',
+      }),
+    ).toBeVisible();
     await userEvent.click(
-      within(empty).getByRole('button', { name: 'Settings' }),
+      screen.getByRole('button', { name: 'Choose repositories' }),
     );
-    expect(useStore.getState().screen.kind).toBe('settings');
+    expect(useStore.getState().screen).toEqual({
+      kind: 'add-project',
+      step: 'choose',
+      returnTo: { kind: 'project' },
+    });
   });
 
   it('a sprint that cannot be read says so in the band, with Try again', async () => {

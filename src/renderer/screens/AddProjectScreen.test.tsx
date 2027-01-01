@@ -1,74 +1,32 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { RepositoryChoice } from '../../shared/addProject';
 import type { FetchState } from '../../shared/projectFetch';
-import type { Connection, Repo } from '../../shared/types';
-import { useStore } from '../store';
+import { useStore, type Screen } from '../store';
+import { answer, project, repository } from '../test-helpers/addProjectFixture';
 import { brainView } from '../test-helpers/brainFixture';
 import { installFakeApi, type FakeHandlers } from '../test-helpers/fakeApi';
 import { AddProjectScreen } from './AddProjectScreen';
 
-const START = {
-  moveToInProgress: true,
-  assignToMe: true,
-  stateOverrides: {},
-};
-const project = (over: Partial<Connection> = {}): Connection => ({
-  id: 'c1',
-  name: 'anna',
-  provider: 'github',
-  organizationUrl: 'https://github.com/anna',
-  project: 'shop',
-  user: 'Anna',
-  userUniqueName: 'anna',
-  status: 'ok',
-  checkedAt: null,
-  github: {
-    owner: 'anna',
-    ownerKind: 'user',
-    board: null,
-    repository: 'shop',
-  },
-  workItemOnStart: START,
-  ...over,
-});
-const repository = (
-  name: string,
-  over: Partial<RepositoryChoice> = {},
-): RepositoryChoice => ({
-  owner: 'anna',
-  ownerKind: 'user',
-  name,
-  private: true,
-  address: `https://github.com/${over.owner ?? 'anna'}/${name}.git`,
-  defaultBranch: 'main',
-  issues: true,
-  mayPush: true,
-  pushedAt: null,
-  ...over,
-});
-const answer = (repositories: RepositoryChoice[], more = false) => ({
-  login: 'anna',
-  missingScopes: [],
-  repositories,
-  more,
-});
-const KWITO = 'github.com/anna/kwito';
+const KWITO = 'github.com/acme/kwito';
 const saved = project({
   id: 'new',
   project: 'kwito',
   github: {
-    owner: 'anna',
-    ownerKind: 'user',
+    owner: 'acme',
+    ownerKind: 'organization',
     board: null,
     repository: 'kwito',
   },
 });
 
-function open(over: FakeHandlers = {}, connections = [project()]) {
+function open(
+  over: FakeHandlers = {},
+  to: Partial<Extract<Screen, { kind: 'add-project' }>> = { step: 'choose' },
+  connections = [project()],
+) {
   useStore.setState({
-    screen: { kind: 'add-project' },
+    screen: { kind: 'add-project', ...to },
     previous: null,
     connections,
     repos: [],
@@ -81,16 +39,14 @@ function open(over: FakeHandlers = {}, connections = [project()]) {
       connections.length
         ? [{ connectionId: 'c1', login: 'anna', host: 'github' as const }]
         : [],
-    'addProject:repositories': () =>
-      answer([
-        repository('kwito'),
-        repository('shop'),
-        repository('site', { owner: 'acme', private: false }),
-      ]),
+    'addProject:repositories': () => answer([repository('kwito')]),
+    'addProject:brains': () => ({ brains: [], unread: 0 }),
     'addProject:state': () => ({ projectId: null, here: null }),
     'addProject:add': () => ({
       connection: saved,
-      repository: 'downloading' as const,
+      repositories: [
+        { identity: KWITO, name: 'kwito', state: 'downloading' as const },
+      ],
     }),
     'connections:list': () => [...connections, saved],
     'brain:create': () => brainView({ id: 'b1', connectionId: 'new' }),
@@ -101,15 +57,67 @@ function open(over: FakeHandlers = {}, connections = [project()]) {
   render(<AddProjectScreen />);
   return fake;
 }
-const box = () => screen.getByLabelText('Search or paste a link');
-const pick = (name: RegExp) => screen.findByRole('button', { name });
-const addButton = () => screen.findByRole('button', { name: 'Add project' });
+const press = async (name: string) =>
+  userEvent.click(await screen.findByRole('button', { name }));
+
+const LINK = 'shellie://join?url=https%3A%2F%2Fgithub.com%2Facme%2Fx-brain';
+
+it('signs in once for a pasted link, then opens the join', async () => {
+  const { emit } = open({}, { step: 'join', link: LINK }, []);
+  expect(
+    screen.getByRole('heading', { name: 'Sign in to open the project' }),
+  ).toBeVisible();
+  expect(screen.getByText(/The link leads to a project of/)).toHaveTextContent(
+    'The link leads to a project of acme on GitHub.',
+  );
+  expect(screen.getByText('Shellie gets everything')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Azure DevOps' })).toBeNull();
+  act(() =>
+    emit('github:connect:state', {
+      state: 'signed-in',
+      login: 'anna',
+      message: null,
+    }),
+  );
+  expect(useStore.getState().screen).toEqual({
+    kind: 'brain-join',
+    link: LINK,
+  });
+});
+
+it('leaves a token for a pasted link to the join, which asks for it', async () => {
+  open({}, { step: 'join', link: LINK }, []);
+  await press('Can’t sign in this way? Use a token, with steps');
+  expect(useStore.getState().screen).toMatchObject({ kind: 'brain-join' });
+});
+
+it('keeps the sign-in just made when it goes on to a join, and drops it anywhere else', async () => {
+  const { calls } = open();
+  await screen.findByText('kwito');
+  act(() => useStore.setState({ screen: { kind: 'brain-join', link: 'x' } }));
+  cleanup();
+  expect(count(calls, 'github:connect:cancel')).toBe(0);
+  // My work asks the first question again: pressing Back is no reason to sign in twice.
+  const back = open();
+  act(() => useStore.setState({ screen: { kind: 'home' } }));
+  cleanup();
+  expect(count(back.calls, 'github:connect:cancel')).toBe(0);
+  const other = open();
+  act(() => useStore.setState({ screen: { kind: 'settings' } }));
+  cleanup();
+  expect(count(other.calls, 'github:connect:cancel')).toBe(1);
+});
+
 const count = (calls: { channel: string }[], channel: string) =>
   calls.filter((c) => c.channel === channel).length;
 
 async function add() {
-  await userEvent.click(await pick(/^kwito/));
-  await userEvent.click(await addButton());
+  await userEvent.click(
+    await screen.findByRole('checkbox', { name: /^kwito/ }),
+  );
+  const button = screen.getByRole('button', { name: 'Add project' });
+  await waitFor(() => expect(button).toBeEnabled());
+  await userEvent.click(button);
 }
 const goes = (
   emit: ReturnType<typeof installFakeApi>['emit'],
@@ -124,471 +132,169 @@ const goes = (
 
 beforeEach(() => localStorage.clear());
 
-describe('the list', () => {
-  it('shows the repositories of an account, and which are a project already', async () => {
-    open();
-    expect(await pick(/^kwito/)).toHaveTextContent('private');
-    expect(await pick(/^acme\/site/)).toHaveTextContent('public');
-    expect(screen.queryByRole('button', { name: /^shop/ })).toBeNull();
-    const row = screen.getByText('shop').closest('li')!;
-    expect(row).toHaveTextContent('already a project');
-    await userEvent.click(within(row).getByRole('button', { name: /Open/ }));
-    expect(useStore.getState()).toMatchObject({
-      connectionId: 'c1',
-      screen: { kind: 'project' },
-    });
-  });
-
-  it('narrows by name and by owner', async () => {
-    open();
-    await pick(/^kwito/);
-    await userEvent.type(box(), 'acme');
-    expect(await pick(/site/)).toBeVisible();
-    expect(screen.queryByRole('button', { name: /^kwito/ })).toBeNull();
-    await userEvent.clear(box());
-    await userEvent.type(box(), 'zzz');
-    expect(screen.getByText(/Nothing here is called/)).toBeVisible();
-  });
-
-  it('shows one account while another still answers, and says why one failed', async () => {
-    const two = [
-      project(),
-      project({ id: 'c2', userUniqueName: 'work', status: 'unauthorized' }),
-      project({ id: 'c3', userUniqueName: 'slow' }),
-    ];
-    open(
-      {
-        'addProject:sources': () => [
-          { connectionId: 'c1', login: 'anna', host: 'github' },
-          { connectionId: 'c2', login: 'work', host: 'github' },
-          { connectionId: 'c3', login: 'slow', host: 'github' },
-        ],
-        'addProject:repositories': (auth) => {
-          const id = 'connectionId' in auth ? auth.connectionId : '';
-          if (id === 'c2')
-            throw new Error('GitHub rejected the token. Sign in again.');
-          if (id === 'c3') return new Promise<never>(() => undefined);
-          return answer([repository('kwito')]);
-        },
-      },
-      two,
-    );
-    expect(await pick(/^kwito/)).toBeVisible();
-    const work = screen.getByRole('region', { name: 'GitHub · work' });
-    expect(work).toHaveTextContent('GitHub rejected the token.');
+describe('where to start', () => {
+  it('asks one question, and goes back to where it was opened', async () => {
+    open({}, { returnTo: { kind: 'week' } });
     expect(
-      within(work).getByRole('button', { name: 'Fix sign-in' }),
+      screen.getByText('Is your team already using Shellie for it?'),
     ).toBeVisible();
+    expect(screen.queryByText('see how a task goes')).toBeNull();
+    await press('Choose repositories');
     expect(
-      screen.getByRole('region', { name: 'GitHub · slow' }),
-    ).toHaveTextContent('Reading');
-  });
-
-  it('has one GitHub sign-in open at a time', async () => {
-    open(
-      {
-        'addProject:repositories': () => {
-          throw new Error('GitHub rejected the token. Sign in again.');
-        },
-      },
-      [project({ status: 'unauthorized' })],
-    );
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'Fix sign-in' }),
-    );
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Sign in to GitHub' }),
-    );
-    expect(
-      screen.getAllByRole('button', { name: 'Sign in with GitHub' }),
-    ).toHaveLength(1);
-  });
-
-  it('drops the rows of a sign-in that main let go of', async () => {
-    const { emit } = open({}, []);
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'Sign in to GitHub' }),
-    );
-    act(() => emit('github:connect:state', { state: 'signed-in' } as never));
-    await pick(/^kwito/);
-    act(() => emit('github:connect:state', { state: 'waiting' } as never));
-    expect(screen.queryByRole('button', { name: /^kwito/ })).toBeNull();
-  });
-
-  it('tries an account again that could not be reached', async () => {
-    let n = 0;
-    open({
-      'addProject:repositories': () => {
-        if (n++ === 0) throw new Error('Could not reach GitHub.');
-        return answer([repository('kwito')]);
-      },
-    });
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'Try again' }),
-    );
-    expect(await pick(/^kwito/)).toBeVisible();
-  });
-
-  it('says when there are more than it shows', async () => {
-    open({
-      'addProject:repositories': () => answer([repository('kwito')], true),
-    });
-    expect(
-      await screen.findByText(
-        'Showing the 1000 last used. Paste a link for another.',
-      ),
+      await screen.findByText('Which repositories are part of the project?'),
     ).toBeVisible();
+    await press('Back');
+    expect(screen.getByText('Add a project')).toBeVisible();
+    await press('Cancel');
+    expect(useStore.getState().screen).toEqual({ kind: 'week' });
   });
 
-  it('without a sign-in offers both, and lists what the new one reaches', async () => {
-    const { emit, calls } = open({}, []);
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'Sign in to GitHub' }),
-    );
+  it('shows how a task goes to who has no project yet', async () => {
+    open({}, {}, []);
+    await press('see how a task goes');
     expect(
-      screen.getByRole('button', { name: 'Sign in with GitHub' }),
+      screen.getByRole('heading', { name: 'How a task goes in Shellie' }),
     ).toBeVisible();
-    act(() => emit('github:connect:state', { state: 'signed-in' } as never));
-    expect(await pick(/^kwito/)).toBeVisible();
-    expect(
-      calls.find((c) => c.channel === 'addProject:repositories')?.args,
-    ).toEqual([{ signIn: true }]);
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Sign in to Azure DevOps' }),
-    );
-    expect(useStore.getState().screen).toMatchObject({
-      kind: 'connect',
-      provider: 'azure-devops',
-    });
-  });
-});
-
-describe('a pasted link', () => {
-  it('picks the repository at once', async () => {
-    open({
-      'addProject:find': (_auth, owner, name) => repository(name, { owner }),
-    });
-    await pick(/^kwito/);
-    await userEvent.click(box());
-    await userEvent.paste('https://github.com/other/thing');
-    expect(await screen.findByLabelText('Name')).toHaveValue('thing');
-  });
-
-  it('takes the account that may push, says which, and lets the person choose', async () => {
-    const two = [project(), project({ id: 'c2', userUniqueName: 'work' })];
-    const { calls } = open(
-      {
-        'addProject:sources': () => [
-          { connectionId: 'c1', login: 'anna', host: 'github' },
-          { connectionId: 'c2', login: 'work', host: 'github' },
-        ],
-        'addProject:repositories': (auth) => ({
-          ...answer([]),
-          login:
-            'connectionId' in auth && auth.connectionId === 'c2'
-              ? 'work'
-              : 'anna',
-        }),
-        'addProject:find': (auth, owner, name) =>
-          repository(name, {
-            owner,
-            mayPush: 'connectionId' in auth && auth.connectionId === 'c2',
-          }),
-      },
-      two,
-    );
-    await userEvent.click(box());
-    await userEvent.paste('https://github.com/acme/open');
-    const account = await screen.findByLabelText('Account');
-    expect(account).toHaveDisplayValue('work');
-    await userEvent.click(await addButton());
-    await screen.findByText('Project added');
-    expect(
-      calls.find((c) => c.channel === 'addProject:add')?.args[0],
-    ).toMatchObject({ auth: { connectionId: 'c2' } });
-  });
-
-  it('says what Shellie works with', async () => {
-    open();
-    await userEvent.click(box());
-    await userEvent.paste('https://gitlab.com/a/b');
-    expect(
-      await screen.findByText('Shellie works with GitHub and Azure DevOps.'),
-    ).toBeVisible();
-  });
-
-  it('goes on to Azure DevOps with the organization filled in', async () => {
-    open();
-    await userEvent.click(box());
-    await userEvent.paste('https://dev.azure.com/contoso/Webshop');
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'Go on with contoso' }),
-    );
-    expect(useStore.getState().screen).toMatchObject({
-      kind: 'connect',
-      organizationUrl: 'https://dev.azure.com/contoso',
-    });
-  });
-
-  it('asks for a sign-in when none here reaches it', async () => {
-    const { emit } = open({
-      'addProject:find': (auth, owner, name) => {
-        if (!('signIn' in auth)) throw new Error('Not found.');
-        return repository(name, { owner });
-      },
-    });
-    await pick(/^kwito/);
-    await userEvent.click(box());
-    await userEvent.paste('git@github.com:secret/plan.git');
-    expect(
-      await screen.findByText(/No sign-in here can open secret\/plan/),
-    ).toBeVisible();
-    act(() => emit('github:connect:state', { state: 'signed-in' } as never));
-    expect(await screen.findByLabelText('Name')).toHaveValue('plan');
+    await press('Add your project');
+    expect(screen.getByText('Add a project')).toBeVisible();
   });
 });
 
 describe('adding', () => {
-  it('goes from one click to the project', async () => {
-    const { calls, emit } = open();
-    await userEvent.click(await pick(/^kwito/));
-    expect(screen.getByLabelText('Name')).toHaveValue('kwito');
-    const button = await addButton();
-    await userEvent.dblClick(button);
-    expect(await screen.findByText('Project added')).toBeVisible();
-    expect(await screen.findByText('Brain made')).toBeVisible();
+  it('goes from a tick to setting up, and on to the first task', async () => {
+    const { calls, emit } = open({ 'workItems:search': () => [] });
+    await add();
+    expect(
+      await screen.findByRole('heading', { name: 'Setting up kwito' }),
+    ).toBeVisible();
+    expect(await screen.findByText('Project and brain made')).toBeVisible();
     expect(count(calls, 'addProject:add')).toBe(1);
     expect(count(calls, 'brain:create')).toBe(1);
-    expect(
-      calls.find((c) => c.channel === 'addProject:add')?.args[0],
-    ).toMatchObject({
-      auth: { connectionId: 'c1' },
-      owner: 'anna',
-      name: 'kwito',
-      title: 'kwito',
-      board: null,
-      folder: null,
-    });
     await goes(emit, { state: 'fetching', step: 'receiving', percent: 40 });
-    expect(screen.getByText('Downloading kwito… 40%')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Open project' })).toBeEnabled();
-    expect(useStore.getState().screen.kind).toBe('add-project');
+    expect(screen.getByText('40%', { selector: '.muted' })).toBeVisible();
     await goes(emit, { state: 'done', repoId: 'r9' });
-    await waitFor(() =>
-      expect(useStore.getState()).toMatchObject({
-        connectionId: 'new',
-        screen: { kind: 'project' },
-      }),
-    );
-  });
-
-  it('keeps what was filled in when the add is refused', async () => {
-    open({
-      'addProject:add': () => {
-        throw new Error(
-          'Another project of anna is called kwito. Give this one another name.',
-        );
-      },
-    });
-    await add();
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Give this one another name.',
-    );
-    expect(screen.getByLabelText('Name')).toHaveValue('kwito');
-    expect(await addButton()).toBeEnabled();
-  });
-
-  it('asks about the brain of the team before it makes one', async () => {
-    const { calls } = open({
-      'brain:discover': () => [
-        { name: 'Kwito brain', joinLink: 'shellie://join/x' } as never,
-      ],
-    });
-    await add();
+    await press('Go to your first task');
     expect(
-      await screen.findByText('Your team has a brain for kwito.'),
+      await screen.findByRole('heading', { name: 'kwito is ready' }),
     ).toBeVisible();
-    expect(count(calls, 'brain:create')).toBe(0);
-    expect(screen.getByRole('button', { name: 'Join' })).toBeVisible();
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Make a new one' }),
-    );
-    expect(await screen.findByText('Brain made')).toBeVisible();
+    await press('Go to the project’s Home');
+    expect(useStore.getState()).toMatchObject({
+      connectionId: 'new',
+      screen: { kind: 'project' },
+    });
   });
 
-  it('a brain that failed can be tried again, and the project opened', async () => {
-    let n = 0;
-    open({
-      'brain:create': () => {
-        if (n++ === 0) throw new Error('The disk is full.');
-        return brainView({ id: 'b1', connectionId: 'new' });
-      },
-    });
-    await add();
-    expect(await screen.findByText('The disk is full.')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Open project' })).toBeEnabled();
-    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(await screen.findByText('Brain made')).toBeVisible();
-  });
-
-  it('a download that failed can be tried again', async () => {
-    const { emit, calls } = open();
-    await add();
-    await screen.findByText('Brain made');
-    await goes(emit, {
-      state: 'failed',
-      reason: 'empty',
-      message: 'kwito is empty. Push a first commit, then try again.',
-    });
-    expect(
-      screen.getByText('kwito is empty. Push a first commit, then try again.'),
-    ).toBeVisible();
-    expect(useStore.getState().screen.kind).toBe('add-project');
-    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(calls.find((c) => c.channel === 'project:fetch')?.args).toEqual([
-      'new',
-      [KWITO],
-    ]);
-  });
-
-  it('says that one that is here is used where it is', async () => {
-    open({
-      'addProject:state': () => ({
-        projectId: null,
-        here: { repoId: 'r1', folder: '/code/kwito' },
-      }),
-    });
-    await userEvent.click(await pick(/^kwito/));
-    expect(
-      await screen.findByText(/on this computer already, in \/code\/kwito/),
-    ).toBeVisible();
-  });
-
-  it('names the other project a repository is in', async () => {
-    open({
-      'addProject:state': () => ({
-        projectId: null,
-        here: { repoId: 'r1', folder: '/code/kwito' },
-      }),
-    });
-    act(() =>
-      useStore.setState({
-        repos: [{ id: 'r1', name: 'kwito', connectionId: 'c1' } as Repo],
-      }),
-    );
-    await userEvent.click(await pick(/^kwito/));
-    expect(
-      await screen.findByText('kwito is in the project shop already.'),
-    ).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Add project' })).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: 'Open shop' }));
-    expect(useStore.getState().connectionId).toBe('c1');
-  });
-
-  it('says that issues are off', async () => {
-    open({
-      'addProject:repositories': () =>
-        answer([repository('kwito', { issues: false })]),
-    });
-    await userEvent.click(await pick(/^kwito/));
-    expect(
-      screen.getByText(
-        'Issues are off for this repository on GitHub, so there are no work items yet.',
-      ),
-    ).toBeVisible();
+  it('a project that is gone asks where to start', async () => {
+    open({}, { step: 'set-up', project: 'gone' });
+    expect(await screen.findByText('Add a project')).toBeVisible();
   });
 });
 
-describe('the commands of a new repository', () => {
-  const waiting: FakeHandlers = {
-    'project:commands': () => ({
-      name: 'kwito',
-      state: 'never',
-      old: null,
-      next: { setup: ['npm ci'], run: null, apm: null },
-    }),
-    'repos:inspect': (folder) => ({
-      folder,
-      remote: null,
-      baseBranch: 'main',
-      facts: {
-        lockfile: 'npm',
-        dotnet: [],
-        devScript: null,
-        apm: false,
-        envFiles: [],
-        existing: null,
+describe('for a project that is there', () => {
+  const shop = project({
+    id: 'c2',
+    project: 'Webshop',
+    github: {
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: null,
+      repository: 'web',
+    },
+  });
+  const add = (over: FakeHandlers = {}, to: { returnTo?: Screen } = {}) => {
+    const fake = open(
+      {
+        'addProject:repositories': () =>
+          answer([
+            repository('web'),
+            repository('docs'),
+            repository('notes', { owner: 'anna', ownerKind: 'user' }),
+          ]),
+        'addProject:into': () => ({ repositories: [], note: null }),
+        ...over,
       },
-      proposal: 'base: "main"\nsetup:\n  - npm ci\n',
-    }),
-    'brain:project:get': () =>
-      ({
-        repositories: [{ repoId: 'r9', state: 'page', name: 'kwito' }],
-        notProposed: [],
-      }) as never,
-    'project:saveSettings': () => ({ ok: true }) as never,
-  };
-  const downloaded = async (over: FakeHandlers = {}) => {
-    const fake = open({ ...waiting, ...over });
-    await add();
-    await screen.findByText('Brain made');
-    act(() =>
-      useStore.setState({
-        repos: [
-          { id: 'r9', name: 'kwito', path: '/k', connectionId: 'new' } as Repo,
-        ],
-      }),
+      { step: 'choose', into: 'c2', ...to },
+      [project(), shop],
     );
-    await goes(fake.emit, { state: 'done', repoId: 'r9' });
-    return fake;
+    return (channel: string) =>
+      fake.calls.filter((c) => c.channel === channel).map((c) => c.args);
   };
+  const docs = () => screen.findByRole('checkbox', { name: /^docs\b/ });
 
-  it('waits for a yes, then accepts and writes them to the brain', async () => {
-    const { calls } = await downloaded();
+  it('lists the repositories of its owner only', async () => {
+    add();
     expect(
-      await screen.findByText('Each task in kwito starts with:'),
+      await screen.findByRole('heading', { level: 1, name: 'Add to Webshop' }),
     ).toBeVisible();
-    expect(screen.getByText('npm ci')).toBeVisible();
+    await docs();
+    expect(screen.queryByText('notes')).toBeNull();
     expect(
-      screen.getByText('because there is a package-lock.json'),
-    ).toBeVisible();
-    expect(useStore.getState().screen.kind).toBe('add-project');
-    await userEvent.click(screen.getByRole('button', { name: 'Use this' }));
+      screen.getByText('web', { selector: 'strong' }).closest('li'),
+    ).toHaveTextContent(/^web ?in it already$/);
+    expect(screen.queryByLabelText(/Is this part of a project/)).toBeNull();
+    expect(screen.queryByLabelText('Project name')).toBeNull();
+    expect(screen.queryByRole('list', { name: 'Steps' })).toBeNull();
+  });
+
+  it('adds for everyone, and goes back to where it was asked', async () => {
+    const sent = add({}, { returnTo: { kind: 'sprint' } });
+    await userEvent.click(await docs());
+    await press('Add to Webshop');
     await waitFor(() =>
-      expect(useStore.getState().screen.kind).toBe('project'),
-    );
-    expect(
-      calls.find((c) => c.channel === 'project:acceptCommands')?.args,
-    ).toEqual(['r9', { setup: ['npm ci'], run: null, apm: null }, undefined]);
-    expect(
-      calls.find((c) => c.channel === 'project:saveSettings')?.args[3],
-    ).toMatchObject({ setupCommands: ['npm ci'] });
-  });
-
-  it('writes nothing when the yes is refused', async () => {
-    const { calls } = await downloaded({
-      'project:acceptCommands': () => ({
-        ok: false,
-        reason: "The project's commands changed again. Look again.",
+      expect(sent('addProject:into')[0]?.[0]).toMatchObject({
+        connectionId: 'c2',
+        repositories: [{ name: 'docs', role: 'work', folder: null }],
+        everyone: true,
       }),
-    });
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'Use this' }),
     );
-    expect(await screen.findByText(/changed again/)).toBeVisible();
-    expect(count(calls, 'project:saveSettings')).toBe(0);
-    expect(useStore.getState().screen.kind).toBe('add-project');
+    await waitFor(() =>
+      expect(useStore.getState().screen).toEqual({ kind: 'sprint' }),
+    );
   });
 
-  it('Change… opens the settings of the repository', async () => {
-    await downloaded();
+  it('adds on this computer only when that is ticked', async () => {
+    const sent = add();
+    await userEvent.click(await docs());
+    await userEvent.click(screen.getByText('More choices'));
     await userEvent.click(
-      await screen.findByRole('button', { name: 'Change…' }),
+      screen.getByRole('checkbox', { name: 'Only on this computer' }),
     );
-    expect(useStore.getState().screen).toMatchObject({
-      kind: 'settings',
-      scope: 'repo',
-      repoId: 'r9',
+    expect(
+      screen.getByText(/The brain of Webshop does not get it/),
+    ).toBeVisible();
+    await press('Add to Webshop');
+    await waitFor(() =>
+      expect(sent('addProject:into')[0]?.[0]).toMatchObject({
+        everyone: false,
+      }),
+    );
+  });
+
+  it('a folder the person has opens the page for that', async () => {
+    add();
+    await docs();
+    await press('Use a folder I already have');
+    expect(useStore.getState().screen).toEqual({
+      kind: 'add-repo',
+      from: 'settings',
+      connectionId: 'c2',
+      returnTo: { kind: 'project' },
     });
+  });
+
+  it('a link to a repository of another owner says why not', async () => {
+    add({
+      'addProject:find': (_a: unknown, owner: string, name: string) =>
+        repository(name, { owner }),
+    } as FakeHandlers);
+    await docs();
+    await userEvent.click(screen.getByLabelText('Search, or paste a link'));
+    await userEvent.paste('https://github.com/globex/tool');
+    expect(
+      await screen.findByText(
+        'tool is of globex. The repositories of Webshop are all of acme.',
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole('checkbox', { name: /^tool\b/ })).toBeNull();
   });
 });

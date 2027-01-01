@@ -1,298 +1,120 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { parseProjectLink } from '../../shared/addProject';
-import { errorMessage } from '../../shared/errors';
-import type { GithubAuth } from '../../shared/ipc';
-import type { Connection } from '../../shared/types';
+import { useEffect } from 'react';
 import { api } from '../api';
-import {
-  AddRepository,
-  type Picked,
-} from '../components/addProject/AddRepository';
-import {
-  projectOfRepository,
-  RepositoryList,
-} from '../components/addProject/RepositoryList';
-import { useAccounts } from '../components/addProject/useAccounts';
-import { BusyBar } from '../components/brain/BusyBar';
-import { GithubSignInStep } from '../components/connect/GithubSignInStep';
-import { useGithubForm } from '../components/connect/useGithubForm';
-import { PageHeader } from '../components/ui';
-import { useStore } from '../store';
-
-/** A link is taken once the typing pauses: half an address is no answer. */
-const PAUSE_MS = 300;
-
-type Wanted = { owner: string; name: string };
+import { ChooseRepositories } from '../components/addProject/ChooseRepositories';
+import { FindTeam } from '../components/addProject/FindTeam';
+import { HowATaskGoes } from '../components/addProject/HowATaskGoes';
+import { JoinSignIn } from '../components/addProject/JoinSignIn';
+import { ProjectMade } from '../components/addProject/ProjectMade';
+import { SetUpPage } from '../components/addProject/SetUpPage';
+import { SetUpProject } from '../components/addProject/SetUpProject';
+import { StartChoice } from '../components/addProject/StartChoice';
+import { keepsSignIn } from '../openAddProject';
+import { useStore, type Screen } from '../store';
 
 /**
- * Add project: search what your sign-ins reach or paste a link, one click, and Shellie makes the project, its brain and
- * its download. Azure DevOps goes on to its own page for now.
+ * Add a project: does the team use Shellie for it already? Then its link, or its name in a list; else the repositories
+ * it starts with. Azure DevOps goes on to its own page for now.
  */
 export function AddProjectScreen() {
   const go = useStore((s) => s.go);
-  const notify = useStore((s) => s.notify);
-  const connections = useStore((s) => s.connections);
-  const returnTo = useStore((s) =>
-    s.screen.kind === 'add-project' ? s.screen.returnTo : undefined,
-  );
-  const { accounts, read, reload, signedIn } = useAccounts();
-  const [text, setText] = useState('');
-  const [picked, setPicked] = useState<Picked[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  /** The repository of a link no sign-in here reaches. */
-  const [unreached, setUnreached] = useState<Wanted | null>(null);
-  const [finding, setFinding] = useState<Wanted | null>(null);
-  // Main holds one sign-in: this one and a Fix sign-in in the list close each other.
-  const [signing, setSigning] = useGithubForm('add-project');
-  const latest = useRef(0);
+  const screen = useStore((s) => s.screen);
+  const none = useStore((s) => s.connections.length === 0);
+  const made = useStore((s) => {
+    const id = s.screen.kind === 'add-project' ? s.screen.project : undefined;
+    return s.connections.find((c) => c.id === id);
+  });
+  const to = useStore((s) => {
+    const id = s.screen.kind === 'add-project' ? s.screen.into : undefined;
+    return s.connections.find((c) => c.id === id && c.github);
+  });
 
-  // Leaving drops a sign-in under way, or one no project was made with; main ignores it when there is none.
+  // Leaving drops a sign-in under way, or one no project was made with; main ignores it when there is none. A
+  // step back, or on to a join, keeps it: nobody signs in twice.
   useEffect(
-    () => () =>
+    () => () => {
+      if (keepsSignIn(useStore.getState().screen)) return;
       void api()
         .invoke('github:connect:cancel')
-        .catch(() => undefined),
+        .catch(() => undefined);
+    },
     [],
   );
 
-  const open = useCallback(
-    (connectionId: string) => {
-      useStore.getState().setConnectionId(connectionId);
-      go({ kind: 'project' });
-    },
-    [go],
-  );
-
-  const pick = useCallback((ways: Picked[]) => {
-    setError(null);
-    setUnreached(null);
-    setPicked(ways);
-  }, []);
-
-  const link = parseProjectLink(text);
-  const known = useRef(accounts);
-  known.current = accounts;
-  const wanted =
-    link && link !== 'other' && link.kind === 'github' ? link : null;
-  const wantedKey = wanted && `${wanted.owner}/${wanted.name}`;
-  const ready = accounts !== null;
-
-  /** Asks every sign-in for the repository. A public one answers all of them: the ones that may push come first. */
-  const find = useCallback(
-    async (w: Wanted, using: { auth: GithubAuth; login: string | null }[]) => {
-      const n = ++latest.current;
-      setFinding(w);
-      setUnreached(null);
-      setError(null);
-      let why: string | null = null;
-      const found = await Promise.all(
-        using.map(({ auth, login }) =>
-          api()
-            .invoke('addProject:find', auth, w.owner, w.name)
-            .then(
-              (choice): Picked[] => [{ auth, login, choice }],
-              (e: unknown): Picked[] => {
-                why ??= errorMessage(e);
-                return [];
-              },
-            ),
-        ),
-      );
-      if (n !== latest.current) return;
-      setFinding(null);
-      const ways = found.flat();
-      if (ways.length > 0)
-        return pick([
-          ...ways.filter((x) => x.choice.mayPush),
-          ...ways.filter((x) => !x.choice.mayPush),
-        ]);
-      setError(why);
-      setUnreached(w);
-    },
-    [pick],
-  );
-
-  useEffect(() => {
-    latest.current++;
-    setFinding(null);
-    setUnreached(null);
-    setError(null);
-    if (!wantedKey || !ready) return;
-    const [owner, name] = wantedKey.split('/');
-    const t = setTimeout(
-      () => void find({ owner, name }, known.current ?? []),
-      PAUSE_MS,
+  if (screen.kind !== 'add-project') return null;
+  const { step, link, into: _into, project: _project, ...rest } = screen;
+  const start: Screen =
+    screen.from === 'get-started' ? { kind: 'get-started' } : rest;
+  const cancel = () =>
+    go(
+      screen.returnTo ??
+        (none
+          ? { kind: 'home' }
+          : { kind: 'settings', scope: 'user', section: 'ado' }),
     );
-    return () => clearTimeout(t);
-  }, [wantedKey, ready, find]);
 
-  const onSignedIn = (auth: GithubAuth) => {
-    setSigning(false);
-    signedIn(auth);
-    if (unreached) void find(unreached, [{ auth, login: null }]);
-  };
-
-  const back = () =>
-    go(returnTo ?? { kind: 'settings', scope: 'user', section: 'ado' });
-
-  if (picked)
+  if (made && step === 'set-up')
+    return <SetUpProject key={made.id} connection={made} />;
+  if (made && step === 'ready')
+    return <ProjectMade key={made.id} connection={made} />;
+  if (to && step === 'choose') {
+    const back = () => {
+      useStore.getState().setConnectionId(to.id);
+      go(screen.returnTo ?? { kind: 'project' });
+    };
     return (
-      <div className="page">
-        <PageHeader title="Add project" />
-        <div className="page-body add-project">
-          <AddRepository
-            key={`${picked[0].choice.owner}/${picked[0].choice.name}`}
-            ways={picked}
-            onChange={() => {
-              setPicked(null);
-              setText('');
-            }}
-            onOpen={open}
-          />
-        </div>
-      </div>
+      <ChooseRepositories
+        key={to.id}
+        to={to}
+        link={link}
+        onAdded={back}
+        onBack={back}
+      />
     );
-
-  const alreadyThere: Connection | undefined = unreached
-    ? projectOfRepository(connections, unreached)
-    : undefined;
-  const none = accounts !== null && accounts.length === 0;
+  }
+  if (step === 'choose')
+    return (
+      <ChooseRepositories
+        link={link}
+        onAdded={(connection) =>
+          go({ kind: 'add-project', step: 'set-up', project: connection.id })
+        }
+        onBack={() => go(start)}
+      />
+    );
+  if (step === 'find') return <FindTeam onBack={() => go(start)} />;
+  if (step === 'join' && link)
+    return <JoinSignIn link={link} onBack={() => go(start)} />;
+  if (step === 'tour')
+    return (
+      <HowATaskGoes
+        onStart={() => go(start)}
+        onBack={() => go(screen.returnTo ?? start)}
+      />
+    );
   return (
-    <div className="page">
-      <PageHeader title="Add project" />
-      <div className="page-body add-project">
-        <input
-          className="field"
-          type="text"
-          aria-label="Search or paste a link"
-          placeholder="Search your repositories, or paste a link…"
-          autoFocus
-          spellCheck={false}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-        />
-        {link === 'other' && (
-          <p className="connect-warn">
-            Shellie works with GitHub and Azure DevOps.
-          </p>
-        )}
-        {link && link !== 'other' && link.kind === 'azure-devops' && (
-          <div className="actions actions-start">
-            <span>This is on Azure DevOps.</span>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() =>
-                go({
-                  kind: 'connect',
-                  from: 'settings',
-                  provider: 'azure-devops',
-                  organizationUrl: link.organizationUrl,
-                })
-              }
-            >
-              Go on with {link.organizationUrl.split('/').pop()}
-            </button>
-          </div>
-        )}
-        {finding && (
-          <BusyBar text={`Looking for ${finding.owner}/${finding.name}…`} />
-        )}
-        {unreached && (
-          <section className="card add-project-sign-in">
-            {alreadyThere ? (
-              <p>
-                {unreached.name} is a project already.{' '}
-                <button
-                  type="button"
-                  className="link"
-                  onClick={() => open(alreadyThere.id)}
-                >
-                  Open {alreadyThere.project}
-                </button>
-              </p>
-            ) : (
-              <>
-                <p>
-                  No sign-in here can open {unreached.owner}/{unreached.name}.
-                  Sign in with an account that can.
-                </p>
-                <GithubSignInStep
-                  error={error}
-                  owner={unreached.owner}
-                  onSignedIn={onSignedIn}
-                />
-              </>
-            )}
-          </section>
-        )}
-        {!link && accounts && (
-          <RepositoryList
-            accounts={accounts}
-            search={text}
-            onPick={(way) => pick([way])}
-            onOpen={open}
-            onAgain={(a) => void read(a)}
-            onFixed={(said) => {
-              notify('info', said);
-              void reload();
-            }}
-          />
-        )}
-        {!unreached && signing && (
-          <section className="card add-project-sign-in">
-            <GithubSignInStep
-              error={null}
-              onSignedIn={onSignedIn}
-              footer={
-                <div className="actions actions-start">
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => setSigning(false)}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              }
-            />
-          </section>
-        )}
-        {!unreached && (
-          <div className="actions actions-start add-project-more">
-            <span className="muted">
-              {none ? 'Where is your project?' : 'Not in the list?'}
-            </span>
-            {!signing && (
-              <button
-                type="button"
-                className={none ? 'btn btn-primary' : 'btn btn-sm'}
-                onClick={() => setSigning(true)}
-              >
-                Sign in to GitHub
-              </button>
-            )}
-            <button
-              type="button"
-              className={none ? 'btn' : 'btn btn-sm'}
-              onClick={() =>
-                go({
-                  kind: 'connect',
-                  from: 'settings',
-                  provider: 'azure-devops',
-                })
-              }
-            >
-              Sign in to Azure DevOps
-            </button>
-          </div>
-        )}
-        <div className="add-repo-actions">
-          <button type="button" className="btn" onClick={back}>
-            Back
+    <SetUpPage
+      title="Add a project"
+      sub="Is your team already using Shellie for it?"
+      actions={
+        <button type="button" className="btn" onClick={cancel}>
+          Cancel
+        </button>
+      }
+    >
+      <StartChoice />
+      {none && (
+        <p className="muted">
+          First{' '}
+          <button
+            type="button"
+            className="link"
+            onClick={() => go({ ...rest, step: 'tour' })}
+          >
+            see how a task goes
           </button>
-        </div>
-      </div>
-    </div>
+          .
+        </p>
+      )}
+    </SetUpPage>
   );
 }

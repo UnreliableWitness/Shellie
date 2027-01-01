@@ -351,8 +351,8 @@ export function needsYou(i: NeedsInput): NeedRow[] {
       to: {
         kind: 'brain',
         brainId: c.brainId,
+        // At its top, where the yes is asked; the repository's card is further down.
         focus: 'project',
-        repoId: c.repoId,
       },
       dismissable: false,
     })),

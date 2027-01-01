@@ -191,6 +191,41 @@ describe('fetchRepository', () => {
     ]);
   });
 
+  it('says how many megabytes came in, and keeps the last of them', async () => {
+    const fake = {
+      run: async (
+        _cwd: string,
+        args: string[],
+        opts: { onStderr?: (t: string) => void } = {},
+      ) => {
+        opts.onStderr?.(
+          'Receiving objects:  10% (1/10), 612.00 KiB | 1.1 MiB/s\r' +
+            'Receiving objects:  40% (4/10), 34.26 MiB | 5.10 MiB/s\r' +
+            'Receiving objects: 100% (10/10), 1.50 GiB | 5.10 MiB/s, done.\n' +
+            'Resolving deltas:  50% (5/10)\r',
+        );
+        mkdirSync(args.at(-1) as string, { recursive: true });
+        return '';
+      },
+    } as unknown as GitClient;
+    const progress: FetchProgress[] = [];
+    await fetchRepository(deps({ git: fake }), {
+      address: 'https://github.com/contoso/api.git',
+      folder: target().folder,
+      defaultBranch: 'main',
+      signal: new AbortController().signal,
+      onProgress: (p) => progress.push(p),
+    });
+    expect(progress.map((p) => p.megabytes)).toEqual([
+      undefined,
+      1,
+      34,
+      1536,
+      1536,
+      1536,
+    ]);
+  });
+
   it('cancelled during the fetch leaves no folder and can be tried again', async () => {
     const repo = makeRepo('large');
     for (let i = 0; i < 300; i++)
