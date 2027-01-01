@@ -176,6 +176,7 @@ import {
 import { findGit } from '../services/gitBinary';
 import type { SetupFake } from '../setup/fake';
 import { refreshPath } from '../setup/refreshPath';
+import { addShellPath } from '../setup/shellPath';
 import { probeGit, type ProbeDeps } from '../setup/probes';
 import { createSetupCheck } from '../setup/SetupCheck';
 import { createSetupFixes, isSetupTerminal } from '../setup/SetupFixes';
@@ -1029,7 +1030,11 @@ export function createHandlers(s: Services): Handlers {
       check: setupCheck,
       home: os.homedir(),
       git: (args) => s.git.run(os.homedir(), args),
-      refreshPath: () => refreshPath(s.platform, s.runProbe ?? runProbe),
+      refreshPath: () =>
+        Promise.all([
+          refreshPath(s.platform, s.runProbe ?? runProbe),
+          addShellPath(s.platform),
+        ]),
       fake: s.setupFake ?? null,
       now: () => Date.now(),
       onState: (state) => {

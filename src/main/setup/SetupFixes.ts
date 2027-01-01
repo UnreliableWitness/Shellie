@@ -55,7 +55,7 @@ export type SetupFixesDeps = {
   home: string;
   /** Runs git with these arguments (argv, never a shell line). */
   git: (args: string[]) => Promise<unknown>;
-  /** Windows: reads the PATH again after an install (`refreshPath`). */
+  /** Reads the PATH again after an install (`refreshPath`, `addShellPath`). */
   refreshPath: () => Promise<unknown>;
   fake: SetupFake | null;
   now: () => number;
