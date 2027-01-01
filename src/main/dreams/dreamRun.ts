@@ -73,7 +73,12 @@ export function sessionOf(stdout: string): string | null {
 }
 
 /** What a run used, as Claude Code itself reports it (OpenCode's use is read from its database). */
-export type DreamUsed = { tokens: number; eur: number | null };
+export type DreamUsed = {
+  tokens: number;
+  /** Of these, what the brain's daily limit counts (`newTokensOf`). */
+  newTokens: number;
+  eur: number | null;
+};
 
 export type DreamCallDeps = {
   platform: Pick<Platform, 'opencodeCommand' | 'claudeCommand'>;

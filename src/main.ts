@@ -218,7 +218,12 @@ import { limitChecks } from './main/dreams/limit';
 import { pinnedWays } from './main/dreams/ruleWays';
 import { dreamModelOf, type DreamsWith } from './shared/dreams';
 import { opencodeModelList } from './main/dreams/models';
-import { commitJobOutput, discardJobOutput } from './main/brain/jobOutput';
+import {
+  commitJobOutput,
+  discardJobOutput,
+  putBackCutOff,
+} from './main/brain/jobOutput';
+import { forgetJob, noteJob } from './main/brain/cutOff';
 import { OUTSIDE_EDIT_MESSAGE } from './main/brain/brainCommits';
 import { telemetryEnv } from './main/usage/telemetryEnv';
 import { colorFgBg } from './main/services/claudeTheme';
@@ -728,7 +733,9 @@ let stopTime: () => void = () => {};
 let stopBudget: () => void = () => {};
 let stopLedger: () => void = () => {};
 /** Stops the brains' scheduler and job queue (on quit). */
-let stopBrains: () => void = () => {};
+let stopBrains: () => Promise<void> | null = () => null;
+/** Set on quit while a brain's job runs: its stop, its work put back; waited for at most 3 s, else the next launch does it. */
+let brainsQuit: Promise<void> | null = null;
 /** The dream scheduler, once started; null before (or when it could not start). */
 let dreams: DreamScheduler | null = null;
 /** Set on quit: the running dream's bounded wait (at most 3 s); the next launch's sweep removes what is left. */
@@ -1760,10 +1767,12 @@ async function boot(): Promise<void> {
     });
     // What a Claude Code run of a dream used: counted while it runs, and kept once it ended.
     const dreamUsed: DreamCallDeps['onUsed'] = (project, used, done) => {
-      dreamLimit.using(project, done ? null : used);
+      // Kept for the brain's limit only, so what it counts.
+      const counted = { tokens: used.newTokens, eur: used.eur };
+      dreamLimit.using(project, done ? null : counted);
       if (done)
         void dreamStore
-          .addReported(project, dayKey(new Date()), used)
+          .addReported(project, dayKey(new Date()), counted)
           .catch((e: unknown) =>
             console.error('[dreams] what a run used was not kept', e),
           );
@@ -2171,6 +2180,8 @@ async function boot(): Promise<void> {
         await linkHooks.discard(id);
         await discardJobOutput(git, brainOf(id).path);
       },
+      began: (id) => noteJob(git, brainOf(id).path),
+      ended: (id) => forgetJob(brainOf(id).path),
       progress: (_brainId, jobId, p) =>
         broadcast('ask:progress', { key: brainJobKey(jobId), ...p }),
       commit: async (id, message, job) => {
@@ -2266,6 +2277,13 @@ async function boot(): Promise<void> {
       },
     });
     planChanged = () => brainRunner.roomChanged();
+    // What a job wrote that a killed Shellie could not end goes before a person edits beside it.
+    for (const b of brains.list())
+      void putBackCutOff(git, b.path).then(
+        (any) => any && broadcast('brain:changed', { brainId: b.id }),
+        (e: unknown) =>
+          console.error('[brain] a cut off job could not be put back', e),
+      );
     // The reader's requests are not recorded as dependencies (a first push is hundreds of them, and a missing item
     // is an ordinary answer); `reader.push` and `reader.connect` say how it went.
     await readerLoaded;
@@ -2285,7 +2303,7 @@ async function boot(): Promise<void> {
       stopBrainScheduler();
       stopWayEnds();
       brainSyncing.stop();
-      brainRunner.stop();
+      return brainRunner.quit();
     };
     /**
      * Whether the installed Claude Code knows `--plugin-dir` (the brain agent of a task's tab), read from its own
@@ -4157,7 +4175,7 @@ app.on('before-quit', (e) => {
   stopBudget();
   closeAgentRuns();
   stopLedger();
-  stopBrains();
+  brainsQuit ??= stopBrains();
   stopReader();
   updates?.stop();
   stallWatchdog?.stop();
@@ -4177,6 +4195,7 @@ app.on('will-quit', (e) => {
       timeWrites.size === 0 &&
       !dreamsQuit &&
       !botsQuit &&
+      !brainsQuit &&
       !fetchesQuit &&
       !terminalsQuit)
   )
@@ -4194,9 +4213,14 @@ app.on('will-quit', (e) => {
       ...(sendTelemetry ? [telemetry.flush()] : []),
       ...(dreamsQuit ? [dreamsQuit] : []),
       ...(botsQuit ? [botsQuit] : []),
+      ...(brainsQuit ? [brainsQuit] : []),
       ...(fetchesQuit ? [fetchesQuit] : []),
       ...(terminalsQuit ? [terminalsQuit] : []),
     ]),
-    sleep(dreamsQuit || botsQuit || fetchesQuit || terminalsQuit ? 3000 : 2000),
+    sleep(
+      dreamsQuit || botsQuit || brainsQuit || fetchesQuit || terminalsQuit
+        ? 3000
+        : 2000,
+    ),
   ]).finally(() => app.exit(0));
 });

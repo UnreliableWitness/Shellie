@@ -1,7 +1,7 @@
 /** What Shellie does without a person asking (bots, dreams, the brain's own jobs): what it cost, may cost, and what stops it. */
 
 import type { Vendor } from './budget';
-import { tokensOf, VENDORS, vendorOf } from './budget';
+import { tokensOf, VENDORS, vendorOf, type BudgetTokens } from './budget';
 import { PLAN_VENDOR, type PlanLimit, planLimitOf } from './planLimit';
 import type { DayLimit } from './dayLimit';
 import type { BudgetView } from './budgetView';
@@ -72,6 +72,8 @@ export type DailyLimit = {
   limit: { kind: 'none' } | DayLimit;
   /** The records that count against it. */
   counts: (r: CostRecord) => boolean;
+  /** What it counts of such a record; left out: all of it. */
+  tokensOf?: (t: BudgetTokens) => number;
   /** The budget all its work is paid from; null when there is none, or more than one. */
   vendor: Vendor | null;
   /** Held by the limit over all projects' bots too. */
@@ -190,13 +192,14 @@ export function unattendedView(o: {
   const ahead = (
     limit: DailyLimit['limit'],
     counts: (r: CostRecord) => boolean,
+    counted = tokensOf,
   ): number | null => {
     if (limit.kind === 'none') return null;
     const own = rows.filter((x) => counts(x.r));
     let perDay = limit.perDay;
     if (limit.kind === 'tokens') {
       const priced = own.filter((x) => x.day >= back && x.r.costEur !== null);
-      const all = priced.reduce((n, x) => n + tokensOf(x.r), 0);
+      const all = priced.reduce((n, x) => n + counted(x.r), 0);
       if (all === 0 || own.some((x) => x.day >= back && x.r.costEur === null))
         return null;
       const cost = priced.reduce((n, x) => n + (x.r.costEur ?? 0), 0);
@@ -217,7 +220,7 @@ export function unattendedView(o: {
       why: l.limit.kind === 'none' ? 'none' : 'no-price',
     });
   for (const l of o.limits.filter((x) => !x.bots)) {
-    const eur = ahead(l.limit, l.counts);
+    const eur = ahead(l.limit, l.counts, l.tokensOf);
     if (eur === null) missing(l);
     else add(l.vendor, eur);
   }

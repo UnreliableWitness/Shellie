@@ -519,6 +519,14 @@ describe('templates v18: names, record lists and relations to a page that goes',
       "A record type's `list` is never named like one of these keys, nor `type`",
     );
   });
+  it('has retract look in the other sources before it keeps a claim, and bring back what they say', () => {
+    const skill = content('.claude/skills/retract/SKILL.md');
+    expect(skill).toContain(
+      'Before you change a page, open every source that is left',
+    );
+    expect(skill).toContain('as the current fact, with its citation');
+    expect(skill).toContain('it is not a superseded fact');
+  });
   it('has retract and sync fix front matter relations to a page they delete or rename', () => {
     expect(content('.claude/skills/retract/SKILL.md')).toContain(
       'and every front matter relation that points at it',

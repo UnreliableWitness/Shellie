@@ -28,13 +28,16 @@ export async function limitRows(d: {
     (r) =>
       r.at >= since && (r.attribution.level !== 'task' || !!d.buildOf?.(r)),
   );
-  const price = (counts: (r: CostRecord) => boolean): number | null => {
+  const price = ({
+    counts,
+    tokensOf: counted = tokensOf,
+  }: ListedLimit): number | null => {
     let eur = 0;
     let tokens = 0;
     for (const r of recent) {
       if (r.costEur === null || !counts(r)) continue;
       eur += r.costEur;
-      tokens += tokensOf(r);
+      tokens += counted(r);
     }
     return tokens > 0 && eur > 0 ? eur / tokens : null;
   };
@@ -58,7 +61,7 @@ export async function limitRows(d: {
     limit: l.limit,
     ...(l.usual ? { usual: l.usual } : {}),
     used: await usedOf(l.what),
-    eurPerToken: price(l.counts),
+    eurPerToken: price(l),
     euros: l.models.every(priced),
   }));
   return Promise.all(rows);

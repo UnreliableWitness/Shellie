@@ -101,6 +101,8 @@ function toolNote(kind: Kind): string {
   return [
     `The skill names the tools of another agent: ${same.join(', ')}.`,
     `${named('search_files')} finds an exact text and not a pattern.`,
+    // Codex calls the tools from a script, where `text(…)` prints a picture as its data: the model then never sees it.
+    `To see a picture, show what ${named('read_file')} gives with image() and not with text(): \`image((await tools.${named('read_file')}({ path })).content.find((c) => c.type === 'image'))\`. Printed as text it is only data, and you have not seen it.`,
     ...(has === 'all'
       ? [
           insteadOfCommands({

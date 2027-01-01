@@ -703,7 +703,7 @@ describe('ledgerToday', () => {
     expect(brainCostSince([], 'b1', since)).toBeNull();
   });
 
-  it("sums the brain's tokens and euros of today's local date", () => {
+  it("sums the brain's tokens, without what was read from the cache, and euros of today's local date", () => {
     const now = new Date('2026-11-03T15:00:00');
     const total = ledgerToday(
       [
@@ -724,6 +724,6 @@ describe('ledgerToday', () => {
       'b1',
       now,
     );
-    expect(total).toEqual({ tokens: 236, costEur: 0.25, unpriced: true });
+    expect(total).toEqual({ tokens: 36, costEur: 0.25, unpriced: true });
   });
 });

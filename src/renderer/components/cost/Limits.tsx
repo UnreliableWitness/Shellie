@@ -349,6 +349,12 @@ export function Limits() {
                     it and the dreams of its project. A bot&rsquo;s counts runs
                     that ended, tries and failed ones too.
                   </p>
+                  <p>
+                    In tokens, a brain&rsquo;s leaves out cached text: what its
+                    agent read before and reads again at each step, at about a
+                    tenth of the price. In euros it is counted, and a
+                    bot&rsquo;s tokens count it too.
+                  </p>
                 </HelpTip>
               </th>
               <th aria-hidden="true" />

@@ -5,6 +5,7 @@ import { dayKey } from '../../shared/time';
 import { pathExists } from '../fsRetry';
 import type { GitClient } from '../services/GitClient';
 import { keptAtHead } from './atHead';
+import { forgetJob, wasCutOff } from './cutOff';
 import {
   INDEX_MESSAGE,
   OUTSIDE_EDIT_MESSAGE,
@@ -50,7 +51,10 @@ export function commitJobOutput(
 ): Promise<void> {
   return withBrainGit(brainDir, async () => {
     // A half-finished write of Shellie's own is not an outside edit.
-    if (message === OUTSIDE_EDIT_MESSAGE) await putBackWays(git, brainDir);
+    if (message === OUTSIDE_EDIT_MESSAGE) {
+      await putBackCutOffNow(git, brainDir);
+      await putBackWays(git, brainDir);
+    }
     if (!o.onlyForPages || (await pagesMoved(git, brainDir)))
       await rebuildIndex(brainDir, brainName, {
         // A pull right after an outside edit has nothing to merge when all that moved is the list of sources.
@@ -79,35 +83,57 @@ export function discardJobOutput(
   git: GitClient,
   brainDir: string,
 ): Promise<void> {
-  return withBrainGit(brainDir, async () => {
-    const paths = await stageable(git, brainDir);
-    if (!paths.length) return;
-    // Only what changed: a pathspec git does not know (a new folder no file of is tracked) would refuse it all.
-    const changed = statusPaths(
-      await git.run(brainDir, [
-        'status',
-        '--porcelain',
-        '-z',
-        '--untracked-files=all',
-        '--',
-        ...paths,
-      ]),
-    );
-    if (!changed.length) return;
-    // The files come back as they were committed: no line-ending change (Windows' autocrlf) on pages put back.
+  return withBrainGit(brainDir, () => discardNow(git, brainDir));
+}
+
+/** What a job wrote that an earlier Shellie could not end, put back in the same way. True when there was any. */
+export const putBackCutOff = (
+  git: GitClient,
+  brainDir: string,
+): Promise<boolean> =>
+  withBrainGit(brainDir, () => putBackCutOffNow(git, brainDir));
+
+async function putBackCutOffNow(
+  git: Pick<GitClient, 'run'>,
+  brainDir: string,
+): Promise<boolean> {
+  if (!(await wasCutOff(git, brainDir))) return false;
+  await discardNow(git, brainDir);
+  await forgetJob(brainDir);
+  return true;
+}
+
+async function discardNow(
+  git: Pick<GitClient, 'run'>,
+  brainDir: string,
+): Promise<void> {
+  const paths = await stageable(git, brainDir);
+  if (!paths.length) return;
+  // Only what changed: a pathspec git does not know (a new folder no file of is tracked) would refuse it all.
+  const changed = statusPaths(
     await git.run(brainDir, [
-      '-c',
-      'core.autocrlf=false',
-      'stash',
-      'push',
-      '--include-untracked',
-      '-q',
-      '-m',
-      'Shellie: what a stopped job wrote',
+      'status',
+      '--porcelain',
+      '-z',
+      '--untracked-files=all',
       '--',
-      ...changed,
-    ]);
-  });
+      ...paths,
+    ]),
+  );
+  if (!changed.length) return;
+  // The files come back as they were committed: no line-ending change (Windows' autocrlf) on pages put back.
+  await git.run(brainDir, [
+    '-c',
+    'core.autocrlf=false',
+    'stash',
+    'push',
+    '--include-untracked',
+    '-q',
+    '-m',
+    'Shellie: what a stopped job wrote',
+    '--',
+    ...changed,
+  ]);
 }
 
 /** The commit that last changed index.md per brain folder, by the HEAD it was looked up at. */

@@ -198,7 +198,13 @@ describe('dreamCall on Claude Code', () => {
       subtype: is_error ? 'error_during_execution' : 'success',
       is_error,
       result: 'secret session text',
-      modelUsage: { [model]: { inputTokens: 20, outputTokens: 10 } },
+      modelUsage: {
+        [model]: {
+          inputTokens: 20,
+          outputTokens: 10,
+          cacheReadInputTokens: 300,
+        },
+      },
     });
 
   const call = (
@@ -252,9 +258,11 @@ describe('dreamCall on Claude Code', () => {
     ).toEqual(claudeDreamSettings(o));
     const input = (run.mock.calls[0] as [unknown, { input: string }])[1].input;
     expect(input.startsWith('the prompt')).toBe(true);
-    expect(onUsed.mock.calls.map((c) => [c[0], c[1].tokens, c[2]])).toEqual([
-      ['p1', 15, false],
-      ['p1', 30, true],
+    expect(
+      onUsed.mock.calls.map((c) => [c[0], c[1].tokens, c[1].newTokens, c[2]]),
+    ).toEqual([
+      ['p1', 15, 15, false],
+      ['p1', 330, 30, true],
     ]);
     expect(fs.readdirSync(inTree('.claude'))).toEqual(['rules']);
   });

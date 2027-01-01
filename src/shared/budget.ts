@@ -181,3 +181,10 @@ export const tokensOf = (t: BudgetTokens): number =>
   t.cacheReadTokens +
   t.cacheWrite5mTokens +
   t.cacheWrite1hTokens;
+
+/**
+ * What a brain's daily limit counts: all but the text that was read again from the cache. Every step of an agent reads
+ * the whole conversation again, at about a tenth of the price, and that alone was most of a brain's day.
+ */
+export const newTokensOf = (t: BudgetTokens): number =>
+  tokensOf(t) - t.cacheReadTokens;

@@ -458,6 +458,12 @@ export type BrainJobDeps = {
    * job's beforeJob would otherwise commit it as an outside edit). Runs with the lock held. Absent: nothing is done.
    */
   discard?: (brainId: string) => Promise<void>;
+  /**
+   * Before the agent of a job that writes starts, and once what it wrote is committed, put back or left to a person:
+   * between the two, a Shellie that is killed leaves half a job's work behind (`cutOff.ts`). Absent: nothing is noted.
+   */
+  began?: (brainId: string) => Promise<void>;
+  ended?: (brainId: string) => Promise<void>;
   /** What a running job's agent is doing (its steps), at most once a second; absent: not told. */
   progress?: (brainId: string, jobId: string, p: AskProgress) => void;
   /** Called when a held lock arms the retry timer (tests wait for it). */
@@ -482,6 +488,8 @@ type Lane = {
   retry: ReturnType<typeof setTimeout> | null;
   /** Stops the run of the job being executed (Stop). */
   stop: AbortController | null;
+  /** Settles once the job being executed has ended, its output committed or put back. */
+  ending: Promise<void> | null;
 };
 
 const prompt = (j: BrainJob) =>
@@ -688,6 +696,7 @@ export class BrainJobRunner {
         held: false,
         retry: null,
         stop: null,
+        ending: null,
       };
       this.lanes.set(id, l);
     }
@@ -749,6 +758,8 @@ export class BrainJobRunner {
   }
 
   private finished(job: BrainJob) {
+    // Ended by the quit and not by a person: nobody is told that it was stopped.
+    if (this.stopped && job.status === 'stopped') return;
     try {
       this.deps.afterJob?.(job);
     } catch (e) {
@@ -1044,6 +1055,21 @@ export class BrainJobRunner {
     }
   }
 
+  /**
+   * As the app quits: nothing starts any more, and the running jobs end as with Stop, so no half of one stays behind.
+   * Settles once they have; null when none runs.
+   */
+  quit(): Promise<void> | null {
+    this.stop();
+    const ending: Promise<void>[] = [];
+    for (const l of this.lanes.values()) {
+      // One whose result is being kept has no Stop any more: it ends by itself.
+      l.stop?.abort();
+      if (l.ending) ending.push(l.ending);
+    }
+    return ending.length ? Promise.all(ending).then(() => undefined) : null;
+  }
+
   private pump(brainId: string): void {
     const l = this.lane(brainId);
     if (this.pausedEarlier(brainId, l)) this.unpause(l);
@@ -1074,7 +1100,8 @@ export class BrainJobRunner {
     l.current = job;
     // From now on Stop reaches the job, also while it waits for the brain's lock.
     l.stop = new AbortController();
-    void this.execute(brainId, l, job, l.stop).finally(() => {
+    l.ending = this.execute(brainId, l, job, l.stop).finally(() => {
+      l.ending = null;
       l.busy = false;
       l.current = null;
       l.stop = null;
@@ -1145,6 +1172,16 @@ export class BrainJobRunner {
     let agentRan = false;
     // Its run ended and its output is being kept (the commit and its checks).
     let keeping = false;
+    // `ended` is still to be told: not when the work could not be put back, so the next start tries again.
+    let noted = false;
+    const putBack = async (what: string) => {
+      try {
+        await d.discard?.(brainId);
+      } catch (err) {
+        console.error(`[brain] a ${what}’s output could not be put back`, err);
+        noted = false;
+      }
+    };
     let tools = null as JobTools | null;
     try {
       job.status = 'running';
@@ -1170,6 +1207,14 @@ export class BrainJobRunner {
               (await whyLinked(dir)) ??
               (needsHistory(job, asked) ? await whyNoHistory(dir) : null);
             if (why) throw new Error(why);
+          }
+          if (!NOTHING_TO_PUT_BACK.has(job.kind)) {
+            noted = true;
+            await d
+              .began?.(brainId)
+              .catch((err: unknown) =>
+                console.error('[brain] a job’s start was not noted', err),
+              );
           }
           agentRan = true;
           await this.runSkill(
@@ -1203,15 +1248,7 @@ export class BrainJobRunner {
         // Stopped by the person: not a failure, and nothing it wrote is kept.
         job.status = 'stopped';
         job.error = null;
-        if (!NOTHING_TO_PUT_BACK.has(job.kind))
-          await d
-            .discard?.(brainId)
-            .catch((err: unknown) =>
-              console.error(
-                '[brain] a stopped job’s output could not be put back',
-                err,
-              ),
-            );
+        if (!NOTHING_TO_PUT_BACK.has(job.kind)) await putBack('stopped job');
       } else {
         job.status = 'failed';
         job.failedIn = keeping ? 'output' : agentRan ? 'agent' : 'start';
@@ -1234,19 +1271,18 @@ export class BrainJobRunner {
           (d.unattended?.(job) || e instanceof NotKept) &&
           !NOTHING_TO_PUT_BACK.has(job.kind)
         )
-          await d
-            .discard?.(brainId)
-            .catch((err: unknown) =>
-              console.error(
-                `[brain] a failed ${job.kind}’s output could not be put back`,
-                err,
-              ),
-            );
+          await putBack(`failed ${job.kind}`);
       }
     } finally {
       await tools?.close();
       l.stop = null;
       if (!heldBack) job.endedAt = this.now().toISOString();
+      if (noted)
+        await d
+          .ended?.(brainId)
+          .catch((err: unknown) =>
+            console.error('[brain] a job’s end was not noted', err),
+          );
       await releaseLock(dir).catch(() => undefined);
       if (!heldBack) done();
     }

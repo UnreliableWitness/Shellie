@@ -28,7 +28,7 @@ export function dayWindow(now: number): {
   };
 }
 
-/** What a project's dreams used in the local day of `now`; the tokens are counted the way the ledger counts them. */
+/** What a project's dreams used in the local day of `now`; the tokens are those the brain's limit counts. */
 export async function usageToday(
   reader: Pick<OpenCodeAsk, 'dreamTokens'>,
   priceEur: PriceEur,
@@ -53,7 +53,8 @@ const dayUse = (
   now: number,
 ): DreamUsage => ({
   day: dayWindow(now).day,
-  tokens: read.tokens,
+  tokens:
+    read.tokens - read.requests.reduce((n, r) => n + r.t.cacheReadTokens, 0),
   eur: eurOf(read.requests, priceEur),
 });
 
