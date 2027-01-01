@@ -178,11 +178,15 @@ expect(matchProject({ ...o, repository: 'api' }, { ...c, github: made('web'), re
 - [ ] **Test** `ProjectMade.test.tsx`: the primary button goes to the first task; "Share with your team" opens the Share guide and nothing is shared before it; reference-only projects do not offer a task.
 - [ ] Run: fail. Implement. Run, typecheck, commit.
 
-### Task 10: Get started begins with the question
+### Task 10: A new install begins with the question
 
-**Files:** Modify `GetStartedScreen.tsx`, `src/renderer/onboardingState.ts`; tests beside each.
+**Files:** Modify `GetStartedScreen.tsx`, `src/renderer/onboardingState.ts`, `SetUpProject.tsx`, `ComputerScreen.tsx` (its `agentsCheckedPatch` save moves to a shared helper); create `src/renderer/components/addProject/ComputerLines.tsx`; tests beside each.
 
-- [ ] **Test**: with nothing connected the page shows This computer and then `StartChoice`, no more; "No, it's new" opens Choose with `from: 'get-started'`; after Ready the next step is the first task; Azure DevOps from Choose goes to today's steps; someone half way in today's steps still sees them; Skip for now stays.
+**Produces:** `<ComputerLines onBlocked={(git: boolean) => void} />`: only what `summarize(report)` says must be fixed, with the existing fix button of each (`SetupList`'s rows); nothing when all is there, and one calm line while it still checks.
+
+- [ ] **Test** `GetStartedScreen.test.tsx`: with nothing connected the page shows the welcome line and `StartChoice`, and no "This computer" card; the setup check starts when the page opens; "No, it's new" opens Choose with `from: 'get-started'`; someone half way in today's steps (a connection, a repository or a brain) still sees them; Skip for now stays.
+- [ ] **Test** `ComputerLines.test.tsx`: nothing missing shows no row; missing Git is the first row and holds the downloads back with its reason; a missing agent does not hold them back; after a fix the row goes and the downloads start without another press; a check that failed says so with Check again.
+- [ ] **Test** `onboardingState.test.ts`: the step "agents" counts as done once Set up was left, and the default tabs are ticked as the Computer page does; after Ready the next step is the first task; Azure DevOps from Choose goes to today's steps.
 - [ ] Run: fail. Implement; the picture box that loads `get-started.jpg` goes. Run, typecheck, commit.
 
 ### Task 11: "Use your team's brain?"
@@ -199,12 +203,22 @@ expect(matchProject({ ...o, repository: 'api' }, { ...c, github: made('web'), re
 - [ ] **Test**: for a GitHub project "Add repository" opens the list of its owner with the title "Add to Webshop"; "Use a folder I already have" opens today's page; "Only on this computer" is under More choices; an Azure DevOps project, and Settings › Repositories without a project, open today's page.
 - [ ] Run: fail. Implement. Run, typecheck, commit.
 
-### Task 13: The real thing, and the notes
+### Task 13: One clear place to add a project
+
+**Files:** Modify `TaskNav.tsx` (`ProjectTile`), `commands/global.ts`, `HomeScreen.tsx`, `ProjectScreen.tsx`, `BotsLoading.tsx`; tests beside each. `track('project.addOpened', { from })` with `switcher | nav | palette | settings | home | bots`, in `docs/telemetry.md`.
+
+- [ ] **Test** `TaskNav.test.tsx`: one project shows the tile with its menu; the menu ends in "Add project" after a separator, reached with the arrow keys and End, and it is no radio item; no project shows "Add your first project"; the rail shows a + with that name; the next-project key still does nothing with one project.
+- [ ] **Test** `global.test.ts`: "Add project" is in Go to or run, with and without a project, and is found by "repository" and "connect".
+- [ ] **Test** `HomeScreen.test.tsx`, `ProjectScreen.test.tsx`: without a project each shows `StartChoice`; My work still shows its tasks (someone who works without a project); with one it is gone.
+- [ ] Run: fail. Implement. Run, typecheck, commit.
+
+### Task 14: The real thing, and the notes
 
 **Files:** Create `docs/changes/2027-01-01-the-brain-is-the-project.md`. Modify `docs/words.md` (project: "one tracker project, or one or several GitHub repositories of one owner, with its brain and bots"), `docs/telemetry.md`.
 
 - [ ] Whole suite, typecheck, lint.
 - [ ] Two copies of the app with their own data folders on the GitHub test account, with new private test repositories: one makes a project of two and shares it, the other starts from the **second** repository and ends in the same project. A brain's link pasted. A project made by v1.254.0 opened, shared and joined. An own project with a task, hours and cost joins, keeps them, and its old brain is restored after the other is archived. One download broken on purpose.
+- [ ] A fresh data folder from the first start to the first task, with the clicks counted; once more with Git hidden from the PATH.
 - [ ] Every screen at 960 × 600 and 1440 × 900, light and dark, beside the canvas.
 - [ ] The change note: what it does, what was verified, known gaps (not run on Windows by hand; release B and C).
 - [ ] Commit. Whole-branch review by a fresh reviewer, one fix pass, pull request, merge when CI is green, confirm the release.

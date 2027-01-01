@@ -61,6 +61,30 @@ the text sketches below where the two differ.
   it. Everything else uses the app's own tokens, text sizes and controls; nothing new is added to `tokens.css`.
 - Get started and Add project open the same first screen; with a project open, Add project starts on the same question.
 
+## Where you start
+
+The owner, 2027-01-01: "I feel like the entry point for adding a project should be super clear as well? Also if you
+start from a new Shellie install what is the experience?" Until now the button was in Settings › Projects, the switcher
+showed only from two projects on, and a new install still led to the pages from before v1.254.0.
+
+**One clear place: the project's name in the left bar.** It is always there, also with one project. Its menu lists the
+projects and ends in "+ Add project". Without a project the same spot is a button, "Add your first project". My work and
+Home show the first question while there is no project, in place of "Add a project in Settings". "Go to or run" has "Add
+project". The button in Settings stays.
+
+**A new install:**
+
+1. Welcome: one line on what Shellie is, then the question.
+2. Choose: sign in and pick the repositories, or open a colleague's link.
+3. Set up: this computer is checked in the background from the first start. Only what is missing shows, such as Git or a
+   coding agent, in the same list as the downloads and the commands. "This computer" is no step of its own any more; its
+   page stays for who wants to see everything.
+4. Ready: the first task.
+
+What blocks a step is said at that step: without Git nothing can be downloaded, so that line comes before the downloads.
+"Skip for now" stays, and My work then keeps the question. Who is half way in the steps of before keeps them. The join
+page itself changes in release B.
+
 ## Add project: what did you pick?
 
 The page, its list and its sign-ins stay. After a click or a pasted link it finds out what that is:
@@ -168,7 +192,8 @@ files with secrets (never in the brain), and a company's own install rules.
 ## Order
 
 - **Release A, one project whatever you pick:** the recognition, several repositories, adding one later, one commands
-  card, sameness by the brain, and the drawn path for a new project with its first screen, also in Get started. GitHub.
+  card, sameness by the brain, the drawn path for a new project with its first screen, the one place to add a project, and
+  a new install that starts with the question. GitHub.
 - **Release B, the teammate:** needs from files, Set up as one list with the map, Invite. GitHub and Azure DevOps, as the join has both.
 - **Release C:** Azure DevOps on the Add project page, and the rest of Get started (was release B of the earlier design).
 
@@ -192,6 +217,7 @@ files with secrets (never in the brain), and a company's own install rules.
 - One yes may cover several repositories, when all their commands are on the screen.
 - The teammate release comes before Azure DevOps on the page.
 - The first screen asks one question, and comes in release A instead of with the rest of Get started.
+- A new install shows what the computer lacks at Set up, and no longer as a step before everything else.
 
 ## Left to the builder
 
