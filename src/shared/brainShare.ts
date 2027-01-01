@@ -553,6 +553,18 @@ export type JoinProject = {
    * says Y."): the join goes by the page. Null when they agree.
    */
   differs: string | null;
+  /**
+   * The brain the project has on this computer, when it is another than this one. The join takes its place only when
+   * the person says so (`JoinProjectChoice.replaces`), and never that of a `shared` one.
+   */
+  ownBrain: {
+    id: string;
+    name: string;
+    project: string;
+    shared: boolean;
+  } | null;
+  /** Other projects on this computer with a repository this brain works on: the join leaves them as they are. */
+  alsoHere: string[];
   /** What was shown, sent back with the join (`JoinProjectChoice.seen`): the join refuses when it changed. */
   seen: string;
 };
@@ -571,6 +583,8 @@ export type JoinProjectChoice = {
   joinKey?: string;
   /** `JoinProject.seen` of the preview the person confirmed; required for a brain with a project page. */
   seen?: string;
+  /** `JoinProject.ownBrain`: the person's own brain this one takes the place of; it is archived. */
+  replaces?: string;
 };
 
 /** A shared brain found in a connection's project (the Join card). */

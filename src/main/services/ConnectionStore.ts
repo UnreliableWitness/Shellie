@@ -256,6 +256,18 @@ export class ConnectionStore {
     return this.get(id);
   }
 
+  /** Names a project made from a repository; any other project's name is its tracker's. */
+  async rename(id: string, project: string): Promise<Connection> {
+    const name = project.trim();
+    if (!name || !this.stored(id).github?.repository)
+      throw new Error("This project's name cannot be changed");
+    await this.update((f) => {
+      const c = f.connections.find((x) => x.id === id);
+      if (c) c.project = name;
+    });
+    return this.get(id);
+  }
+
   async remove(id: string): Promise<void> {
     this.stored(id);
     await this.update((f) => {

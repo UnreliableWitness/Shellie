@@ -17,7 +17,7 @@ import type {
   ConnectionInput,
   GithubBoard,
 } from '../../shared/types';
-import { isTrackerOf } from './projectTracker';
+import { isTrackerOf, sameName } from './projectTracker';
 import { connectProbe } from '../github/connectProbe';
 import { AdoError } from '../services/AdoClient';
 import { organizationOf, orgKeyOf } from '../services/azureRepos';
@@ -64,9 +64,13 @@ function lookUp(
   tracker: Tracker,
   only: (c: Connection) => boolean = () => true,
 ): ConnectionForProject | null {
-  const found = d.connections
-    .list()
-    .filter((c) => isTrackerOf(tracker, c) && only(c));
+  return answer(
+    d.connections.list().filter((c) => isTrackerOf(tracker, c) && only(c)),
+  );
+}
+
+/** One connection is `there`, more are `several`, none is null. */
+function answer(found: Connection[]): ConnectionForProject | null {
   if (found.length === 0) return null;
   if (found.length === 1) return { state: 'there', connectionId: found[0].id };
   return {
@@ -114,6 +118,21 @@ async function tokenFor(
   }
   return null;
 }
+
+/** Whether a project of that GitHub owner may be called `name`: no other of theirs on this computer is. */
+export const nameIsFree = (
+  connections: Pick<Connection, 'id' | 'github' | 'project'>[],
+  owner: string,
+  name: string,
+  but?: string,
+): boolean =>
+  !connections.some(
+    (c) =>
+      c.id !== but &&
+      !!c.github &&
+      sameName(c.github.owner, owner) &&
+      sameName(c.project, name),
+  );
 
 /** A refusal in words, with the token taken out should a message ever carry it. */
 function refusal(message: string, token: string): ConnectionForProject {
@@ -204,6 +223,7 @@ async function azureDevOps(
 async function gitHub(
   d: ConnectionForProjectDeps,
   tracker: Extract<Tracker, { kind: 'github' }>,
+  name: string,
   signIn: SignInForProject,
   dry: boolean,
 ): Promise<ConnectionForProject> {
@@ -271,7 +291,11 @@ async function gitHub(
       input: {
         provider: 'github',
         organizationUrl: `https://github.com/${owner}`,
-        project: repository ?? board?.title ?? owner,
+        project: repository
+          ? name.trim() && nameIsFree(d.connections.list(), owner, name)
+            ? name.trim()
+            : repository
+          : (board?.title ?? owner),
         pat: token.pat,
         github: { owner, ownerKind, board, ...(repository && { repository }) },
       },
@@ -308,13 +332,14 @@ function pageProblem(tracker: Tracker, organization: string): string | null {
 /**
  * The connection for a project page's tracker. `signIn`: a token given for it, or a connection whose stored token
  * may be used when it is for the same organization or owner (another connection of it is tried anyway). With `dry`
- * nothing is made: the answer says what would be.
+ * nothing is made: the answer says what would be. `having`: the connections of the projects on this computer that
+ * have a repository the brain works on; they come before the one the page names.
  */
 export async function connectionForProject(
   d: ConnectionForProjectDeps,
   facts: ProjectFacts,
   signIn: SignInForProject,
-  opts: { dry?: boolean } = {},
+  opts: { dry?: boolean; having?: readonly string[] } = {},
 ): Promise<ConnectionForProject> {
   const t = facts.tracker;
   // The page holds the bare name; an address there counts as its name, as in the check.
@@ -324,10 +349,13 @@ export async function connectionForProject(
       : '';
   const problem = pageProblem(t, organization);
   if (problem) return { state: 'refused', message: problem };
-  const there = lookUp(d, t);
+  const having = new Set(opts.having);
+  const there = having.size
+    ? answer(d.connections.list().filter((c) => having.has(c.id)))
+    : lookUp(d, t);
   if (there) return there;
   const dry = opts.dry ?? false;
   return t.kind === 'azure-devops'
     ? azureDevOps(d, t, organization, signIn, dry)
-    : gitHub(d, t, signIn, dry);
+    : gitHub(d, t, facts.name, signIn, dry);
 }

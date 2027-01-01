@@ -77,6 +77,8 @@ const page = (over: Partial<JoinProject> = {}): JoinProject => ({
   repositories: [API, DOCS, WEB, OLD],
   bots: 2,
   differs: null,
+  ownBrain: null,
+  alsoHere: [],
   seen: 'seen-1',
   ...over,
 });

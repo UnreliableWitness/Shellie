@@ -1958,6 +1958,7 @@ export type Channels = {
       pat?: string,
       signInForTracker?: TrackerSignIn,
       joinKey?: string,
+      connectionId?: string,
     ];
     result: JoinPreview;
   };

@@ -3764,6 +3764,16 @@ describe('brain handlers', () => {
     ).toEqual([v.id]);
   });
 
+  it('does not restore a brain into a project that has one by now', async () => {
+    const v = await h['brain:create'](NEW);
+    await h['brain:update'](v.id, { archived: true });
+    await h['brain:create'](NEW);
+    await expect(h['brain:update'](v.id, { archived: false })).rejects.toThrow(
+      'This project has a brain already. Archive that one first.',
+    );
+    expect(brains.get(v.id)?.archived).toBe(true);
+  });
+
   it('rebuilds index.md from the pages when a job commits, and on brain:get when no job runs', async () => {
     const v = await h['brain:create'](NEW);
     const index = () => fs.readFile(path.join(v.path, 'index.md'), 'utf8');

@@ -531,14 +531,25 @@ describe('connectionForProject on GitHub', () => {
       await seedRepository('droog');
       const r = await connectionForProject(
         deps(fakeGithub(OWNERS).fetch),
-        page('kwito'),
+        { ...page('kwito'), name: 'Coffee' },
         null,
       );
       if (r.state !== 'made') throw new Error(`not made: ${r.state}`);
       expect(store.get(r.connectionId)).toMatchObject({
-        project: 'kwito',
+        project: 'Coffee',
         github: { owner: 'Acme', repository: 'kwito', board: null },
       });
+    });
+
+    it('calls it as its repository when a project of that owner has the name', async () => {
+      await seedRepository('droog');
+      const r = await connectionForProject(
+        deps(fakeGithub(OWNERS).fetch),
+        { ...page('kwito'), name: 'Droog' },
+        null,
+      );
+      if (r.state !== 'made') throw new Error(`not made: ${r.state}`);
+      expect(store.get(r.connectionId).project).toBe('kwito');
     });
 
     it('an older page with several fitting projects asks which', async () => {

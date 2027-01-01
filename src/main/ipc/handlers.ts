@@ -1209,6 +1209,10 @@ export function createHandlers(s: Services): Handlers {
               githubFetch: s.githubFetch,
             },
             forget: forgetMadeConnection,
+            rename: async (id, project) => {
+              await s.connections.rename(id, project);
+              s.broadcast('connections:changed', s.connections.list());
+            },
             fetch: brain.projectFetch,
           }
         : undefined,

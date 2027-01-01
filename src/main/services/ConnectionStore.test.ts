@@ -552,6 +552,20 @@ describe('GitHub connections', () => {
     expect(again.get(kwito.id).github?.repository).toBe('kwito');
   });
 
+  it('renames a project made from a repository, and no other', async () => {
+    const f = file();
+    const store = new ConnectionStore(f, fakeCrypto());
+    await store.load();
+    const whole = await store.save(input('Acme', null));
+    const made = await store.save(ofRepository('kwito'));
+    expect((await store.rename(made.id, ' Shop ')).project).toBe('Shop');
+    await expect(store.rename(made.id, ' ')).rejects.toThrow();
+    await expect(store.rename(whole.id, 'Shop')).rejects.toThrow();
+    const again = new ConnectionStore(f, fakeCrypto());
+    await again.load();
+    expect(again.list().map((c) => c.project)).toEqual([whole.project, 'Shop']);
+  });
+
   it('keeps the repository and the name when only the token or board is saved', async () => {
     const store = new ConnectionStore(file(), fakeCrypto());
     await store.load();

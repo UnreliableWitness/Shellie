@@ -46,6 +46,7 @@ import {
   conflictOf,
   writeReady,
   writeTarget,
+  projectBrainOf,
   NEWER_AGENT_WORDS,
   type BrainOptions,
 } from '../../shared/brain';
@@ -536,7 +537,10 @@ export type BrainHandlerDeps = {
    * screens' check and save), removed again by `forget`, and the repositories handed to the fetch queue. Absent: the
    * join goes as before (the project connected first).
    */
-  projectJoin?: Pick<JoinProjectDeps, 'connection' | 'forget' | 'fetch'>;
+  projectJoin?: Pick<
+    JoinProjectDeps,
+    'connection' | 'forget' | 'rename' | 'fetch'
+  >;
   /**
    * The connect screens' GitHub sign-in (`github:connect:*`): the join screen signs in for a GitHub tracker with it,
    * and its token, which never leaves main, makes the page's connection. Absent in tests.
@@ -585,6 +589,7 @@ const JoinChoiceSchema = z
     leaveOut: IdentitiesSchema,
     joinKey: z.string().max(100).optional(),
     seen: z.string().max(200).optional(),
+    replaces: z.string().min(1).max(200).optional(),
   })
   .strict();
 const ARCHIVED =
@@ -1380,6 +1385,14 @@ export function createBrainHandlers(
       const name = patch.name?.trim();
       if (patch.name !== undefined && !name)
         throw new Error('A brain needs a name');
+      if (
+        patch.archived === false &&
+        b.archived &&
+        projectBrainOf(d.brains.list(), b.connectionId, b.project)
+      )
+        throw new Error(
+          'This project has a brain already. Archive that one first.',
+        );
       if (patch.wiki !== undefined) {
         const wiki = WikiChoiceSchema.nullable().parse(patch.wiki);
         await mayFollow(b, wiki);
@@ -2192,11 +2205,18 @@ export function createBrainHandlers(
             )
           : takeOver(d.git, dir, me, now());
       }),
-    'brain:previewJoin': async (link, pat, signInForTracker, joinKey) => {
+    'brain:previewJoin': async (
+      link,
+      pat,
+      signInForTracker,
+      joinKey,
+      connectionId,
+    ) => {
       rememberRepoOf(link);
       const p = await previewJoin(joinDeps, link, {
         pat,
         joinKey: z.string().max(100).optional().parse(joinKey),
+        connectionId: z.string().max(200).optional().parse(connectionId),
         signInForTracker: trackerSignIn(
           SignInForTrackerSchema.parse(signInForTracker),
           false,
@@ -2240,6 +2260,7 @@ export function createBrainHandlers(
       }
       d.event('brain.join', { via: from, outcome: 'joined' });
       d.remember([b.name, b.path]);
+      if (choice?.replaces) changed(choice.replaces);
       changed(b.id);
       return view(b);
     },

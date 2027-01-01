@@ -43,6 +43,28 @@ describe('BrainStore', () => {
     await s.remove('b1');
     expect(s.list()).toHaveLength(1);
   });
+  it('joins a brain in the place of another in one write, and puts it back', async () => {
+    const s = new BrainStore(file);
+    await s.load();
+    await s.add(brain('mine', 'web'));
+    await s.add({ ...brain('else', 'web'), connectionId: 'c2' });
+    const undo = await s.join(brain('team', 'Shop'), {
+      archives: 'mine',
+      renames: true,
+    });
+    const seen = () => s.list().map((b) => [b.id, b.project, b.archived]);
+    expect(seen()).toEqual([
+      ['mine', 'Shop', true],
+      ['else', 'web', false],
+      ['team', 'Shop', false],
+    ]);
+    await undo();
+    expect(seen()).toEqual([
+      ['mine', 'web', false],
+      ['else', 'web', false],
+    ]);
+  });
+
   it('reads a brains.json written before the picture pass with no pass', async () => {
     await fs.writeFile(
       file,
