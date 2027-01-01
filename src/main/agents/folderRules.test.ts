@@ -141,10 +141,13 @@ describe('judge', () => {
     });
   });
 
-  it('writes beside a closed name, and reads what is closed for writing', async () => {
+  it('writes beside a closed name, and reads what is closed for writing, but for git’s own', async () => {
     expect((await judge(edits, 'write', '.gitignore')).ok).toBe(true);
     expect((await judge(edits, 'write', '.git/../b.txt')).ok).toBe(true);
-    expect((await judge(edits, 'read', '.git/config')).ok).toBe(true);
+    const npm = { ...edits, neverWrite: ['.npmrc'] };
+    expect((await judge(npm, 'write', '.npmrc')).ok).toBe(false);
+    expect((await judge(npm, 'read', '.npmrc')).ok).toBe(true);
+    expect((await judge(edits, 'read', '.git/config')).ok).toBe(false);
   });
 
   it('looks for a closed name below the folder, not above it', async () => {

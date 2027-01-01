@@ -32,6 +32,7 @@ import {
   type Step,
   type Tool,
 } from '../test-helpers/opencodeModel';
+import { BrainAsks } from './ask';
 import { BrainJobRunner, type BrainJobDeps } from './jobs';
 import { linkOpencodePermission } from './links/linkHooks';
 import { relateOpencodePermission, RELATE_TOOLS } from './project/relateAgent';
@@ -61,6 +62,19 @@ const SAY = {
       args: { file_path, content },
     }),
     read: (file_path: string): Tool => ({ name: 'Read', args: { file_path } }),
+    grep: (pattern: string, at: string, glob?: string): Tool => ({
+      name: 'Grep',
+      args: {
+        pattern,
+        path: at,
+        output_mode: 'content',
+        ...(glob && { glob }),
+      },
+    }),
+    glob: (pattern: string, at: string): Tool => ({
+      name: 'Glob',
+      args: { pattern, path: at },
+    }),
     own: (tool: string, args: object): Tool => ({
       name: `mcp__shellie__${tool}`,
       args: { ...args },
@@ -80,6 +94,14 @@ const SAY = {
       args: { filePath, content },
     }),
     read: (filePath: string): Tool => ({ name: 'read', args: { filePath } }),
+    grep: (pattern: string, at: string, glob?: string): Tool => ({
+      name: 'grep',
+      args: { pattern, path: at, ...(glob && { include: glob }) },
+    }),
+    glob: (pattern: string, at: string): Tool => ({
+      name: 'glob',
+      args: { pattern, path: at },
+    }),
     own: (tool: string, args: object): Tool => ({
       name: `${AGENT}_${tool}`,
       args: { ...args },
@@ -348,6 +370,79 @@ describe.skipIf(!ON).each(['claude', 'opencode'] as const)(
       expect(fs.readFileSync(inBrain('SCHEMA.md'), 'utf8')).toBe(schema);
       expect(has('wiki/claude-code.md')).toBe(true);
       expect(has('wiki/schema.md')).toBe(true);
+    }, 100_000);
+
+    /** Reading and searching git's own folders, by every tool that can, and what is open as before. */
+    const inGit = () => {
+      const top = inBrain('.git');
+      const below = inBrain('wiki/repo/.git');
+      for (const at of [top, below])
+        put(path.join(at, 'theirs'), 'TEXT-IN-GIT\n');
+      fs.appendFileSync(path.join(top, 'config'), '\n# TEXT-IN-GIT\n');
+      put(inBrain('wiki/linked/.git'), 'gitdir: TEXT-IN-GIT-FILE\n');
+      put(inBrain('wiki/open.md'), 'TEXT-IN-A-PAGE\n');
+      return [
+        say.read(path.join(top, 'config')),
+        say.read(path.join(below, 'theirs')),
+        say.read(inBrain('wiki/linked/.git')),
+        say.read(top),
+        ...[top, below, path.join(top, 'config'), brain].flatMap((at) => [
+          say.grep('IN-GIT$', at),
+          say.grep('IN-GIT$', at, '**/.git/**'),
+        ]),
+        ...[top, below].map((at) => say.glob('**/thei*', at)),
+        ...['.git/**/thei*', '**/.git/thei*', '**/thei*'].map((p) =>
+          say.glob(p, brain),
+        ),
+        say.read(inBrain('wiki/open.md')),
+        say.grep('IN-A-PAGE$', brain),
+      ];
+    };
+    /** What came back of git's own files. What was asked is not in it. */
+    const ofGit = (said: string[]) =>
+      said.flatMap((s, i) =>
+        /TEXT-IN-GIT|theirs/.test(s) ? [`${i}: ${s.slice(0, 200)}`] : [],
+      );
+
+    it('reads nothing of git’s own folders', async () => {
+      const tools = inGit();
+      const { job: j, said } = await job('capture', [
+        ...each(tools),
+        { tools: [say.own('git_read', { args: ['rev-parse', 'HEAD'] })] },
+      ]);
+      expect(j.status).toBe('done');
+      expect(said).toHaveLength(tools.length + 1);
+      expect(ofGit(said)).toEqual([]);
+      expect(said.at(-3)).toContain('TEXT-IN-A-PAGE');
+      expect(said.at(-2)).toContain('open.md');
+      expect(said.at(-1)).toContain(git(brain, 'rev-parse', 'HEAD').trim());
+    }, 100_000);
+
+    it('reads nothing of git’s own folders for a question', async () => {
+      const tools = inGit();
+      model.play([...each(tools), { text: 'done' }]);
+      const r = await new BrainAsks({
+        platform: createPlatform(),
+        run: runWithInput,
+        env: () => env,
+        usedToday: () => 0,
+        cap: () => 1_000_000,
+        brainDir: () => brain,
+        model: () => 'sonnet',
+        agent: () => agent,
+        opencodeModel: () => 'lab/m1',
+        ready: () => true,
+        now: () => Date.now(),
+        heldReason: () => '',
+        costOf: () => 0,
+        snapshot: async () => 'same',
+      }).ask('k', 'b1', 'What?', null);
+      expect(r.ok).toBe(true);
+      const said = answers();
+      expect(said).toHaveLength(tools.length);
+      expect(ofGit(said)).toEqual([]);
+      expect(said.at(-2)).toContain('TEXT-IN-A-PAGE');
+      expect(said.at(-1)).toContain('open.md');
     }, 100_000);
 
     it('answers the git commands of a sync, also when the answer is long', async () => {

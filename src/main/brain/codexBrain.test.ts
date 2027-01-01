@@ -98,6 +98,31 @@ describe('what a job may touch in a brain', () => {
       expect(await may('write', p), p).toBe(true);
   });
 
+  it('reads nothing of git’s own folders, and neither does a question', async () => {
+    fs.mkdirSync(path.join(dir, 'wiki/repo/.git'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'wiki/repo/.git/config'), 'x');
+    fs.symlinkSync(
+      path.join(dir, 'wiki/repo/.git'),
+      path.join(dir, 'wiki/linked'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+    for (const rules of [brainCodexRules(dir), askCodexRules(dir)]) {
+      const may = async (p: string) =>
+        (await judge(rules, 'read', path.join(dir, p))).ok;
+      for (const p of [
+        '.git',
+        '.git/config',
+        '.GIT/config',
+        'wiki/repo/.git',
+        'wiki/repo/.git/config',
+        'wiki/linked/config',
+      ])
+        expect(await may(p), p).toBe(false);
+      for (const p of ['.gitignore', 'wiki/git.md', 'wiki/repo/a.md', '.'])
+        expect(await may(p), p).toBe(true);
+    }
+  });
+
   it('leaves the schema and the files of git as they are', async () => {
     const may = async (use: 'read' | 'write' | 'remove', p: string) =>
       (await judge(brainCodexRules(dir), use, path.join(dir, p))).ok;

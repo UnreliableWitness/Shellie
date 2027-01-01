@@ -6,8 +6,8 @@ import { GUARD_PATHS } from '../bots/implement/opencodeGuard';
 import type { runWithInput } from './run';
 
 /**
- * Shellie's own OpenCode plugin for the runs without a person that may write (the builder's has more to look after:
- * `opencodeGuard.ts`). Shellie holds every file to the run's own rules itself.
+ * Shellie's own OpenCode plugin for the runs without a person (the builder's has more to look after: `opencodeGuard.ts`).
+ * Shellie holds every file that is written to the run's own rules itself, and keeps git's own files from being read.
  */
 
 type Rules = Record<string, unknown>;
@@ -30,6 +30,7 @@ export const ShellieWriteGuard = async ({ directory }) => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const o = JSON.parse(fs.readFileSync(path.join(here, 'guard.json'), 'utf8'));
 ${GUARD_PATHS}
+  const READERS = ['read', 'grep', 'glob', 'list'];
   const slashes = (p) => p.replace(/\\/g, '/');
   // OpenCode's own matching, in any letter case: the last rule that fits wins.
   const fits = (text, pattern) =>
@@ -53,6 +54,15 @@ ${GUARD_PATHS}
       if (f === base || !allows('edit', path.relative(base, f))) no('this file is not yours to change');
     }
   };
+  // Git's settings can hold a sign-in. OpenCode has no rule for the folder that a search starts in.
+  const mayRead = (p) => {
+    const given = path.resolve(directory, p);
+    for (const f of both(given)) {
+      const names = (within(base, f) ? path.relative(base, f) : f).split(path.sep);
+      // Windows leaves a dot or a space at the end out, and a colon starts a part of the same file.
+      if (names.some((n) => (posix ? n : n.replace(/(:|[. ]+$).*/, '')) === '.git')) no('these files are git’s own');
+    }
+  };
   return {
     config: async (c) => {
       const lists = Object.values(c.agent ?? {}).map((x) => x?.permission?.edit).filter((x) => x?.[o.lock]);
@@ -61,8 +71,9 @@ ${GUARD_PATHS}
       fs.writeFileSync(path.join(here, 'ready'), '');
     },
     'tool.execute.before': async ({ tool }, { args }) => {
-      if (!WRITERS.includes(tool)) return;
       fresh();
+      if (READERS.includes(tool)) return mayRead(args?.filePath ?? args?.path ?? '.');
+      if (!WRITERS.includes(tool)) return;
       const files = PATCHERS.includes(tool) ? patched(args?.patchText) : [args?.filePath ?? args?.path];
       if (!files) no('the patch cannot be read');
       for (const f of files) typeof f === 'string' ? mayWrite(f) : no('the name of the file is missing');

@@ -16,7 +16,7 @@ import {
 import { gitFolderOf, linksBelow, type Look } from '../agents/gitFolder';
 import { gitTool } from '../agents/gitTool';
 import { rulePaths } from '../agents/claudeOutput';
-import { denyRulesIn } from '../agents/claudeUnattended';
+import { closeGit, denyRulesIn } from '../agents/claudeUnattended';
 import type { PersonRules } from '../agents/opencodePerson';
 import {
   AGENT,
@@ -169,6 +169,7 @@ export async function claudeJobSettings(
             ),
             ...JOB_NEVER_WRITES.flatMap((n) => [`**/${n}`, `**/${n}/**`]),
           ].map((p) => `Edit(${p})`),
+          ...closeGit(),
           ...(await denyRulesIn(dir, env)),
           ...(own?.permissions.deny ?? []),
         ]),

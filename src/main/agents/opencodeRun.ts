@@ -23,7 +23,7 @@ export async function prepareOpencodeRun(
     signal?: AbortSignal;
     /** What the person can do beside removing a plugin. */
     pluginHint?: string;
-    /** What it writes is looked after: false only for runs that cannot write. */
+    /** What it writes is looked after, and that it reads nothing of git's own. */
     guarded: boolean;
     /** The folder is Shellie's own, made fresh: nothing can be in it. */
     skipPlugins?: boolean;

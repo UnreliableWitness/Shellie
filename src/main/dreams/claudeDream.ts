@@ -12,7 +12,7 @@
  */
 
 import { INSTRUCTION_FILES } from '../brain/templates';
-import { CLAUDE_UNATTENDED } from '../agents/claudeUnattended';
+import { CLAUDE_UNATTENDED, closeGit } from '../agents/claudeUnattended';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { BrainModel } from '../../shared/brain';
@@ -99,6 +99,7 @@ export function claudeDreamSettings(
         ...under('Edit', wiki, '/wiki'),
       ],
       deny: [
+        ...closeGit([...work, ...data, ...brain]),
         ...[...work, ...data, ...brain].flatMap((f) => [
           ...[...DREAM_PROTECTED, '.git'].flatMap((n) => [
             `Edit(${f}/**/${n})`,

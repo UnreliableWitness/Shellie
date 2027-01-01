@@ -87,6 +87,18 @@ describe('the rules of a Claude Code dream', () => {
           expect(deny).toContain(`Edit(${f}/**/${at})`);
   });
 
+  it('closes git’s own files to reading, in the brain too', () => {
+    const { deny } = claudeDreamSettings({
+      ...o,
+      brainWorktree: path.join(root, 'brain'),
+    }).permissions;
+    for (const folder of [o.worktree, o.dataDir, path.join(root, 'brain')])
+      for (const f of rulePaths(folder)) {
+        expect(deny).toContain(`Read(${f}/**/.git)`);
+        expect(deny).toContain(`Read(${f}/**/.git/**)`);
+      }
+  });
+
   it('closes what an agent takes as instructions in the pages of the brain, and not in the repo', () => {
     const brainWorktree = path.join(root, 'brain');
     const closed = (f: DreamFolders) =>

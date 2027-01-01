@@ -97,6 +97,38 @@ describe('the guard for what an OpenCode run writes', () => {
       expect(await tries('grep', { path: 'sources' })).toBe('allowed');
     }));
 
+  it('opens nothing of git’s own folders', async () => {
+    fs.mkdirSync(path.join(dir, 'in/.git'), { recursive: true });
+    fs.symlinkSync(
+      path.join(dir, 'in/.git'),
+      path.join(dir, 'wiki/linked'),
+      isWindows ? 'junction' : 'dir',
+    );
+    const own = 'Shellie does not allow this: these files are git’s own';
+    for (const env of [job(), dream()])
+      await inRun(env, async (tries) => {
+        for (const at of [
+          '.git',
+          '.Git/config',
+          'in/.git',
+          path.join(dir, 'in', '.git', 'config'),
+          'wiki/linked',
+          'wiki/../.git/config',
+          path.join(brain, '.git'),
+        ]) {
+          expect([at, await tries('read', { filePath: at })]).toEqual([
+            at,
+            own,
+          ]);
+          for (const tool of ['grep', 'glob', 'list'])
+            expect([at, await tries(tool, { path: at })]).toEqual([at, own]);
+        }
+        for (const at of ['.gitignore', 'wiki/git.md', 'in', '.'])
+          expect(await tries('read', { filePath: at })).toBe('allowed');
+        expect(await tries('grep', { pattern: '.git' })).toBe('allowed');
+      });
+  });
+
   it('keeps a job in its folder', () =>
     inRun(job(), async (tries) => {
       for (const to of ['../x.md', path.join(root, 'else', 'x.md'), '../here'])
