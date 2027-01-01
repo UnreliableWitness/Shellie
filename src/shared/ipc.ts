@@ -1699,6 +1699,16 @@ export type Channels = {
     result: void;
   };
   /**
+   * "Make the first commit": when the repository still has no commit, one with a README that holds the project's name
+   * is pushed with the connection's sign-in, never forced; then it is fetched as `project:fetch` does. Somebody
+   * pushed meanwhile: only the fetch. The server did not take it: the fetch ends `failed` with the reason
+   * `no-first-commit`. Refused as `project:fetch` refuses.
+   */
+  'project:firstCommit': {
+    args: [connectionId: string, identity: string];
+    result: void;
+  };
+  /**
    * Stops a repository's fetch that waits or runs: it ends `cancelled` and leaves no folder. A fetch already being
    * registered (git is done) is not stopped: it ends `done`.
    */

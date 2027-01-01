@@ -346,7 +346,7 @@ describe('fetchRepository', () => {
       expect(r).toEqual({
         ok: false,
         reason: 'empty',
-        message: 'kwito is empty. Push a first commit, then try again.',
+        message: 'Nobody has made a commit in it yet.',
       });
       expect(existsSync(folder)).toBe(false);
       expect(leftovers(repos)).toEqual([]);

@@ -139,6 +139,46 @@ describe('BrainProject: fetching', () => {
     ]);
   });
 
+  it('an empty repository that is not here can get its first commit', async () => {
+    const user = userEvent.setup();
+    const t = setup(projectView({ repositories: [notHere] }), {
+      'project:firstCommit': () => undefined,
+    });
+    const api = await card('api');
+    await t.push({
+      [API]: { state: 'failed', reason: 'empty', message: 'No commit yet.' },
+    });
+    expect(
+      within(api).getByText(/No commit yet\. Shellie can make the first one/),
+    ).toBeVisible();
+    const again = { name: 'Try again to download api' };
+    expect(within(api).getByRole('button', again)).toBeVisible();
+    await user.click(
+      within(api).getByRole('button', {
+        name: 'Make the first commit in api',
+      }),
+    );
+    expect(callsOf(t.fake.calls, 'project:firstCommit')).toEqual([['c1', API]]);
+    expect(t.actions()).toEqual(['project-first-commit']);
+    await t.push({
+      [API]: { state: 'fetching', step: 'first-commit', percent: null },
+    });
+    expect(within(api).getByText('Making the first commit')).toBeVisible();
+  });
+
+  it('a folder of the person’s own is not offered a first commit', async () => {
+    useStore.setState({ repos: [ownRepo()] });
+    const t = setup(projectView({ repositories: [web] }));
+    const own = await card('web');
+    await t.push({
+      [WEB]: { state: 'failed', reason: 'empty', message: 'No commit yet.' },
+    });
+    expect(within(own).getByText('No commit yet.')).toBeVisible();
+    expect(
+      within(own).queryByRole('button', { name: /first commit/ }),
+    ).toBeNull();
+  });
+
   it('counts the fetches that wait or run in one quiet line', async () => {
     const t = setup(
       projectView({

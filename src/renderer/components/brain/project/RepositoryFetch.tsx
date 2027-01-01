@@ -1,12 +1,18 @@
 import { useState } from 'react';
 import { errorMessage } from '../../../../shared/errors';
-import type { FetchState, FetchStep } from '../../../../shared/projectFetch';
+import {
+  FIRST_COMMIT_OFFER,
+  isStillEmpty,
+  type FetchState,
+  type FetchStep,
+} from '../../../../shared/projectFetch';
 import { workWords, type KeepCheck } from '../../../../shared/workAtRisk';
 import { api } from '../../../api';
 import { ConfirmBar } from '../../ui/ConfirmBar';
 import { trackBrain } from '../brainActions';
 
 const STEP_WORDS: Record<FetchStep, string> = {
+  'first-commit': 'Making the first commit',
   connecting: 'Connecting',
   receiving: 'Downloading',
   'checking-out': 'Writing the files',
@@ -14,7 +20,7 @@ const STEP_WORDS: Record<FetchStep, string> = {
 
 /**
  * A repository's fetch, on its card in the Project view and on its row of the join screen: for one that is not on this computer, Fetch, then its step and percentage with Cancel,
- * or why it failed with Try again; for the person's own folder (`keep`), "Let Shellie keep it", which asks in place
+ * or why it failed with Try again (an empty one also with Make the first commit); for the person's own folder (`keep`), "Let Shellie keep it", which asks in place
  * first and names the work Shellie's copy will not have. What a finished fetch said (`note`) shows as one quiet line.
  */
 export function RepositoryFetch({
@@ -56,6 +62,10 @@ export function RepositoryFetch({
 }) {
   const verb = download ? 'Download' : 'Fetch';
   const ing = download ? 'downloading' : 'fetching';
+  // Never for the person's own folder (`!notHere`): it may hold commits that were not pushed yet.
+  const firstCommit = notHere && isStillEmpty(state);
+  const offered =
+    firstCommit && state?.state === 'failed' && state.reason === 'empty';
   const look = primary ? 'btn btn-primary btn-sm' : 'btn btn-sm';
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState<KeepCheck | 'reading' | null>(null);
@@ -121,7 +131,7 @@ export function RepositoryFetch({
   const tryAgain = (
     <button
       type="button"
-      className={look}
+      className={offered ? 'btn btn-sm' : look}
       disabled={busy}
       aria-label={`Try again to ${verb.toLowerCase()} ${name}`}
       onClick={() => {
@@ -219,7 +229,29 @@ export function RepositoryFetch({
       case 'failed':
         return (
           <>
-            <span className="brain-error small">{state.message}</span>
+            {offered ? (
+              <span className="muted small">
+                {state.message} {FIRST_COMMIT_OFFER}
+              </span>
+            ) : (
+              <span className="brain-error small">{state.message}</span>
+            )}
+            {firstCommit && (
+              <button
+                type="button"
+                className={offered ? 'btn btn-primary btn-sm' : 'btn btn-sm'}
+                disabled={busy}
+                aria-label={`Make the first commit in ${name}`}
+                onClick={() => {
+                  trackBrain('project-first-commit');
+                  void call(() =>
+                    api().invoke('project:firstCommit', connectionId, identity),
+                  );
+                }}
+              >
+                Make the first commit
+              </button>
+            )}
             {tryAgain}
             {notHere && leaveOutButton}
           </>

@@ -273,15 +273,57 @@ it('remembers that it is not finished until it is left on purpose', async () => 
   });
 });
 
-it('an empty repository is not told to start over', async () => {
-  open({
-    [API]: {
-      state: 'failed',
-      reason: 'empty',
-      message: 'orders-api is empty. Push a first commit, then try again.',
-    },
+const EMPTY: FetchState = {
+  state: 'failed',
+  reason: 'empty',
+  message: 'Nobody has made a commit in it yet.',
+};
+
+it('an empty repository: Shellie makes the first commit on the click, and the other ways stay', async () => {
+  const { sent, goes } = open(
+    { [API]: EMPTY, [APP]: half },
+    { 'project:firstCommit': () => undefined },
+  );
+  expect(await screen.findByText('orders-api is still empty')).toBeVisible();
+  expect(row('orders-api')).not.toHaveTextContent('from the beginning');
+  expect(row('orders-api')).toHaveTextContent(
+    'Nobody has made a commit in it yet. Shellie can make the first one: a README with the project’s name.',
+  );
+  expect(button('Try again')).not.toHaveClass('btn-primary');
+  expect(button('Use a folder I have')).toBeVisible();
+  expect(sent('project:firstCommit')).toEqual([]);
+  const make = button('Make the first commit')!;
+  expect(make).toHaveClass('btn-primary');
+  await userEvent.click(make);
+  expect(sent('project:firstCommit')).toEqual([['new', API]]);
+  await goes({
+    [API]: { state: 'fetching', step: 'first-commit', percent: null },
     [APP]: half,
   });
-  expect(await screen.findByText('orders-api is not here')).toBeVisible();
-  expect(row('orders-api')).not.toHaveTextContent('from the beginning');
+  expect(
+    screen.getByText('Making the first commit in orders-api'),
+  ).toBeVisible();
+});
+
+it('a first commit the server did not take: what to do, and Try again first', async () => {
+  open({
+    [API]: done('orders-api'),
+    [APP]: {
+      state: 'failed',
+      reason: 'no-first-commit',
+      message: 'Your sign-in may not write to orders-app. Do this.',
+    },
+  });
+  expect(await screen.findByText('orders-app is still empty')).toBeVisible();
+  expect(row('orders-app')).toHaveTextContent(
+    'may not write to orders-app. Do',
+  );
+  expect(row('orders-app')).not.toHaveTextContent('Shellie can make');
+  expect(button('Try again')).toHaveClass('btn-primary');
+  expect(button('Make the first commit')).not.toHaveClass('btn-primary');
+  expect(
+    await screen.findByText(
+      'One repository is still empty. You can start with the other.',
+    ),
+  ).toBeVisible();
 });

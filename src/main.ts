@@ -242,6 +242,7 @@ import { DocsWatcher } from './main/docs/DocsWatcher';
 import { GitDirWatcher } from './main/review/GitDirWatcher';
 import { registerIpc } from './main/ipc/register';
 import { FetchQueue } from './main/projects/FetchQueue';
+import { makeFirstCommit } from './main/projects/firstCommit';
 import { fetchRepository } from './main/projects/fetchRepository';
 import { createProjectHandlers } from './main/projects/projectHandlers';
 import { ownRepositoryItems } from './main/projects/addProject';
@@ -2636,6 +2637,12 @@ async function boot(): Promise<void> {
       now: () => new Date(),
     });
     void ownPages.retry();
+    const projectAuth = (connectionId: string) =>
+      createGitAuth({
+        connections: authConnections,
+        token: authToken,
+        connectionIdFor: () => connectionId,
+      });
     fetchQueue = new FetchQueue({
       root: userData,
       file: path.join(userData, 'project-fetches.json'),
@@ -2643,16 +2650,14 @@ async function boot(): Promise<void> {
         fetchRepository(
           {
             git,
-            auth: createGitAuth({
-              connections: authConnections,
-              token: authToken,
-              connectionIdFor: () => connectionId,
-            }),
+            auth: projectAuth(connectionId),
             isRegistered: (folder) =>
               repos.list().some((r) => samePath(r.path, folder)),
           },
           o,
         ),
+      firstCommit: (connectionId, o) =>
+        makeFirstCommit({ git, auth: projectAuth(connectionId) }, o),
       addManaged: async (folder, connectionId, o) => {
         const repo = await repos.addManaged(folder, connectionId, o);
         broadcast('repos:changed', repos.list());

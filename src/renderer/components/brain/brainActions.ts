@@ -85,12 +85,13 @@ export type BrainAction =
   | 'project-leave-out'
   | 'project-propose-again'
   /**
-   * The Project view's fetches: Fetch on a repository that is not here, Cancel, Try again, "Let Shellie keep it" (the
+   * The Project view's fetches: Fetch on a repository that is not here, Cancel, Try again, Make the first commit, "Let Shellie keep it" (the
    * question opened) and its confirm. Never which repository.
    */
   | 'project-fetch'
   | 'project-fetch-cancel'
   | 'project-fetch-again'
+  | 'project-first-commit'
   | 'project-keep'
   | 'project-keep-confirm'
   /**

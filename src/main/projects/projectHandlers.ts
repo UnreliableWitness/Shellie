@@ -37,7 +37,10 @@ type ProjectChannel = Exclude<
 export type ProjectHandlers = Pick<Handlers, ProjectChannel>;
 
 export type ProjectHandlerDeps = {
-  queue: Pick<FetchQueue, 'fetch' | 'cancel' | 'states' | 'keep'>;
+  queue: Pick<
+    FetchQueue,
+    'fetch' | 'firstCommit' | 'cancel' | 'states' | 'keep'
+  >;
   /** What "Let Shellie keep it" reads. */
   keep: {
     /** The data folder: a folder inside `<root>/workspaces` is Shellie's already. */
@@ -169,6 +172,31 @@ export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
       );
     return { ok: true, repo, item };
   };
+  /** What to fetch for each identity, from the pages and what the project began with; one that neither names is refused. */
+  const itemsOf = async (
+    id: string,
+    asked: readonly string[],
+  ): Promise<FetchItem[]> => {
+    const started = new Map(
+      (d.ownRepositories?.(id) ?? []).map((i) => [i.identity, i]),
+    );
+    const dir = d.brainDirOf(id);
+    if (!dir && asked.some((identity) => !started.has(identity)))
+      throw new Error('This project has no brain on this computer.');
+    const named = dir ? await pageItems(dir) : new Map<string, FetchItem>();
+    const items: FetchItem[] = [];
+    for (const identity of asked) {
+      const page = named.get(identity);
+      const own = started.get(identity);
+      const item = own ? { ...own, ...page } : page;
+      if (!item)
+        throw new Error(
+          'A repository to fetch has no page in the project’s brain.',
+        );
+      items.push(item);
+    }
+    return items;
+  };
   return {
     'project:keepCheck': async (connectionId, repoId): Promise<KeepCheck> => {
       const k = await keepable(
@@ -203,26 +231,15 @@ export function createProjectHandlers(d: ProjectHandlerDeps): ProjectHandlers {
     },
     'project:fetch': async (connectionId, identities) => {
       const id = IdSchema.parse(connectionId);
-      const asked = IdentitiesSchema.parse(identities);
-      const started = new Map(
-        (d.ownRepositories?.(id) ?? []).map((i) => [i.identity, i]),
+      await d.queue.fetch(
+        id,
+        await itemsOf(id, IdentitiesSchema.parse(identities)),
       );
-      const dir = d.brainDirOf(id);
-      if (!dir && asked.some((identity) => !started.has(identity)))
-        throw new Error('This project has no brain on this computer.');
-      const named = dir ? await pageItems(dir) : new Map<string, FetchItem>();
-      const items: FetchItem[] = [];
-      for (const identity of asked) {
-        const page = named.get(identity);
-        const own = started.get(identity);
-        const item = own ? { ...own, ...page } : page;
-        if (!item)
-          throw new Error(
-            'A repository to fetch has no page in the project’s brain.',
-          );
-        items.push(item);
-      }
-      await d.queue.fetch(id, items);
+    },
+    'project:firstCommit': async (connectionId, identity) => {
+      const id = IdSchema.parse(connectionId);
+      const [item] = await itemsOf(id, [IdentitySchema.parse(identity)]);
+      await d.queue.firstCommit(id, item);
     },
     'project:fetchCancel': async (connectionId, identity) =>
       d.queue.cancel(
@@ -324,6 +341,7 @@ export function noProjectHandlers(): ProjectHandlers {
   };
   return {
     'project:fetch': no,
+    'project:firstCommit': no,
     'project:fetchCancel': no,
     'project:fetchStates': no,
     'project:keepCheck': no,
