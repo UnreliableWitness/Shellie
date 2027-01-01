@@ -2314,21 +2314,22 @@ button.item-bot-says:hover .item-bot-text {
   color: var(--link);
   text-decoration: underline;
 }
-.item-bot-says > svg {
-  flex: none;
-  color: var(--muted);
+/* The bot's face keeps its own colours: how it goes is a ring around it. */
+.item-bot-says > .bot-face-icon {
+  margin: 2px;
+  border-radius: 4px;
 }
-.item-bot-says.is-busy > svg {
-  color: var(--accent);
+.item-bot-says.is-busy > .bot-face-icon {
+  box-shadow: 0 0 0 2px var(--accent);
 }
-.item-bot-says.is-yours > svg {
-  color: var(--warn);
+.item-bot-says.is-yours > .bot-face-icon {
+  box-shadow: 0 0 0 2px var(--warn);
 }
-.item-bot-says.is-failed > svg {
-  color: var(--red);
+.item-bot-says.is-failed > .bot-face-icon {
+  box-shadow: 0 0 0 2px var(--red);
 }
-.item-bot-says.is-done > svg {
-  color: var(--green);
+.item-bot-says.is-done > .bot-face-icon {
+  box-shadow: 0 0 0 2px var(--green);
 }
 .item-bot-text {
   min-width: 0;

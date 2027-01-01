@@ -10,4 +10,3 @@ The owner asked on 2027-01-01 to bring the last pictures in line with the looks 
 ## Known gaps
 
 - GitHub has no way to upload the social preview by itself: a person puts `social-preview.jpg` in Settings › Social preview.
-- In the menu beside Start, a bot has a line icon and not its tile.
