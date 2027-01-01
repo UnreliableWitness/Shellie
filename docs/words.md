@@ -7,7 +7,7 @@ The story these words serve is at the top of `CLAUDE.md`.
 
 | Word | Means | Not |
 | --- | --- | --- |
-| project | What a team works on: one tracker project, or one GitHub repository, with its brain, repositories and bots. | workspace (that is a task's checkout) |
+| project | What a team works on: one tracker project, or one or several GitHub repositories of one owner, with its brain and bots. | workspace (that is a task's checkout) |
 | My work | The page Shellie opens on: what needs you, your tasks and pull requests, across every project. | Home (that is a project's), dashboard |
 | Home | A project's page with what goes on in it: the line, sprint, brains, bots, repositories. It defines nothing. A brain has a Home tab of its own. | Overview, Project page |
 | the line | A project's work from item to merged, in five stages: to size, sized, being built, in review, merged. | pipeline (that is a build in Azure DevOps), board |
