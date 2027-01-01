@@ -9,9 +9,7 @@ Shellie records every request the coding agents on your computer make to a model
 
 Shellie takes the customer from the connection: the Azure DevOps organization or the GitHub owner.
 
-![The cost report for December, grouped by customer: a total of 84.27 euros, 61 person hours, 48 agent hours and 3,120 requests, and a row per customer with its tasks, requests, hours, share and cost. Three export buttons stand at the top right.](https://raw.githubusercontent.com/UnreliableWitness/Shellie/main/docs/screenshots/cost.png)
-
-The picture is from an earlier version, in which the page was called Cost.
+![The tab What it cost of AI and cost: the report for January, grouped by customer, with a total of 84.27 euros, 61 person hours, 67.3 agent hours and 3,120 requests. Below it a line that splits the cost over people's tasks, bots, dreams and the brain, and a row per customer. Three export buttons stand at the top right.](https://raw.githubusercontent.com/UnreliableWitness/Shellie/main/docs/screenshots/cost.png)
 
 ### What the figures mean
 

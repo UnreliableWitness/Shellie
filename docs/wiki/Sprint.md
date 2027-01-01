@@ -1,6 +1,6 @@
 The Sprint page shows the work items of a sprint in backlog order, with the time spent against the estimate and a **Start** button on each item. Use it to pick your next piece of work and to see how the sprint stands.
 
-![A sprint with work items nested under two parents. The columns are Title, State, Assigned to, Remaining work, Spent / est. with a bar, and Task. Items with an open task show their cost, the others a Start button](https://raw.githubusercontent.com/UnreliableWitness/Shellie/main/docs/screenshots/sprint.png)
+![A sprint with work items nested under two parents. The columns are Title, State, Assigned to, Remaining work, Spent / est. with a bar, and Task. Items with an open task show their cost, one says that the Implementer is done, and the others have a Start button with a menu beside it](https://raw.githubusercontent.com/UnreliableWitness/Shellie/main/docs/screenshots/sprint.png)
 
 ## Start an item
 

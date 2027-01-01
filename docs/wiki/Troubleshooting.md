@@ -73,7 +73,7 @@ A file named `<name>.corrupt-<number>` in Shellie's data folder means that Shell
 
 ## Ask for help
 
-[Open an issue](https://github.com/UnreliableWitness/Shellie/issues/new/choose) with what you did, what you saw and your version of Shellie. Issues are public. Leave out names of customers, tokens, and crash dumps, which can hold secrets.
+[Open an issue](https://github.com/UnreliableWitness/Shellie/issues/new/choose) with what you did, what you saw and your version of Shellie. Issues are public. Leave out names of customers, tokens, and crash dumps, which can hold secrets. Report a weak spot in the security privately, as [SECURITY.md](https://github.com/UnreliableWitness/Shellie/blob/main/SECURITY.md) says.
 
 ## See also
 

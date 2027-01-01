@@ -1,6 +1,6 @@
 A bot is an [agent](Coding-agents) with one small job that Shellie starts by itself, such as reading each new pull request. Use bots for work that comes back every day and that you would otherwise forget or do late. This page explains how all bots work; [Built-in bots](Built-in-bots) says what each one does.
 
-![The Bots page of a project. At the top it says that bots are on, on this computer, with the runs and cost of the last 7 days and a Pause all button. Under Needs you, the Brain keeper proposes a change to a page, with Accept, Edit first and Decline. Below it is the table of the project's bots: what each starts on, its agent, its state, its runs and its cost.](https://raw.githubusercontent.com/UnreliableWitness/Shellie/main/docs/screenshots/bots.png)
+![The Bots page of a project. At the top it says that bots are on, on this computer, with the runs and cost of the last 7 days and a Pause all button. Below it is the table of the project's bots, from the Implementer to the Wiki keeper: what each starts on, its agent, its state, its runs and its cost.](https://raw.githubusercontent.com/UnreliableWitness/Shellie/main/docs/screenshots/bots.png)
 
 ## What to know first
 

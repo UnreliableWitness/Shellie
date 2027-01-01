@@ -1,6 +1,6 @@
 Shellie measures the time that you and your agents work on each task. The **Week** page shows it per day, so you can fill in your timesheet. It covers every project on this computer.
 
-![A week from Monday to Sunday as seven columns. Monday and Tuesday hold coloured cards, one per task, each with its hours and title; the other days say none](https://raw.githubusercontent.com/UnreliableWitness/Shellie/main/docs/screenshots/week.png)
+![A week from Monday to Sunday as seven columns. Monday to Friday hold coloured blocks, one per task, each with its hours and title, and a total above each day; the weekend says none](https://raw.githubusercontent.com/UnreliableWitness/Shellie/main/docs/screenshots/week.png)
 
 ## Fill in your timesheet
 

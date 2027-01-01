@@ -28,7 +28,7 @@ Free and open source · signed installers · updates itself
 ## See it work
 
 <p align="center">
-  <img src="docs/screenshots/tour.gif" alt="A task in Shellie: the sprint, then Claude Code reads the work item, finds in the project's brain that the carrier allows five minutes and not fifteen, and changes the code; then the diff with a review comment, then what it cost" width="100%" />
+  <img src="docs/screenshots/tour.gif" alt="A task in Shellie: Start in the sprint, the workspace being set up, then Claude Code reads the work item, finds in the project's brain that the carrier allows five minutes and not fifteen, and changes the code; then the diff with a review comment, then what it cost" width="100%" />
 </p>
 
 The work item asked for a 15 minute cache. The contract with the carrier says 5. The agent knew, because the project's
@@ -117,7 +117,7 @@ A brain is a plain git folder of Markdown. It is yours, on your machine, and rea
 </table>
 
 <p align="center">
-  <img src="docs/screenshots/bots.png" alt="The Bots page: a change to the brain waiting for a yes or no, and the project's bots with their runs and cost" width="100%" />
+  <img src="docs/screenshots/bots.png" alt="The Bots page: the project's bots, what each starts on, its agent, and its runs and cost" width="100%" />
 </p>
 
 They run on your own computer, on the agent and model you choose (Claude Code, OpenCode or Codex), and you see what each
@@ -141,7 +141,7 @@ themselves and you can take each one back; Shellie asks you first when one would
 another system. The next task and the bots start from them as ideas, not as orders.
 
 <p align="center">
-  <img src="docs/screenshots/dream.png" alt="A dream's result: a proposed rule that money is always in cents, two quotes it comes from, and the file it adds" width="100%" />
+  <img src="docs/screenshots/dream.png" alt="The Dreams tab: a proposed way of working in three steps, with Keep it, Change the words first and Leave it out" width="100%" />
 </p>
 
 ## A bill you can explain
@@ -279,7 +279,7 @@ Shellie's issues are triaged, implemented, reviewed, fixed and merged by agents 
 ([how that works](docs/agents.md)), and new versions ship up to twice a day. Every change has a note that says what it
 does, what was checked and what was not: [docs/changes](docs/changes).
 
-**Found a bug or miss something?** [Open an issue](https://github.com/UnreliableWitness/Shellie/issues/new/choose). If Shellie saves you a stash today,
+**Found a bug or miss something?** [Open an issue](https://github.com/UnreliableWitness/Shellie/issues/new/choose). A weak spot in the security? [Tell it privately](SECURITY.md). If Shellie saves you a stash today,
 [give it a star](https://github.com/UnreliableWitness/Shellie) so others find it.
 
 <details>
