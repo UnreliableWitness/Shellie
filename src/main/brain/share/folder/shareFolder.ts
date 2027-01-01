@@ -297,6 +297,7 @@ async function share(
     ...(connection.github?.repository && {
       repository: connection.github.repository,
     }),
+    projectId: b.projectId ?? randomUUID(),
   };
   const changes = path.join(target, CHANGES_DIR);
   const own = path.join(changes, installDir);
@@ -368,7 +369,10 @@ async function share(
         },
       };
       writing = false;
-      await d.brains.patch(b.id, { sharing: record });
+      await d.brains.patch(b.id, {
+        sharing: record,
+        projectId: origin.projectId,
+      });
     } catch (e) {
       // the store keeps in memory what it could not save
       if (d.brains.get(b.id)?.sharing)

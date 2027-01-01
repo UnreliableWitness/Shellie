@@ -1138,6 +1138,7 @@ async function joinAs(
         name: origin.name,
         connectionId: connection.id,
         project,
+        projectId: origin.projectId,
         path: dir,
         ...sharedWiki(shared, await readConfluenceFile(dir)),
         templatesVersion: shared?.templatesVersion ?? 0,

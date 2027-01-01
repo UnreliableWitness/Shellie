@@ -207,6 +207,8 @@ export const OriginSchema = z.object({
   board: z.number().int().positive().optional().catch(undefined),
   /** The repository the GitHub project was made from; a brain from before 2026-12-31 has none. */
   repository: z.string().min(1).optional().catch(undefined),
+  /** The project's own id, the same on every computer (`Brain.projectId`); a brain shared before 2027 has none. */
+  projectId: z.string().min(1).optional().catch(undefined),
 });
 export type Origin = z.infer<typeof OriginSchema>;
 

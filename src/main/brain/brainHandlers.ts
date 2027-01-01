@@ -1332,6 +1332,8 @@ export function createBrainHandlers(
         name,
         connectionId: input.connectionId,
         project: input.project,
+        // A folder that is a shared brain already is that project's.
+        projectId: (await readOrigin(dir))?.projectId ?? randomUUID(),
         path: dir,
         ...wikiFields(wiki),
         templatesVersion,

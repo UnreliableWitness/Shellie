@@ -332,6 +332,25 @@ describe('brain handlers', () => {
     expect(made).toEqual([v.id]);
   });
 
+  it('create gives the brain an id of its own, and a brain folder keeps the one it was shared with', async () => {
+    const v = await h['brain:create'](NEW);
+    const id = brains.get(v.id)?.projectId;
+    expect(id).toEqual(expect.any(String));
+    const again = await h['brain:create']({ ...NEW, path: v.path });
+    expect(brains.get(again.id)?.projectId).not.toBe(id);
+    await writeOrigin(v.path, {
+      format: 1,
+      organizationUrl: 'https://github.com/acme',
+      project: 'Shop',
+      name: 'Shop',
+      keeper: { installId: 'i', name: 'Ann' },
+      sharedAt: '2027-01-01T09:00:00.000Z',
+      projectId: 'p-1',
+    });
+    const shared = await h['brain:create']({ ...NEW, path: v.path });
+    expect(brains.get(shared.id)?.projectId).toBe('p-1');
+  });
+
   it('create scaffolds a brain under userData and lists it', async () => {
     const v = await h['brain:create'](NEW);
     expect(v.path).toBe(path.join(userData, 'brains', v.id));

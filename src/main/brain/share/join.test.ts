@@ -32,7 +32,13 @@ import { taskBrainOf } from '../context';
 import { LeftOutStore } from '../project/leftOutStore';
 import { scaffoldBrain } from '../scaffold';
 import { writeConfluenceFile } from './confluenceFile';
-import { readMembers, upsertMember, writeOrigin, writeShared } from './files';
+import {
+  readMembers,
+  readOrigin,
+  upsertMember,
+  writeOrigin,
+  writeShared,
+} from './files';
 import {
   discoverCustomerBrains,
   joinBrain,
@@ -415,6 +421,20 @@ describe('joinBrain', () => {
     expect((await git.run(b.path, ['status', '--porcelain'])).trim()).toBe('');
     // The sync pushes it; the join itself does not.
     expect(await serverFile('brain/members.json')).not.toContain('install-2');
+  });
+
+  it('keeps the id the brain was shared with, and joins one from before ids', async () => {
+    const old = await joinBrain(deps(), companyLink, {});
+    expect(old.projectId).toBeUndefined();
+    await brains.remove(old.id);
+    const keeper = path.join(root, 'keeper');
+    const origin = await readOrigin(keeper);
+    if (!origin) throw new Error('no origin');
+    await writeOrigin(keeper, { ...origin, projectId: 'p-1' });
+    await git.run(keeper, ['commit', '-q', '-am', 'Brain: id']);
+    await git.run(keeper, ['push', '-q', 'origin', 'HEAD:main']);
+    const b = await joinBrain(deps(), companyLink, {});
+    expect(b.projectId).toBe('p-1');
   });
 
   it('takes a Confluence choice from its own file', async () => {
