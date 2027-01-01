@@ -212,6 +212,12 @@ describe('brainJobReason', () => {
     ).toBe('out-of-usage');
     for (const said of USED_UP)
       expect(of(`Codex stopped: ${said}`), said).toBe('out-of-usage');
+    // Only how Codex begins says it: the rest can quote a limit of something else.
+    for (const said of [
+      'unexpected status 400 Bad Request: the rate limit of the API',
+      'Rate limit reached for tokens per minute. Please try again in 2s.',
+    ])
+      expect(of(`Codex stopped: ${said}`), said).toBe('other');
     // Only Shellie's own sentence says it: Codex can quote a 401 of something else.
     expect(of('Codex stopped: unexpected status 403: req 401 abc')).toBe(
       'other',

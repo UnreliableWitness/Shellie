@@ -22,11 +22,12 @@ export const NOT_SIGNED_IN =
 export const OUT_OF_USAGE =
   /usage limit|rate limit|rate_limit|(session|weekly|5-hour|daily|opus|sonnet) limit reached|hit your ((?!context)[\w'-]+ ){0,3}limit|out of (extra )?usage|"api_error_status":\s*429/i;
 /**
- * How Codex begins when a plan, its credits or its spend cap are used up, beside its usage limit (0.180.0,
- * `codex-rs/protocol/src/error.rs`). Another model may still have room, so it is a limit as well.
+ * How Codex begins when a plan, its credits or its spend cap are used up (0.180.0, `codex-rs/protocol/src/error.rs`).
+ * Another model may still have room, so each is a limit. Only the beginning counts: the rest can quote what a server
+ * said of something else.
  */
 export const CODEX_USED_UP =
-  /^(exceeded retry limit, last status: 429\b|your workspace is out of credits|you hit your spend cap|quota exceeded\b)/i;
+  /^(you['’]ve hit your usage limit\b|exceeded retry limit, last status: 429\b|your workspace is out of credits|you hit your spend cap|quota exceeded\b)/i;
 /**
  * Shellie's own sentence for an agent program that is not there (`runWithInput`, `opencodeFailure`), or for a Codex
  * that cannot work without a person (`whyNoCodex`).
@@ -97,7 +98,8 @@ export function brainJobReason(e: unknown): BrainJobReason {
       ? NOT_SIGNED_IN.test(text)
       : codex.startsWith('is not signed in on this computer');
   if (isSignedOut) return 'not-signed-in';
-  if (OUT_OF_USAGE.test(text) || CODEX_USED_UP.test(codex ?? ''))
-    return 'out-of-usage';
+  const isUsedUp =
+    codex === undefined ? OUT_OF_USAGE.test(text) : CODEX_USED_UP.test(codex);
+  if (isUsedUp) return 'out-of-usage';
   return 'other';
 }

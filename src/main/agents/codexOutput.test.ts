@@ -78,6 +78,8 @@ describe('codexListener', () => {
   });
 
   it.each([
+    'You’ve hit your usage limit for GPT-6.3 Astra. Switch to another model now, or try again later.',
+    "You've hit your usage limit.",
     'exceeded retry limit, last status: 429 Too Many Requests, request id: abc',
     'Your workspace is out of credits. Ask your workspace owner to refill in order to continue.',
     'You hit your spend cap set by the owner of your workspace. Ask an owner to increase your spend cap to continue.',
@@ -85,6 +87,18 @@ describe('codexListener', () => {
   ])('knows as a limit: %s', (said) => {
     expect(failing(said)).toMatchObject({
       limit: true,
+      failed: `Codex stopped: ${said}`,
+    });
+  });
+
+  it.each([
+    'unexpected status 400 Bad Request: you reached the rate limit of the API',
+    'Rate limit reached for tokens per minute (TPM). Please try again in 2s.',
+    'unexpected status 403 Forbidden: you’ve hit your usage limit',
+    'stream disconnected before completion: rate_limit_exceeded',
+  ])('does not take for a limit: %s', (said) => {
+    expect(failing(said)).toMatchObject({
+      limit: false,
       failed: `Codex stopped: ${said}`,
     });
   });
@@ -108,10 +122,13 @@ describe('codexListener', () => {
       message: 'Reconnecting... 1/5 (rate limit)',
     });
     const [first, ...rest] = recorded('good');
-    expect(heard([first!, lost]).limit).toBe(true);
-    expect(heard([first!, lost, ...rest])).toMatchObject({
-      failed: null,
+    expect(heard([first!, lost])).toMatchObject({
+      isWaiting: true,
       limit: false,
+    });
+    expect(heard([first!, lost, ...rest])).toMatchObject({
+      isWaiting: false,
+      failed: null,
     });
   });
 

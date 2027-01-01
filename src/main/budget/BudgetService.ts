@@ -207,7 +207,7 @@ export class BudgetService {
 
   /**
    * A run on Codex ended because it is used up. Its session tells until when for a window of the plan, not for credits
-   * or a spend cap: Codex is then held for a while, or until a session of it is answered.
+   * or a spend cap: Codex is then held for a while, or until a session says that the plan has room.
    */
   async codexUsedUp(): Promise<void> {
     const at = this.now().toISOString();

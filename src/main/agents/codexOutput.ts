@@ -1,5 +1,5 @@
 import { AGENTS } from '../../shared/agents';
-import { CODEX_USED_UP, OUT_OF_USAGE } from '../brain/jobReason';
+import { CODEX_USED_UP } from '../brain/jobReason';
 
 const NAME = AGENTS.codex.tab;
 
@@ -86,8 +86,7 @@ export function codexListener(hasTools: boolean): CodexListener {
   let problem = '';
   let isWaiting = false;
   let broke: string | null = null;
-  const isLimit = () =>
-    !isDone && (OUT_OF_USAGE.test(problem) || CODEX_USED_UP.test(problem));
+  const isLimit = () => !isDone && CODEX_USED_UP.test(problem);
   return {
     take(raw) {
       const e = lineOf(raw);

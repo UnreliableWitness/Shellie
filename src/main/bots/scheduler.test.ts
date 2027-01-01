@@ -3945,6 +3945,54 @@ describe('what a person starts on an item', () => {
         off: null,
       });
     });
+    describe('an item that ends used up again and again', () => {
+      let isUsedUp = false;
+      const begin = () => {
+        isUsedUp = false;
+        start({ budgetStops: () => (isUsedUp ? 'plan' : null) });
+        has({ seconds: {} });
+        candidates = [7, 8];
+      };
+      const refused = async () => {
+        isUsedUp = true;
+        return usedUp;
+      };
+      /** The plan has room again, and this is how the next run ends. */
+      const runs = async (end: (typeof results)[number], later = 0) => {
+        isUsedUp = false;
+        results = [end];
+        now += later;
+        await tick();
+      };
+      const done: BotResult = { outcome: 'posted', runId: null };
+      const ran = () => jobs.map((j) => j.itemId);
+
+      it.each([
+        ['in the same line', 0],
+        ['also after a new look', LOOK_MS],
+      ])('goes behind the others after three times, %s', async (_, later) => {
+        begin();
+        for (let i = 0; i < 3; i += 1) await runs(refused, later);
+        expect(ran()).toEqual([7, 7, 7]);
+        await runs(done, later);
+        expect(ran().at(-1)).toBe(8);
+        candidates = [7];
+        await runs(done, later);
+        expect(ran().at(-1)).toBe(7);
+        expect(store.modelSetup('c1', FIRST).failures).toBe(0);
+      });
+
+      it('goes first again once it ended in another way', async () => {
+        begin();
+        await runs(refused);
+        await runs(refused);
+        await runs(done);
+        await runs(refused, LOOK_MS);
+        expect(ran()).toEqual([7, 7, 7, 7]);
+        await runs(done);
+        expect(ran().at(-1)).toBe(7);
+      });
+    });
     it('used up without a hold is a failure as any other', async () => {
       start({ budgetStops: () => null });
       has();

@@ -70,6 +70,8 @@ import { STALE_CLAIM_MS } from './run/itemLock';
  */
 export const TICK_MS = 60_000;
 export const LOOK_MS = 5 * 60_000;
+/** An item whose runs end used up this many times in a row lets the others go first. */
+const USED_UP_MAX = 3;
 /** How long this computer leaves an item it failed on, or that the person stopped. */
 export const ITEM_SKIP_MS = 60 * 60_000;
 const SETUP_BACKOFF_AFTER = 2;
@@ -642,6 +644,14 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       own: audit ?? ownLimitOf(s, bot.id),
       now,
     };
+  };
+  /** How many times in a row an item's run ended used up, by `givenKey`. */
+  const usedUpRuns = new Map<string, number>();
+  /** An item that keeps ending used up goes behind the others, so they are not kept waiting. */
+  const inLine = (project: string, queue: Queued[]): Queued[] => {
+    const isLast = (q: Queued) =>
+      (usedUpRuns.get(givenKey(project, q.botId, q)) ?? 0) >= USED_UP_MAX;
+    return [...queue.filter((q) => !isLast(q)), ...queue.filter(isLast)];
   };
   /** The run found its agent used up, and the plan's limit holds the model since: it is no failure of the model. */
   const isHeldNow = (result: BotResult, model: string): boolean =>
@@ -1407,7 +1417,10 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       // with many items, or one late in the brain's order, never keeps the others waiting.
       const first = (lookTurns.get(project) ?? 0) % Math.max(lists.length, 1);
       lookTurns.set(project, (lookTurns.get(project) ?? 0) + 1);
-      queue = interleave([...lists.slice(first), ...lists.slice(0, first)]);
+      queue = inLine(
+        project,
+        interleave([...lists.slice(first), ...lists.slice(0, first)]),
+      );
       // From here the line says what waits.
       queues.set(project, queue);
       for (const k of lookedFor) given.delete(k);
@@ -1544,13 +1557,18 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     )
       leaveAlone(project, bot.id, jobKey(next));
     const why = result.reason ?? 'It could not run';
+    const key = givenKey(project, bot.id, next);
+    if (result.outcome === 'failed' && isHeldNow(result, model))
+      usedUpRuns.set(key, (usedUpRuns.get(key) ?? 0) + 1);
+    // The day's limit says nothing of it.
+    else if (result.kind !== 'limit') usedUpRuns.delete(key);
     if (
       result.outcome === 'failed' &&
       (result.kind === 'limit' || isHeldNow(result, model))
     ) {
       // Nobody's failure: the item is next again as soon as the limit has room, or on the bot's second model. (One
       // that is too big for the limit comes back as the item's own.)
-      queues.set(project, [next, ...queue]);
+      queues.set(project, inLine(project, [next, ...queue]));
     } else if (result.outcome === 'failed' && result.kind === 'repository') {
       // Only this bot needs them: the others, the item and the project's own count are left as they were.
       resting.set(restKey(project, bot.id), { reason: why, at: d.now() });
