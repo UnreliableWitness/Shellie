@@ -169,6 +169,13 @@ export const isBriefedKind = (kind: string): kind is AgentId =>
   isAgentKind(kind) && AGENTS[kind].briefed;
 
 /**
+ * Whether Shellie types into a tab of this agent (a brain's answer, a request for a PR text). Not Codex: it can open a
+ * menu by itself, where a digit chooses.
+ */
+export const isTypedKind = (kind: string): kind is 'claude' | 'opencode' =>
+  kind === 'claude' || kind === 'opencode';
+
+/**
  * A chosen `apm` list narrowed to the harnesses a task opens (#327): apm never installs for an agent the task
  * does not run. A task without an agent tab keeps the list as chosen.
  */

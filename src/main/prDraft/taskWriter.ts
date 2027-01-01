@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { isTypedKind } from '../../shared/agents';
 import { errorMessage } from '../../shared/errors';
 import type { Task } from '../../shared/types';
 import { HOME_ID, workspaceById } from '../../shared/workspaces';
@@ -231,7 +232,7 @@ export function createTaskWriter(d: TaskWriterDeps) {
     // The cheap checks first: only a tab that runs and is not paused has its session read, all at once.
     const tabs = task.terminals.filter(
       (def) =>
-        (def.kind === 'claude' || def.kind === 'opencode') &&
+        isTypedKind(def.kind) &&
         d.terminals.isRunning(def.id) &&
         !d.paused(def.id),
     );
