@@ -223,7 +223,7 @@ import {
   discardJobOutput,
   putBackCutOff,
 } from './main/brain/jobOutput';
-import { forgetJob, noteJob } from './main/brain/cutOff';
+import { forgetJob, leaveJob, noteJob } from './main/brain/cutOff';
 import { OUTSIDE_EDIT_MESSAGE } from './main/brain/brainCommits';
 import { telemetryEnv } from './main/usage/telemetryEnv';
 import { colorFgBg } from './main/services/claudeTheme';
@@ -2180,8 +2180,9 @@ async function boot(): Promise<void> {
         await linkHooks.discard(id);
         await discardJobOutput(git, brainOf(id).path);
       },
-      began: (id) => noteJob(git, brainOf(id).path),
+      began: (id) => noteJob(brainOf(id).path),
       ended: (id) => forgetJob(brainOf(id).path),
+      leftBehind: (id) => leaveJob(brainOf(id).path),
       progress: (_brainId, jobId, p) =>
         broadcast('ask:progress', { key: brainJobKey(jobId), ...p }),
       commit: async (id, message, job) => {

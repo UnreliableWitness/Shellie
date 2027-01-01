@@ -967,18 +967,26 @@ export const INSTRUCTION_FILES = [
 export const JOB_ONLY_READS = ['SCHEMA.md'];
 
 /**
- * Names that no job changes at any depth: files that start a program by themselves, say what an agent may do or tell it
- * what to do, and what git is told of files. A job on one agent leaves those of the others alone too, as a brain can
- * change its agent. They are not in the brain's own settings: those are for a person's terminal.
+ * Names that nothing in a brain changes at any depth, a person's terminal on Codex included: files that start a program
+ * by themselves or say what an agent may do. One agent leaves those of the others alone too, as a brain can change its
+ * agent.
  */
-export const JOB_NEVER_WRITES = [
+export const AGENT_SETTINGS = [
   ...CLAUDE_PROTECTED,
-  ...INSTRUCTION_FILES,
   'opencode.json',
   'opencode.jsonc',
   '.opencode',
   '.codex',
   '.agents',
+];
+
+/**
+ * Names that no job changes at any depth: those, what tells an agent what to do, and what git is told of files. The
+ * last two are not in the brain's own settings: those are for a person's terminal.
+ */
+export const JOB_NEVER_WRITES = [
+  ...AGENT_SETTINGS,
+  ...INSTRUCTION_FILES,
   '.gitattributes',
   '.gitignore',
 ];

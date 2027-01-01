@@ -5,7 +5,7 @@ import { dayKey } from '../../shared/time';
 import { pathExists } from '../fsRetry';
 import type { GitClient } from '../services/GitClient';
 import { keptAtHead } from './atHead';
-import { forgetJob, wasCutOff } from './cutOff';
+import { cutOffWork, forgetJob } from './cutOff';
 import {
   INDEX_MESSAGE,
   OUTSIDE_EDIT_MESSAGE,
@@ -17,6 +17,7 @@ import { touches } from './newCommits';
 import type { WikiPage } from './pages';
 import { absPath, JOB_OUTPUT, relUnder } from './paths';
 import { DROPPED_FILE, readDropped, writeDropped } from './pictures';
+import { PROPOSAL_FILE } from './ontology/proposal';
 import { onlyWayPages, putBackWays } from './projectGuard';
 import { SERVER, statusPaths, unsentCount } from './share/gitUtil';
 import { gitDirOnDisk, inStepOnDisk, refOnDisk } from './share/onDisk';
@@ -25,12 +26,13 @@ import { gitDirOnDisk, inStepOnDisk, refOnDisk } from './share/onDisk';
 async function stageable(
   git: Pick<GitClient, 'run'>,
   brainDir: string,
+  from: readonly string[] = JOB_OUTPUT,
 ): Promise<string[]> {
-  const tracked = (await git.run(brainDir, ['ls-files', '--', ...JOB_OUTPUT]))
+  const tracked = (await git.run(brainDir, ['ls-files', '--', ...from]))
     .split('\n')
     .filter(Boolean);
   const out: string[] = [];
-  for (const p of JOB_OUTPUT) {
+  for (const p of from) {
     const onDisk = await pathExists(absPath(brainDir, p));
     if (onDisk || tracked.some((t) => t === p || t.startsWith(`${p}/`)))
       out.push(p);
@@ -83,7 +85,9 @@ export function discardJobOutput(
   git: GitClient,
   brainDir: string,
 ): Promise<void> {
-  return withBrainGit(brainDir, () => discardNow(git, brainDir));
+  return withBrainGit(brainDir, async () => {
+    await discardNow(git, brainDir);
+  });
 }
 
 /** What a job wrote that an earlier Shellie could not end, put back in the same way. True when there was any. */
@@ -97,34 +101,50 @@ async function putBackCutOffNow(
   git: Pick<GitClient, 'run'>,
   brainDir: string,
 ): Promise<boolean> {
-  if (!(await wasCutOff(git, brainDir))) return false;
-  await discardNow(git, brainDir);
+  const isJobs = await cutOffWork(brainDir);
+  if (!isJobs) return false;
+  // A proposal too: its job checks it before it counts, and that did not happen.
+  const any = await discardNow(git, brainDir, {
+    from: [...JOB_OUTPUT, PROPOSAL_FILE],
+    isJobs,
+  });
   await forgetJob(brainDir);
-  return true;
+  return any;
 }
 
+/** True when there was anything. `isJobs`: which of the changed files go; absent, all. */
 async function discardNow(
   git: Pick<GitClient, 'run'>,
   brainDir: string,
-): Promise<void> {
-  const paths = await stageable(git, brainDir);
-  if (!paths.length) return;
+  o: {
+    from?: readonly string[];
+    isJobs?: (file: string) => Promise<boolean>;
+  } = {},
+): Promise<boolean> {
+  const paths = await stageable(git, brainDir, o.from);
+  if (!paths.length) return false;
+  // Unstaged first: a stash refuses a path whose deletion is staged, as a commit that was cut off leaves it.
+  await git.run(brainDir, ['reset', '-q', '--', ...paths]);
   // Only what changed: a pathspec git does not know (a new folder no file of is tracked) would refuse it all.
-  const changed = statusPaths(
+  const changed: string[] = [];
+  for (const p of statusPaths(
     await git.run(brainDir, [
       'status',
       '--porcelain',
       '-z',
+      '--no-renames',
       '--untracked-files=all',
       '--',
       ...paths,
     ]),
-  );
-  if (!changed.length) return;
+  ))
+    if (!o.isJobs || (await o.isJobs(p))) changed.push(p);
+  if (!changed.length) return false;
   // The files come back as they were committed: no line-ending change (Windows' autocrlf) on pages put back.
   await git.run(brainDir, [
     '-c',
     'core.autocrlf=false',
+    '--literal-pathspecs',
     'stash',
     'push',
     '--include-untracked',
@@ -134,6 +154,7 @@ async function discardNow(
     '--',
     ...changed,
   ]);
+  return true;
 }
 
 /** The commit that last changed index.md per brain folder, by the HEAD it was looked up at. */

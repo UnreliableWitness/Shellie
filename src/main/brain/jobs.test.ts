@@ -2072,6 +2072,7 @@ describe('stopJob', () => {
       const r = runner({
         began: say('began'),
         ended: say('ended'),
+        leftBehind: say('left behind'),
         discard: say('put back'),
         afterJob: (j) => void said.push(`told ${j.status}`),
         ...over,
@@ -2109,7 +2110,7 @@ describe('stopJob', () => {
       expect(told().r.quit()).toBeNull();
     });
 
-    it('leaves the note of a job whose work could not be put back', async () => {
+    it('says so of a job whose work could not be put back', async () => {
       run = untilStopped;
       const { r, said } = told({
         discard: () => Promise.reject(new Error('index.lock')),
@@ -2118,7 +2119,7 @@ describe('stopJob', () => {
       r.enqueue('b1', 'capture', 'sources/a.md');
       await vi.waitFor(() => expect(calls).toHaveLength(1));
       await r.quit();
-      expect(said).toEqual(['began']);
+      expect(said).toEqual(['began', 'left behind']);
     });
   });
 

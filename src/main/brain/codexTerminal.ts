@@ -4,7 +4,7 @@ import type { Brain } from '../../shared/brain';
 import { globMatcher } from '../agents/glob';
 import type { Platform } from '../platform/Platform';
 import { isPlain, type CodexTask } from '../services/codexProfile';
-import { JOB_CLOSED, JOB_NEVER_WRITES } from './templates';
+import { AGENT_SETTINGS, JOB_CLOSED } from './templates';
 
 /**
  * The most pages that are closed one by one. Every command of Codex waits for that list, longer with each page more
@@ -80,7 +80,7 @@ export const brainCodexTask = (
           ...named.flatMap((n) =>
             isWhole && n.folder !== null ? [] : n.paths,
           ),
-          ...JOB_NEVER_WRITES.filter(has),
+          ...AGENT_SETTINGS.filter(has),
         ]),
       ],
     },

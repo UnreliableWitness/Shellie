@@ -19,7 +19,8 @@ Design: `docs/superpowers/specs/2026-12-31-codex-everywhere-design.md`; plan:
 - **Quitting during a job leaves nothing behind.** Before, its half-written pages stayed, and the next job committed them as
   a person's edit. Now a quit ends the job as Stop does and puts its work back, with a copy in git's stash. It waits at most
   3 seconds. When Shellie was killed or the computer went down, a note in the brain's `.git` folder tells the next start to do
-  it (`src/main/brain/cutOff.ts`).
+  it (`src/main/brain/cutOff.ts`). A running job keeps the time on that note, so what you write later than a minute after it
+  stays yours.
 - **The brain's terminal stays under its own bar.** It covered the whole window, also its Close button.
 - **Retract brings back what the removed source had replaced** (skills v37). It opens the sources that are left, pictures too,
   before it changes a page. A brain gets it with Update skills.
@@ -47,10 +48,10 @@ picture, and did not say so. This made retract leave out facts that only a pictu
 ## Known gaps
 
 - A real account on Windows was not tried, and neither was a Windows computer without administrator rights.
-- After a kill, an agent can go on for a moment and still write. What it writes after the next start has put its work back is
-  taken for a person's edit.
-- A page that a person changed during a job, or after a kill and before the next start, goes into the stash with the job's
-  work. It can be got back with git.
+- After a kill, an agent can go on for a moment and still write. What it writes more than a minute later, or after the next
+  start, is taken for a person's edit.
+- A page that a person changed during a job goes into the stash with the job's work, as with Stop, and a page that a person
+  removed before the next start comes back. Nothing on screen says so. The stash is read with git.
 - A brain in a folder of a larger repository has no `.git` of its own, so a kill there is not noticed. A quit is.
 - A job that fails, for instance out of time, still leaves what it wrote, unless Shellie started it by itself.
 - Codex sends the folder's path and the address and last commit of its repository to OpenAI with each request, by itself.

@@ -79,6 +79,11 @@ describe('what stays as it is in the terminal of a brain on Codex', () => {
       expect.arrayContaining(['.claude', '.opencode', 'opencode.json']),
     );
     expect(readOnly).not.toContain('.husky');
+    // For a person to ask for here, as on the other agents; a job leaves these alone.
+    for (const name of ['CLAUDE.md', 'AGENTS.md', '.gitignore']) put(name);
+    const now = (await task()).readOnly;
+    for (const name of ['CLAUDE.md', 'AGENTS.md', '.gitignore'])
+      expect(now).not.toContain(name);
   });
 
   it('is the whole folder of the pages when more of them are closed than Codex can take by name', async () => {

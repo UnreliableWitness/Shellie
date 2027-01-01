@@ -464,6 +464,8 @@ export type BrainJobDeps = {
    */
   began?: (brainId: string) => Promise<void>;
   ended?: (brainId: string) => Promise<void>;
+  /** In place of `ended`, when what the job wrote could not be put back. */
+  leftBehind?: (brainId: string) => Promise<void>;
   /** What a running job's agent is doing (its steps), at most once a second; absent: not told. */
   progress?: (brainId: string, jobId: string, p: AskProgress) => void;
   /** Called when a held lock arms the retry timer (tests wait for it). */
@@ -1172,14 +1174,15 @@ export class BrainJobRunner {
     let agentRan = false;
     // Its run ended and its output is being kept (the commit and its checks).
     let keeping = false;
-    // `ended` is still to be told: not when the work could not be put back, so the next start tries again.
+    // `ended` is still to be told, or `leftBehind`.
     let noted = false;
+    let isLeft = false;
     const putBack = async (what: string) => {
       try {
         await d.discard?.(brainId);
       } catch (err) {
         console.error(`[brain] a ${what}’s output could not be put back`, err);
-        noted = false;
+        isLeft = true;
       }
     };
     let tools = null as JobTools | null;
@@ -1278,11 +1281,10 @@ export class BrainJobRunner {
       l.stop = null;
       if (!heldBack) job.endedAt = this.now().toISOString();
       if (noted)
-        await d
-          .ended?.(brainId)
-          .catch((err: unknown) =>
+        await (isLeft ? d.leftBehind : d.ended)?.(brainId).catch(
+          (err: unknown) =>
             console.error('[brain] a job’s end was not noted', err),
-          );
+        );
       await releaseLock(dir).catch(() => undefined);
       if (!heldBack) done();
     }
