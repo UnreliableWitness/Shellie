@@ -189,6 +189,7 @@ describe('SettingsStore', () => {
       shareTasks: false,
       terminalsOnQuit: 'ask',
       theme: 'system',
+      look: 'calm',
       claudeBudget: {
         monthlyEur: null,
         monthStartDay: 1,
@@ -244,6 +245,7 @@ describe('SettingsStore', () => {
       shareTasks: false,
       terminalsOnQuit: 'ask',
       theme: 'system',
+      look: 'calm',
       claudeBudget: {
         monthlyEur: null,
         monthStartDay: 1,

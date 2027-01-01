@@ -2,16 +2,30 @@
  * The Loud look (docs/style.md): Calm, with a field in the area's colour behind each page's title, and titles in a code
  * font. The tokens are set again for what is inside the field, so its text and lines read on that colour.
  */
+/* The status colours as the theme has them, kept for the mix below: a token cannot be mixed with itself. */
+:root[data-look='loud'] {
+  --page-green: var(--green);
+  --page-red: var(--red);
+  --page-amber: var(--amber);
+  --page-warn: var(--warn);
+}
 :root[data-look='loud'] .pagehead {
   --text: var(--on-area);
   --muted: var(--on-area-soft);
   --link: var(--on-area);
+  --green: color-mix(in srgb, var(--page-green) 40%, var(--on-area));
+  --red: color-mix(in srgb, var(--page-red) 40%, var(--on-area));
+  --amber: color-mix(in srgb, var(--page-amber) 40%, var(--on-area));
+  --warn: color-mix(in srgb, var(--page-warn) 40%, var(--on-area));
   --line-strong: color-mix(in srgb, var(--on-area) 45%, transparent);
   padding-top: 20px;
-  margin-bottom: 4px;
   border-bottom: 0;
   background: var(--field, var(--area-none));
   color: var(--text);
+}
+/* These cards start right under the title. */
+:root[data-look='loud'] .pagehead + .home-bands {
+  margin-top: 12px;
 }
 /* Without tabs nothing ends the field, so it gets the room it has at its top. */
 :root[data-look='loud'] .pagehead:not(:has(> .pagehead-bar)) {

@@ -174,6 +174,26 @@ describe('status washes', () => {
   });
 });
 
+describe('status words in Loud’s field', () => {
+  // look-loud.css mixes 40% of the status colour into the field's own text colour.
+  it.each(
+    (['calm dark', 'calm light'] as const).flatMap((name) =>
+      ['work', 'sprint', 'brain', 'bots', 'cost', 'none'].flatMap((a) =>
+        ['--green', '--red', '--amber', '--warn'].map(
+          (c): [SetName, string, string] => [name, c, `--area-${a}`],
+        ),
+      ),
+    ),
+  )('%s: %s on %s is at least 4.5:1', (name, c, area) => {
+    const t = SETS[name];
+    const [fg, on] = [parseColor(t[c]), parseColor(t['--on-area'])];
+    const mixed = `rgb(${[0, 1, 2].map((i) => fg[i] * 0.4 + on[i] * 0.6).join(', ')})`;
+    expect(
+      contrast('--mixed', area, { ...t, '--mixed': mixed }),
+    ).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
 describe('scrollbars', () => {
   it('have a thumb colour in both themes, dark ink on light and light ink on dark', () => {
     expect(parseColor(DARK['--scroll-thumb'])[0]).toBe(255);
