@@ -58,6 +58,7 @@
   },
   "dependencies": {
     "@fluentui/react-icons": "^2.0.348",
+    "@fontsource/geist-mono": "^6.0.2",
     "@fontsource/jetbrains-mono": "^5.3.1",
     "@kenjiuno/msgreader": "1.29.0",
     "@napi-rs/canvas": "1.2.1",

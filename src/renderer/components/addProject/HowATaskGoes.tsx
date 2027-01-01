@@ -1,13 +1,6 @@
 import type { ReactNode } from 'react';
-import {
-  EDGE,
-  GREY,
-  JADE,
-  Link,
-  Stroke,
-  TILE,
-  Tile,
-} from '../projectMap/symbols';
+import { Link, Tile } from '../projectMap/symbols';
+import { EDGE, GREY, JADE, Stroke, TILE } from '../ui/tileParts';
 import { SetUpPage } from './SetUpPage';
 
 function Panel({ x, y, w, h }: { x: number; y: number; w: number; h: number }) {

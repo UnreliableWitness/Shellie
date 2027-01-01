@@ -10,7 +10,7 @@
 4. **Every task is counted.** Person hours, agent hours and AI cost per work item and customer: awareness while working, and what a company invoices from. Shellie captures and exports these; it does not calculate the invoice.
 5. **One list says where a person is needed.**
 
-The aim is a dark factory: this same line with fewer people on it. Before adding a feature, find its place on the line; one that has none does not belong. The words to use on screen and in docs are in `docs/words.md`. The plan that pulls the app in line with this is `docs/superpowers/plans/2026-12-25-one-story.md`.
+The aim is a dark factory: this same line with fewer people on it. Before adding a feature, find its place on the line; one that has none does not belong. The words to use on screen and in docs are in `docs/words.md`; the colours, corners and icons are in `docs/style.md`. The plan that pulls the app in line with this is `docs/superpowers/plans/2026-12-25-one-story.md`.
 
 ## What it does
 

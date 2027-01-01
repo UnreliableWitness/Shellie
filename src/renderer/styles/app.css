@@ -1,4 +1,5 @@
 @import './tokens.css';
+@import './look-classic.css';
 @import './shell.css';
 @import './screens.css';
 @import './home.css';
@@ -19,6 +20,9 @@
 @import './ask.css';
 @import './palette.css';
 @import './setup.css';
+@import './look-preview.css';
+/* Last: Loud changes what the sheets above set. */
+@import './look-loud.css';
 
 * {
   box-sizing: border-box;
@@ -141,7 +145,7 @@ h3 {
 .btn-danger {
   background: var(--danger);
   border-color: var(--danger);
-  color: var(--on-accent);
+  color: var(--on-fill);
 }
 .btn-danger:hover:not(:disabled) {
   background: var(--danger-hover);

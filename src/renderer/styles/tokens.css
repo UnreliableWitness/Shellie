@@ -1,31 +1,31 @@
-/* Azure DevOps dark theme (spec 2026-10-15, section 1). */
+/* The colours of the looks Calm and Loud, called "Syntax" (docs/style.md); dark here, light below. Classic: look-classic.css. */
 :root {
   color-scheme: light dark;
-  --bg-page: #201f1e;
-  --bg-chrome: #1b1a19;
-  --bg-card: #252423;
+  --bg-page: #171a21;
+  --bg-chrome: #12151b;
+  --bg-card: #1f232c;
   /* The terminal ground, the same literal as TERMINAL_THEMES in terminalTheme.ts (xterm cannot read CSS variables). */
-  --bg-terminal: #201f1e;
+  --bg-terminal: #171a21;
   /* Side panes and toolbars next to a reading surface (the Changes file tree, #96); the page itself in dark. */
-  --bg-pane: #201f1e;
-  --bg-hover: rgba(255, 255, 255, 0.04);
-  --bg-selected: rgba(255, 255, 255, 0.08);
+  --bg-pane: #171a21;
+  --bg-hover: rgba(160, 180, 215, 0.07);
+  --bg-selected: rgba(160, 180, 215, 0.13);
   /* The selected row of a pane: in dark the same as --bg-selected. */
-  --bg-pane-selected: rgba(255, 255, 255, 0.08);
-  --btn-hover: #2f2e2d;
-  --line: rgba(255, 255, 255, 0.08);
-  --line-strong: rgba(255, 255, 255, 0.16);
-  --text: rgba(255, 255, 255, 0.9);
-  --muted: rgba(255, 255, 255, 0.55);
-  --disabled: rgba(255, 255, 255, 0.38);
-  --accent: #0078d4;
-  --accent-hover: #106ebe;
-  --accent-bg: rgba(0, 120, 212, 0.12);
-  --link: #5ca9f2;
-  --green: #6ccb5f;
-  --green-bg: rgba(108, 203, 95, 0.12);
-  --red: #f1707b;
-  --amber: #f2c94c;
+  --bg-pane-selected: rgba(160, 180, 215, 0.13);
+  --btn-hover: #2b303b;
+  --line: #2c313c;
+  --line-strong: #465062;
+  --text: #f3f5f8;
+  --muted: #a3adbd;
+  --disabled: #6d7686;
+  --accent: #6cb6ff;
+  --accent-hover: #8cc6ff;
+  --accent-bg: rgba(108, 182, 255, 0.14);
+  --link: #6cb6ff;
+  --green: #4fd1a5;
+  --green-bg: rgba(79, 209, 165, 0.12);
+  --red: #ff7b72;
+  --amber: #ffc857;
   /*
    * Series colours: one per task in a chart (the Week page), in this fixed order. Checked with the dataviz
    * validator against --bg-card in both themes (colour-blind separation, contrast); --on-series-N is the text on N, the one of near-black and white that reads best (4.5:1 or more).
@@ -48,22 +48,22 @@
   --on-series-8: #0b0b0b;
   --series-other: #6e6d69;
   --on-series-other: #ffffff;
-  --red-bg: rgba(241, 112, 123, 0.12);
-  --warn: #f7b955;
-  --warn-bg: rgba(247, 185, 85, 0.12);
+  --red-bg: rgba(255, 123, 114, 0.12);
+  --warn: #ffc857;
+  --warn-bg: rgba(255, 200, 87, 0.12);
   /* Usage charts: Claude Code in the accent blue, Copilot CLI in purple. */
-  --chart-claude: #2b88d8;
-  --chart-copilot: #a083e0;
+  --chart-claude: #6cb6ff;
+  --chart-copilot: #c49bff;
   /* Claude budget: one colour per model family. */
-  --chart-opus: #2b88d8;
-  --chart-sonnet: #6cb8f6;
-  --chart-haiku: #b4d6fa;
-  --chart-fable: #a083e0;
+  --chart-opus: #4a9bf0;
+  --chart-sonnet: #8cc6ff;
+  --chart-haiku: #c9e3ff;
+  --chart-fable: #c49bff;
   /* Usage tab Time card: you in Shellie, agents working alone, OpenCode's estimate. */
-  --chart-you: #3cc5b0;
-  --chart-agents: #6cb8f6;
-  --chart-opencode: #f08c4f;
-  --chart-codex: #ef7fc8;
+  --chart-you: #4fd1a5;
+  --chart-agents: #6cb6ff;
+  --chart-opencode: #ff9f5a;
+  --chart-codex: #f58fc0;
   /* Repos of a multi-repo task (repoColor): clear of the A/M/D status colors and the primary blue. */
   --repo-1: #5fb3f5;
   --repo-2: #b38ef2;
@@ -71,11 +71,13 @@
   --repo-4: #f08c4f;
   --repo-5: #ef7fc8;
   --repo-6: #8a95f7;
-  --on-accent: #ffffff;
-  --danger: #a4262c;
-  --danger-hover: #8e1f25;
+  --on-accent: #12151b;
+  /* Text and dots on a strong colour that is not the accent (the danger button, a project's letter): white in every look. */
+  --on-fill: #ffffff;
+  --danger: #b3352c;
+  --danger-hover: #982a22;
   --focus-ring: rgba(255, 255, 255, 0.3);
-  --highlight-flash: rgba(0, 120, 212, 0.25);
+  --highlight-flash: rgba(108, 182, 255, 0.25);
   /* What dims the window behind the command palette; lighter in the light theme. */
   --scrim: rgba(0, 0, 0, 0.4);
   /* The scrollbar thumb (app.css); the track stays clear so a scrolling pane has no gutter stripe. */
@@ -90,17 +92,17 @@
   --live-wait: #f2c94c;
   --live-bad: #ff8d95;
   /* The brain's sky (Home, Read's front page) lies on the page's own background; `--sky` is a plain colour, the scene reads it. */
-  --sky: #201f1e;
-  --sky-text: rgba(255, 255, 255, 0.9);
-  --sky-muted: rgba(255, 255, 255, 0.55);
-  --sky-accent: #6fb1ff;
+  --sky: #171a21;
+  --sky-text: #f3f5f8;
+  --sky-muted: #a3adbd;
+  --sky-accent: #6cb6ff;
   /* A page Shellie has a question about. */
-  --sky-ring: #f7b955;
-  --sky-veil: rgba(32, 31, 30, 0.66);
+  --sky-ring: #ffc857;
+  --sky-veil: rgba(23, 26, 33, 0.66);
   --sky-line: rgba(255, 255, 255, 0.14);
   /* The parts in the middle of the sky: the light behind them, a card's edge and its shadow. */
-  --sky-glow: rgba(111, 177, 255, 0.2);
-  --sky-part-line: rgba(111, 177, 255, 0.55);
+  --sky-glow: rgba(108, 182, 255, 0.2);
+  --sky-part-line: rgba(108, 182, 255, 0.55);
   --sky-part-shadow: rgba(0, 0, 0, 0.6);
   /* The first layer is a hairline: on the dark page a drop shadow alone does not show where a card ends. */
   --shadow-1:
@@ -115,40 +117,50 @@
     'Cascadia Mono', 'Cascadia Code', Consolas, 'SF Mono', Menlo, monospace;
   /* Long reads: a serif the system has, made for reading on a screen (Sitka on Windows, Iowan on macOS). */
   --font-read: 'Sitka Text', 'Iowan Old Style', Georgia, Cambria, serif;
-  --radius: 2px;
-  --radius-card: 4px;
+  /* The field of colour per area (area.ts): the selected item of the nav, and Loud's band behind a page's title. */
+  --area-work: #173f6b;
+  --area-sprint: #5a4410;
+  --area-brain: #38295a;
+  --area-bots: #114a3a;
+  --area-cost: #0f4853;
+  --area-none: #2b303b;
+  --on-area: #f3f5f8;
+  --on-area-soft: #dbe3ee;
+  --radius: 6px;
+  --radius-card: 10px;
   /* The Ontology tab: what is the brain's own, and what does not fit. */
-  --ontology-own: #b79bf5;
-  --ontology-missing: #f2a03d;
+  --ontology-own: #c49bff;
+  --ontology-missing: #ff9f5a;
 }
 
 /* Azure DevOps light theme: chosen by Settings → Appearance through nativeTheme (spec 2026-10-20). */
 @media (prefers-color-scheme: light) {
   :root {
-    --bg-page: #faf9f8;
-    --bg-chrome: #f3f2f1;
+    --bg-page: #f7f8fa;
+    --bg-chrome: #eceff3;
     --bg-card: #ffffff;
     /* A soft warm off-white, a step below the page, so a full screen of terminal does not glare (#93). */
-    --bg-terminal: #f7f6f4;
+    --bg-terminal: #f4f6f8;
     /* The nav's grey, so the file tree and the Changes toolbar frame the diff instead of a wall of white (#96). */
-    --bg-pane: #f3f2f1;
-    --bg-hover: rgba(0, 0, 0, 0.04);
-    --bg-selected: rgba(0, 0, 0, 0.06);
+    --bg-pane: #eceff3;
+    --bg-hover: rgba(18, 21, 27, 0.05);
+    --bg-selected: rgba(18, 21, 27, 0.09);
     /* ADO's soft blue selected row, clear of the grey hover on --bg-pane. */
-    --bg-pane-selected: #e8f1fb;
-    --btn-hover: rgba(0, 0, 0, 0.06);
-    --line: rgba(0, 0, 0, 0.08);
-    --line-strong: rgba(0, 0, 0, 0.16);
-    --text: rgba(0, 0, 0, 0.9);
-    --muted: rgba(0, 0, 0, 0.6);
-    --disabled: rgba(0, 0, 0, 0.38);
-    --accent-hover: #106ebe;
-    --accent-bg: rgba(0, 120, 212, 0.08);
-    --link: #0063b1;
-    --green: #107c10;
-    --green-bg: rgba(16, 124, 16, 0.08);
-    --red: #a4262c;
-    --amber: #8a6100;
+    --bg-pane-selected: #d9eaff;
+    --btn-hover: #e6eaf0;
+    --line: #dde1e8;
+    --line-strong: #b9c1cd;
+    --text: #12151b;
+    --muted: #4f5868;
+    --disabled: #8b94a5;
+    --accent: #1766b8;
+    --accent-hover: #11528f;
+    --accent-bg: rgba(23, 102, 184, 0.1);
+    --link: #125ba6;
+    --green: #0b7553;
+    --green-bg: rgba(11, 117, 83, 0.08);
+    --red: #b3261e;
+    --amber: #805200;
     --series-1: #2470cc;
     --on-series-1: #ffffff;
     --series-2: #eb6834;
@@ -169,20 +181,20 @@
     --on-series-other: #ffffff;
     --scrim: rgba(0, 0, 0, 0.25);
     --scroll-thumb: rgba(0, 0, 0, 0.22);
-    --red-bg: rgba(164, 38, 44, 0.08);
-    --warn: #8a5300;
+    --red-bg: rgba(179, 38, 30, 0.08);
+    --warn: #805200;
     /* A clear amber wash (Fluent's warning ground); the brown of --warn at low alpha read as dirt on white. */
-    --warn-bg: rgba(255, 185, 0, 0.18);
-    --chart-claude: #0078d4;
-    --chart-copilot: #8764b8;
-    --chart-opus: #0063b1;
-    --chart-sonnet: #2b88d8;
-    --chart-haiku: #4f8fcf;
-    --chart-fable: #8764b8;
-    --chart-you: #00827a;
-    --chart-agents: #2b88d8;
-    --chart-opencode: #ca5010;
-    --chart-codex: #c239b3;
+    --warn-bg: rgba(255, 200, 87, 0.26);
+    --chart-claude: #1766b8;
+    --chart-copilot: #7a45c4;
+    --chart-opus: #125ba6;
+    --chart-sonnet: #2f86dd;
+    --chart-haiku: #5b8fc9;
+    --chart-fable: #7a45c4;
+    --chart-you: #0b7553;
+    --chart-agents: #2f86dd;
+    --chart-opencode: #b9520c;
+    --chart-codex: #b03678;
     --repo-1: #2b7bb9;
     --repo-2: #8764b8;
     --repo-3: #00827a;
@@ -190,10 +202,11 @@
     --repo-5: #c239b3;
     --repo-6: #5c63d6;
     --on-accent: #ffffff;
-    --danger: #a4262c;
-    --danger-hover: #8e1f25;
+    --on-fill: #ffffff;
+    --danger: #b3352c;
+    --danger-hover: #982a22;
     --focus-ring: rgba(0, 0, 0, 0.3);
-    --highlight-flash: rgba(0, 120, 212, 0.18);
+    --highlight-flash: rgba(23, 102, 184, 0.18);
     /* The live view, dark here too: see the dark block. */
     --live-bg: #0a0a0b;
     --live-fade: rgba(10, 10, 11, 0.94);
@@ -204,22 +217,30 @@
     --live-wait: #f2c94c;
     --live-bad: #ff8d95;
     /* The sky on the light page: dark stars on its background. */
-    --sky: #faf9f8;
-    --sky-text: rgba(0, 0, 0, 0.9);
-    --sky-muted: rgba(0, 0, 0, 0.6);
-    --sky-accent: #0078d4;
-    --sky-ring: #b86e00;
-    --sky-veil: rgba(250, 249, 248, 0.74);
+    --sky: #f7f8fa;
+    --sky-text: #12151b;
+    --sky-muted: #4f5868;
+    --sky-accent: #1766b8;
+    --sky-ring: #a86a00;
+    --sky-veil: rgba(247, 248, 250, 0.74);
     --sky-line: rgba(0, 0, 0, 0.14);
-    --sky-glow: rgba(11, 111, 209, 0.13);
-    --sky-part-line: rgba(0, 99, 177, 0.45);
+    --sky-glow: rgba(23, 102, 184, 0.13);
+    --sky-part-line: rgba(23, 102, 184, 0.45);
     --sky-part-shadow: rgba(0, 60, 120, 0.22);
     --shadow-1:
       0 1.6px 3.6px rgba(0, 0, 0, 0.13), 0 0.3px 0.9px rgba(0, 0, 0, 0.11);
     --shadow-2:
       0 6.4px 14.4px rgba(0, 0, 0, 0.13), 0 1.2px 3.6px rgba(0, 0, 0, 0.11);
-    --ontology-own: #8764b8;
-    --ontology-missing: #8a5300;
+    --area-work: #6cb6ff;
+    --area-sprint: #ffc857;
+    --area-brain: #c9a8ff;
+    --area-bots: #4fd1a5;
+    --area-cost: #7fdbe8;
+    --area-none: #d3d9e2;
+    --on-area: #12151b;
+    --on-area-soft: #232a36;
+    --ontology-own: #7a45c4;
+    --ontology-missing: #a04a08;
   }
 }
 

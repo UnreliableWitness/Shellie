@@ -7,6 +7,7 @@ import {
 import { wrapSent } from './shared/ipcSentAt';
 import { TELEMETRY_CHANNEL } from './shared/telemetry';
 import { DROP_LOG_ARG, DROP_LOG_CHANNEL } from './shared/dropLog';
+import { lookFromArgs } from './shared/look';
 import { titleBarKind } from './shared/titleBar';
 import { errorMessage, plainRemoteMessage } from './shared/errors';
 
@@ -35,6 +36,7 @@ const api: ShellieApi = {
   pathForFile: (file) => webUtils.getPathForFile(file),
   track: (message) => ipcRenderer.send(TELEMETRY_CHANNEL, message),
   titleBar: titleBarKind(process.platform),
+  look: lookFromArgs(process.argv),
   dropLog: process.argv.includes(DROP_LOG_ARG),
   logDrop: (record) => ipcRenderer.send(DROP_LOG_CHANNEL, record),
 };

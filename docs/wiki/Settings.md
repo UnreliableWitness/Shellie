@@ -43,6 +43,7 @@ Some things people look for here are on another page: budgets, limits, prices an
 | Setting | Default | Choices |
 | --- | --- | --- |
 | **Theme** | System | System, Light, Dark |
+| **Look** | Calm | Calm: graphite, with one blue. Loud: the same, with a band of colour behind each page's title. Classic: the greys from before. Each works in light and dark |
 | **Splash at start** | On | On, off |
 
 ### Notifications

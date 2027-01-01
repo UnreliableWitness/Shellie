@@ -440,6 +440,7 @@ import {
   titleBarOptions,
   windowBackground,
 } from './main/windowChrome';
+import { DEFAULT_LOOK, LOOK_ARG, type Look } from './shared/look';
 import { schemeOf } from './shared/theme';
 import { TITLE_BAR_HEIGHT, titleBarKind } from './shared/titleBar';
 import { errorMessage } from './shared/errors';
@@ -600,6 +601,8 @@ let booting = true;
  * `brain:pendingJoin` on mount (whichever comes first takes it).
  */
 let pendingJoin: string | null = null;
+/** The look in the settings; boot gives it once they are read. */
+let lookNow: () => Look = () => DEFAULT_LOOK;
 
 /** The `shellie://join?…` link among a launch's arguments (Windows hands the link to the app that way). */
 const joinLinkIn = (argv: string[]): string | null =>
@@ -835,20 +838,24 @@ function broadcast<K extends keyof Events>(
 const scheme = () => schemeOf(nativeTheme.shouldUseDarkColors);
 
 function createWindow(): BrowserWindow {
+  const look = lookNow();
   const win = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 960,
     minHeight: 600,
     show: false,
-    backgroundColor: windowBackground(scheme()),
+    backgroundColor: windowBackground(scheme(), look),
     // The title stays for the taskbar, Alt+Tab and the Window menu; the header shows the app instead of a title bar.
     title: 'Shellie',
-    ...titleBarOptions(process.platform, scheme()),
+    ...titleBarOptions(process.platform, scheme(), look),
     ...(windowIcon ? { icon: windowIcon } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
-      additionalArguments: dropLogEnabled(process.env) ? [DROP_LOG_ARG] : [],
+      additionalArguments: [
+        `${LOOK_ARG}${look}`,
+        ...(dropLogEnabled(process.env) ? [DROP_LOG_ARG] : []),
+      ],
       contextIsolation: true,
       nodeIntegration: false,
     },
@@ -973,8 +980,20 @@ async function boot(): Promise<void> {
   const settingsLoaded = await settings.load();
   // Before any window: the splash, the first frame and prefers-color-scheme all follow it.
   nativeTheme.themeSource = settings.get().theme;
+  lookNow = () => settings.get().look;
+  /** The window's own colours, again after another theme or look: what shows before a page paints, and Windows' buttons. */
+  const paintWindow = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const look = lookNow();
+    mainWindow.setBackgroundColor(windowBackground(scheme(), look));
+    if (titleBarKind(process.platform) === 'overlay')
+      mainWindow.setTitleBarOverlay({
+        ...chromeColors(scheme(), look),
+        height: TITLE_BAR_HEIGHT,
+      });
+  };
   splashWin = settings.get().showSplash
-    ? createSplashWindow(windowIcon, scheme())
+    ? createSplashWindow(windowIcon, scheme(), lookNow())
     : null;
   if (splashWin) guardWindow(splashWin.webContents, isSplashPage, openLink);
   splashWin?.once('ready-to-show', () => {
@@ -3130,6 +3149,7 @@ async function boot(): Promise<void> {
       applyTheme: (theme) => {
         nativeTheme.themeSource = theme;
       },
+      applyLook: paintWindow,
       colorScheme: scheme,
       claudeThemeSettings: claudeSettings,
       learnWays: (work) => waysHooks.learn(work),
@@ -3523,15 +3543,7 @@ async function boot(): Promise<void> {
     );
     mainWindow = win;
     // System mode follows the OS live; a Settings change lands here too.
-    nativeTheme.on('updated', () => {
-      if (!mainWindow || mainWindow.isDestroyed()) return;
-      mainWindow.setBackgroundColor(windowBackground(scheme()));
-      if (titleBarKind(process.platform) === 'overlay')
-        mainWindow.setTitleBarOverlay({
-          ...chromeColors(scheme()),
-          height: TITLE_BAR_HEIGHT,
-        });
-    });
+    nativeTheme.on('updated', paintWindow);
     // From here the page's calls are answered: every handler is registered and the terminals are picked up.
     timings.gateMs = performance.now() - bootStart;
     bootIsReady();

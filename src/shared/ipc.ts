@@ -192,6 +192,7 @@ import type {
 import type { RepoInspection } from './repoInspection';
 import type { EditorChoice, EditorId, EditorOptions } from './editors';
 import type { RendererTelemetry } from './telemetry';
+import type { Look } from './look';
 import type { TitleBarKind } from './titleBar';
 import type { DropLogRecord } from './dropLog';
 import type { LocalItemTime, TaskTime, WeekTime } from './time';
@@ -2805,6 +2806,8 @@ export type ShellieApi = {
   track(message: RendererTelemetry): void;
   /** How the window draws its title bar, so the header keeps room for the window controls (#49). */
   titleBar: TitleBarKind;
+  /** The look the window was opened in, so its first frame has it; after that the settings say it. */
+  look: Look;
   /** True when the app was started with SHELLIE_DROP_LOG=1: drops on Brain › Add are then logged (a debug aid). */
   dropLog: boolean;
   /** One drop for the drop log; main ignores it unless started with SHELLIE_DROP_LOG=1. */

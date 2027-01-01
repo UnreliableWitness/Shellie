@@ -355,6 +355,7 @@ const defaults: FakeHandlers = {
     teamsSharing: false,
     shareTasks: false,
     theme: 'system',
+    look: 'calm',
     claudeBudget: {
       monthlyEur: null,
       monthStartDay: 1,
@@ -636,6 +637,7 @@ export function installFakeApi(overrides: FakeHandlers = {}) {
       tracked.push(message);
     },
     titleBar: 'native',
+    look: 'calm',
     dropLog: false,
     logDrop: () => {},
   };

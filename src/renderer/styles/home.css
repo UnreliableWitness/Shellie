@@ -311,7 +311,7 @@
 }
 .home-need-row {
   display: grid;
-  grid-template-columns: 84px minmax(0, 1fr) 64px 96px 24px;
+  grid-template-columns: 112px minmax(0, 1fr) 64px 96px 24px;
   align-items: center;
   gap: 12px;
   padding: 8px 14px;
@@ -321,6 +321,9 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 .home-need.is-shellie .home-need-kind,
 .home-need.is-task .home-need-kind {

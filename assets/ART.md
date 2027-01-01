@@ -151,6 +151,11 @@ repository whose code changes is a branch in near-white and `#6cb6ff`, one that 
 `#4fd1a5`. What is not on this computer yet is grey with a dashed edge. The owner chose flat symbols in the app's own
 colours over pictures made with Gemini.
 
+### The tiles of Shellie's own things (2027-01-01)
+
+Drawn in code (`src/renderer/components/ui/ThingTile.tsx`, parts in `tileParts.tsx`), in the same box and colours: My work,
+Home, Sprint, brain, bots, Settings, and what waits in Needs you. When to use one is in `docs/style.md`.
+
 ### The sea creatures, bots/*.png (2026-12-05 to 2026-12-29)
 
 - Generated 2026-12-05 with `gemini-2.5-flash-image`, 1:1, one candidate each (section "Bot avatar, sea creatures" in

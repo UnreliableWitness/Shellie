@@ -1,0 +1,132 @@
+/*
+ * The Classic look: Azure DevOps' warm greys and blue, as Shellie was until 2027-01 (docs/style.md). It sets every colour
+ * of tokens.css that differs per look; its dark block outranks the light one of tokens.css, so its own light block sets
+ * all of them again (tokens.test.ts).
+ */
+:root[data-look='classic'] {
+  --bg-page: #201f1e;
+  --bg-chrome: #1b1a19;
+  --bg-card: #252423;
+  --bg-terminal: #201f1e;
+  --bg-pane: #201f1e;
+  --bg-hover: rgba(255, 255, 255, 0.04);
+  --bg-selected: rgba(255, 255, 255, 0.08);
+  --bg-pane-selected: rgba(255, 255, 255, 0.08);
+  --btn-hover: #2f2e2d;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.16);
+  --text: rgba(255, 255, 255, 0.9);
+  --muted: rgba(255, 255, 255, 0.55);
+  --disabled: rgba(255, 255, 255, 0.38);
+  --accent: #0078d4;
+  --accent-hover: #106ebe;
+  --accent-bg: rgba(0, 120, 212, 0.12);
+  --link: #5ca9f2;
+  --green: #6ccb5f;
+  --green-bg: rgba(108, 203, 95, 0.12);
+  --red: #f1707b;
+  --amber: #f2c94c;
+  --red-bg: rgba(241, 112, 123, 0.12);
+  --warn: #f7b955;
+  --warn-bg: rgba(247, 185, 85, 0.12);
+  --chart-claude: #2b88d8;
+  --chart-copilot: #a083e0;
+  --chart-opus: #2b88d8;
+  --chart-sonnet: #6cb8f6;
+  --chart-haiku: #b4d6fa;
+  --chart-fable: #a083e0;
+  --chart-you: #3cc5b0;
+  --chart-agents: #6cb8f6;
+  --chart-opencode: #f08c4f;
+  --chart-codex: #ef7fc8;
+  --on-accent: #ffffff;
+  --danger: #a4262c;
+  --danger-hover: #8e1f25;
+  --focus-ring: rgba(255, 255, 255, 0.3);
+  --highlight-flash: rgba(0, 120, 212, 0.25);
+  --scrim: rgba(0, 0, 0, 0.4);
+  --scroll-thumb: rgba(255, 255, 255, 0.2);
+  --sky: #201f1e;
+  --sky-text: rgba(255, 255, 255, 0.9);
+  --sky-muted: rgba(255, 255, 255, 0.55);
+  --sky-accent: #6fb1ff;
+  --sky-ring: #f7b955;
+  --sky-veil: rgba(32, 31, 30, 0.66);
+  --sky-line: rgba(255, 255, 255, 0.14);
+  --sky-glow: rgba(111, 177, 255, 0.2);
+  --sky-part-line: rgba(111, 177, 255, 0.55);
+  --sky-part-shadow: rgba(0, 0, 0, 0.6);
+  --shadow-1:
+    0 0 0 1px rgba(255, 255, 255, 0.07), 0 1.6px 3.6px rgba(0, 0, 0, 0.26),
+    0 0.3px 0.9px rgba(0, 0, 0, 0.22);
+  --shadow-2:
+    0 6.4px 14.4px rgba(0, 0, 0, 0.4), 0 1.2px 3.6px rgba(0, 0, 0, 0.3);
+  --radius: 2px;
+  --radius-card: 4px;
+  --ontology-own: #b79bf5;
+  --ontology-missing: #f2a03d;
+  --on-fill: #ffffff;
+}
+@media (prefers-color-scheme: light) {
+  :root[data-look='classic'] {
+    --bg-page: #faf9f8;
+    --bg-chrome: #f3f2f1;
+    --bg-card: #ffffff;
+    --bg-terminal: #f7f6f4;
+    --bg-pane: #f3f2f1;
+    --bg-hover: rgba(0, 0, 0, 0.04);
+    --bg-selected: rgba(0, 0, 0, 0.06);
+    --bg-pane-selected: #e8f1fb;
+    --btn-hover: rgba(0, 0, 0, 0.06);
+    --line: rgba(0, 0, 0, 0.08);
+    --line-strong: rgba(0, 0, 0, 0.16);
+    --text: rgba(0, 0, 0, 0.9);
+    --muted: rgba(0, 0, 0, 0.6);
+    --disabled: rgba(0, 0, 0, 0.38);
+    --accent: #0078d4;
+    --accent-hover: #106ebe;
+    --accent-bg: rgba(0, 120, 212, 0.08);
+    --link: #0063b1;
+    --green: #107c10;
+    --green-bg: rgba(16, 124, 16, 0.08);
+    --red: #a4262c;
+    --amber: #8a6100;
+    --red-bg: rgba(164, 38, 44, 0.08);
+    --warn: #8a5300;
+    --warn-bg: rgba(255, 185, 0, 0.18);
+    --chart-claude: #0078d4;
+    --chart-copilot: #8764b8;
+    --chart-opus: #0063b1;
+    --chart-sonnet: #2b88d8;
+    --chart-haiku: #4f8fcf;
+    --chart-fable: #8764b8;
+    --chart-you: #00827a;
+    --chart-agents: #2b88d8;
+    --chart-opencode: #ca5010;
+    --chart-codex: #c239b3;
+    --on-accent: #ffffff;
+    --danger: #a4262c;
+    --danger-hover: #8e1f25;
+    --focus-ring: rgba(0, 0, 0, 0.3);
+    --highlight-flash: rgba(0, 120, 212, 0.18);
+    --scrim: rgba(0, 0, 0, 0.25);
+    --scroll-thumb: rgba(0, 0, 0, 0.22);
+    --sky: #faf9f8;
+    --sky-text: rgba(0, 0, 0, 0.9);
+    --sky-muted: rgba(0, 0, 0, 0.6);
+    --sky-accent: #0078d4;
+    --sky-ring: #b86e00;
+    --sky-veil: rgba(250, 249, 248, 0.74);
+    --sky-line: rgba(0, 0, 0, 0.14);
+    --sky-glow: rgba(11, 111, 209, 0.13);
+    --sky-part-line: rgba(0, 99, 177, 0.45);
+    --sky-part-shadow: rgba(0, 60, 120, 0.22);
+    --shadow-1:
+      0 1.6px 3.6px rgba(0, 0, 0, 0.13), 0 0.3px 0.9px rgba(0, 0, 0, 0.11);
+    --shadow-2:
+      0 6.4px 14.4px rgba(0, 0, 0, 0.13), 0 1.2px 3.6px rgba(0, 0, 0, 0.11);
+    --ontology-own: #8764b8;
+    --ontology-missing: #8a5300;
+    --on-fill: #ffffff;
+  }
+}
