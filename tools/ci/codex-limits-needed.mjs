@@ -21,12 +21,15 @@ const CLOSED_RUN = [
   // what the work of a brain may touch, and the test itself
   /^src\/main\/brain\/(codexBrain(\.real\.test)?|skillText|scaffold)\.ts$/,
   /^src\/main\/brain\/project\/secretPaths\.ts$/,
+  /^src\/shared\/claudeProtected\.ts$/,
   // the history that its tool reads
   /^src\/main\/brain\/share\/gitUtil\.ts$/,
-  /^src\/main\/services\/GitClient\.ts$/,
+  /^src\/main\/services\/(GitClient|gitBinary)\.ts$/,
   // starts and ends the process of a bot's run
   /^src\/main\/bots\/opencodeBot\.ts$/,
-  /^src\/main\/test-helpers\/(codex|codexStandIn|codexTries)\.ts$/,
+  // finds Codex on this computer
+  /^src\/main\/bots\/codexHere\.ts$/,
+  /^src\/main\/test-helpers\/(codex|codexStandIn|codexTries|gitRepo)\.ts$/,
   /^tools\/ci\/(codex-limits-needed|windows-tests-needed)\.mjs$/,
   /^\.github\/workflows\/ci\.yml$/,
   // zod reads what Codex asks of Shellie's tools, and vitest runs the test
