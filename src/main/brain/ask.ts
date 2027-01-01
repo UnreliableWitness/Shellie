@@ -279,7 +279,7 @@ export class BrainAsks {
       } else {
         const input = await claudeSkillInput(cwd, askPrompt('claude', asked));
         const stdout = await withSettingsFile(
-          { permissions: { deny: await denyRulesIn(cwd) } },
+          { permissions: { deny: await denyRulesIn(cwd, d.env(brainId)) } },
           (settings) =>
             d.run(
               d.platform.claudeCommand(null, [

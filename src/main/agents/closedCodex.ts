@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { AGENTS } from '../../shared/agents';
 import { errorMessage } from '../../shared/errors';
 import { BotCallFailed, botProcess, BotWentQuiet } from '../bots/opencodeBot';
@@ -6,7 +7,9 @@ import type { Platform } from '../platform/Platform';
 import type { Sized } from '../pricing/requests';
 import { codexListener } from './codexOutput';
 import { fileTools, type Tool } from './fileTools';
-import type { FolderRules } from './folderRules';
+import { shutNote } from './closedPlaces';
+import { closedForCodex } from './codexPerson';
+import { judge, type FolderRules, type Use } from './folderRules';
 import { LINE_MAX, type runWithInput } from './run';
 import { startToolServer, type ToolServer } from './toolServer';
 
@@ -38,6 +41,36 @@ const SESSION_ID = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
 /** Between two looks at what the run used so far. */
 const USING_MS = 4000;
 
+/** How many characters the skills to switch off may take: a command line on Windows has room for 8,191 in all. */
+const SKILLS_MAX = 3000;
+const skillOff = (name: string) => `{name='${name}',enabled=false}`;
+
+/**
+ * Codex adds the whole text of a skill that a prompt names as `$name`, also of the person's own and of those it brings
+ * itself, and no setting turns that off for all. So the skills that a prompt names are switched off for the run. What is
+ * no name to Codex needs nothing: a space after the `$` makes it that, for a link (`[$name](path)`, where it goes by the
+ * path) and for names that the command line has no room for. This is how Codex 0.180.0 reads names
+ * (`codex-rs/skills/src/mentions.rs`): letters, digits, `_`, `-` and `:`, so never a quote.
+ */
+export function namedSkills(prompt: string): {
+  prompt: string;
+  names: string[];
+} {
+  const names = new Set<string>();
+  let room = SKILLS_MAX;
+  const text = prompt
+    .replace(/\[\$(?=[\w:-]+\]\s*\()/g, '[$ ')
+    .replace(/\$([\w:-]+)/g, (said, name: string) => {
+      if (names.has(name)) return said;
+      const size = skillOff(name).length + 1;
+      if (size > room) return `$ ${name}`;
+      room -= size;
+      names.add(name);
+      return said;
+    });
+  return { prompt: text, names: [...names] };
+}
+
 /**
  * The arguments of a run that has only Shellie's tools, or none. The person's own settings are left out, and what is set here
  * holds for this run alone. Values stand in single quotes: double ones do not survive npm's `.cmd` file on Windows.
@@ -48,6 +81,8 @@ export function closedCodexArgs(o: {
   url: string | null;
   /** The session to go on with. */
   resume?: string | null;
+  /** The skills to switch off, from `namedSkills`. */
+  skills?: string[];
 }): string[] {
   if (!/^\w[\w.-]*$/.test(o.model))
     throw new BotCallFailed('Not a Codex model');
@@ -58,6 +93,9 @@ export function closedCodexArgs(o: {
     "approval_policy='never'",
     'project_doc_max_bytes=0',
     'skills.include_instructions=false',
+    ...(o.skills?.length
+      ? [`skills.config=[${o.skills.map(skillOff).join(',')}]`]
+      : []),
     // Leaves out Codex's notice of what is closed to its own tools: a model that believes it does not try Shellie's. Its
     // `<environment_context>` still lists the denied folders, which is why `howToReachFiles` is needed.
     'include_permissions_instructions=false',
@@ -100,10 +138,42 @@ const howToReachFiles = (tools: { name: string }[]): string =>
 type Reach =
   | {
       rules: FolderRules;
-      /** Tools beside the file tools. They keep to the folders by themselves: `rules` do not hold them. */
-      extraTools?: Tool[];
+      /**
+       * Shellie made the folders for this run, and these are the copies in them: a brain and repositories, whose own
+       * settings close files as well. Then only rules for a place count (`closedPlaces.ts`).
+       */
+      copies?: string[];
+      /**
+       * Tools beside the file tools. They keep to the folders by themselves, so they are made with all the rules of the
+       * run: `rules` and what others close.
+       */
+      extraTools?: (rules: FolderRules) => Tool[];
     }
-  | { rules: null; extraTools?: undefined };
+  | { rules: null; copies?: undefined; extraTools?: undefined };
+
+/** The rules with what the person, their company and the folders close. Throws when they close what the run needs. */
+async function withTheirs(
+  rules: FolderRules,
+  copies: string[] | undefined,
+  home: string,
+): Promise<FolderRules> {
+  const folders = [...new Set([rules.base, ...rules.read, ...(copies ?? [])])];
+  const theirs = await closedForCodex(folders, home, {
+    isMade: copies !== undefined,
+  });
+  const all = { ...rules, closed: [...(rules.closed ?? []), ...theirs] };
+  const isShut = async (use: Use, file: string) =>
+    !(await judge(all, use, file)).ok && (await judge(rules, use, file)).ok;
+  const shut = await Promise.all([
+    isShut('read', rules.base),
+    ...rules.write.map((w) => isShut('write', path.join(w, 'any-file'))),
+  ]);
+  if (shut.includes(true))
+    throw new BotCallFailed(
+      `Settings for ${NAME} or Claude Code on this computer close the folder this works in`,
+    );
+  return all;
+}
 
 /**
  * One Codex run without a person that can only use Shellie's tools, held to `rules`. Codex's own tools are off, and a run that uses one anyway is ended. Throws `BotCallFailed`.
@@ -143,10 +213,18 @@ export async function closedCodex(
   let prompt = o.prompt;
   if (o.rules) {
     try {
-      const tools = [...fileTools(o.rules), ...(o.extraTools ?? [])];
+      const rules = await withTheirs(o.rules, o.copies, d.home);
+      const shut: string[] = [];
+      for (const copy of o.copies ?? [])
+        if (!(await judge(rules, 'read', path.join(copy, 'any-file'))).ok)
+          shut.push(copy);
+      const note = shutNote(o.rules.base, shut);
+      if (note) o.onLine?.(note);
+      const tools = [...fileTools(rules), ...(o.extraTools?.(rules) ?? [])];
       prompt = `${howToReachFiles(tools)}\n\n${o.prompt}`;
       server = await startToolServer({ name: 'shellie', tools, signal });
     } catch (e) {
+      if (e instanceof BotCallFailed) throw e;
       throw new BotCallFailed(
         `Shellie could not start its tools for ${NAME}`,
         errorMessage(e),
@@ -168,7 +246,12 @@ export async function closedCodex(
   let isNamed = false;
   let looking: ReturnType<typeof setInterval> | undefined;
   try {
-    const args = closedCodexArgs({ ...o, url: server?.url ?? null });
+    const named = namedSkills(prompt);
+    const args = closedCodexArgs({
+      ...o,
+      url: server?.url ?? null,
+      skills: named.names,
+    });
     args.splice(-1, 0, ...(d.extraArgs ?? []));
     const cmd = d.platform.codexCommand(undefined, args);
 
@@ -200,7 +283,7 @@ export async function closedCodex(
         'codex',
         {
           work: o.cwd,
-          prompt,
+          prompt: named.prompt,
           timeoutMs: o.timeoutMs,
           quietMs: o.quietMs,
           signal,
@@ -249,4 +332,17 @@ export async function closedCodex(
     clearInterval(looking);
     await server?.close();
   }
+}
+
+/**
+ * The models that answered in a run beside the one that was asked. The cheaper lane has prices of its own and is the same
+ * model. Throws when no request is known: nobody can say then who answered or what it cost.
+ */
+export function otherModels(requests: Sized[], model: string): string[] {
+  if (requests.length === 0)
+    throw new BotCallFailed(`${NAME} did not say which model answered`);
+  const same = [model, `${model}-flex`];
+  return [...new Set(requests.map((r) => r.model))].filter(
+    (m) => !same.includes(m),
+  );
 }

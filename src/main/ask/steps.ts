@@ -5,6 +5,7 @@ import {
   type AskStep,
 } from '../../shared/askProgress';
 import { claudeResultWithSession } from '../agents/run';
+import { toolUseOf, type AgentLine } from '../bots/progress';
 import { clip, oneLine } from '../../shared/text';
 
 /** The longest search pattern a step shows. */
@@ -51,7 +52,7 @@ function stepOf(
     unknown
   >;
   const file = text(i.filePath) ?? text(i.file_path) ?? text(i.path);
-  const pattern = text(i.pattern) ?? text(i.query);
+  const pattern = text(i.text) ?? text(i.pattern) ?? text(i.query);
   // A file in a folder the surface keeps to itself (Shellie's own note of a dream ask): no step.
   if (file && quiet.some((dir) => inside(file, dir, cwd) !== null)) return null;
   // Shellie's own tools, as Claude Code and OpenCode name them.
@@ -133,6 +134,18 @@ export function opencodeStep(
   if (typeof part?.tool !== 'string' || part.state?.status !== 'completed')
     return null;
   return stepOf(part.tool, part.state.input, cwd, o.quiet);
+}
+
+/**
+ * The step in one line of `codex exec --json` (0.180.0): a call of one of Shellie's tools that is done and worked. Null
+ * for every other line, also for one that was cut because it holds a whole page.
+ */
+export function codexStep(line: string, dir: string): AskStep | null {
+  const e = parsed(line) as
+    | (AgentLine & { item?: { status?: unknown } })
+    | null;
+  const used = e?.item?.status === 'completed' ? toolUseOf(e) : null;
+  return used?.done ? stepOf(used.tool, used.input, dir) : null;
 }
 
 /**

@@ -44,7 +44,7 @@ export function choicesOf(pattern: string): string[] | null {
   while (open.length > 0) {
     if (open.length + plain.length > GLOB_CHOICES_MAX) return null;
     const one = open.pop()!;
-    const choice = /\{([^{}]*,[^{}]*)\}/.exec(one);
+    const choice = /\{([^{},]*,[^{}]*)\}/.exec(one);
     if (!choice) plain.push(one);
     else
       for (const c of choice[1]!.split(','))

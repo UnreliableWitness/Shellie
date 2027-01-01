@@ -1,3 +1,5 @@
+import { rulePaths } from '../../agents/claudeOutput';
+import { noteCopy } from '../../agents/closedPlaces';
 import { claudeSessionExists } from '../../services/claudeSessions';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -467,6 +469,23 @@ describe('how the builder is started', () => {
 });
 
 describe('how the reviewer is started', () => {
+  it('says in the log when the brain is closed to it', async () => {
+    const copy = path.join(work, 'brain');
+    fs.mkdirSync(path.join(copy, '.claude'), { recursive: true });
+    fs.writeFileSync(
+      path.join(copy, '.claude', 'settings.json'),
+      JSON.stringify({
+        permissions: { deny: [`Read(${rulePaths(copy)[0]})`] },
+      }),
+    );
+    noteCopy(copy, path.join(root, 'team-brain'));
+    const x = make(good());
+    await x.call({ kind: 'review' });
+    expect((await x.logs.read('c1', 'b1-build-1')).log).toContain(
+      'Closed to this run by settings on this computer: brain',
+    );
+  });
+
   it('from its own folder, reading only, with nothing of the person or the repository', async () => {
     fs.mkdirSync(path.join(worktree, '.claude'));
     fs.writeFileSync(

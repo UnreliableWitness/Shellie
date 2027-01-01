@@ -167,7 +167,10 @@ describe('designing the live view', () => {
         { name: 'GET /cart', perDay: 1000 },
       ],
     });
-    expect(rights).toMatchObject({ claudeTools: '', claudeFlags: [] });
+    expect(rights).toMatchObject({
+      claudeTools: '',
+      claudeFlags: [],
+    });
   });
 
   it('names no model for a brain on an agent only a newer Shellie knows', async () => {

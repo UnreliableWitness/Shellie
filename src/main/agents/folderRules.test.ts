@@ -3,7 +3,7 @@ import { promises as fs, mkdtempSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { SECRET_PATHS } from '../brain/project/relateAgent';
+import { SECRET_PATHS } from '../brain/project/secretPaths';
 import {
   isWindowsTrick,
   judge,

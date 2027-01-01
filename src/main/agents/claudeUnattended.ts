@@ -40,12 +40,16 @@ export const PERSON_SETTINGS = ['--setting-sources', 'user'];
 type Permissions = { deny?: unknown; ask?: unknown };
 
 /** The deny and ask rules of one settings file: nobody is there to ask, so those close too. */
-async function closedBy(file: string): Promise<string[]> {
+async function closedBy(
+  file: string,
+  lists: ('deny' | 'ask')[] = ['deny', 'ask'],
+): Promise<string[]> {
   try {
     const { permissions } = parseJsonc(await fs.readFile(file, 'utf8')) as {
       permissions?: Permissions;
     };
-    return [permissions?.deny, permissions?.ask]
+    return lists
+      .map((list) => permissions?.[list])
       .flatMap((rules) => (Array.isArray(rules) ? (rules as unknown[]) : []))
       .filter((r) => typeof r === 'string');
   } catch {
@@ -54,11 +58,20 @@ async function closedBy(file: string): Promise<string[]> {
   }
 }
 
+/** `/x` is from the folder of the settings file it is in: the same rule from each of `froms`, for another file. */
+const from = (rule: string, froms: string[]): string[] => {
+  const at = /^(\w+\()(\/(?!\/).*)$/s.exec(rule);
+  return at ? froms.map((f) => at[1] + f + at[2]) : [rule];
+};
+
 /**
- * What the settings of a folder close, as deny rules: a run with `PERSON_SETTINGS` still keeps to them. Claude Code
- * reads the local settings also at the top of the repository and, in a worktree, in the main checkout.
+ * What the settings of a folder close, as deny rules. Claude Code reads the local settings also at the top of the
+ * repository and, in a worktree, in the main checkout.
  */
-export async function denyRulesIn(folder: string): Promise<string[]> {
+async function closedInFolder(
+  folder: string,
+  keep: (rule: string) => boolean = () => true,
+): Promise<string[]> {
   const top = await checkoutTop(folder);
   const main = top && (await mainCheckout(top));
   const local = path.join('.claude', 'settings.local.json');
@@ -76,11 +89,7 @@ export async function denyRulesIn(folder: string): Promise<string[]> {
     ]);
   const rules = await Promise.all(
     files.map(async ([file, froms]) =>
-      (await closedBy(file)).flatMap((r) => {
-        // `/x` is from the folder of the settings file it is in, and these go into another one.
-        const at = /^(\w+\()(\/(?!\/).*)$/s.exec(r);
-        return at ? froms.map((from) => at[1] + from + at[2]) : [r];
-      }),
+      (await closedBy(file)).filter(keep).flatMap((r) => from(r, froms)),
     ),
   );
   return [...new Set(rules.flat())];
@@ -93,12 +102,59 @@ const MANAGED: Partial<Record<NodeJS.Platform, string>> = {
   linux: '/etc/claude-code',
 };
 
+/** The settings files of the person and their company, and the folder that `/` starts in there. */
+function ownFiles(env: Record<string, string>): [file: string, at: string][] {
+  const own = claudeConfigDir({ ...process.env, ...env });
+  const managed = MANAGED[process.platform];
+  return [
+    [path.join(own, 'settings.json'), own],
+    ...(managed
+      ? [[path.join(managed, 'managed-settings.json'), managed] as const]
+      : []),
+  ].map(([file, at]) => [file!, at!]);
+}
+
+/** A rule for files or folders, and not for all a tool can reach: `Edit`, `Read(*)` and `Edit(./**)` are for the tool. */
+export function isPlace(rule: string): boolean {
+  const said = FILE_RULE.exec(rule)?.[2];
+  return (
+    said !== undefined &&
+    said.split('/').some((n) => n !== '' && n !== '.' && !/^\*+$/.test(n))
+  );
+}
+
+/**
+ * The deny rules for a run in `folder` with `PERSON_SETTINGS`: what the settings of the folder close, and the files that
+ * the person or their company want to be asked about. Claude Code refuses those without anyone to ask, but a search in
+ * a folder above them still finds them.
+ */
+export async function denyRulesIn(
+  folder: string,
+  /** That of the run. */
+  env: Record<string, string> = {},
+): Promise<string[]> {
+  const [folders, ...asked] = await Promise.all([
+    closedInFolder(folder),
+    ...ownFiles(env).map(async ([file, at]) =>
+      (await closedBy(file, ['ask']))
+        .filter(isPlace)
+        .flatMap((r) => from(r, rulePaths(at))),
+    ),
+  ]);
+  return [...new Set([...folders, ...asked.flat()])];
+}
+
+/** No name on a disk is longer, and a long pattern takes long to read. */
+const NAME_MAX = 255;
+
 /** One name of a rule's pattern, as `FolderRules.closed` has it: what that does not know closes more, and never less. */
-const asName = (name: string): string =>
-  name
-    .replace(/\\.|\[[^\]]*\]/g, '?')
-    .replace(/\{([^{},]*)\}/g, '?$1?')
-    .replace(/[[\]\\]/g, '?');
+export const asName = (name: string): string =>
+  name.length > NAME_MAX
+    ? '**'
+    : name
+        .replace(/\\.|\[[^\]]*\]/g, '?')
+        .replace(/\{([^{},]*)\}/g, '?$1?')
+        .replace(/[[\]\\]/g, '?');
 
 const isPattern = (folder: string, pattern: string): boolean => {
   try {
@@ -115,67 +171,80 @@ const isPattern = (folder: string, pattern: string): boolean => {
   }
 };
 
-/** What a rule for files closes; null for a rule about something else. A path from `/` starts in `from`. */
-function placeOf(
-  rule: string,
-  folder: string,
-  from: string,
-): NonNullable<FolderRules['closed']>[number] | null {
-  const [, tool, said = '**'] =
-    /^(Read|Edit|Write|MultiEdit|NotebookEdit)(?:\((.*)\))?$/s.exec(rule) ?? [];
+/** `pattern` as `FolderRules.closed` can have it; a wider one when it cannot. */
+export const patternFor = (
+  pattern: string,
+  folder: string = path.parse(os.homedir()).root,
+): string =>
+  [pattern, pattern.replace(/[{},]/g, '*')].find((p) => isPattern(folder, p)) ??
+  '**';
+
+const FILE_RULE = /^(Read|Edit|Write|MultiEdit|NotebookEdit)(?:\((.*)\))?$/s;
+
+/** Names, or patterns for them, from a folder on. What is closed for reading is closed for writing too. */
+export type Spot = { start: string; names: string[]; use: 'read' | 'write' };
+
+/** What a rule for files closes; null for a rule about something else. A path from `/` starts in `at`. */
+function spotOf(rule: string, folder: string, at: string): Spot | null {
+  const [, tool, said = '**'] = FILE_RULE.exec(rule) ?? [];
   if (!tool || said.startsWith('!')) return null;
   let start = folder;
-  let names = said;
+  let pattern = said;
   const drive = /^\/\/([A-Za-z]):?(\/.*)$/.exec(said);
   if (path.sep === '\\' && drive) {
     start = `${drive[1]}:\\`;
-    names = drive[2]!;
+    pattern = drive[2]!;
   } else if (said.startsWith('//')) start = path.parse(folder).root;
   else if (/^~(\/|$)/.test(said)) {
     start = os.homedir();
-    names = said.slice(1);
-  } else if (said.startsWith('/')) start = from;
+    pattern = said.slice(1);
+  } else if (said.startsWith('/')) start = at;
   // A name alone is one at any depth.
-  else if (!/\/./.test(said)) names = `**/${said}`;
-  const parts = path.posix
-    .normalize(names)
+  else if (!/\/./.test(said)) pattern = `**/${said}`;
+  const names = path.posix
+    .normalize(pattern)
     .split('/')
     .filter((n) => n !== '' && n !== '.');
-  while (parts[0] === '..') {
+  while (names[0] === '..') {
     start = path.dirname(start);
-    parts.shift();
+    names.shift();
   }
-  const pattern = parts.map(asName).join('/');
-  const patterns = [pattern, pattern.replace(/[{},]/g, '*'), '**']
-    .filter((p) => isPattern(folder, p))
-    .slice(0, 1);
-  return tool === 'Read'
-    ? { folder: start, read: patterns }
-    : { folder: start, write: patterns };
+  return { start, names, use: tool === 'Read' ? 'read' : 'write' };
 }
 
-/**
- * The places that the settings of the person, their company and the folder close on Claude Code, for Shellie's own tools:
- * those are not held to these rules by Claude Code itself.
- */
-export async function closedInClaude(
+/** What the settings of the person, their company and the folder close on Claude Code. */
+export async function claudeSpots(
   folder: string,
   /** That of the run. */
   env: Record<string, string> = {},
-): Promise<NonNullable<FolderRules['closed']>> {
-  const own = claudeConfigDir({ ...process.env, ...env });
-  const managed = MANAGED[process.platform];
-  const [theirs, companys, folders] = await Promise.all([
-    closedBy(path.join(own, 'settings.json')),
-    managed ? closedBy(path.join(managed, 'managed-settings.json')) : [],
-    denyRulesIn(folder),
+  keep: (rule: string) => boolean = () => true,
+): Promise<Spot[]> {
+  const [folders, ...own] = await Promise.all([
+    closedInFolder(folder, keep),
+    ...ownFiles(env).map(async ([file, at]) =>
+      (await closedBy(file)).filter(keep).map((r) => spotOf(r, folder, at)),
+    ),
   ]);
   return [
-    ...theirs.map((r) => placeOf(r, folder, own)),
-    ...companys.map((r) => placeOf(r, folder, managed ?? folder)),
-    ...folders.map((r) => placeOf(r, folder, folder)),
+    ...own.flat(),
+    ...folders.map((r) => spotOf(r, folder, folder)),
   ].filter((p) => p !== null);
 }
+
+/** The same for Shellie's own tools, which Claude Code does not hold to its rules. */
+export async function closedInClaude(
+  folder: string,
+  env: Record<string, string> = {},
+): Promise<NonNullable<FolderRules['closed']>> {
+  return (await claudeSpots(folder, env)).map(asClosed(folder));
+}
+
+export const asClosed =
+  (folder: string) =>
+  ({ start, names, use }: Spot) => ({
+    folder: start,
+    [use]: [patternFor(names.map(asName).join('/'), folder)],
+  });
 
 /**
  * The first Claude Code that leaves out every settings file when `--setting-sources` names none: an older one reads

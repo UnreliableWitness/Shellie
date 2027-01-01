@@ -2,7 +2,7 @@
  * The Claude Code run of a dream, held to the folders an OpenCode run of one is held to (`dreamEnv`): it reads the
  * worktree, the data folder and the brain's worktree, and writes what the run is for. No shell, no web, no
  * sub-agents, no MCP servers, no skills, and none of the settings, hooks or instructions of the person or the
- * repository.
+ * repository. The files that those settings close stay closed (`closedInDream`).
  *
  * Seen for real on 2026-12-25 (Claude Code 2.1.358, macOS), with rules like these: a write, a read, a search and a
  * listing outside the folders were refused, also through a link inside the worktree; so were `index.md` and
@@ -21,6 +21,13 @@ import {
   isProtectedPath,
 } from '../../shared/dreams';
 import { rulePaths } from '../agents/claudeOutput';
+import {
+  claudePlaces,
+  closedPlaces,
+  denyRules,
+  isShut,
+} from '../agents/closedPlaces';
+import { judge, type FolderRules } from '../agents/folderRules';
 import { isInside } from '../paths';
 
 /**
@@ -46,8 +53,25 @@ export type DreamFolders = {
 const changesRepo = (o: DreamFolders): boolean =>
   !o.readOnlyWorktree && !o.brainPagesOnly;
 
+export type DreamPlaces = Awaited<ReturnType<typeof closedInDream>>;
+
+/** What the person, their company and the repositories close in the worktrees; null when they close one of them whole. */
+export async function closedInDream(o: DreamFolders) {
+  const folders = [o.worktree, ...(o.brainWorktree ? [o.brainWorktree] : [])];
+  const places = await claudePlaces(folders);
+  const writes = (f: string) =>
+    f === o.worktree && o.brainWorktree ? changesRepo(o) : !o.readOnlyWorktree;
+  return folders.some((f) => isShut(places, f, writes(f) ? 'write' : 'read'))
+    ? null
+    : places;
+}
+
 /** What the run may do, as Claude Code's settings. A deny wins from every allow. */
-export function claudeDreamSettings(o: DreamFolders): {
+export function claudeDreamSettings(
+  o: DreamFolders,
+  /** What others close. */
+  closed: NonNullable<DreamPlaces> = [],
+): {
   env: Record<string, string>;
   permissions: { allow: string[]; deny: string[] };
 } {
@@ -73,13 +97,16 @@ export function claudeDreamSettings(o: DreamFolders): {
         ...(changesRepo(o) ? under('Edit', work) : []),
         ...under('Edit', wiki, '/wiki'),
       ],
-      deny: [...work, ...data, ...brain].flatMap((f) => [
-        ...[...DREAM_PROTECTED, '.git'].flatMap((n) => [
-          `Edit(${f}/**/${n})`,
-          `Edit(${f}/**/${n}/**)`,
+      deny: [
+        ...[...work, ...data, ...brain].flatMap((f) => [
+          ...[...DREAM_PROTECTED, '.git'].flatMap((n) => [
+            `Edit(${f}/**/${n})`,
+            `Edit(${f}/**/${n}/**)`,
+          ]),
+          `Edit(${f}/**/${DREAM_PROTECTED_SETTINGS})`,
         ]),
-        `Edit(${f}/**/${DREAM_PROTECTED_SETTINGS})`,
-      ]),
+        ...denyRules(closed),
+      ],
     },
   };
 }
@@ -150,15 +177,24 @@ async function realParent(abs: string): Promise<string> {
 
 /**
  * Puts the files the agent left for `.claude` folders in the worktree. Left out: a path outside a `.claude` folder,
- * a protected one, Claude Code's settings, and one that a link would take outside the worktree.
+ * a protected one, Claude Code's settings, one that others close, and one that a link would take outside the worktree.
  */
-export async function placeStaged(o: DreamFolders): Promise<void> {
+export async function placeStaged(
+  o: DreamFolders,
+  closed: NonNullable<DreamPlaces> = [],
+): Promise<void> {
   if (!changesRepo(o)) return;
   const from = path.join(o.dataDir, STAGED);
   const entries = await fs
     .readdir(from, { recursive: true, withFileTypes: true })
     .catch(() => []);
   const root = await fs.realpath(o.worktree);
+  const rules: FolderRules = {
+    base: root,
+    read: [],
+    write: [root],
+    closed: closedPlaces(closed),
+  };
   for (const e of entries) {
     if (!e.isFile()) continue;
     const file = path.join(e.parentPath, e.name);
@@ -175,6 +211,7 @@ export async function placeStaged(o: DreamFolders): Promise<void> {
       continue;
     const to = path.join(root, ...parts);
     if (!isInside(root, await realParent(to))) continue;
+    if (!(await judge(rules, 'write', to)).ok) continue;
     const there = await fs.lstat(to).catch(() => null);
     if (there && !there.isFile()) continue;
     await fs.mkdir(path.dirname(to), { recursive: true });

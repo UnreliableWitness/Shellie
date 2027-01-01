@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { rulePaths } from '../agents/claudeOutput';
+import { noteCopy } from '../agents/closedPlaces';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentProbe } from '../../shared/agents';
 import { TOOLS_TOKEN } from '../agents/closedCodex';
@@ -259,6 +261,71 @@ describe('what a bot may do on Codex', () => {
 });
 
 describe('a Codex bot call', () => {
+  it('leaves closed what a repository and the brain in its folder close', async () => {
+    noteCopy(path.join(work, 'brain'), path.join(work, 'brain'));
+    for (const dir of ['brain', 'repos/api']) {
+      fs.mkdirSync(path.join(work, dir, '.claude'), { recursive: true });
+      fs.writeFileSync(
+        path.join(work, dir, '.claude', 'settings.json'),
+        JSON.stringify({ permissions: { deny: ['Read(./hr/**)'] } }),
+      );
+      for (const f of ['hr/a.md', 'b.md']) {
+        fs.mkdirSync(path.dirname(path.join(work, dir, f)), {
+          recursive: true,
+        });
+        fs.writeFileSync(path.join(work, dir, f), 'TEXT');
+      }
+    }
+    const open: string[] = [];
+    await codexBotCall(
+      deps(async (s) => {
+        for (const f of ['brain/hr/a.md', 'brain/b.md'])
+          for (const p of [f, f.replace('brain', 'repos/api')])
+            if ((await s.tool('read_file', { path: p })).includes('TEXT'))
+              open.push(p);
+        return good(s);
+      }),
+      options(),
+    );
+    expect(open).toEqual(['brain/b.md', 'repos/api/b.md']);
+  });
+
+  it('says in its log which copy is closed to it', async () => {
+    const api = path.join(work, 'repos', 'api');
+    fs.mkdirSync(path.join(api, '.claude'), { recursive: true });
+    fs.writeFileSync(
+      path.join(api, '.claude', 'settings.json'),
+      JSON.stringify({ permissions: { deny: [`Read(${rulePaths(api)[0]})`] } }),
+    );
+    fs.mkdirSync(path.join(work, 'repos', 'web'));
+    const lines: string[] = [];
+    await codexBotCall(deps(good), {
+      ...options(),
+      onLine: (l) => lines.push(l),
+    });
+    expect(lines[0]).toBe(
+      'Closed to this run by settings on this computer: repos/api',
+    );
+  });
+
+  it('goes by no rule for a whole tool', async () => {
+    fs.mkdirSync(path.join(work, '.claude'), { recursive: true });
+    fs.writeFileSync(
+      path.join(work, '.claude', 'settings.json'),
+      JSON.stringify({ permissions: { deny: ['Edit', 'Read(**)'] } }),
+    );
+    fs.writeFileSync(path.join(work, 'a.md'), 'TEXT');
+    let said = '';
+    await codexBotCall(
+      deps(async (s) => {
+        said = await s.tool('read_file', { path: 'a.md' });
+        return good(s);
+      }),
+      options(),
+    );
+    expect(said).toContain('TEXT');
+  });
+
   it('runs in the work folder, and tells its session as soon as it is known', async () => {
     const onSession = vi.fn();
     let options_: Options | null = null;

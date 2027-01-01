@@ -438,6 +438,7 @@ export function createRelateHooks(d: {
           claudeFlags: relateClaudeFlags(input),
           claudeSettings: relateClaudeSettings(input),
           opencodePermission: relateOpencodePermission(input),
+          repositories: input,
         },
       });
       return undefined;

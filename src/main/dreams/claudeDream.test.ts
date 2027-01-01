@@ -7,6 +7,7 @@ import { testPlatform } from '../test-helpers/shell';
 import {
   claudeDreamArgs,
   claudeDreamSettings,
+  closedInDream,
   placeStaged,
   stagedNote,
   type DreamFolders,
@@ -119,6 +120,22 @@ describe('files for a .claude folder', () => {
     put(staged(rel), 'x');
     await placeStaged(o);
     expect(fs.readdirSync(o.worktree)).toEqual([]);
+  });
+
+  it('leaves out what the repository closes, and says so to Claude Code', async () => {
+    put(
+      inTree('.claude/settings.json'),
+      '{"permissions":{"deny":["Edit(/.claude/rules/**)"]}}',
+    );
+    const closed = (await closedInDream(o))!;
+    put(staged('dot-claude/rules/a.md'), 'x');
+    put(staged('dot-claude/b.md'), 'x');
+    await placeStaged(o, closed);
+    expect(fs.existsSync(inTree('.claude/rules/a.md'))).toBe(false);
+    expect(fs.existsSync(inTree('.claude/b.md'))).toBe(true);
+    expect(claudeDreamSettings(o, closed).permissions.deny).toContain(
+      `Edit(${rulePaths(o.worktree)[0]}/.claude/rules/**)`,
+    );
   });
 
   it('never follows a link out of the worktree', async () => {

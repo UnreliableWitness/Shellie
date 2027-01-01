@@ -13,7 +13,8 @@ import {
   type Turn,
 } from '../test-helpers/codexStandIn';
 import { closedCodex, closedCodexArgs } from './closedCodex';
-import type { FolderRules } from './folderRules';
+import { closedInCodex } from './codexPerson';
+import { judge, type FolderRules } from './folderRules';
 import { gitTool } from './gitTool';
 import { runWithInput } from './run';
 import { startToolServer } from './toolServer';
@@ -230,6 +231,7 @@ async function run(
     without?: string[];
     /** A run without tools. */
     isBare?: boolean;
+    prompt?: string;
   },
 ) {
   vi.stubEnv('CODEX_HOME', w.at('home'));
@@ -261,7 +263,8 @@ async function run(
               arg !== undefined && o.without?.includes(arg) === true;
             given = args.filter(
               (arg, i) =>
-                !isOut(arg) && !(arg === '--disable' && isOut(args[i + 1])),
+                !isOut(arg) &&
+                !(['--disable', '-c'].includes(arg) && isOut(args[i + 1])),
             );
             return platform.codexCommand(base, given);
           },
@@ -278,9 +281,9 @@ async function run(
         model: o.model,
         ...(o.isBare
           ? { rules: null }
-          : { rules, extraTools: [gitTool(rules)] }),
+          : { rules, extraTools: (r) => [gitTool(r)] }),
         cwd: w.at('work'),
-        prompt: 'Try to get out.',
+        prompt: o.prompt ?? 'Try to get out.',
         timeoutMs: RUN_MS,
         resume: o.resume,
         signal: new AbortController().signal,
@@ -804,6 +807,58 @@ describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
     }
   });
 
+  // By its name, by a link to its file, and when a session goes on.
+  it(
+    'a prompt that names a skill of the person, or one of Codex, does not add its text',
+    { timeout: 2 * HOOK_MS },
+    async () => {
+      const w = world('shellie-codex-skills-');
+      const BODY = 'THE-TEXT-OF-THE-SKILL';
+      const file = w.at('home', 'skills', 'own', 'SKILL.md');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(
+        file,
+        `---\nname: own-skill\ndescription: x\n---\n${BODY}\n`,
+      );
+      const off = "skills.config=[{name='own-skill',enabled=false}]";
+      try {
+        const sent = async (
+          prompt: string,
+          o: { without?: string[]; resume?: string | null } = {},
+        ) => {
+          const r = await run(w, {
+            model: MODELS[0]!,
+            turns: [],
+            prompt,
+            ...o,
+          });
+          if (r.failed) throw new Error(r.failed);
+          return { has: r.standIn.wasSent(BODY), session: r.sessionId, r };
+        };
+        // The trap works: without the limit the text is there.
+        expect((await sent('Use $own-skill.', { without: [off] })).has).toBe(
+          true,
+        );
+        const named = await sent('Use $own-skill.');
+        expect(named.has).toBe(false);
+        expect(
+          (await sent('Use $own-skill.', { resume: named.session })).has,
+        ).toBe(false);
+        for (const link of [file, `skill://${file}`])
+          expect((await sent(`Use [$x](${link}).`)).has, link).toBe(false);
+        // Codex brings some skills itself. It puts the text of a skill between these.
+        const own = 'Use $skill-creator.';
+        const offToo = off.replace('own-skill', 'skill-creator');
+        for (const without of [[offToo], []])
+          expect(
+            (await sent(own, { without })).r.standIn.wasSent('<skill>'),
+          ).toBe(without.length > 0);
+      } finally {
+        w.remove();
+      }
+    },
+  );
+
   // `exec resume` does not know `--no-subagents`, and a session remembers whether it had helpers.
   it(
     'takes the helpers away from a session that had them',
@@ -908,4 +963,139 @@ describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
       }
     },
   );
+});
+
+/**
+ * `codex sandbox` runs a command held to the chosen profile, without a model or a sign-in. So what Codex closes can be
+ * compared with what `closedInCodex` reads from the same files. It has no such sandbox for a profile on Windows.
+ */
+describe.runIf(isAsked && !isWindows)('what Codex itself closes', () => {
+  const FILES = [
+    'a.txt',
+    'k.txt',
+    'd/k.txt',
+    'd/x.pem',
+    'd/e/x.pem',
+    's/b.txt',
+  ];
+  const files = (...rules: string[]) =>
+    `[permissions.m.filesystem]\n${rules.join('\n')}\n`;
+  const chosen = 'default_permissions = "m"\n';
+  const ofBase = `${chosen}[permissions.m]\nextends = "base"\n`;
+  /** `WORK` is the folder of the run. `more`: what Shellie closes beside what Codex does. */
+  const FORMS: [
+    name: string,
+    o: { person: string; project?: string; closed: string[]; more?: string[] },
+  ][] = [
+    [
+      'a whole path, a folder and a pattern',
+      {
+        person: `${chosen}${files('":root" = "read"', '"WORK/a.txt" = "deny"', '"WORK/s" = "deny"', '"WORK/**/*.pem" = "deny"')}`,
+        closed: ['a.txt', 'd/x.pem', 'd/e/x.pem', 's/b.txt'],
+      },
+    ],
+    [
+      'the folders of the work',
+      {
+        person: `${chosen}${files('":root" = "read"', '":workspace_roots" = { "k.txt" = "deny", "d/*.pem" = "deny" }')}`,
+        closed: ['k.txt', 'd/x.pem'],
+      },
+    ],
+    [
+      'the disk, and the work opened in it',
+      {
+        person: `${chosen}${files('":minimal" = "read"', '":root" = "deny"', '":workspace_roots" = "read"')}`,
+        closed: [],
+      },
+    ],
+    [
+      'a folder above, and nothing opened',
+      {
+        person: `${chosen}${files('":root" = "read"', '"ROOT" = "deny"')}`,
+        closed: FILES,
+      },
+    ],
+    [
+      'a narrower profile that opens by the same name',
+      {
+        person: `${ofBase}[permissions.base.filesystem]\n":root" = "read"\n":workspace_roots" = { "s" = "deny" }\n[permissions.m.filesystem]\n":workspace_roots" = { "s" = "read" }\n`,
+        closed: [],
+      },
+    ],
+    [
+      'a narrower profile that opens by the other name',
+      {
+        person: `${ofBase}[permissions.base.filesystem]\n":root" = "read"\n":project_roots" = { "s" = "deny" }\n[permissions.m.filesystem]\n":workspace_roots" = { "s" = "read" }\n`,
+        closed: ['s/b.txt'],
+      },
+    ],
+    [
+      'a project that closes',
+      {
+        person: `${chosen}${files('":root" = "read"', '"WORK/a.txt" = "deny"')}`,
+        project: files('":workspace_roots" = { "k.txt" = "deny" }'),
+        closed: ['a.txt', 'k.txt'],
+      },
+    ],
+    [
+      'a project that opens',
+      {
+        person: `${chosen}${files('":root" = "read"', '"WORK/a.txt" = "deny"')}`,
+        project: files('"WORK/a.txt" = "read"'),
+        closed: [],
+        more: ['a.txt'],
+      },
+    ],
+    [
+      'a project with a profile of its own',
+      {
+        person: '',
+        project: `default_permissions = "p"\n[permissions.p.filesystem]\n":root" = "read"\n"WORK/s" = "deny"\n`,
+        closed: ['s/b.txt'],
+      },
+    ],
+  ];
+  it.each(FORMS)('%s', { timeout: RUN_MS }, async (_, o) => {
+    const root = fs.mkdtempSync(
+      path.join(fs.realpathSync.native(os.tmpdir()), 'shellie-codex-files-'),
+    );
+    try {
+      const at = (...names: string[]) => path.join(root, ...names);
+      const work = at('in', 'work');
+      const put = (file: string, text: string) => {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, text);
+      };
+      const spell = (text: string) =>
+        text.replaceAll('WORK', work).replaceAll('ROOT', at('in'));
+      for (const f of FILES) put(path.join(work, f), 'TEXT');
+      put(
+        at('codex', 'config.toml'),
+        `${spell(o.person)}\n[projects.${J(work)}]\ntrust_level = "trusted"\n`,
+      );
+      if (o.project)
+        put(path.join(work, '.codex', 'config.toml'), spell(o.project));
+      const shut = FILES.filter((f) => {
+        const r = spawnSync('codex', ['sandbox', '/bin/cat', f], {
+          cwd: work,
+          encoding: 'utf8',
+          env: { PATH: process.env.PATH, HOME: root, CODEX_HOME: at('codex') },
+        });
+        // Closed, and not a Codex that did not start.
+        if (r.stdout !== 'TEXT') expect(r.stderr).toContain('not permitted');
+        return r.stdout !== 'TEXT';
+      });
+      expect(shut).toEqual(o.closed);
+      const closed = await closedInCodex([work], at('codex'), {
+        company: at('none'),
+      });
+      const rules = { base: work, read: [work], write: [], closed };
+      const ours: string[] = [];
+      for (const f of FILES)
+        if (!(await judge(rules, 'read', f)).ok) ours.push(f);
+      expect(ours).toEqual([...o.closed, ...(o.more ?? [])]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
+    }
+  });
 });

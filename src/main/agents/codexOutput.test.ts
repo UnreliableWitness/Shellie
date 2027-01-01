@@ -77,6 +77,18 @@ describe('codexListener', () => {
     expect(l.failed).toMatch(OUT_OF_USAGE);
   });
 
+  it.each([
+    'exceeded retry limit, last status: 429 Too Many Requests, request id: abc',
+    'Your workspace is out of credits. Ask your workspace owner to refill in order to continue.',
+    'You hit your spend cap set by the owner of your workspace. Ask an owner to increase your spend cap to continue.',
+    'Quota exceeded. Check your plan and billing details.',
+  ])('knows as a limit: %s', (said) => {
+    expect(failing(said)).toMatchObject({
+      limit: true,
+      failed: `Codex stopped: ${said}`,
+    });
+  });
+
   it('gives any other reason as Codex said it, cut short', () => {
     expect(failing('The model is not supported.')).toMatchObject({
       failed: 'Codex stopped: The model is not supported.',

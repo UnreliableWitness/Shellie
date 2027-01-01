@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SOURCES_RULE, SOURCES_STAY } from '../../shared/brainSources';
+import { claudePlaces } from '../agents/closedPlaces';
 import { brainReading, placeBrain } from './brainFolder';
 import { toItemDetails } from '../trackers/azure/details';
 import { buildTexts } from './fix/prepare';
@@ -36,6 +37,18 @@ describe('placeBrain', () => {
       () => true,
       () => false,
     );
+
+  it('leaves closed in the copy what the brain closes', async () => {
+    await fs.mkdir(path.join(brainDir, '.claude'), { recursive: true });
+    await fs.writeFile(
+      path.join(brainDir, '.claude', 'settings.json'),
+      '{"permissions":{"deny":["Read(/wiki/hr/**)"]}}',
+    );
+    await placeBrain({ brainDir, dest, texts: [], prefix: 'brain/' });
+    expect(await claudePlaces([dest])).toEqual([
+      { start: dest, names: ['wiki', 'hr', '**'], use: 'read' },
+    ]);
+  });
 
   it('lays every source, one of an unknown kind too, but not Shellie’s own records nor the originals', async () => {
     const put = async (rel: string) => {
