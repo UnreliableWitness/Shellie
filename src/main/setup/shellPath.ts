@@ -17,6 +17,7 @@ export function readShell(
     const child = spawn(cmd.command, cmd.args, {
       env,
       detached: true,
+      windowsHide: true,
       stdio: ['ignore', 'pipe', 'ignore'],
     });
     let out = '';
