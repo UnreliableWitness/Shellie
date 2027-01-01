@@ -10,6 +10,7 @@ import { BrainSchema, type Brain } from '../../../shared/brain';
 import type { Connection } from '../../../shared/types';
 import { GitClient } from '../../services/GitClient';
 import { scaffoldBrain } from '../scaffold';
+import { repositoriesStarted } from '../../projects/projectRepositories';
 import { createOwnPages } from './ownPages';
 import { readShelliePages } from './pages';
 
@@ -57,14 +58,15 @@ async function setup(connection: Connection = CONNECTION) {
       patch: async (_id, p) => (brain = { ...brain, ...p }),
     },
     connection: (id) => (id === 'c1' ? connection : null),
-    repository: async () => {
+    repositories: async (c) => {
       github.asked++;
       if (github.down) throw new Error('unreachable');
-      return {
-        name: 'kwito',
-        address: 'https://github.com/acme/kwito.git',
+      return repositoriesStarted(c).map(({ name, role }) => ({
+        name,
+        address: `https://github.com/acme/${name}.git`,
         defaultBranch: 'develop',
-      };
+        role,
+      }));
     },
     changed: (id) => changed.push(id),
     now: () => new Date('2026-12-31T10:00:00Z'),
@@ -101,6 +103,37 @@ describe('the pages of a project made from its repository', () => {
     });
     expect(t.changed).toEqual(['b1']);
     expect(t.brain().ownPagesWait).toBeUndefined();
+  });
+
+  it('writes every repository it started with in that commit, with what each is for', async () => {
+    const t = await setup({
+      ...CONNECTION,
+      github: {
+        ...CONNECTION.github!,
+        startsWith: [
+          { name: 'kwito', role: 'work' },
+          { name: 'web', role: 'work' },
+          { name: 'docs', role: 'reference' },
+        ],
+      },
+    });
+    const before = await t.commits();
+    t.github.down = true;
+    await t.own.created(t.brain());
+    expect((await readShelliePages(t.folder)).repositories.size).toBe(0);
+    t.github.down = false;
+    await t.own.retry();
+    expect(await t.commits()).toBe(before + 1);
+    const { repositories } = await readShelliePages(t.folder);
+    const roles = [...repositories].map(([rel, text]) => {
+      const p = readRepositoryPage(text);
+      return [rel, p.ok && p.facts.role];
+    });
+    expect(roles).toEqual([
+      ['wiki/shellie-repo-acme-docs.md', 'reference'],
+      ['wiki/shellie-repo-acme-kwito.md', 'work'],
+      ['wiki/shellie-repo-acme-web.md', 'work'],
+    ]);
   });
 
   it('waits when GitHub cannot be reached and writes them the next time', async () => {

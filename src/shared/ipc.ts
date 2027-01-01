@@ -35,7 +35,12 @@ import type {
   SourceType,
 } from './brain';
 import type { BrainUse } from './brainUse';
-import type { RepositoryChoice, TeamBrains } from './addProject';
+import type {
+  AddedRepository,
+  PickedRepository,
+  RepositoryChoice,
+  TeamBrains,
+} from './addProject';
 import type { FetchState } from './projectFetch';
 import type { KeptEntry, ProjectReport } from './projectReport';
 import type { KeepCheck, RemovalCheck } from './workAtRisk';
@@ -538,21 +543,22 @@ export type Channels = {
       here: { repoId: string; folder: string } | null;
     };
   };
-  /** Makes a project from a repository: saves it with the sign-in, then links the folder that is here or downloads it. */
+  /**
+   * Makes a project of one or several repositories of one owner: saves it with the sign-in, then links the folders that
+   * are here and downloads the others. What is wrong with one of them is said before anything is saved.
+   */
   'addProject:add': {
     args: [
       input: {
         auth: GithubAuth;
         owner: string;
-        name: string;
         title: string;
+        repositories: PickedRepository[];
         board: GithubBoard | null;
-        /** A folder of the person's own to use instead of a download. */
-        folder: string | null;
         workItemOnStart: StartSettings;
       },
     ];
-    result: { connection: Connection; repository: 'downloading' | 'here' };
+    result: { connection: Connection; repositories: AddedRepository[] };
   };
   'github:connect:start': {
     args: [];

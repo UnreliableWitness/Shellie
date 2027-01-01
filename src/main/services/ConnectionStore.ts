@@ -311,9 +311,14 @@ export class ConnectionStore {
   /** The GitHub part to save: a project keeps the repository it was made from. */
   private githubOf(input: ConnectionInput): GithubConnection | undefined {
     if (input.provider !== 'github' || !input.github) return undefined;
-    const repository =
-      input.github.repository ?? this.existing(input.id)?.github?.repository;
-    return { ...input.github, ...(repository && { repository }) };
+    const was = this.existing(input.id)?.github;
+    const repository = input.github.repository ?? was?.repository;
+    const startsWith = input.github.startsWith ?? was?.startsWith;
+    return {
+      ...input.github,
+      ...(repository && { repository }),
+      ...(startsWith && { startsWith }),
+    };
   }
 
   private stored(id: string): Stored {

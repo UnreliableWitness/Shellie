@@ -91,7 +91,13 @@ function open(over: FakeHandlers = {}, connections = [project()]) {
     'addProject:state': () => ({ projectId: null, here: null }),
     'addProject:add': () => ({
       connection: saved,
-      repository: 'downloading' as const,
+      repositories: [
+        {
+          identity: 'github.com/anna/kwito',
+          name: 'kwito',
+          state: 'downloading' as const,
+        },
+      ],
     }),
     'connections:list': () => [...connections, saved],
     'brain:create': () => brainView({ id: 'b1', connectionId: 'new' }),
@@ -365,10 +371,9 @@ describe('adding', () => {
     ).toMatchObject({
       auth: { connectionId: 'c1' },
       owner: 'anna',
-      name: 'kwito',
       title: 'kwito',
+      repositories: [{ name: 'kwito', role: 'work', folder: null }],
       board: null,
-      folder: null,
     });
     await goes(emit, { state: 'fetching', step: 'receiving', percent: 40 });
     expect(screen.getByText('Downloading kwito… 40%')).toBeVisible();

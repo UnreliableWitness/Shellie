@@ -555,11 +555,21 @@ describe('GitHub connections', () => {
   it('keeps the repository and the name when only the token or board is saved', async () => {
     const store = new ConnectionStore(file(), fakeCrypto());
     await store.load();
-    const c = await store.save({ ...ofRepository('kwito'), project: 'Shop' });
+    const made = ofRepository('kwito');
+    const startsWith = [
+      { name: 'kwito', role: 'work' as const },
+      { name: 'docs', role: 'reference' as const },
+    ];
+    const c = await store.save({
+      ...made,
+      project: 'Shop',
+      github: { ...made.github, startsWith },
+    });
     const next = await store.save(input('Acme', board(3), { id: c.id }));
     expect(next.project).toBe('Shop');
     expect(next.github).toMatchObject({
       repository: 'kwito',
+      startsWith,
       board: { number: 3 },
     });
   });

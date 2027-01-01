@@ -21,6 +21,20 @@ export type RepositoryChoice = {
   brain: boolean;
 };
 
+/** A repository for a project, with what it is for; `folder`: one of the person's own to use instead of a download. */
+export type PickedRepository = {
+  name: string;
+  role: RepositoryRole;
+  folder: string | null;
+};
+
+/** A repository that went into a project: downloading, or used where it is on this computer. */
+export type AddedRepository = {
+  identity: string;
+  name: string;
+  state: 'downloading' | 'here';
+};
+
 /** A brain the team shared on GitHub, and the repositories its pages list. */
 export type TeamBrain = {
   /** The repository that holds the brain. */

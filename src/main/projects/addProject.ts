@@ -4,16 +4,22 @@
  * window.
  */
 import { createHash } from 'node:crypto';
-import type { RepositoryChoice, TeamBrains } from '../../shared/addProject';
+import type {
+  AddedRepository,
+  PickedRepository,
+  RepositoryChoice,
+  TeamBrains,
+} from '../../shared/addProject';
 import type { GithubAuth, Handlers } from '../../shared/ipc';
 import type { FetchItem } from '../../shared/projectFetch';
 import { remoteIdentity } from '../../shared/remoteIdentity';
-import { sameGithubProject } from '../../shared/trackers';
+import { sameName } from '../../shared/text';
 import type { Connection, ConnectionInput, Repo } from '../../shared/types';
-import { serial } from '../async';
+import { mapLimit, serial } from '../async';
 import type { connectProbe } from '../github/connectProbe';
 import { pathExists } from '../fsRetry';
 import type { RepoRegistry } from '../services/RepoRegistry';
+import { repositoriesStarted } from './projectRepositories';
 import { readRemote, remotesOf, type RemoteUrl } from './remotes';
 
 type AddProjectChannel = Extract<keyof Handlers, `addProject:${string}`>;
@@ -33,7 +39,7 @@ export type AddProjectDeps = {
     input: ConnectionInput,
     way?: 'sign-in' | 'token',
   ) => Promise<Connection>;
-  repos: Pick<RepoRegistry, 'list' | 'setConnection' | 'add'>;
+  repos: Pick<RepoRegistry, 'list' | 'setConnection' | 'add' | 'remove'>;
   remoteUrl: RemoteUrl;
   folderExists?: (folder: string) => Promise<boolean>;
   /** `FetchQueue.fetch`. */
@@ -41,7 +47,10 @@ export type AddProjectDeps = {
   reposChanged: () => void;
   /** The connect sign-in lets go of its token: the project has it. */
   forgetSignIn: () => void;
-  event: (name: string, props: Record<string, string | boolean>) => void;
+  event: (
+    name: string,
+    props: Record<string, string | number | boolean>,
+  ) => void;
   now?: () => number;
 };
 
@@ -55,16 +64,24 @@ const itemOf = (address: string, defaultBranch: string): FetchItem | null => {
     : null;
 };
 
-/** The repository a project was made from, to download it without a brain; null for a project without one. */
-export function ownRepositoryItem(
-  c: Pick<Connection, 'github'>,
-): FetchItem | null {
-  const g = c.github;
+/** The repositories a project started with, to download them without a brain. */
+export function ownRepositoryItems(c: Pick<Connection, 'github'>): FetchItem[] {
   // No branch named: git takes the repository's own.
-  return g?.repository
-    ? itemOf(`https://github.com/${g.owner}/${g.repository}.git`, '')
-    : null;
+  return repositoriesStarted(c).flatMap(
+    ({ name }) =>
+      itemOf(`https://github.com/${c.github!.owner}/${name}.git`, '') ?? [],
+  );
 }
+
+/** A repository that may go into the project: as GitHub has it, what it is for and where it comes from. */
+type Chosen = {
+  choice: RepositoryChoice;
+  role: PickedRepository['role'];
+  item: FetchItem;
+  /** Registered already, in no project or in this one. */
+  here: Repo | null;
+  folder: string | null;
+};
 
 export function createAddProjectHandlers(
   d: AddProjectDeps,
@@ -78,25 +95,125 @@ export function createAddProjectHandlers(
         (c) =>
           c.provider === 'github' &&
           c.github &&
-          sameGithubProject(c.github, { owner, repository, board: null }),
+          sameName(c.github.owner, owner) &&
+          repositoriesStarted(c).some((r) => sameName(r.name, repository)),
       );
   /** What each account found per owner, by a digest of its token. */
   const looks = new Map<string, { at: number; look: Promise<TeamBrains> }>();
   const now = d.now ?? Date.now;
-  /** The registered repository whose folder is there and has this identity; one in a project first. */
-  const hereOf = async (identity: string): Promise<Repo | null> => {
+  /** The registered repositories whose folder is there, by identity; one in a project first. */
+  const registered = async (): Promise<(identity: string) => Repo | null> => {
     const all = await remotesOf(
       d.repos.list(),
       { remoteUrl: d.remoteUrl },
       'read',
     );
-    const found = all
-      .filter((x) => x.remote?.ok && x.remote.identity === identity)
-      .map((x) => x.repo);
-    const there = [];
-    for (const r of found)
-      if (await (d.folderExists ?? pathExists)(r.path)) there.push(r);
-    return there.find((r) => r.connectionId !== null) ?? there[0] ?? null;
+    const found = new Map<string, Repo>();
+    for (const { repo, remote } of all) {
+      if (!remote?.ok) continue;
+      const was = found.get(remote.identity);
+      if (was && (was.connectionId !== null || repo.connectionId === null))
+        continue;
+      if (await (d.folderExists ?? pathExists)(repo.path))
+        found.set(remote.identity, repo);
+    }
+    return (identity) => found.get(identity) ?? null;
+  };
+
+  /**
+   * The repositories as GitHub names them now, each checked: of one owner, no brain, in no other project than `into`,
+   * and a folder that is really it. Says what is wrong before anything is saved.
+   */
+  const check = async (
+    probe: { repository: (o: string, n: string) => Promise<RepositoryChoice> },
+    owner: string,
+    asked: readonly PickedRepository[],
+    into?: string,
+  ): Promise<Chosen[]> => {
+    if (asked.length === 0) throw new Error('Choose a repository first.');
+    const [choices, hereOf] = await Promise.all([
+      mapLimit(asked, 3, (r) => probe.repository(owner, r.name)),
+      registered(),
+    ]);
+    const first = choices[0];
+    const seen = new Set<string>();
+    const out: Chosen[] = [];
+    for (const [i, choice] of choices.entries()) {
+      const { folder, role } = asked[i];
+      const item = itemOf(choice.address, choice.defaultBranch);
+      if (!item)
+        throw new Error('GitHub gave an address Shellie cannot download.');
+      if (seen.has(item.identity))
+        throw new Error(`${choice.name} is in the list twice.`);
+      seen.add(item.identity);
+      if (!sameName(choice.owner, into ? owner : first.owner))
+        throw new Error(
+          `${choice.name} is of ${choice.owner}. All repositories of a project are of one owner.`,
+        );
+      if (choice.brain)
+        throw new Error(`${choice.name} holds a brain, not code.`);
+      const here = hereOf(item.identity);
+      const other =
+        here?.connectionId && here.connectionId !== into
+          ? (d.connections.list().find((c) => c.id === here.connectionId) ??
+            null)
+          : projectOf(choice.owner, choice.name);
+      if (other !== undefined && other?.id !== into)
+        throw new Error(
+          `${choice.name} is already in the project ${other?.project ?? 'of another sign-in'}.`,
+        );
+      if (!here && folder) {
+        const remote = await readRemote({ remoteUrl: d.remoteUrl }, folder);
+        if (!remote.ok) throw new Error(remote.reason);
+        if (remote.identity !== item.identity)
+          throw new Error(
+            `That folder is ${remote.identity}, not ${item.identity}.`,
+          );
+      }
+      out.push({ choice, role, item, here, folder: here ? null : folder });
+    }
+    return out;
+  };
+
+  /** Takes in the folders that are used where they are, all or none; gives each repository's registered id, or null. */
+  const takeIn = async (chosen: readonly Chosen[]) => {
+    const added: string[] = [];
+    const ids: (string | null)[] = [];
+    try {
+      for (const { here, folder } of chosen) {
+        if (here || !folder) {
+          ids.push(here?.id ?? null);
+          continue;
+        }
+        const { id } = await d.repos.add(folder);
+        added.push(id);
+        ids.push(id);
+      }
+    } catch (e) {
+      await undo(added);
+      throw e;
+    }
+    return { ids, undo: () => undo(added) };
+  };
+  const undo = async (ids: readonly string[]) => {
+    for (const id of ids) await d.repos.remove(id).catch(() => undefined);
+  };
+
+  /** Links what is here to the project and queues the other downloads together. */
+  const place = async (
+    connectionId: string,
+    chosen: readonly Chosen[],
+    ids: readonly (string | null)[],
+  ): Promise<AddedRepository[]> => {
+    for (const id of ids) if (id) await d.repos.setConnection(id, connectionId);
+    const items = chosen.filter((_, i) => !ids[i]).map((c) => c.item);
+    if (items.length > 0) await d.fetch(connectionId, items);
+    if (ids.some(Boolean)) d.reposChanged();
+    return chosen.map(({ choice, item }, i) => ({
+      identity: item.identity,
+      name: choice.name,
+      state: ids[i] ? 'here' : 'downloading',
+    }));
   };
 
   return {
@@ -140,7 +257,7 @@ export function createAddProjectHandlers(
     },
     'addProject:state': async (owner, name) => {
       const identity = remoteIdentity(`https://github.com/${owner}/${name}`);
-      const here = identity ? await hereOf(identity) : null;
+      const here = identity ? (await registered())(identity) : null;
       return {
         projectId: projectOf(owner, name)?.id ?? null,
         here: here && { repoId: here.id, folder: here.path },
@@ -148,72 +265,64 @@ export function createAddProjectHandlers(
     },
     'addProject:add': (input) =>
       locked(async () => {
-        const { auth, board, folder } = input;
+        const { auth, board } = input;
         const { token, probe } = await d.probe(auth);
-        // As GitHub names it now: a renamed one is saved under its present name.
-        const found: RepositoryChoice = await probe.repository(
-          input.owner,
-          input.name,
-        );
-        const { owner, ownerKind, name } = found;
-        const item = itemOf(found.address, found.defaultBranch);
-        if (!item)
-          throw new Error('GitHub gave an address Shellie cannot download.');
-        const project = input.title.trim() || name;
-        if (projectOf(owner, name))
-          throw new Error('This project is already connected.');
+        const chosen = await check(probe, input.owner, input.repositories);
+        const began = chosen.find((c) => c.role === 'work')?.choice;
+        if (!began)
+          throw new Error(
+            'Choose at least one repository whose code you change.',
+          );
+        const { owner, ownerKind } = began;
+        const project = input.title.trim() || began.name;
         // The brain's shared folder and the sidebar tell projects of one owner apart by name.
         const namesake = d.connections
           .list()
           .find(
             (c) =>
-              c.github?.owner.toLowerCase() === owner.toLowerCase() &&
-              c.project.toLowerCase() === project.toLowerCase(),
+              c.github &&
+              sameName(c.github.owner, owner) &&
+              sameName(c.project, project),
           );
         if (namesake)
           throw new Error(
             `Another project of ${owner} is called ${namesake.project}. Give this one another name.`,
           );
-        const here = await hereOf(item.identity);
-        if (here?.connectionId) {
-          const other = d.connections
-            .list()
-            .find((c) => c.id === here.connectionId);
-          throw new Error(
-            `${here.name} is already in the project ${other?.project ?? 'of another sign-in'}.`,
-          );
-        }
-        if (!here && folder) {
-          const remote = await readRemote({ remoteUrl: d.remoteUrl }, folder);
-          if (!remote.ok) throw new Error(remote.reason);
-          if (remote.identity !== item.identity)
-            throw new Error(
-              `That folder is ${remote.identity}, not ${item.identity}.`,
-            );
-        }
         // Before the project is saved: a folder that cannot be taken in leaves nothing half made.
-        const own = here ?? (folder ? await d.repos.add(folder) : null);
-        const connection = await d.saveConnection(
-          {
-            provider: 'github',
-            organizationUrl: `https://github.com/${owner}`,
-            project,
-            pat: token,
-            github: { owner, ownerKind, board, repository: name },
-            workItemOnStart: input.workItemOnStart,
-          },
-          'signIn' in auth ? 'sign-in' : 'pat' in auth ? 'token' : undefined,
-        );
+        const taken = await takeIn(chosen);
+        const connection = await d
+          .saveConnection(
+            {
+              provider: 'github',
+              organizationUrl: `https://github.com/${owner}`,
+              project,
+              pat: token,
+              github: {
+                owner,
+                ownerKind,
+                board,
+                repository: began.name,
+                startsWith: chosen.map(({ choice, role }) => ({
+                  name: choice.name,
+                  role,
+                })),
+              },
+              workItemOnStart: input.workItemOnStart,
+            },
+            'signIn' in auth ? 'sign-in' : 'pat' in auth ? 'token' : undefined,
+          )
+          .catch(async (e: unknown) => {
+            await taken.undo();
+            throw e;
+          });
         d.forgetSignIn();
-        const uses = here ? 'linked' : folder ? 'folder' : 'download';
-        if (own) await d.repos.setConnection(own.id, connection.id);
-        else await d.fetch(connection.id, [item]);
-        if (own) d.reposChanged();
-        d.event('project.added', { uses, board: board !== null });
-        return {
-          connection,
-          repository: uses === 'download' ? 'downloading' : 'here',
-        };
+        const repositories = await place(connection.id, chosen, taken.ids);
+        d.event('project.added', {
+          repositories: chosen.length,
+          here: repositories.filter((r) => r.state === 'here').length,
+          board: board !== null,
+        });
+        return { connection, repositories };
       }),
   };
 }

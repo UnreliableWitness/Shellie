@@ -92,10 +92,15 @@ export function AddRepository({
       const r = await api().invoke('addProject:add', {
         auth,
         owner: choice.owner,
-        name: choice.name,
         title: title.trim(),
+        repositories: [
+          {
+            name: choice.name,
+            role: 'work',
+            folder: here?.here ? null : folder,
+          },
+        ],
         board: chosen,
-        folder: here?.here ? null : folder,
         workItemOnStart: {
           moveToInProgress: move && chosen !== null,
           assignToMe: assign,
@@ -164,7 +169,7 @@ export function AddRepository({
         <AddSteps
           connection={added.connection}
           choice={choice}
-          repository={added.repository}
+          repository={added.repositories[0].state}
           onOpen={() => onOpen(added.connection.id)}
         />
       ) : taken ? (
