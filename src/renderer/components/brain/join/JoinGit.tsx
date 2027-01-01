@@ -8,6 +8,7 @@ import {
 import { errorMessage } from '../../../../shared/errors';
 import type { TrackerSignIn } from '../../../../shared/ipc';
 import { api } from '../../../api';
+import { keepsSignIn } from '../../../openAddProject';
 import { useStore } from '../../../store';
 import { useSetup } from '../../setup/useSetup';
 import { BusyBar } from '../BusyBar';
@@ -194,14 +195,14 @@ export function JoinGit({
         setWaitForRun(r !== null || joiningNow.current);
       });
     // Leaving (Back, another page, another link) removes the brain's clone that waited, unless the running join took
-    // it; a GitHub sign-in given here, or brought along from Add a project, is let go when no join of it runs.
+    // it; a GitHub sign-in given here, or brought along from Add a project, is let go when no join of it runs and it is of no use on the next page.
     return () => {
       live = false;
       mounted.current = false;
       const key = waitingKey.current;
       if (key && !(joiningNow.current && key === joinTook.current))
         abandon(key);
-      if (!joiningNow.current)
+      if (!joiningNow.current && !keepsSignIn(useStore.getState().screen))
         void api()
           .invoke('github:connect:cancel')
           .catch(() => undefined);

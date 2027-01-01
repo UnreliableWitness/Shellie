@@ -313,7 +313,13 @@ function Welcome({ onSkip }: { onSkip: () => void }) {
   const [tour, setTour] = useState(false);
   // This computer is looked at meanwhile: what it lacks is known by the time the project is set up.
   useSetup({ run: true });
-  if (tour) return <HowATaskGoes onStart={() => setTour(false)} />;
+  if (tour)
+    return (
+      <HowATaskGoes
+        onStart={() => setTour(false)}
+        onBack={() => setTour(false)}
+      />
+    );
   return (
     <SetUpPage
       title="Welcome to Shellie"

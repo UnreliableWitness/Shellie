@@ -228,6 +228,34 @@ it('one that is used where it is, is here without a download', async () => {
   expect(await screen.findByText('orders-api is here')).toBeVisible();
 });
 
+type Saved = { settingUp?: string; setUpLeft?: string[] };
+const savedIn = (sent: (c: string) => unknown[][]) =>
+  sent('settings:save').map((a) => (a[0] as { onboarding: Saved }).onboarding);
+
+it('left half way it is kept as unfinished, and left when all is there it is done', async () => {
+  const a = open({ [API]: half, [APP]: half });
+  await userEvent.click(
+    await screen.findByRole('button', { name: 'Look around first' }),
+  );
+  await waitFor(() =>
+    expect(savedIn(a.sent).map((s) => s.setUpLeft)).toContainEqual(['new']),
+  );
+  a.unmount();
+  const b = open({ [API]: done('orders-api'), [APP]: done('orders-app') });
+  await screen.findByRole('button', { name: 'Go to your first task' });
+  await userEvent.click(screen.getByText('Look around first'));
+  await waitFor(() => expect(savedIn(b.sent).length).toBeGreaterThan(1));
+  expect(savedIn(b.sent).some((s) => s.setUpLeft)).toBe(false);
+});
+
+it('opened again once Git is here, it gets what stopped for want of Git by itself', async () => {
+  const { sent } = open({
+    [API]: { state: 'failed', reason: 'no-git', message: 'Git is missing' },
+    [APP]: { state: 'failed', reason: 'no-room', message: 'The disk is full' },
+  });
+  await waitFor(() => expect(sent('project:fetch')).toEqual([['new', [API]]]));
+});
+
 it('remembers that it is not finished until it is left on purpose', async () => {
   const { sent } = open({ [API]: half, [APP]: half });
   const saved = () =>

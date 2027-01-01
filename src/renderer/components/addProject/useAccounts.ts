@@ -5,6 +5,7 @@ import type {
 } from '../../../shared/addProject';
 import { errorMessage } from '../../../shared/errors';
 import type { GithubAuth } from '../../../shared/ipc';
+import { sameName } from '../../../shared/text';
 import { api } from '../../api';
 
 /** A GitHub sign-in and the repositories it reaches, as far as they are known. */
@@ -86,9 +87,15 @@ export function useAccounts() {
   }, []);
 
   const load = useCallback(async () => {
-    const sources = await api()
-      .invoke('addProject:sources')
-      .catch(() => []);
+    const [sources, held] = await Promise.all([
+      api()
+        .invoke('addProject:sources')
+        .catch(() => []),
+      // Signed in a page ago, and no project made with it yet.
+      api()
+        .invoke('github:connect:held')
+        .catch(() => null),
+    ]);
     if (!live.current) return;
     const all = sources.map((s) =>
       account(
@@ -98,11 +105,16 @@ export function useAccounts() {
         s.login,
       ),
     );
-    setAccounts((now) => [
-      ...(now ?? []).filter((a) => a.key === HERE),
-      ...all,
-    ]);
-    for (const a of all) void read(a);
+    const known = sources.some(
+      (s) => held && s.login && sameName(s.login, held),
+    );
+    const again =
+      held && !known ? account(HERE, null, { signIn: true }, held) : null;
+    setAccounts((now) => {
+      const here = (now ?? []).filter((a) => a.key === HERE);
+      return [...(here.length || !again ? here : [again]), ...all];
+    });
+    for (const a of again ? [again, ...all] : all) void read(a);
   }, [read]);
 
   useEffect(() => {

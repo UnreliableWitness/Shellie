@@ -8,6 +8,7 @@ import { ProjectMade } from '../components/addProject/ProjectMade';
 import { SetUpPage } from '../components/addProject/SetUpPage';
 import { SetUpProject } from '../components/addProject/SetUpProject';
 import { StartChoice } from '../components/addProject/StartChoice';
+import { keepsSignIn } from '../openAddProject';
 import { useStore, type Screen } from '../store';
 
 /**
@@ -27,11 +28,11 @@ export function AddProjectScreen() {
     return s.connections.find((c) => c.id === id && c.github);
   });
 
-  // Leaving drops a sign-in under way, or one no project was made with; main ignores it when there is none. A join
-  // goes on with it, and drops it itself.
+  // Leaving drops a sign-in under way, or one no project was made with; main ignores it when there is none. A
+  // step back, or on to a join, keeps it: nobody signs in twice.
   useEffect(
     () => () => {
-      if (useStore.getState().screen.kind === 'brain-join') return;
+      if (keepsSignIn(useStore.getState().screen)) return;
       void api()
         .invoke('github:connect:cancel')
         .catch(() => undefined);
@@ -83,7 +84,13 @@ export function AddProjectScreen() {
   if (step === 'find') return <FindTeam onBack={() => go(start)} />;
   if (step === 'join' && link)
     return <JoinSignIn link={link} onBack={() => go(start)} />;
-  if (step === 'tour') return <HowATaskGoes onStart={() => go(start)} />;
+  if (step === 'tour')
+    return (
+      <HowATaskGoes
+        onStart={() => go(start)}
+        onBack={() => go(screen.returnTo ?? start)}
+      />
+    );
   return (
     <SetUpPage
       title="Add a project"

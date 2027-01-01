@@ -1,5 +1,7 @@
 /** What choosing a project's repositories works with: who reaches what, and which projects have it already. */
 import type { RepositoryChoice, TeamBrain } from '../../../shared/addProject';
+import type { BrainView } from '../../../shared/brain';
+import { parseRepoJoin } from '../../../shared/brainShare';
 import type { GithubAuth } from '../../../shared/ipc';
 import type { RepositoryRole } from '../../../shared/projectPages';
 import { remoteIdentity } from '../../../shared/remoteIdentity';
@@ -101,6 +103,28 @@ export const projectMadeWith = (
         ...(c.github.startsWith ?? []).map((s) => s.name),
       ].some((n) => n && sameName(n, r.name)),
   );
+
+/** The repository a team's brain is in. */
+export const identityOf = (joinLink: string): string | null => {
+  const url = parseRepoJoin(joinLink)?.remoteUrl;
+  return url ? remoteIdentity(url) : null;
+};
+
+/** The project here that a shared brain was joined as. */
+export function joinedAs(
+  local: readonly BrainView[],
+  identity: string | null,
+): string | null {
+  const mine = local.find(
+    (x) =>
+      !x.archived &&
+      x.connectionId &&
+      x.sharing &&
+      identity !== null &&
+      remoteIdentity(x.sharing.remoteUrl) === identity,
+  );
+  return mine?.connectionId ?? null;
+}
 
 /** The team's projects that have a repository: those whose code it is, and those that only read it. */
 export function teamsWith(

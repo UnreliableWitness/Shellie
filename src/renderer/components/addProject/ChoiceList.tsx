@@ -37,20 +37,6 @@ function Row({
       <strong>{name}</strong> <span className="muted">{said}</span>
     </span>
   );
-  if (r.choice.brain)
-    return (
-      <li className="choice-row is-off">
-        {words('a brain')}
-        <button
-          type="button"
-          className="link"
-          onClick={() => does.onJoin(r)}
-          aria-label={`Join ${name}`}
-        >
-          Join
-        </button>
-      </li>
-    );
   if (state.already)
     return <li className="choice-row is-off">{words('in it already')}</li>;
   if (state.project)
@@ -63,6 +49,20 @@ function Row({
           onClick={() => does.onOpen(state.project!)}
         >
           Open {state.project.project}
+        </button>
+      </li>
+    );
+  if (r.choice.brain)
+    return (
+      <li className="choice-row is-off">
+        {words('a brain')}
+        <button
+          type="button"
+          className="link"
+          onClick={() => does.onJoin(r)}
+          aria-label={`Join ${name}`}
+        >
+          Join
         </button>
       </li>
     );

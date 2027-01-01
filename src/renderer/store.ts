@@ -20,7 +20,7 @@ import type { TrackerProvider } from '../shared/trackers';
 import { TEXT_MAX } from '../shared/telemetry';
 import { taskConnectionId } from '../shared/workspaces';
 import { api, onSettingsSaved } from './api';
-import { firstScreen } from './onboardingState';
+import { firstScreen, unfinishedSetUp } from './onboardingState';
 import type { ReadingNudge } from './readingFeed';
 import {
   restoreDraft,
@@ -229,6 +229,8 @@ export type Screen =
       way?: 'teams' | 'git';
       via?: 'card';
       from?: 'get-started';
+      /** The list the person chose it from, where Back leads. */
+      back?: Screen;
     }
   | { kind: 'task' }
   | {
@@ -845,7 +847,7 @@ export const useStore = create<Store>((set, get) => ({
             ? {
                 kind: 'add-project',
                 step: 'set-up',
-                project: settings.onboarding.settingUp,
+                project: unfinishedSetUp(settings, connections) ?? undefined,
               }
             : { kind: 'get-started' },
       });

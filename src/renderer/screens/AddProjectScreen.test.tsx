@@ -97,8 +97,13 @@ it('keeps the sign-in just made when it goes on to a join, and drops it anywhere
   act(() => useStore.setState({ screen: { kind: 'brain-join', link: 'x' } }));
   cleanup();
   expect(count(calls, 'github:connect:cancel')).toBe(0);
-  const other = open();
+  // My work asks the first question again: pressing Back is no reason to sign in twice.
+  const back = open();
   act(() => useStore.setState({ screen: { kind: 'home' } }));
+  cleanup();
+  expect(count(back.calls, 'github:connect:cancel')).toBe(0);
+  const other = open();
+  act(() => useStore.setState({ screen: { kind: 'settings' } }));
   cleanup();
   expect(count(other.calls, 'github:connect:cancel')).toBe(1);
 });
@@ -136,7 +141,7 @@ describe('where to start', () => {
     expect(screen.queryByText('see how a task goes')).toBeNull();
     await press('Choose repositories');
     expect(
-      await screen.findByText('Which repositories are part of it?'),
+      await screen.findByText('Which repositories are part of the project?'),
     ).toBeVisible();
     await press('Back');
     expect(screen.getByText('Add a project')).toBeVisible();

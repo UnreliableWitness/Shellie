@@ -134,6 +134,7 @@ function Page({ pages, failed }: { pages: Pages | null; failed: boolean }) {
           way={screen.way}
           via={screen.via}
           from={screen.from}
+          back={screen.back}
         />
       );
     case 'task':

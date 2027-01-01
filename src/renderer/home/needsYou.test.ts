@@ -332,11 +332,7 @@ describe('needsYou', () => {
     });
     expect(rows.map((r) => [r.key, r.holds !== null, r.to])).toEqual([
       ['approval:r1', true, { kind: 'task', taskId: 't2' }],
-      [
-        'command:api',
-        true,
-        { kind: 'brain', brainId: 'b1', focus: 'project', repoId: 'api' },
-      ],
+      ['command:api', true, { kind: 'brain', brainId: 'b1', focus: 'project' }],
       ['bot:build:1', true, { kind: 'bot-run', runId: 'run1' }],
       ['bot:build:3', true, { kind: 'task', taskId: 't3' }],
       ['limit:b1', true, { kind: 'brain', brainId: 'b1', focus: 'drop' }],

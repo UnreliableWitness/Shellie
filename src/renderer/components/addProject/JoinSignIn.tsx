@@ -1,4 +1,6 @@
+import { useEffect, useRef } from 'react';
 import { parseRepoJoin } from '../../../shared/brainShare';
+import { api } from '../../api';
 import { useStore } from '../../store';
 import { JoinPicture } from '../projectMap/ProjectMap';
 import { JOIN_STEPS } from './SetUpPage';
@@ -31,6 +33,21 @@ export function JoinSignIn({
     const { via: _card, ...to } = joinOf(link, from);
     go(to);
   };
+  // Signed in a page ago: straight on.
+  const on = useRef(join);
+  on.current = join;
+  useEffect(() => {
+    let live = true;
+    api()
+      .invoke('github:connect:held')
+      .then(
+        (login) => live && login && on.current(),
+        () => undefined,
+      );
+    return () => {
+      live = false;
+    };
+  }, []);
   return (
     <SignInPage
       title="Sign in to open the project"

@@ -66,8 +66,22 @@ export function onboardingSteps({
   return { ...steps, brainNeedsProject, current };
 }
 
+/** The project whose Set up is open or was left half way and is still there. */
+export function unfinishedSetUp(
+  { onboarding }: Pick<AppSettings, 'onboarding'>,
+  connections: readonly { id: string }[],
+): string | null {
+  const { settingUp, setUpLeft = [] } = onboarding;
+  return (
+    [settingUp, ...setUpLeft].find(
+      (id) => id && connections.some((c) => c.id === id),
+    ) ?? null
+  );
+}
+
 /**
- * The page the app opens on: the project whose Set up was not finished, else Get started until there is a repository or
+ * The page the app opens on: the project whose Set up was not finished (one left on purpose only while
+ * there is nothing else to open), else Get started until there is a repository or
  * it was skipped.
  */
 export function firstScreen({
@@ -79,6 +93,8 @@ export function firstScreen({
 }): 'set-up' | 'get-started' | 'home' {
   const { settingUp } = settings.onboarding;
   if (settingUp && connections.some((c) => c.id === settingUp)) return 'set-up';
+  if (repos.length === 0 && unfinishedSetUp(settings, connections))
+    return 'set-up';
   return repos.length === 0 && settings.onboarding.dismissedAt === null
     ? 'get-started'
     : 'home';

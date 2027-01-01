@@ -17,7 +17,9 @@ import type { Channels, GithubAuth } from '../../../shared/ipc';
 import type { RepositoryRole } from '../../../shared/projectPages';
 import { andList, plural, sameName } from '../../../shared/text';
 import type { Connection } from '../../../shared/types';
+import { remoteIdentity } from '../../../shared/remoteIdentity';
 import { api } from '../../api';
+import { useBrains } from '../../hooks/useBrains';
 import { useStore } from '../../store';
 import { BusyBar } from '../brain/BusyBar';
 import { GithubBoardField } from '../connect/GithubBoardField';
@@ -29,6 +31,8 @@ import { Blocked } from './Blocked';
 import { ChoiceList, ChoiceSkeleton, type RowState } from './ChoiceList';
 import {
   groupsOf,
+  identityOf,
+  joinedAs,
   keyOf,
   projectMadeWith,
   roleNote,
@@ -49,7 +53,7 @@ import { useTeamProjects, type Owner } from './useTeamProjects';
 
 /** A link is taken once the typing pauses: half an address is no answer. */
 const PAUSE_MS = 300;
-const TITLE = 'Which repositories are part of it?';
+const TITLE = 'Which repositories are part of the project?';
 const SUB = 'One is fine. They are all equal: there is no main one.';
 
 type Wanted = { owner: string; name: string };
@@ -87,6 +91,7 @@ export function ChooseRepositories({
   const go = useStore((s) => s.go);
   const notify = useStore((s) => s.notify);
   const connections = useStore((s) => s.connections);
+  const local = useBrains();
   const setConnections = useStore((s) => s.setConnections);
   const from = useStore((s) =>
     s.screen.kind === 'add-project' ? s.screen.from : undefined,
@@ -162,11 +167,24 @@ export function ChooseRepositories({
     [go],
   );
   const join = (choice: RepositoryChoice) =>
-    go(joinOf(repoJoinLink(choice.address.replace(/\.git$/, '')), from));
+    go(
+      joinOf(
+        repoJoinLink(choice.address.replace(/\.git$/, '')),
+        from,
+        useStore.getState().screen,
+      ),
+    );
 
   const projectOf = (r: Reached): Connection | undefined =>
     projectMadeWith(connections, r.choice) ??
-    connections.find((c) => c.id === inProject[r.key]);
+    connections.find((c) => c.id === inProject[r.key] || c.id === joined(r));
+  /** The project here of a brain of the team, for the brain's own row and for the repositories it works on. */
+  const joined = (r: Reached): string | null =>
+    r.choice.brain
+      ? joinedAs(local, remoteIdentity(r.choice.address))
+      : (teamsWith(team.of(r.choice.owner), r.choice)
+          .work.map((b) => joinedAs(local, identityOf(b.joinLink)))
+          .find((id) => id !== null) ?? null);
   const teamsOf = (r: Pick | Reached) =>
     teamsWith(team.of(r.choice.owner), r.choice);
 

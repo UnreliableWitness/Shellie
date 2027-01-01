@@ -9,11 +9,13 @@ import { SetUpPage } from './SetUpPage';
 export const joinOf = (
   joinLink: string,
   from?: 'get-started',
+  back?: Screen,
 ): Extract<Screen, { kind: 'brain-join' }> => ({
   kind: 'brain-join',
   link: joinLink,
   via: 'card',
   ...(from && { from }),
+  ...(back && { back }),
 });
 
 const COUNTS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six'];
@@ -77,7 +79,8 @@ export function TeamHasIt({
   const from = useStore((s) =>
     s.screen.kind === 'add-project' ? s.screen.from : undefined,
   );
-  const join = (b: TeamBrain) => () => go(joinOf(b.joinLink, from));
+  const join = (b: TeamBrain) => () =>
+    go(joinOf(b.joinLink, from, useStore.getState().screen));
   const one = brains.length === 1 ? brains[0] : null;
   return (
     <SetUpPage

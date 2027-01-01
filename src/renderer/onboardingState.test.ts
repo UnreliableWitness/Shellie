@@ -3,6 +3,7 @@ import { defaultSettings } from '../shared/usage';
 import {
   anyFetching,
   firstScreen,
+  unfinishedSetUp,
   nextStep,
   onboardingSteps,
 } from './onboardingState';
@@ -127,6 +128,14 @@ describe('firstScreen', () => {
     expect(firstScreen({ settings, repos: [repo], connections: [] })).toBe(
       'home',
     );
+  });
+  it('opens on a set-up that was left while there is no repository yet', () => {
+    const settings = onboarding({ setUpLeft: ['gone', 'c1'] });
+    const connections = [{ id: 'c1' }];
+    expect(firstScreen({ settings, repos: [], connections })).toBe('set-up');
+    expect(firstScreen({ settings, repos: [repo], connections })).toBe('home');
+    expect(unfinishedSetUp(settings, connections)).toBe('c1');
+    expect(unfinishedSetUp(settings, [])).toBeNull();
   });
   it('opens Get started without a repository until it is dismissed', () => {
     expect(firstScreen({ settings: onboarding(), repos: [] })).toBe(

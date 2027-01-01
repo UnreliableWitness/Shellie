@@ -68,15 +68,26 @@ const STEPS: { title: string; text: string; picture: ReactNode }[] = [
 ];
 
 /** What Shellie does, in three pictures, for who wants to look before they start. */
-export function HowATaskGoes({ onStart }: { onStart: () => void }) {
+export function HowATaskGoes({
+  onStart,
+  onBack,
+}: {
+  onStart: () => void;
+  onBack: () => void;
+}) {
   return (
     <SetUpPage
       title="How a task goes in Shellie"
       sub="From an issue to merged code, and you stay in charge."
       actions={
-        <button type="button" className="btn btn-primary" onClick={onStart}>
-          Add your project
-        </button>
+        <>
+          <button type="button" className="btn btn-primary" onClick={onStart}>
+            Add your project
+          </button>
+          <button type="button" className="btn" onClick={onBack}>
+            Back
+          </button>
+        </>
       }
     >
       <ol className="tour">

@@ -167,3 +167,16 @@ it('asks for a sign-in first', async () => {
     expect(screen.getByRole('button', { name: 'Join Webshop' })).toBeVisible(),
   );
 });
+
+it('goes on with the sign-in made a page ago, and comes back here from the join', async () => {
+  open(
+    () => ({ brains: [WEBSHOP], unread: 0 }),
+    { 'github:connect:held': () => 'anna' },
+    [],
+  );
+  await press('Join Webshop');
+  expect(useStore.getState().screen).toMatchObject({
+    kind: 'brain-join',
+    back: { kind: 'add-project', step: 'find' },
+  });
+});

@@ -1,7 +1,6 @@
 import { useId, useMemo, useState } from 'react';
 import type { TeamBrain } from '../../../shared/addProject';
 import { isJoinLink, parseRepoJoin } from '../../../shared/brainShare';
-import { remoteIdentity } from '../../../shared/remoteIdentity';
 import { andList } from '../../../shared/text';
 import { useBrains } from '../../hooks/useBrains';
 import { useCopied } from '../../hooks/useCopied';
@@ -10,7 +9,7 @@ import { useGithubForm } from '../connect/useGithubForm';
 import { JoinPicture } from '../projectMap/ProjectMap';
 import { AccountTrouble } from './AccountTrouble';
 import { ChoiceSkeleton } from './ChoiceList';
-import { groupsOf } from './choice';
+import { groupsOf, identityOf, joinedAs } from './choice';
 import { JOIN_STEPS, SetUpPage } from './SetUpPage';
 import { SignInPage } from './SignInPage';
 import { joinOf } from './TeamHasIt';
@@ -21,10 +20,6 @@ import { useTeamProjects, type Owner } from './useTeamProjects';
 const ASK =
   'Can you send me the Shellie link of our project? You find it in Shellie, in the settings of the project’s brain.';
 
-const identityOf = (joinLink: string): string | null => {
-  const url = parseRepoJoin(joinLink)?.remoteUrl;
-  return url ? remoteIdentity(url) : null;
-};
 const ownerOf = (b: TeamBrain): string =>
   parseRepoJoin(b.joinLink)?.owner ?? 'GitHub';
 
@@ -158,18 +153,7 @@ export function FindTeam({ onBack }: { onBack: () => void }) {
     );
   }
 
-  const here = (b: TeamBrain) => {
-    const identity = identityOf(b.joinLink);
-    const mine = local.find(
-      (x) =>
-        !x.archived &&
-        x.connectionId &&
-        x.sharing &&
-        identity !== null &&
-        remoteIdentity(x.sharing.remoteUrl) === identity,
-    );
-    return mine?.connectionId ?? null;
-  };
+  const here = (b: TeamBrain) => joinedAs(local, identityOf(b.joinLink));
   const only = team.brains.length === 1;
   return (
     <SetUpPage
@@ -222,7 +206,9 @@ export function FindTeam({ onBack }: { onBack: () => void }) {
                   <button
                     type="button"
                     className={only ? 'btn btn-primary' : 'btn'}
-                    onClick={() => go(joinOf(b.joinLink, from))}
+                    onClick={() =>
+                      go(joinOf(b.joinLink, from, useStore.getState().screen))
+                    }
                   >
                     Join {b.project}
                   </button>
@@ -275,7 +261,7 @@ function AskForLink({
         className="start-link"
         onSubmit={(e) => {
           e.preventDefault();
-          if (good) go(joinOf(link.trim(), from));
+          if (good) go(joinOf(link.trim(), from, useStore.getState().screen));
         }}
       >
         <input

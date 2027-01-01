@@ -589,6 +589,8 @@ export type Channels = {
   };
   /** Stops the sign-in and drops its token. */
   'github:connect:cancel': { args: []; result: void };
+  /** Who signed in with it and made no project yet; null without one. */
+  'github:connect:held': { args: []; result: string | null };
   /** Opens GitHub's device page (https://github.com/login/device). */
   'github:connect:openPage': { args: []; result: void };
   /** Who the token is, the owners it can connect (the user first) and the scopes it lacks. */

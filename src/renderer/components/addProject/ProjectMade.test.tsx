@@ -258,3 +258,21 @@ it('does not promise an agent this computer does not have', async () => {
   expect(await screen.findByText(/^Start gives .* makes a copy/)).toBeVisible();
   expect(screen.queryByText(/opens Claude Code/)).toBeNull();
 });
+
+it('a joined project shows every repository that is here, not only the one it began with', async () => {
+  const joined = project({ id: 'new', project: 'Orders' });
+  useStore.setState({
+    screen: { kind: 'first-task' },
+    connections: [joined],
+    repos: ['orders-api', 'orders-app'].map(
+      (name) =>
+        ({ id: name, name, path: `/${name}`, connectionId: 'new' }) as Repo,
+    ),
+    notices: [],
+  });
+  installFakeApi({ 'workItems:search': () => [], 'brain:list': () => [] });
+  render(<ProjectMade connection={joined} joined />);
+  const which = await screen.findByLabelText('Repository');
+  expect(which).toHaveTextContent('orders-apiorders-app');
+  expect(screen.getByText('Sign in')).toBeVisible();
+});

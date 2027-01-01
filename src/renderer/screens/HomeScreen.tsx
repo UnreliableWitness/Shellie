@@ -1,3 +1,7 @@
+import {
+  UnfinishedBand,
+  useUnfinished,
+} from '../components/addProject/UnfinishedBand';
 import { FirstQuestion } from '../components/addProject/FirstQuestion';
 import { Failed, Loading, Stale } from '../components/ui/LoadState';
 import { ArrowClockwise16Regular } from '@fluentui/react-icons';
@@ -43,6 +47,7 @@ export function HomeScreen() {
   // Asked once for the page: My tasks and the side both show today.
   const today = useHomeStats('today');
   const settingUp = useGetStarted();
+  const unfinished = useUnfinished() !== null;
   useClock(60_000);
   const connections = useStore((s) => s.connections);
   // No project, and nobody chose to work without: the first question, but for who is half way in the steps.
@@ -127,7 +132,8 @@ export function HomeScreen() {
       />
       <div className="home-bands">
         {asks && <FirstQuestion />}
-        {settingUp && !asks && <GetStartedBand />}
+        <UnfinishedBand />
+        {settingUp && !asks && !unfinished && <GetStartedBand />}
         <HomeDreamOff />
         <NeedsYouCard />
         {!settingUp && !asks && <OfferBand snapshot={snapshot} />}

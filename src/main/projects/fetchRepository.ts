@@ -45,6 +45,7 @@ type FetchFailure =
   | 'not-found'
   | 'unreachable'
   | 'no-room'
+  | 'no-git'
   | 'empty'
   | 'failed';
 
@@ -179,7 +180,7 @@ function failureOf(
     );
   const stderr = e instanceof GitError ? e.stderr : '';
   const code = (e as NodeJS.ErrnoException | undefined)?.code;
-  if (stderr.trim() === GIT_MISSING) return fail('failed', GIT_MISSING);
+  if (stderr.trim() === GIT_MISSING) return fail('no-git', GIT_MISSING);
   if (code === 'ENOSPC' || /no space left on device|disk full/i.test(stderr))
     return fail(
       'no-room',

@@ -11,7 +11,7 @@ import { useStore } from '../../store';
 import { ProjectMap } from '../projectMap/ProjectMap';
 import { useSetup } from '../setup/useSetup';
 import { roleNote } from './choice';
-import { SetUpPage } from './SetUpPage';
+import { JOIN_STEPS, SetUpPage } from './SetUpPage';
 import { rememberSetUp } from './settingUp';
 import { useProjectHere } from './useProjectHere';
 
@@ -175,11 +175,25 @@ function OwnTask({
 }
 
 /** The project can be worked in: something small to start with, and its link for the team. */
-export function ProjectMade({ connection }: { connection: Connection }) {
+export function ProjectMade({
+  connection,
+  joined = false,
+}: {
+  connection: Connection;
+  /** The team's project, joined just now: no steps of a new one. */
+  joined?: boolean;
+}) {
   const go = useStore((s) => s.go);
   const setConnectionId = useStore((s) => s.setConnectionId);
   const { id } = connection;
-  const mine = useProjectHere(connection);
+  const began = useProjectHere(connection);
+  const repos = useStore((s) => s.repos);
+  // What a joined project consists of is in its brain: here it is every repository that was downloaded for it.
+  const mine = joined
+    ? repos
+        .filter((r) => r.connectionId === id)
+        .map((r) => ({ name: r.name, role: 'work' as const, repoId: r.id }))
+    : began;
   const repoOf = useGithubRepos(id, true);
   const agent = useFirstAgent();
   const brain = useActiveBrains().find((b) => b.connectionId === id);
@@ -204,7 +218,7 @@ export function ProjectMade({ connection }: { connection: Connection }) {
   useEffect(() => {
     live.current = true;
     setConnectionId(id);
-    rememberSetUp(null);
+    rememberSetUp(id, 'done');
     read();
     return () => {
       live.current = false;
@@ -238,6 +252,7 @@ export function ProjectMade({ connection }: { connection: Connection }) {
       title={`${connection.project} is ready`}
       sub={sub}
       at={2}
+      steps={joined ? JOIN_STEPS : undefined}
       map={
         <ProjectMap
           name={connection.project}

@@ -1,3 +1,4 @@
+import { UnfinishedBand } from '../components/addProject/UnfinishedBand';
 import { FirstQuestion } from '../components/addProject/FirstQuestion';
 import { useEffect } from 'react';
 import type { LineStage } from '../../shared/line';
@@ -79,6 +80,7 @@ export function ProjectScreen({ stage }: { stage?: LineStage }) {
         }
       />
       <div className="home-bands">
+        <UnfinishedBand only={id} />
         <ProjectFacts connection={connection} />
         <LineBand key={id} connection={connection} stage={stage} />
         {/* The short bands beside each other. The bots are many, so they have the full width. */}

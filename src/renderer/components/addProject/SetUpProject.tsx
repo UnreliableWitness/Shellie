@@ -59,7 +59,12 @@ function computerSub(c: Computer): string | null {
       : 'Git is missing on this computer.';
   if (agent.is === 'install' && agent.id && agent.at === 'running')
     return `${AGENT_LABELS[agent.id]} is being installed.`;
-  return asksOf(c) ? 'One thing needs you.' : null;
+  const n = Number(asksOf(c) !== null) + Number(c.name && asksOf(c) !== 'name');
+  return n === 0
+    ? null
+    : n === 1
+      ? 'One thing needs you.'
+      : 'Two things need you.';
 }
 
 function Download({ connection, r }: { connection: Connection; r: Mine }) {
@@ -179,7 +184,7 @@ export function SetUpProject({ connection }: { connection: Connection }) {
   const { id } = connection;
   useEffect(() => {
     setConnectionId(id);
-    rememberSetUp(id);
+    rememberSetUp(id, 'open');
   }, [id, setConnectionId]);
 
   // Without Git every download ended before it began: they start once it is there.
@@ -187,18 +192,27 @@ export function SetUpProject({ connection }: { connection: Connection }) {
   const waiting = mine.filter(missing).map((r) => r.identity);
   const fetchHeld = useRef(waiting);
   fetchHeld.current = waiting;
+  const stopped = mine
+    .filter((r) => r.fetch?.state === 'failed' && r.fetch.reason === 'no-git')
+    .map((r) => r.identity)
+    .join(' ');
   useEffect(() => {
     if (git !== 'ok') {
       if (git !== 'looking') held.current = true;
       return;
     }
-    if (!held.current) return;
+    // Left before Git was here: what ended for want of it starts now.
+    const start = held.current
+      ? fetchHeld.current
+      : stopped
+        ? stopped.split(' ')
+        : [];
     held.current = false;
-    if (fetchHeld.current.length > 0)
+    if (start.length > 0)
       void api()
-        .invoke('project:fetch', id, fetchHeld.current)
+        .invoke('project:fetch', id, start)
         .catch(() => undefined);
-  }, [git, id]);
+  }, [git, id, stopped]);
 
   const arrived = mine.filter((r) => r.repoId);
   const lost = gitHere ? mine.filter(missing) : [];
@@ -248,7 +262,9 @@ export function SetUpProject({ connection }: { connection: Connection }) {
     );
   const noGit = !gitHere && git !== 'looking';
   const leave = (to: Screen) => {
-    void markAgentsChecked().catch(() => undefined);
+    // Without one, the steps on My work still ask for it.
+    if (computer.agent.is === 'ok')
+      void markAgentsChecked().catch(() => undefined);
     go(to);
   };
   return (
@@ -274,7 +290,10 @@ export function SetUpProject({ connection }: { connection: Connection }) {
             type="button"
             className="btn"
             onClick={() => {
-              rememberSetUp(null);
+              rememberSetUp(
+                id,
+                canStart && lost.length === 0 ? 'done' : 'left',
+              );
               leave({ kind: 'project' });
             }}
           >
@@ -282,7 +301,7 @@ export function SetUpProject({ connection }: { connection: Connection }) {
           </button>
           {noGit && (
             <span className="muted">
-              Your project is saved. The rest starts as soon as Git is here.
+              Your project is saved. Once Git is here, go on from its Home.
             </span>
           )}
           {!noGit && busy.length > 0 && !canStart && (

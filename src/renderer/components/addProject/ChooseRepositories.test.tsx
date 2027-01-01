@@ -9,6 +9,8 @@ import {
   repository,
   teamBrain,
 } from '../../test-helpers/addProjectFixture';
+import { parseRepoJoin } from '../../../shared/brainShare';
+import { brainView } from '../../test-helpers/brainFixture';
 import { installFakeApi, type FakeHandlers } from '../../test-helpers/fakeApi';
 import { ChooseRepositories } from './ChooseRepositories';
 
@@ -663,4 +665,30 @@ describe('without a sign-in', () => {
     expect(await screen.findByText('orders-api')).toBeVisible();
     expect(sent('addProject:repositories')).toEqual([[{ signIn: true }]]);
   });
+});
+
+it('a repository of a team’s project that is here already is in your project, and its brain is not offered', async () => {
+  const shop = teamBrain('Webshop', [
+    ['web', 'work'],
+    ['api', 'work'],
+  ]);
+  const { remoteUrl } = parseRepoJoin(shop.joinLink)!;
+  open({
+    'addProject:repositories': () =>
+      answer([repository('webshop-brain', { brain: true }), repository('web')]),
+    'addProject:brains': () => ({ brains: [shop], unread: 0 }),
+    'brain:list': () => [
+      brainView({
+        id: 'b1',
+        connectionId: 'c1',
+        sharing: { home: 'repo', remoteUrl } as never,
+      }),
+    ],
+  });
+  await waitFor(() =>
+    expect(
+      screen.getByText('web', { selector: 'strong' }).closest('li'),
+    ).toHaveTextContent('in your project'),
+  );
+  expect(screen.queryByRole('button', { name: /^Join/ })).toBeNull();
 });

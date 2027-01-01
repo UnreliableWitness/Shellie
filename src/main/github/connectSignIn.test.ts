@@ -50,6 +50,7 @@ describe('createConnectSignIn', () => {
     t.ends[0]({ token: 'gho_secret' });
     await t.settle();
     expect(t.signIn.token()).toBe('gho_secret');
+    expect(t.signIn.login()).toBe('anna-x');
     expect(t.states.at(-1)).toEqual({
       state: 'signed-in',
       login: 'anna-x',
