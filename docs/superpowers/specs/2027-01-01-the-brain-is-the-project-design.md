@@ -40,6 +40,25 @@ runs before a yes, or a project that works today changes.
    `web` has no right answer.
 3. Always start from a brain. Purest; someone with one small repository has to understand brains first.
 
+## The paths, drawn
+
+The owner, 2027-01-01: "I need the onboarding for new and existing projects/brains to be visually supported with clear
+and UX optimized paths." The screens are on the canvas https://claude.ai/artifact/MgZgiXicgRVoTN8MRS6SYA and go before
+the text sketches below where the two differ.
+
+- **One question to start:** "Does your team already use Shellie for this project?" Yes (or a link) or new. A wrong
+  answer does no harm: the recognition below brings the person to the team's project all the same.
+- **Three steps each way:** new is Choose, Set up, Ready; joining is Sign in, Set up, Ready. The steps stand at the top.
+- **The map of the project** is beside every step: the brain in the middle, the repositories around it, all equal. It is
+  drawn by the app from what is really there: a repository is grey with a dotted line until it is on this computer. It
+  has the same facts in words beside it, and goes away below the width where both fit.
+- **What needs the person comes first** and is the only thing with a coloured edge. The rest is one list.
+- **Each screen has one blue button.** Ready ends in a first task; sharing and looking around come second.
+- **Two pictures** on the first screen (an open door, a first block), made with Gemini in the style of the icons. The
+  door comes back at Sign in. They go into `assets/art/` and `assets/ART.md` when this is built, and need a light
+  version or a dark box in the light theme.
+- Get started and Add project open the same first screen; with a project open, Add project starts on the same question.
+
 ## Add project: what did you pick?
 
 The page, its list and its sign-ins stay. After a click or a pasted link it finds out what that is:
@@ -95,7 +114,7 @@ on this computer only stays possible, as a tick under More choices.
 ## A teammate
 
 ```
-Webshop                                         from Dries's link
+Webshop                                         from a colleague's link
   ✓ Signed in to GitHub as anna
   ✓ Brain
   ◌ Downloading   api 40% · web · docs ✓
@@ -147,9 +166,9 @@ files with secrets (never in the brain), and a company's own install rules.
 ## Order
 
 - **Release A, one project whatever you pick:** the recognition, several repositories, adding one later, one commands
-  card, sameness by the brain. GitHub.
-- **Release B, the teammate:** needs from files, the one list, Invite. GitHub and Azure DevOps, as the join has both.
-- **Release C:** Azure DevOps on the Add project page, and Get started (was release B of the earlier design).
+  card, sameness by the brain, and the drawn path for a new project with its first screen, also in Get started. GitHub.
+- **Release B, the teammate:** needs from files, Set up as one list with the map, Invite. GitHub and Azure DevOps, as the join has both.
+- **Release C:** Azure DevOps on the Add project page, and the rest of Get started (was release B of the earlier design).
 
 ## How it is checked
 
@@ -170,6 +189,7 @@ files with secrets (never in the brain), and a company's own install rules.
 - The agent pass for relations is offered, not started, because it costs AI.
 - One yes may cover several repositories, when all their commands are on the screen.
 - The teammate release comes before Azure DevOps on the page.
+- The first screen asks one question, and comes in release A instead of with the rest of Get started.
 
 ## Left to the builder
 
