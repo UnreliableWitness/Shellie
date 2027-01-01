@@ -1,3 +1,4 @@
+import { FirstQuestion } from '../components/addProject/FirstQuestion';
 import { useEffect } from 'react';
 import type { LineStage } from '../../shared/line';
 import { PageHeader } from '../components/ui';
@@ -38,14 +39,7 @@ export function ProjectScreen({ stage }: { stage?: LineStage }) {
       <div className="page project">
         <PageHeader title="Home" />
         <div className="project-empty">
-          <p>Add a project in Settings</p>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => go({ kind: 'settings' })}
-          >
-            Settings
-          </button>
+          <FirstQuestion />
         </div>
       </div>
     );

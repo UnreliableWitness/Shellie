@@ -463,3 +463,26 @@
 .own-brain-list dd {
   margin: 0;
 }
+
+/* My work and Home while there is no project. */
+.first-question {
+  max-width: 880px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.first-question h2,
+.first-question p {
+  margin: 0;
+}
+.nav-add-project {
+  display: flex;
+  padding: 8px;
+}
+.nav-add-project > .btn {
+  flex: 1;
+  justify-content: center;
+}
+.is-rail .nav-add-project > .btn {
+  padding: 0;
+}

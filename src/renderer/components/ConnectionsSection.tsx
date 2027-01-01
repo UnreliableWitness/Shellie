@@ -1,3 +1,4 @@
+import { openAddProject } from '../openAddProject';
 import { useEffect, useState } from 'react';
 import { errorMessage } from '../../shared/errors';
 import type { Connection } from '../../shared/types';
@@ -140,7 +141,7 @@ export function ConnectionsSection() {
         <button
           type="button"
           className="btn"
-          onClick={() => go({ kind: 'add-project' })}
+          onClick={() => openAddProject('settings')}
         >
           Add project
         </button>

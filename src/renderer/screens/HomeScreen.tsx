@@ -1,3 +1,4 @@
+import { FirstQuestion } from '../components/addProject/FirstQuestion';
 import { Failed, Loading, Stale } from '../components/ui/LoadState';
 import { ArrowClockwise16Regular } from '@fluentui/react-icons';
 import { useEffect, useMemo, useState } from 'react';
@@ -44,6 +45,12 @@ export function HomeScreen() {
   const settingUp = useGetStarted();
   useClock(60_000);
   const connections = useStore((s) => s.connections);
+  // No project, and nobody chose to work without: the first question, but for who is half way in the steps.
+  const halfWay = useStore((s) => s.repos.length > 0);
+  const without = useStore((s) => s.settings?.onboarding.tracker === 'none');
+  const known = useStore((s) => s.settings !== null);
+  const asks =
+    known && connections.length === 0 && !without && !(settingUp && halfWay);
   // A removed connection's rows stay in the cached snapshot until the next rebuild; show none of them.
   const snapshot = useMemo(
     () =>
@@ -119,10 +126,11 @@ export function HomeScreen() {
         }
       />
       <div className="home-bands">
-        {settingUp && <GetStartedBand />}
+        {asks && <FirstQuestion />}
+        {settingUp && !asks && <GetStartedBand />}
         <HomeDreamOff />
         <NeedsYouCard />
-        {!settingUp && <OfferBand snapshot={snapshot} />}
+        {!settingUp && !asks && <OfferBand snapshot={snapshot} />}
         <TodayBudgets />
         {/* What I work on, wide; what it costs and where to go, narrow. Under 1000 px the side goes under. */}
         {failed && snapshot && (

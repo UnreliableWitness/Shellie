@@ -1220,7 +1220,7 @@ describe('Issues page (a GitHub project)', () => {
       kind: 'add-project',
       step: 'choose',
       into: 'g1',
-      link: 'https://github.com/acme/Docs',
+      link: 'https://github.com/acme/docs',
       returnTo,
     });
   });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { api } from '../api';
 import { ChooseRepositories } from '../components/addProject/ChooseRepositories';
 import { FindTeam } from '../components/addProject/FindTeam';
@@ -25,7 +25,6 @@ export function AddProjectScreen() {
     const id = s.screen.kind === 'add-project' ? s.screen.into : undefined;
     return s.connections.find((c) => c.id === id && c.github);
   });
-  const [tour, setTour] = useState(false);
 
   // Leaving drops a sign-in under way, or one no project was made with; main ignores it when there is none.
   useEffect(
@@ -78,7 +77,7 @@ export function AddProjectScreen() {
       />
     );
   if (step === 'find') return <FindTeam onBack={() => go(start)} />;
-  if (tour) return <HowATaskGoes onStart={() => setTour(false)} />;
+  if (step === 'tour') return <HowATaskGoes onStart={() => go(start)} />;
   return (
     <SetUpPage
       title="Add a project"
@@ -93,7 +92,11 @@ export function AddProjectScreen() {
       {none && (
         <p className="muted">
           First{' '}
-          <button type="button" className="link" onClick={() => setTour(true)}>
+          <button
+            type="button"
+            className="link"
+            onClick={() => go({ ...rest, step: 'tour' })}
+          >
             see how a task goes
           </button>
           .

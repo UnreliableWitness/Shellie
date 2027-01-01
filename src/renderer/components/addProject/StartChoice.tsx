@@ -1,3 +1,5 @@
+import { returnFrom } from '../../openAddProject';
+import { track } from '../../telemetry';
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { parseProjectLink } from '../../../shared/addProject';
 import { parseJoinLink, parseRepoJoin } from '../../../shared/brainShare';
@@ -79,17 +81,23 @@ export function StartChoice({ from }: { from?: 'get-started' }) {
   const screen = useStore((s) => s.screen);
   const id = useId();
   const [text, setText] = useState('');
+  const returnTo = returnFrom(screen);
   const here: AddScreen = {
     kind: 'add-project',
     ...(from && { from }),
-    ...(screen.kind === 'add-project' &&
-      screen.returnTo && { returnTo: screen.returnTo }),
+    ...(!from && returnTo && { returnTo }),
   };
-  const lead = leadOf(text, here);
-  const wrong = text.trim() !== '' && !lead;
+  /** On a page that only shows the question (My work, Home), this is where adding a project begins. */
+  const lead = (to: Screen) => {
+    if (!from && screen.kind !== 'add-project')
+      track('project.addOpened', { from: 'home' });
+    go(to);
+  };
+  const found = leadOf(text, here);
+  const wrong = text.trim() !== '' && !found;
   const open = (e: FormEvent) => {
     e.preventDefault();
-    if (lead) go(lead.to);
+    if (found) lead(found.to);
   };
   return (
     <div className="start-ways">
@@ -111,10 +119,10 @@ export function StartChoice({ from }: { from?: 'get-started' }) {
           />
           <button
             type="submit"
-            className={lead ? 'btn btn-primary' : 'btn'}
-            disabled={!lead}
+            className={found ? 'btn btn-primary' : 'btn'}
+            disabled={!found}
           >
-            {lead?.verb ?? 'Join'}
+            {found?.verb ?? 'Join'}
           </button>
         </form>
         <p
@@ -122,12 +130,12 @@ export function StartChoice({ from }: { from?: 'get-started' }) {
           role="status"
           className={text.trim() ? '' : 'visually-hidden'}
         >
-          {lead && (
+          {found && (
             <>
               <span className="conn-status-ok" aria-hidden="true">
                 ✓
               </span>{' '}
-              {lead.said}
+              {found.said}
             </>
           )}
           {wrong && (
@@ -145,7 +153,7 @@ export function StartChoice({ from }: { from?: 'get-started' }) {
             <button
               type="button"
               className="btn"
-              onClick={() => go({ ...here, step: 'find' })}
+              onClick={() => lead({ ...here, step: 'find' })}
             >
               Find my team’s project
             </button>
@@ -161,7 +169,7 @@ export function StartChoice({ from }: { from?: 'get-started' }) {
           <button
             type="button"
             className="btn"
-            onClick={() => go({ ...here, step: 'choose' })}
+            onClick={() => lead({ ...here, step: 'choose' })}
           >
             Choose repositories
           </button>
