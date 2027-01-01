@@ -3,13 +3,13 @@ import { type AgentChoice, whyMoved } from '../../shared/roomToday';
 import { useStartChoice } from '../hooks/useRoomToday';
 import { startLabel, StartsOn } from '../components/budget/StartsOn';
 import { useTaskCosts } from '../hooks/useTaskCosts';
+import { BOT_KINDS } from '../../shared/bots';
 import { BOT_TAGS, hasTag, riskOf, sizeOf } from '../../shared/botTags';
 import { Failed, Loading } from '../components/ui/LoadState';
 import {
   ArrowClockwise16Regular,
   ArrowCollapseAll16Regular,
   ArrowExpandAll16Regular,
-  Bot16Regular,
   ChevronDown12Regular,
   ChevronRight12Regular,
   Search16Regular,
@@ -26,6 +26,7 @@ import type {
 import { NoBoard } from '../components/NoBoard';
 import { onTracker } from '../../shared/trackers';
 import { api, tryInvoke } from '../api';
+import { BotFace } from '../components/bots/BotAvatar';
 import { ItemStart, useStartableBots } from '../components/bots/ItemBots';
 import type { StartableBot } from '../../shared/botStart';
 import {
@@ -254,7 +255,7 @@ function TaskCell({
           openTask(task.id);
         }}
       >
-        <Bot16Regular aria-hidden="true" />
+        <BotFace creature={BOT_KINDS.implementer.creature} />
         <span className="item-bot-text">
           {name && <span className="item-bot-name">{name} </span>}
           {name ? says.slice(name.length + 1) : says}

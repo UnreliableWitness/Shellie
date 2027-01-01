@@ -1,4 +1,4 @@
-import { Bot16Regular, Dismiss12Regular } from '@fluentui/react-icons';
+import { Dismiss12Regular } from '@fluentui/react-icons';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { BotOnItem, StartableBot } from '../../../shared/botStart';
 import type { BotTarget } from '../../../shared/botTracker';
@@ -8,6 +8,7 @@ import type { AgentId } from '../../../shared/agents';
 import { api, tryInvoke } from '../../api';
 import { useStore } from '../../store';
 import { StartAgentMenu } from '../StartAgentMenu';
+import { StartedBotFace } from './BotAvatar';
 
 /**
  * The bots a person can start on an item of the project, by name; asked once, when the page opens. Why one cannot now
@@ -92,7 +93,7 @@ export function ItemStart({
   const notify = useStore((s) => s.notify);
   const on = useBotOnItem(connectionId, item);
   /** The bot that was just pressed, until its answer is here. */
-  const [asking, setAsking] = useState<string | null>(null);
+  const [asking, setAsking] = useState<StartableBot | null>(null);
   const cell = useRef<HTMLSpanElement>(null);
   /** The pressed item was in a menu that is gone: the row takes the focus back. */
   const refocus = useRef(false);
@@ -106,7 +107,7 @@ export function ItemStart({
 
   const startBot = async (bot: StartableBot) => {
     refocus.current = true;
-    setAsking(bot.name);
+    setAsking(bot);
     try {
       const r = await api().invoke('bot:start', connectionId, bot.botId, {
         ...item,
@@ -152,11 +153,11 @@ export function ItemStart({
   return (
     <span ref={cell} className="item-bot" onClick={(e) => e.stopPropagation()}>
       {on && asking === null ? (
-        <BotSays on={on} label={label} />
+        <BotSays on={on} label={label} bots={bots} />
       ) : (
         <span className="item-bot-says">
-          <Bot16Regular aria-hidden="true" />
-          <span className="item-bot-text">{`${asking}…`}</span>
+          {asking && <StartedBotFace botId={asking.botId} bots={bots} />}
+          <span className="item-bot-text">{`${asking?.name}…`}</span>
         </span>
       )}
       {asking === null && on?.off === 'queue' && (
@@ -186,13 +187,21 @@ export function ItemStart({
 }
 
 /** What the bot does, in words; a click opens the run it is about. */
-export function BotSays({ on, label }: { on: BotOnItem; label: string }) {
+export function BotSays({
+  on,
+  label,
+  bots,
+}: {
+  on: BotOnItem;
+  label: string;
+  bots?: StartableBot[];
+}) {
   const { runId } = on;
   const isReason = on.state === 'failed' && on.does === 'could not' && !!on.why;
   const does = isReason ? `${on.does}: ${on.why}` : on.does;
   const text = (
     <>
-      <Bot16Regular aria-hidden="true" />
+      <StartedBotFace botId={on.botId} bots={bots} />
       <span className="item-bot-text">
         <span className="item-bot-name">{on.bot} </span>
         {does}
