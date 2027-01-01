@@ -566,9 +566,19 @@ describe('brain handlers', () => {
 
     it('captures with a model by its own agent’s name for it', async () => {
       const { id } = await made();
+      // Each a text of its own: one the brain has already is not captured again.
+      let n = 0;
       const add = (model: string) =>
-        h['brain:addText'](id, 'Notes', model, 'note', undefined, model);
-      await expect(add('gpt-5.6-luna')).rejects.toThrow('Unknown model');
+        h['brain:addText'](id, `Notes ${++n}`, model, 'note', undefined, model);
+      const last = () => enqueued.at(-1)![3];
+      // A model of another agent, chosen before the brain went to this one: the brain's own.
+      await add('gpt-5.6-luna');
+      expect(last()).toEqual({ byHand: true });
+      await add('zai/glm-5');
+      expect(last()).toEqual({ byHand: true });
+      await h['brain:model'](id, null, 'zai/glm-5');
+      await add('opus');
+      expect(last()).toEqual({ byHand: true });
       await h['brain:model'](id, null, 'codex:gpt-6.3-astra');
       await add('gpt-5.6-luna');
       expect(enqueued.at(-1)).toEqual([
@@ -577,6 +587,8 @@ describe('brain handlers', () => {
         expect.any(String),
         { model: 'gpt-5.6-luna', byHand: true },
       ]);
+      await add('opus');
+      expect(last()).toEqual({ byHand: true });
       await expect(add('-m x')).rejects.toThrow('Unknown model');
       // Done again after the brain went to another agent, it is on the model of that one.
       pending = [
@@ -3174,17 +3186,13 @@ describe('brain handlers', () => {
     expect(enqueued).toEqual([
       [v.id, 'capture', t.path, { model: 'opus', byHand: true }],
       [v.id, 'capture', f.path, { model: 'haiku', byHand: true }],
-      [
-        v.id,
-        'capture',
-        t.path,
-        { model: 'anthropic/claude-opus', byHand: true },
-      ],
+      // Claude Code has no model of that name.
+      [v.id, 'capture', t.path, { byHand: true }],
       [v.id, 'lint', null, { byHand: true }],
     ]);
   });
 
-  it('refuses a model that is neither a Claude Code nor an OpenCode one, before adding anything', async () => {
+  it('refuses what is no model of any agent, before adding anything', async () => {
     const v = await h['brain:create'](NEW);
     await expect(
       h['brain:addText'](

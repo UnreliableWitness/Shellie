@@ -414,6 +414,42 @@ describe('Codex', () => {
     expect(lit(l)).toBeNull();
   });
 
+  it('marks a model that Codex lost, for a brain and a bot', async () => {
+    show({
+      brain: { agent: 'codex', codexModel: 'gpt-5-old', secondModel: HAIKU },
+      bots: [{ agent: { own: 'codex:gpt-5-old' } as BotCard['agent'] }],
+      botSettings: { agents: { triage: 'codex:gpt-5-old' } },
+      api: api(),
+    });
+    for (const [who, tries] of [
+      ['Triage', 'bot'],
+      ['Brain Shop', 'brain'],
+    ]) {
+      const l = await lane(who);
+      const gone = `Codex does not list this model any more. The ${tries} still tries it; choose another if it fails.`;
+      await userEvent.click(inLane(l, new RegExp(`^${who}, 1`)));
+      await waitFor(() => expect(l).toHaveTextContent(gone));
+      expect(inLane(l, 'gpt-5-old (not listed any more)')).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+      // Looking at another agent, its model is not in question.
+      await userEvent.click(inLane(l, 'OpenCode'));
+      expect(l).not.toHaveTextContent(gone);
+    }
+  });
+
+  it('does not mark a model where its Codex cannot run', async () => {
+    show({
+      brain: { agent: 'codex', codexModel: 'gpt-5-old' },
+      api: api('0.179.0'),
+    });
+    const l = await lane('Brain Shop');
+    await waitFor(() => expect(cards(l)[0]).toContain('Needs Codex'));
+    await userEvent.click(inLane(l, /^Brain Shop, 1/));
+    expect(l).not.toHaveTextContent('any more');
+  });
+
   it('hands over to the second when its budget is used, also where it is missing', async () => {
     show({
       bots: [{}],

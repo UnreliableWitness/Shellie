@@ -2,6 +2,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it } from 'vitest';
 import { BrainOptionsSchema, type BrainView } from '../../../shared/brain';
+import type { AgentsDetected } from '../../../shared/agents';
 import { useStore } from '../../store';
 import { installFakeApi } from '../../test-helpers/fakeApi';
 import { BrainWorkModels, brainRunsOn } from './BrainModels';
@@ -23,15 +24,20 @@ const LISTED: Listed = {
   opencode: ['zai/glm-5', 'zai/glm-5-air'],
   codex: ['codex:gpt-6.3-astra', 'codex:gpt-5.6-luna'],
 };
+const here = (codex: string | null) =>
+  ({
+    agents: { codex: { found: codex !== null, version: codex } },
+  }) as unknown as AgentsDetected;
 const show = (
   b: BrainView,
   ok: object = { ok: true },
   listed: Listed = LISTED,
+  codex: string | null = '0.180.0',
 ) => {
   const fake = installFakeApi({
     'brain:model': () => ok as { ok: true },
   });
-  render(<BrainWorkModels brain={b} listed={listed} />);
+  render(<BrainWorkModels brain={b} listed={listed} detected={here(codex)} />);
   return {
     ...fake,
     sent: () =>
@@ -128,4 +134,27 @@ it('says what a brain on Codex runs on, with and without a model', () => {
   expect(
     brainRunsOn(brain({ agent: 'codex', codexModel: 'gpt-5.6-luna' })),
   ).toBe('Codex · gpt-5.6-luna');
+});
+
+it.each(['0.179.0', null])(
+  'does not ask to open a Codex that is %s',
+  async (codex) => {
+    const none = { opencode: null, codex: null };
+    show(brain({ agent: 'codex' }), undefined, none, codex);
+    await userEvent.click(screen.getByText('A model for each kind of work'));
+    expect(screen.queryByText(/^Open Codex once/)).toBeNull();
+  },
+);
+
+it('marks a model of a kind of work that Codex lost', () => {
+  const workModels = { wiki: 'codex:gpt-5-old' };
+  show(brain({ agent: 'codex', workModels }));
+  expect(work('Following the wiki')).toHaveDisplayValue(
+    'gpt-5-old (not listed any more)',
+  );
+  expect(
+    screen.getByText(
+      'Codex does not list this model any more. The brain still tries it; choose another if it fails.',
+    ),
+  ).toBeVisible();
 });

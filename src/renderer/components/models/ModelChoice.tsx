@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
-import { whyNoCodex } from '../../../shared/agents';
+import { type AgentsDetected, whyNoCodex } from '../../../shared/agents';
 import {
   BOT_AGENT_LABELS,
   botAgentOf,
@@ -40,6 +40,43 @@ export function listSays(
         : 'OpenCode’s models could not be read',
   };
 }
+
+/** The same, where an agent that cannot run here is said already: a list of it changes nothing then. */
+export const listSaysHere = (
+  agent: BotAgent,
+  listed: Listed,
+  detected: AgentsDetected | null,
+) => (offHere(agent, detected) === null ? listSays(agent, listed) : null);
+
+/** What to do for a list of models, where only the agent is chosen or its models come from elsewhere: Codex alone. */
+export const noCodexList = (
+  agent: BotAgent,
+  list: string[] | null | undefined,
+  detected: AgentsDetected | null,
+): string | null =>
+  agent === 'codex' && list === null
+    ? (listSaysHere(agent, { codex: null, opencode: null }, detected)?.text ??
+      null)
+    : null;
+
+/** Whether an agent lists its models, and this one not. */
+const isGoneFrom = (agent: BotAgent, model: string, listed: Listed): boolean =>
+  agent !== 'claude' && !!listed[agent] && !listed[agent].includes(model);
+
+/** A model of Codex that it does not list any more, where Codex can run. */
+export const isLostByCodex = (
+  model: string,
+  listed: Listed,
+  detected: AgentsDetected | null,
+): boolean =>
+  botAgentOf(model) === 'codex' &&
+  offHere('codex', detected) === null &&
+  isGoneFrom('codex', model, listed);
+
+/** What goes after the name of a model that is not listed any more. */
+export const NOT_LISTED = ' (not listed any more)';
+export const lostByCodexWords = (who: 'bot' | 'brain'): string =>
+  `Codex does not list this model any more. The ${who} still tries it; choose another if it fails.`;
 
 /** Why a model was not kept, naming it once: Try again tests that one, while the selects show the saved one. */
 export function failure(model: string, reason: string): string {
@@ -126,10 +163,7 @@ export function ModelChoice({
   const shown = ofAgent(settled);
   const list = agent === DEFAULT ? [] : modelsOf(agent, listed);
   const notListed = (m: string) =>
-    agent !== DEFAULT &&
-    agent !== 'claude' &&
-    !!listed[agent] &&
-    !listed[agent].includes(m);
+    agent !== DEFAULT && isGoneFrom(agent, m, listed);
   const models =
     shown !== null && !list.includes(shown) ? [shown, ...list] : list;
 
@@ -194,7 +228,7 @@ export function ModelChoice({
     if (isGone)
       return {
         tone: 'warn',
-        text: 'Codex does not list this model any more. The bot still tries it; choose another if it fails.',
+        text: lostByCodexWords('bot'),
       };
     if (inUse === null) return { tone: 'muted', text: 'No agent chosen yet' };
     return { tone: 'green', text: 'Tested, ready' };
@@ -278,7 +312,7 @@ export function ModelChoice({
               {models.map((m) => (
                 <option key={m} value={m}>
                   {botModelName(m)}
-                  {notListed(m) ? ' (not listed any more)' : ''}
+                  {notListed(m) ? NOT_LISTED : ''}
                 </option>
               ))}
             </select>

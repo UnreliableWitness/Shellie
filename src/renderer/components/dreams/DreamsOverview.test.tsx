@@ -1,7 +1,12 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { defaultDreaming, type DreamView } from '../../../shared/dreams';
+import {
+  defaultDreaming,
+  DREAMS_NOT_ON_CODEX,
+  NO_CODEX_DREAMS,
+  type DreamView,
+} from '../../../shared/dreams';
 import {
   emptyState,
   journalEntry,
@@ -151,6 +156,31 @@ describe('DreamsScreen: on', () => {
     expect(
       within(strip).getByText('Waiting until you are away'),
     ).toBeInTheDocument();
+    expect(
+      within(strip).getByText('the brain’s agent and model'),
+    ).toBeInTheDocument();
+  });
+
+  it('of a brain on Codex says that its second model dreams', async () => {
+    const by = { ...viewOf().with!, model: 'claude-code:haiku' };
+    open(viewOf({ with: { ...by, isSecond: true } }));
+    render(<Overview />);
+    const strip = await screen.findByRole('region', { name: 'Status' });
+    expect(strip).toHaveTextContent(
+      'Claude Code · Haikuthe brain’s second model',
+    );
+    expect(strip).not.toHaveTextContent('agent and model');
+  });
+
+  it('of a brain on Codex without a second model says why none dreams', async () => {
+    const by = { ...viewOf().with!, model: null, held: 'codex' as const };
+    open(viewOf({ with: by, waiting: 'codex' }));
+    render(<Overview />);
+    const strip = await screen.findByRole('region', { name: 'Status' });
+    expect(strip).toHaveTextContent('Dreams with' + NO_CODEX_DREAMS);
+    expect(within(strip).getByText(DREAMS_NOT_ON_CODEX)).toBeVisible();
+    expect(strip).not.toHaveTextContent('No model chosen');
+    expect(strip).not.toHaveTextContent('agent and model');
   });
 
   it('has no bar without a brain', async () => {

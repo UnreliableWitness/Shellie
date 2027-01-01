@@ -1,5 +1,5 @@
 import { budgetName } from '../cost/unattendedWords';
-import { shareOf, usedOfLimit } from '../cost/limitWords';
+import { amount, shareOf, usedOfLimit } from '../cost/limitWords';
 import {
   failedOnLinks,
   DREAMS_NOT_ON_CODEX,
@@ -8,6 +8,7 @@ import {
   type DreamProposal,
   type DreamProposalKind,
   type DreamResult,
+  type DreamsWith,
   type DreamView,
   type DreamWait,
 } from '../../../shared/dreams';
@@ -67,6 +68,21 @@ const millions = (n: number): string => String(Math.round(n / 1e5) / 10);
 /** What the project dreams with, in words: "Claude Code · Sonnet"; empty without a model. */
 export const modelWords = (view: DreamView): string =>
   view.with?.model ? botModelLabel(view.with.model) : '';
+
+/** Which of a brain's models its dreams run on. */
+export const whoseModel = (by: DreamsWith | null): string =>
+  by?.isSecond ? 'second model' : 'agent and model';
+
+/** The brain, the model and the limit that dreams run on, to go after "Runs on the" or "The". */
+export function dreamsRunOn(by: DreamsWith): string {
+  const what = by.isSecond ? 'second model' : 'agent, model';
+  const model = by.model
+    ? botModelLabel(by.model)
+    : by.held
+      ? 'no model that dreams can use'
+      : 'no model chosen';
+  return `${by.brainName} brain's ${what} and daily limit: ${model}, ${amount(by.limit.kind, by.limit.perDay)} a day.`;
+}
 
 /** Why a dream is not running, in words (`dream:now` and the scheduler share them). */
 export function waitLine(wait: DreamWait, by: DreamView['with']): string {

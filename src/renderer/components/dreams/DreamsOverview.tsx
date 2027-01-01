@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import type { DreamView } from '../../../shared/dreams';
+import { NO_CODEX_DREAMS, type DreamView } from '../../../shared/dreams';
 import { errorMessage } from '../../../shared/errors';
 import { api } from '../../api';
 import {
   dreamTaskName,
   journalLine,
   modelWords,
+  whoseModel,
   nowLine,
   openedResults,
   openResults,
@@ -207,8 +208,17 @@ function Strip({ view, now }: { view: DreamView; now: number }) {
     <section aria-label="Status" className="dream-strip">
       <div className="dream-cell">
         <span className="muted small">Dreams with</span>
-        <span>{modelWords(view) || 'No model chosen'}</span>
-        <span className="muted small">the brain&rsquo;s agent and model</span>
+        {view.with?.held ? (
+          // What to do about it stands under Now.
+          <span>{NO_CODEX_DREAMS}</span>
+        ) : (
+          <>
+            <span>{modelWords(view) || 'No model chosen'}</span>
+            <span className="muted small">
+              the brain&rsquo;s {whoseModel(view.with)}
+            </span>
+          </>
+        )}
       </div>
       <div className="dream-cell">
         <span className="muted small">

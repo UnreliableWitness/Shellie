@@ -30,6 +30,8 @@ import {
   isMember,
   SharingControls,
 } from '../../components/brain/SharingControls';
+import { noCodexList } from '../../components/models/ModelChoice';
+import { useModelsOf } from '../../components/models/taskModels';
 import { useDetected } from '../../components/models/useAgents';
 import { WikiKindPicker } from '../../components/brain/confluence/WikiKindPicker';
 import { useReaderStatus } from '../../components/settings/PhoneRow';
@@ -123,6 +125,9 @@ export function CreateBrainForm({
   const [picked, setPicked] = useState<BrainAgent | null>(null);
   const fallback = defaultBrainAgent(detected);
   const agent = picked ?? fallback.agent;
+  // Only Codex needs its list before it can work; for Claude Code nothing is read.
+  const listed = useModelsOf(agent === 'codex' ? agent : 'claude');
+  const noList = noCodexList(agent, listed, detected);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The picker queries Azure DevOps for this project, so it waits until typing pauses.
@@ -213,6 +218,7 @@ export function CreateBrainForm({
       {agent === 'codex' && (
         <div className="small muted">{DREAMS_NOT_ON_CODEX}</div>
       )}
+      {noList && <div className="small text-warn">{noList}</div>}
       {detected && !fallback.found ? (
         <div className="small muted">{NO_AGENT_NOTE}</div>
       ) : null}

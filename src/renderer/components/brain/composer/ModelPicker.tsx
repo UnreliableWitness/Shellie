@@ -4,7 +4,9 @@ import {
   codexWorkModel,
   opencodeWorkModel,
 } from '../../../../shared/brainWork';
+import { noCodexList } from '../../models/ModelChoice';
 import { useModelsOf } from '../../models/taskModels';
+import { useDetected } from '../../models/useAgents';
 
 const CLAUDE: { id: string; label: string }[] = [
   { id: 'haiku', label: 'Haiku' },
@@ -70,31 +72,36 @@ export function ModelPicker({
   disabled?: boolean;
 }) {
   const { agent } = brain.options;
-  const listed = useModelsOf(agent) ?? [];
+  const listed = useModelsOf(agent);
+  const { detected } = useDetected();
+  const noList = noCodexList(agent, listed, detected);
 
-  const options = OPTIONS[agent](brain, listed);
+  const options = OPTIONS[agent](brain, listed ?? []);
   // A chosen model the list does not hold (yet) still shows.
   if (value && !options.some((o) => o.id === value))
     options.push({ id: value, label: modelLabel(value) });
 
   return (
-    <label className="brain-composer-pick">
-      <span>Capture with</span>
-      <select
-        className="field brain-pill"
-        aria-label="Capture with"
-        value={value ?? DEFAULT}
-        disabled={disabled}
-        onChange={(e) =>
-          onChange(e.target.value === DEFAULT ? null : e.target.value)
-        }
-      >
-        {options.map((o) => (
-          <option key={o.id || 'default'} value={o.id}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-    </label>
+    <>
+      <label className="brain-composer-pick">
+        <span>Capture with</span>
+        <select
+          className="field brain-pill"
+          aria-label="Capture with"
+          value={value ?? DEFAULT}
+          disabled={disabled}
+          onChange={(e) =>
+            onChange(e.target.value === DEFAULT ? null : e.target.value)
+          }
+        >
+          {options.map((o) => (
+            <option key={o.id || 'default'} value={o.id}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {noList && <span className="text-warn small">{noList}</span>}
+    </>
   );
 }

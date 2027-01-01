@@ -106,6 +106,8 @@ export type DreamsWith = {
   brainName: string;
   /** `claude-code:<model>`, or OpenCode's `provider/model`; null while the brain leaves OpenCode's model to OpenCode. */
   model: string | null;
+  /** The model is the brain's second: the brain runs on Codex, and dreams do not. */
+  isSecond?: true;
   /** Why there is no model, when that is not for want of a choice: the brain runs on Codex, and dreams do not. */
   held?: 'codex';
   /** For everything the brain does in a day. */
@@ -119,12 +121,12 @@ export const DREAMS_NOT_ON_CODEX = `${NO_CODEX_DREAMS} Give this brain a second 
 /** The model a brain dreams with: its own, or on Codex the second when that is another agent's. */
 export function dreamModelOf(
   o: BrainOptions,
-): Pick<DreamsWith, 'model' | 'held'> {
+): Pick<DreamsWith, 'model' | 'isSecond' | 'held'> {
   if (o.agent !== 'codex') return { model: brainModelString(o) };
   const second = o.secondModel ?? null;
   const agent = second && brainAgentOf(second);
   return agent && agent !== 'codex'
-    ? { model: second }
+    ? { model: second, isSecond: true }
     : { model: null, held: 'codex' };
 }
 

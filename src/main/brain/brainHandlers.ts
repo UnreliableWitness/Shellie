@@ -2,6 +2,7 @@ import {
   brainAgentOf,
   brainModelString,
   isCodexName,
+  ownNameFor,
 } from '../../shared/agentModel';
 import { brainModelPatch, isBrainWork } from '../../shared/brainWork';
 import { NO_PRICE } from '../../shared/bots';
@@ -257,13 +258,13 @@ const unscannedWords = (n: number): string =>
 const SETTLE_SKILLS = 'Update skills to settle conflicts here';
 
 /**
- * A model from Capture with: a Claude Code one, an OpenCode `provider/model`, or for a brain on Codex one of Codex;
- * anything else never reaches a command line.
+ * A model from Capture with or Try again, for the agent the brain is on now; null for another agent's. What no agent
+ * can have as a name never reaches a command line.
  */
-function checkModel(b: Brain, model: string): string {
-  if (isBrainModel(model) || isOpencodeModel(model)) return model;
-  if (b.options.agent === 'codex' && isCodexName(model)) return model;
-  throw new Error(`Unknown model ${model}`);
+function checkModel(b: Brain, model: string): string | null {
+  if (!isBrainModel(model) && !isOpencodeModel(model) && !isCodexName(model))
+    throw new Error(`Unknown model ${model}`);
+  return ownNameFor(b.options.agent, model);
 }
 
 type BrainChannels =
@@ -671,7 +672,7 @@ export function createBrainHandlers(
   };
   /**
    * Queues a capture the person asked for (by hand), on the model asked for (Capture with), checked before anything
-   * is written; none is the brain's.
+   * is written; none, or one of another agent, is the brain's.
    */
   const captureWith = (b: Brain, model: string | undefined) => {
     const m = model ? checkModel(b, model) : null;
@@ -1782,13 +1783,8 @@ export function createBrainHandlers(
       if ((kind as string) === 'steps')
         throw new Error('Ask for this on the live view');
       // A retried capture keeps the model it was added with; every other job runs on the brain's.
-      if (kind === 'capture' && source && model) {
-        // Codex's own name for a model means nothing to another agent.
-        const isOfCodex =
-          !isBrainModel(model) && !isOpencodeModel(model) && isCodexName(model);
-        const isGone = isOfCodex && b.options.agent !== 'codex';
-        return captureWith(b, isGone ? undefined : model)(id, source);
-      }
+      if (kind === 'capture' && source && model)
+        return captureWith(b, model)(id, source);
       if (kind === 'pictures' && !picturesReady(b))
         throw new Error('Update skills to re-evaluate pictures');
       if (kind === 'tidy' && !tidyReady(b))

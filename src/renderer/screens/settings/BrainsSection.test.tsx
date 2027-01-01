@@ -1,4 +1,10 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -490,6 +496,24 @@ describe('archiving', () => {
         calls.find((c) => c.channel === 'brain:create')?.args[0],
       ).toMatchObject({ agent: 'codex' }),
     );
+  });
+
+  it('says so when Codex lists no models for the new brain', async () => {
+    let list: string[] | null = null;
+    const api = installFakeApi({
+      'agents:detect': () => detected(true, true, '0.180.0'),
+      'agents:codexModels': () => list,
+    });
+    render(<CreateBrainForm connection={conn} />);
+    await screen.findByRole('option', { name: 'Codex (found)' });
+    const noList = 'Open Codex once, so that it lists its models';
+    expect(api.calls.map((c) => c.channel)).not.toContain('agents:codexModels');
+    expect(screen.queryByText(noList)).toBeNull();
+    await userEvent.selectOptions(screen.getByLabelText('Agent'), 'codex');
+    expect(await screen.findByText(noList)).toBeVisible();
+    list = ['gpt-6.3-astra'];
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByText(noList)).toBeNull());
   });
 
   it.each([

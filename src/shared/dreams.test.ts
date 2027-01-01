@@ -671,7 +671,10 @@ describe('what a brain dreams with', () => {
   });
   it('is the second model for a brain on Codex, when that is another agent’s', () => {
     for (const secondModel of ['claude-code:opus', 'zai/glm-5'])
-      expect(on({ ...CODEX, secondModel })).toEqual({ model: secondModel });
+      expect(on({ ...CODEX, secondModel })).toEqual({
+        model: secondModel,
+        isSecond: true,
+      });
     for (const secondModel of [undefined, 'codex:gpt-5.6-luna', 'x y'])
       expect(on({ ...CODEX, secondModel })).toEqual({
         model: null,

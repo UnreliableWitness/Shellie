@@ -203,7 +203,11 @@ function BrainLane({
       }
       {...rest}
     >
-      <BrainWorkModels brain={brain} listed={rest.agents.listed} />
+      <BrainWorkModels
+        brain={brain}
+        listed={rest.agents.listed}
+        detected={rest.agents.detected}
+      />
     </WorkerLane>
   );
 }

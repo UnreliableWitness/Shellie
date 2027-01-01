@@ -7,6 +7,8 @@ import {
   brainModelString,
   codexModelOf,
   isBotModel,
+  ownNameFor,
+  WORKER_AGENTS,
 } from './agentModel';
 
 describe('a Codex model of a bot', () => {
@@ -83,5 +85,16 @@ describe('brainModelString', () => {
     expect(
       brainModelString({ agent: 'opencode', model: 'opus', opencodeModel: '' }),
     ).toBeNull();
+  });
+});
+
+describe('ownNameFor', () => {
+  it.each([
+    ['opus', 'claude'],
+    ['zai/glm-5', 'opencode'],
+    ['gpt-5.6-luna', 'codex'],
+  ] as const)('keeps %s for %s alone', (model, agent) => {
+    for (const a of WORKER_AGENTS)
+      expect(ownNameFor(a, model)).toBe(a === agent ? model : null);
   });
 });

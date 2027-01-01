@@ -146,6 +146,17 @@ describe('DreamSetupScreen: switching on', () => {
     ).toBeInTheDocument();
   });
 
+  it('says that a brain on Codex dreams on its second model', async () => {
+    const by = { ...BY, model: 'claude-code:haiku', isSecond: true as const };
+    open(viewOf(ready(), { with: by }));
+    render(<DreamSetupScreen />);
+    expect(
+      await screen.findByText(
+        "The Portal brain's second model and daily limit: Claude Code · Haiku, 5 000 000 tokens a day.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('says what it runs on, and opens the settings of the brain', async () => {
     open(viewOf(ready(), { with: { ...BY, model: 'claude-code:sonnet' } }));
     render(<DreamSetupScreen />);

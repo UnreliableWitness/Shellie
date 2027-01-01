@@ -37,6 +37,18 @@ export function claudeModelOf(model: string | null): BrainModel | null {
 }
 /** Whether Codex can have a model of this name. It goes on a command line. */
 export const isCodexName = (name: string): boolean => /^\w[\w.-]*$/.test(name);
+/**
+ * A model by its agent's own name for it, as a capture has it, for a brain on `agent`. Null when it is a model of
+ * another agent, chosen before the brain went to this one: the brain's own model is used then.
+ */
+export function ownNameFor(agent: BrainAgent, model: string): string | null {
+  const of = isBrainModel(model)
+    ? 'claude'
+    : isOpencodeModel(model)
+      ? 'opencode'
+      : 'codex';
+  return of === agent ? model : null;
+}
 /** Codex's own name of a bot model string; null when it is another agent's, or no name (it goes on a command line). */
 export function codexModelOf(model: string | null): string | null {
   if (!model?.startsWith(CODEX_BOT)) return null;

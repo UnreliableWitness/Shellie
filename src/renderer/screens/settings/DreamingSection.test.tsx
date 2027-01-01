@@ -61,6 +61,18 @@ describe('DreamingSection', () => {
     expect(useStore.getState().connectionId).toBe('p2');
   });
 
+  it('says that a brain on Codex dreams on its second model', async () => {
+    installFakeApi({
+      'dream:get': () => view({ model: 'claude-code:haiku', isSecond: true }),
+    });
+    render(section());
+    expect(
+      await screen.findByText(
+        "Runs on the Portal brain's second model and daily limit: Claude Code · Haiku, 5 000 000 tokens a day.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('says that the dreams of a brain on Codex wait for a second model', async () => {
     installFakeApi({
       'dream:get': () => view({ model: null, held: 'codex' }),

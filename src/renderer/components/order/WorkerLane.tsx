@@ -15,7 +15,14 @@ import { atLimitWords, type PlanLimit } from '../../../shared/planLimit';
 import { type BudgetStop, vendorOfModel } from '../../../shared/unattended';
 import { track } from '../../telemetry';
 import { offHere } from '../../brainAgent';
-import { failure, listSays, modelsOf } from '../models/ModelChoice';
+import {
+  failure,
+  isLostByCodex,
+  listSaysHere,
+  lostByCodexWords,
+  modelsOf,
+  NOT_LISTED,
+} from '../models/ModelChoice';
 import type { Here, Listed } from '../models/useAgents';
 import { Lane, type LaneCard } from './Lane';
 import { type Option, StepEditor } from './StepEditor';
@@ -207,15 +214,15 @@ export function WorkerLane({
   ];
   const lists = agent === DEFAULT ? null : agent;
   const known = lists ? modelsOf(lists, listed) : [];
-  const ofList =
-    lists && offHere(lists, detected) === null ? listSays(lists, listed) : null;
+  const ofList = lists ? listSaysHere(lists, listed, detected) : null;
   const mine = cur !== null && botAgentOf(cur) === agent ? cur : null;
+  const isLost = (m: string) => isLostByCodex(m, listed, detected);
   const models =
     agent === null || agent === DEFAULT
       ? null
       : (mine && !known.includes(mine) ? [mine, ...known] : known).map((m) => ({
           value: m,
-          label: botModelName(m),
+          label: `${botModelName(m)}${isLost(m) ? NOT_LISTED : ''}`,
         }));
 
   return (
@@ -318,6 +325,8 @@ export function WorkerLane({
             >
               {ofList.text}
             </p>
+          ) : mine !== null && isLost(mine) ? (
+            <p className="text-warn small">{lostByCodexWords(work)}</p>
           ) : looking !== null ? (
             <p className="muted small">
               Nothing changes until a model you pick here answers.

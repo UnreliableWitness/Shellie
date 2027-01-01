@@ -1,3 +1,4 @@
+import { ownNameFor } from '../../../../shared/agentModel';
 import { claudeWorkModel } from '../../../../shared/brainWork';
 import { useEffect, useRef, useState } from 'react';
 import type {
@@ -81,7 +82,10 @@ function modelKind(brain: BrainView, model: string | null) {
 export function useComposer(brain: BrainView) {
   const brainId = brain.id;
   const notify = useStore((s) => s.notify);
-  const { draft, update, clear, isEmpty } = useComposerDraft(brainId);
+  const { draft: kept, update, clear, isEmpty } = useComposerDraft(brainId);
+  // The brain can have gone to another agent since the model was chosen.
+  const model = kept.model && ownNameFor(brain.options.agent, kept.model);
+  const draft = { ...kept, model };
   const [problems, setProblems] = useState<string[]>([]);
   const [adding, setAdding] = useState(false);
   // Two clicks before a render must not send the same add twice.

@@ -3,6 +3,7 @@
  * (`brainJobReason` in src/main/brain/jobReason.ts); the window turns it into words here and never reads the job's
  * raw error to decide. The raw error stays on the job for Activity's details.
  */
+import { whyNoCodex } from './agents';
 import { BRAIN_AGENT_LABELS, type BrainAgent, type BrainJob } from './brain';
 import type { SetupReport } from './setup';
 
@@ -146,14 +147,21 @@ export const FIX_BUTTON: Record<JobReasonFix, string> = {
 
 /**
  * Before a job starts: what the setup check's last report says of the brain's agent, when it says the agent cannot
- * run (not installed, or signed out). Null when it is fine, unknown or not checked. The report can be stale.
+ * run (not installed, a Codex that is too old, or signed out). Null when it is fine, unknown or not checked. The
+ * report can be stale. `error` is the sentence a job would fail with, as `BrainJob.error`.
  */
 export function agentSetupReason(
   report: SetupReport | null,
   agent: BrainAgent,
-): 'not-installed' | 'not-signed-in' | null {
+): { reason: 'not-installed' | 'not-signed-in'; error?: string } | null {
   const line = report?.checks.find((c) => c.id === agent);
-  if (line?.state === 'missing') return 'not-installed';
-  if (line?.state === 'signed-out') return 'not-signed-in';
+  if (line?.state === 'missing') return { reason: 'not-installed' };
+  // A line with a detail is of an agent that is here; the detail is Codex's version, when that could be read.
+  if (agent === 'codex' && line?.detail) {
+    const version = /^\d/.test(line.detail) ? line.detail : null;
+    const error = whyNoCodex({ found: true, version, path: null });
+    if (error) return { reason: 'not-installed', error };
+  }
+  if (line?.state === 'signed-out') return { reason: 'not-signed-in' };
   return null;
 }

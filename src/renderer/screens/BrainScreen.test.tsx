@@ -400,6 +400,21 @@ describe('BrainScreen', () => {
     );
   });
 
+  it('says before a run that Codex is too old for it', async () => {
+    const options = { ...brainView().options, agent: 'codex' as const };
+    setup(brainView({ options }), {
+      'setup:cached': () => ({
+        checkedAt: 'x',
+        checks: [{ id: 'codex', state: 'ok', detail: '0.179.0', needed: true }],
+      }),
+    });
+    render(<BrainScreen brainId="b1" />);
+    const run = await openAdd();
+    expect(await run.findByTestId('agent-setup-line')).toHaveTextContent(
+      'This needs Codex 0.180.0 or later, and this computer has 0.179.0. Install on This computer',
+    );
+  });
+
   it('Lint button queues a lint', async () => {
     const a = setup();
     render(<BrainScreen brainId="b1" />);
