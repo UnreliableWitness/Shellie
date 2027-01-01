@@ -100,7 +100,7 @@ expect(matchProject({ ...o, repository: 'api' }, { ...c, github: made('web'), re
 - `'addProject:add'({ auth, owner, title, repositories: { name; role; folder: string | null }[], board, workItemOnStart }) → { connection, repositories: { identity: string; name: string; state: 'downloading' | 'here' }[] }`. The first repository is `github.repository`.
 - `ownRepositoryItems(c): FetchItem[]`; `ownPages` `repository(c)` → `repositories(c): Promise<{ name; address; defaultBranch; role }[]>`.
 
-- [ ] **Test** `addProject.test.ts`: three repositories make one connection, one `fetch` call with three items that all have `asksFirst`, `startsWith` as picked; one that is already in a project, a folder of another repository, a second owner, an empty list and the same one twice are each refused with a sentence and **nothing saved**; a renamed one is saved under its present name; two presses make one project.
+- [ ] **Test** `addProject.test.ts`: three repositories make one connection, one `fetch` call with three items that all have `asksFirst`, `startsWith` as picked; one that is already in a project, a folder of another repository, a second owner, a name another project of that owner has, an empty list and the same one twice are each refused with a sentence and **nothing saved**; a renamed one is saved under its present name; two presses make one project.
 - [ ] **Test** `ownPages.test.ts`: three pages in one commit with their roles, all equal; GitHub out of reach writes none and waits, and `retry` then writes all three; a record with only `github.repository` writes that one as `work`, as today.
 - [ ] **Test** `projectHandlers.test.ts`: Try again before the brain is made finds each of the three.
 - [ ] Run: fail. Implement. Run, typecheck, commit.
@@ -128,7 +128,7 @@ expect(matchProject({ ...o, repository: 'api' }, { ...c, github: made('web'), re
   - the same with an own, unshared brain: the preview names it, a join without `replaces` is refused as today, with it the own brain is archived under the new project name, its files untouched, and no remote added to it;
   - an own brain that is **shared** is refused also with `replaces`: "This project already has a brain that is shared with others.";
   - a failure after the archive, and one before, leave the own brain live and the name as it was;
-  - a second own project `api` stays as it is.
+  - a second own project `api` stays as it is, and the preview names it (`JoinProject.alsoHere: string[]`).
 - [ ] **Test** `brainHandlers.test.ts`: restoring the archived brain while another is live is refused: "This project has a brain already. Archive that one first."
 - [ ] **Test** `LedgerService.test.ts` and `timeHandlers.test.ts`: a task's cost and hours before and after `rename` are in the same row.
 - [ ] Run: fail. Implement. Run, typecheck, commit.
@@ -140,6 +140,7 @@ expect(matchProject({ ...o, repository: 'api' }, { ...c, github: made('web'), re
 **Consumes:** `repositoriesOf` (Task 1). **Produces:** `connectionForRemote(remoteUrl, connections, linkedRepos, worksOn: ReadonlyMap<string, readonly string[]>)`; `'addProject:state'` also answers for a repository that only a brain's page names.
 
 - [ ] **Test** `azureRepos.test.ts`: linked to the one project whose brain works on it; to none when two do; else to the owner's only project that lists no repositories; a project that lists others does not take it. Azure DevOps cases unchanged.
+- [ ] **Test**, same files: an owner-wide and a board project from before v1.254.0, without a brain, link, download and join as today.
 - [ ] **Test** `projectTracker.test.ts`: Health finds no difference between a page that says `api` and a connection that began with `web`; `isTrackerOf` still tells two projects of one owner apart.
 - [ ] Run: fail. Implement. Run, typecheck, commit.
 
@@ -188,7 +189,7 @@ expect(matchProject({ ...o, repository: 'api' }, { ...c, github: made('web'), re
 
 **Files:** Create `src/renderer/components/brain/join/OwnBrain.tsx` with a test. Modify `JoinGit.tsx`, `JoinProject.tsx`.
 
-- [ ] **Test**: shown before the join when `ownBrain` is there and not shared, with Stays, Changes and Put away in the words of the canvas; "Use the team's brain" sends `replaces`; "Keep my own" leaves everything; a shared own brain shows the sentence of Task 5 and no button to replace.
+- [ ] **Test**: shown before the join when `ownBrain` is there and not shared, with Stays, Changes and Put away in the words of the canvas; "Use the team's brain" sends `replaces`; "Keep my own" leaves everything; a second own project in `alsoHere` is named with what happens to it (nothing); a shared own brain shows the sentence of Task 5 and no button to replace.
 - [ ] Run: fail. Implement. Run, typecheck, commit.
 
 ### Task 12: Add a repository from the list
