@@ -76,6 +76,7 @@ it('has a line per download, with how far it is and Stop', async () => {
   expect(await screen.findByText('Downloading orders-api')).toBeVisible();
   expect(row('orders-api')).toHaveTextContent('40% · 34 MB');
   expect(row('orders-app')).toHaveTextContent('waits for its turn');
+  expect(screen.getAllByRole('progressbar')).toHaveLength(1);
   await userEvent.click(
     within(row('orders-api')).getByRole('button', { name: /Stop/ }),
   );

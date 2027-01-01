@@ -200,7 +200,6 @@ export function FindTeam({ onBack }: { onBack: () => void }) {
               <li key={b.joinLink}>
                 <span className="grow">
                   <strong>{b.project}</strong>
-                  <br />
                   <span className="muted">
                     {mine
                       ? 'On this computer already'

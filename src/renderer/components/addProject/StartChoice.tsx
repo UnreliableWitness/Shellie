@@ -140,7 +140,7 @@ export function StartChoice({ from }: { from?: 'get-started' }) {
           )}
           {wrong && (
             <>
-              <span className="connect-warn">
+              <span className="start-wrong">
                 This is not a link Shellie knows.
               </span>{' '}
               Paste a colleague’s link, or a repository’s address.

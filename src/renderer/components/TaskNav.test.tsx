@@ -1364,10 +1364,10 @@ describe('TaskNav', () => {
     useStore.setState({ navCollapsed: false });
   });
 
-  it('says so in the footer when there is no connection', () => {
+  it('has no footer line while there is no project: the button to add one says so', () => {
     installFakeApi();
     render(<TaskNav />);
-    expect(screen.getByText('Azure DevOps: not connected')).toBeInTheDocument();
+    expect(screen.queryByText(/not connected/)).toBeNull();
   });
 
   it('renders rows with id or name, state lines and selects on click', async () => {

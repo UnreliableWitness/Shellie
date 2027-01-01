@@ -97,15 +97,17 @@ function Download({ connection, r }: { connection: Connection; r: Mine }) {
   if (downloading(r))
     return (
       <StepRow
-        state="run"
+        state={r.fetch?.state === 'fetching' ? 'run' : 'wait'}
         title={`Downloading ${r.name}`}
         detail={
           <>
-            <progress
-              aria-label={`Downloading ${r.name}`}
-              max={100}
-              value={r.fetch?.state === 'fetching' ? (r.fetch.percent ?? 0) : 0}
-            />{' '}
+            {r.fetch?.state === 'fetching' && (
+              <progress
+                aria-label={`Downloading ${r.name}`}
+                max={100}
+                value={r.fetch.percent ?? 0}
+              />
+            )}
             {error ?? progress(r)}
           </>
         }

@@ -8,6 +8,8 @@ import { ROLES, type Group, type Pick, type Reached } from './choice';
 export type RowState = {
   /** The project here that has it. */
   project?: Connection;
+  /** It is in the project that is added to. */
+  already?: boolean;
   /** The team's projects that work on it. */
   teams: TeamBrain[];
   /** Why it cannot be ticked now. */
@@ -49,6 +51,8 @@ function Row({
         </button>
       </li>
     );
+  if (state.already)
+    return <li className="choice-row is-off">{words('in it already')}</li>;
   if (state.project)
     return (
       <li className="choice-row is-off">

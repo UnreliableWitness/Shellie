@@ -769,9 +769,9 @@ export function TaskNav() {
   );
   const { brains, toRead } = useProjectBrains();
   // Quiet while the connection is fine: the line shows only when something is wrong.
-  const footer = !connection
-    ? { color: 'var(--disabled)', text: 'Azure DevOps: not connected' }
-    : connection.status === 'ok'
+  // Without a project the button to add one says so.
+  const footer =
+    !connection || connection.status === 'ok'
       ? null
       : {
           color: 'var(--red)',

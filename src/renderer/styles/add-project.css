@@ -122,7 +122,9 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 16px;
-  padding: 12px 0 16px;
+  /* A little wider than the page's cards, so their edges do not show beside it. */
+  margin: 0 -2px;
+  padding: 12px 2px 16px;
   background: var(--bg-page);
 }
 .set-up-buttons {
@@ -353,7 +355,9 @@
 }
 
 /* What Shellie does, a line each. */
+/* The button at the right edge, under the words when there is no room. */
 .set-up-list .grow {
+  flex: 1 1 220px;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -370,9 +374,19 @@
 }
 .set-up-step progress {
   width: 120px;
-  height: 8px;
-  margin-right: 8px;
-  accent-color: var(--accent);
+  height: 4px;
+  margin: 0 8px 3px 0;
+  border: 0;
+  border-radius: 2px;
+  background: var(--line-strong);
+  overflow: hidden;
+  appearance: none;
+}
+.set-up-step progress::-webkit-progress-bar {
+  background: var(--line-strong);
+}
+.set-up-step progress::-webkit-progress-value {
+  background: var(--accent);
 }
 [data-state='run'] > .set-up-badge,
 [data-state='wait'] > .set-up-badge {
@@ -441,6 +455,11 @@
 .own-brain-text p {
   margin: 0;
 }
+/* Under the page's own title. */
+.own-brain-text h2 {
+  font-size: 16px;
+  line-height: 24px;
+}
 .own-brain > .project-map {
   flex: 0 1 332px;
 }
@@ -466,14 +485,23 @@
 
 /* My work and Home while there is no project. */
 .first-question {
-  max-width: 880px;
   display: flex;
   flex-direction: column;
   gap: 16px;
 }
-.first-question h2,
+.first-question {
+  padding-top: 8px;
+}
+.first-question h2 {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
 .first-question p {
   margin: 0;
+}
+.start-wrong {
+  color: var(--warn);
 }
 .nav-add-project {
   display: flex;

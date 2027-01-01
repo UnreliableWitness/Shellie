@@ -542,8 +542,10 @@ export function ChooseRepositories({
 
   const stateOf = (r: Reached): RowState => {
     const picked = picks.length > 0;
+    const project = projectOf(r);
     return {
-      project: projectOf(r),
+      project,
+      already: to !== undefined && project?.id === to.id,
       teams: teamsOf(r).work,
       off:
         picked && !sameName(r.choice.owner, chosenOwner!)

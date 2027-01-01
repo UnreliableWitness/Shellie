@@ -179,6 +179,9 @@ describe('for a project that is there', () => {
     ).toBeVisible();
     await docs();
     expect(screen.queryByText('notes')).toBeNull();
+    expect(
+      screen.getByText('web', { selector: 'strong' }).closest('li'),
+    ).toHaveTextContent(/^web ?in it already$/);
     expect(screen.queryByLabelText(/Is this part of a project/)).toBeNull();
     expect(screen.queryByLabelText('Project name')).toBeNull();
     expect(screen.queryByRole('list', { name: 'Steps' })).toBeNull();
