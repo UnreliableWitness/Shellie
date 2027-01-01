@@ -6,6 +6,8 @@ export type CodexHere = {
   home: string;
   /** Looks for the program; an answer that will do is kept for a while. */
   find: () => Promise<AgentProbe>;
+  /** Told when a run ended because Codex is used up, and waited for: the next run may not start on it. */
+  usedUp?: () => Promise<void>;
 };
 
 const KEEP_MS = 60 * 60_000;
@@ -15,10 +17,12 @@ export function codexHere(d: {
   home: string;
   probe: () => Promise<AgentProbe>;
   now: () => number;
+  usedUp: () => Promise<void>;
 }): CodexHere {
   let kept: { probe: AgentProbe; at: number } | null = null;
   return {
     home: d.home,
+    usedUp: d.usedUp,
     find: async () => {
       if (kept && d.now() - kept.at < KEEP_MS) return kept.probe;
       const probe = await d.probe();

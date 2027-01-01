@@ -643,6 +643,9 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       now,
     };
   };
+  /** The run found its agent used up, and the plan's limit holds the model since: it is no failure of the model. */
+  const isHeldNow = (result: BotResult, model: string): boolean =>
+    result.kind === 'used-up' && d.budgetStops?.(model) === 'plan';
   /** Today's share does not hold a build that has its item: it would keep the lane from every other until tomorrow. */
   const monthStops = (model: string): BudgetStop | null =>
     d.budgetStops?.(model) === 'month' ? 'month' : null;
@@ -1541,14 +1544,20 @@ export function startBotScheduler(d: BotSchedulerDeps) {
     )
       leaveAlone(project, bot.id, jobKey(next));
     const why = result.reason ?? 'It could not run';
-    if (result.outcome === 'failed' && result.kind === 'limit') {
-      // Nobody's failure: the item is next again as soon as the limit has room. (One that is too big for the limit
-      // comes back as the item's own.)
+    if (
+      result.outcome === 'failed' &&
+      (result.kind === 'limit' || isHeldNow(result, model))
+    ) {
+      // Nobody's failure: the item is next again as soon as the limit has room, or on the bot's second model. (One
+      // that is too big for the limit comes back as the item's own.)
       queues.set(project, [next, ...queue]);
     } else if (result.outcome === 'failed' && result.kind === 'repository') {
       // Only this bot needs them: the others, the item and the project's own count are left as they were.
       resting.set(restKey(project, bot.id), { reason: why, at: d.now() });
-    } else if (result.outcome === 'failed' && result.kind === 'agent') {
+    } else if (
+      result.outcome === 'failed' &&
+      (result.kind === 'agent' || result.kind === 'used-up')
+    ) {
       // The agent's, with the model this run went with: every bot that runs with it now would fail the same way.
       queues.set(
         project,
@@ -1720,10 +1729,10 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       audits.worked(project, 'run');
       if (!result.noAgent) await d.store.modelOk(project, model);
     }
-    if (result.outcome !== 'failed') return;
+    if (result.outcome !== 'failed' || isHeldNow(result, model)) return;
     if (result.kind === 'repository') {
       resting.set(restKey(project, botId), { reason: why, at: d.now() });
-    } else if (result.kind === 'agent') {
+    } else if (result.kind === 'agent' || result.kind === 'used-up') {
       leaveAlone(project, botId, item);
       if (why === WRONG_MODEL) await d.store.modelOff(project, model, why);
       else await d.store.modelFailed(project, model, why);

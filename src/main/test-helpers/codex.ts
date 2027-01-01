@@ -14,6 +14,7 @@ export const realCodex = (): CodexHere =>
     home: codexHome(process.env, os.homedir()),
     probe: () => probeAgent(createPlatform(), runProbe, 'codex'),
     now: Date.now,
+    usedUp: async () => undefined,
   });
 /** A computer without Codex. */
 export const noCodex: CodexHere = {

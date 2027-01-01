@@ -14,7 +14,13 @@ import {
 } from '../../shared/budget';
 import { type BudgetView, budgetView } from '../../shared/budgetView';
 import { type BudgetToday, budgetToday } from '../../shared/budgetToday';
-import { type PlanLimit, planLimits } from '../../shared/planLimit';
+import {
+  type PlanLimit,
+  planLimitOf,
+  planLimits,
+  type PlanSaid,
+  untoldUntil,
+} from '../../shared/planLimit';
 import type { Task } from '../../shared/types';
 import { eur } from '../../shared/text';
 import { taskWorkspaces } from '../../shared/workspaces';
@@ -147,18 +153,11 @@ export class BudgetService {
       });
       this.d.telemetry?.(vendor, 'today');
     }
-    const had = this.d.store.value.planLimits;
-    const before = this.held(had);
-    await this.d.store.setPlanLimits(
-      planLimits(
-        had,
-        [...(claude.limits ?? []), ...(codex.limits ?? [])],
-        claude.records,
-        now,
-      ),
+    const limited = await this.keepLimits(
+      [...(claude.limits ?? []), ...(codex.limits ?? [])],
+      claude.records,
+      now,
     );
-    // Refused once more is no news.
-    const limited = this.held(this.d.store.value.planLimits) !== before;
     // Each day has its own share of the budget, also when nothing was used since; the first pass ends "reading".
     const newDay = this.day !== dayKey(now);
     this.day = dayKey(now);
@@ -191,6 +190,34 @@ export class BudgetService {
     return VENDORS.flatMap(
       (v) => budgetToday(v, this.view(v, 0), this.day !== null) ?? [],
     );
+  }
+
+  /** Takes in what the agents said of their plans; whether that changed which limits hold. */
+  private async keepLimits(
+    said: PlanSaid[],
+    records: BudgetRecord[],
+    now: Date,
+  ): Promise<boolean> {
+    const had = this.d.store.value.planLimits;
+    const before = this.held(had);
+    await this.d.store.setPlanLimits(planLimits(had, said, records, now));
+    // Refused once more is no news.
+    return this.held(this.d.store.value.planLimits) !== before;
+  }
+
+  /**
+   * A run on Codex ended because it is used up. Its session tells until when for a window of the plan, not for credits
+   * or a spend cap: Codex is then held for a while, or until a session of it is answered.
+   */
+  async codexUsedUp(): Promise<void> {
+    const at = this.now().toISOString();
+    await this.passNow();
+    if (planLimitOf(this.limits(), { agent: 'codex' })) return;
+    const said = { agent: 'codex' as const, model: null, at };
+    const until = untoldUntil(at);
+    if (!(await this.keepLimits([{ ...said, until }], [], this.now()))) return;
+    this.d.changed();
+    this.d.planChanged?.(this.limits());
   }
 
   private held(limits: PlanLimit[]): string {

@@ -264,10 +264,8 @@ import {
 import { sleep, withTimeout } from './main/async';
 import { BudgetService, inShellieFor } from './main/budget/BudgetService';
 import { effectiveBudget } from './main/budget/serverBudgets';
-import { planLimitOfModel } from './shared/unattended';
-import { createBrake } from './main/budget/brake';
+import { budgetStopsOf, createBrake } from './main/budget/brake';
 import { createUnattended, dailyLimits } from './main/budget/unattended';
-import { vendorOfModel } from './shared/unattended';
 import { readBotPages } from './main/bots/pages';
 import { BudgetStore } from './main/budget/BudgetStore';
 import { budgetRecordsFromUsage } from './main/budget/usageRecords';
@@ -1709,13 +1707,10 @@ async function boot(): Promise<void> {
         save: (budgetGoOn) => settings.update((c) => ({ ...c, budgetGoOn })),
       },
     });
-    const budgetStops = (model: string | null) => {
-      const stop = brake.stops(vendorOfModel(model));
-      // A plan's own limit holds whatever the budget has left, and whatever a person let go on.
-      return stop !== 'month' && planLimitOfModel(budget.limits(), model)
-        ? 'plan'
-        : stop;
-    };
+    const budgetStops = budgetStopsOf({
+      brake,
+      limits: () => budget.limits(),
+    });
     // The brain's day with its projects' dreams in it, one for `dream:get`, the scheduler and the runner.
     const dreamLimit = limitChecks({
       reader: openCodeLater,
@@ -2062,6 +2057,7 @@ async function boot(): Promise<void> {
       home: codexDir,
       probe: () => probeAgent(platform, runProbe, 'codex'),
       now: Date.now,
+      usedUp: () => budget.codexUsedUp(),
     });
     // What a job and a question from a task share: how the brain's agent is run, and when it may not be.
     const brainRunDeps = {

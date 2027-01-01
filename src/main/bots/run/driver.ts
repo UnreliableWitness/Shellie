@@ -6,7 +6,7 @@ import type { BotPage } from '../../../shared/bots';
 import { jobKey } from '../../../shared/botTracker';
 import { TrackerError, TrackerRateLimited } from '../../trackers/TrackerError';
 import type { BotRun, BotStore } from '../BotStore';
-import { BotCallFailed, BotLimitReached } from '../opencodeBot';
+import { BotCallFailed, BotLimitReached, BotUsedUp } from '../opencodeBot';
 import { readReport, reportSaid } from '../report';
 import { ownClaims } from './itemLock';
 import type { Lock } from './lock';
@@ -33,6 +33,7 @@ import type { Lock } from './lock';
  *   limit    a limit of the day ended the run or left it no room: the claim is given back, nothing is counted
  *            against the target. A target that is too big for the limit (`tooBig`) is a failure of its own
  *   agent    the agent's (not installed, signed out, gone quiet, another model answered): the same
+ *   used-up  the agent has nothing left of its plan, credits or spend cap: the same, and nobody's failure while held
  *   repository  no repository could be read: the same, and only this bot rests (the Implementer)
  *   setup    this computer's other reasons (the tracker, its sign-in, git), or anything after the bot wrote: the same
  *   gone     the target is not the run's any more (`TargetGone`): the same, and the run ends `lost-claim`
@@ -109,13 +110,20 @@ export type BotJob = {
   follows?: string;
 };
 
-type FailureKind = 'item' | 'setup' | 'agent' | 'limit' | 'repository';
+type FailureKind =
+  | 'item'
+  | 'setup'
+  | 'agent'
+  | 'used-up'
+  | 'limit'
+  | 'repository';
 
 export type BotResult = {
   outcome: BotRun['outcome'];
   /**
    * Whose fault a failure is: the target's (`item`, counted against it), the agent's, the rest of the setup's
-   * (the tracker, git), the bot's alone (`repository`), or nobody's: a limit of the day.
+   * (the tracker, git), the bot's alone (`repository`), or nobody's: a limit of the day, or an
+   * agent that is used up.
    */
   kind?: FailureKind;
   /** The run ended well without the agent (nothing left to read): it says nothing about the model. */
@@ -294,6 +302,8 @@ export function failure(
     };
   if (e instanceof BotLimitReached)
     return { outcome: 'failed', kind: 'limit', reason: e.reason };
+  if (e instanceof BotUsedUp)
+    return { outcome: 'failed', kind: 'used-up', reason: e.reason };
   if (e instanceof RepositoryUnread)
     return { outcome: 'failed', kind: 'repository', reason: e.message };
   const setup = setupReason(e);

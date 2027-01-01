@@ -83,6 +83,9 @@ export class BotWentQuiet extends BotCallFailed {
   }
 }
 
+/** The agent has nothing left of its plan, its credits or its spend cap. */
+export class BotUsedUp extends BotCallFailed {}
+
 /** A limit of the day ended the run, or left it no room to start (`withCeiling`). */
 export class BotLimitReached extends BotCallFailed {
   constructor(

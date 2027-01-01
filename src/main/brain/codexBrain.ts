@@ -176,7 +176,7 @@ export async function brainCodexCall(
   const prompt = await brainCodexPrompt(o.dir, o.kind, o.input);
   if (o.signal.aborted) throw new BotCallFailed('stopped');
   const r = await closedCodex(
-    { platform: d.platform, run: d.run, home: d.codex.home },
+    { platform: d.platform, run: d.run, ...d.codex },
     {
       model,
       cwd: o.dir,

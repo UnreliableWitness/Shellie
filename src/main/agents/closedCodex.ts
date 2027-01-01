@@ -1,7 +1,12 @@
 import path from 'node:path';
 import { AGENTS } from '../../shared/agents';
 import { errorMessage } from '../../shared/errors';
-import { BotCallFailed, botProcess, BotWentQuiet } from '../bots/opencodeBot';
+import {
+  BotCallFailed,
+  botProcess,
+  BotUsedUp,
+  BotWentQuiet,
+} from '../bots/opencodeBot';
 import { sessionMeter } from '../budget/codexSessions';
 import type { Platform } from '../platform/Platform';
 import type { Sized } from '../pricing/requests';
@@ -185,6 +190,8 @@ export async function closedCodex(
     run: typeof runWithInput;
     /** Codex's own folder, where it keeps the session. Shellie only reads there. */
     home: string;
+    /** As `CodexHere`'s. */
+    usedUp?: () => Promise<void>;
     /** For tests only: points Codex at a stand-in for the model. */
     extraArgs?: string[];
   },
@@ -322,11 +329,18 @@ export async function closedCodex(
     const isPlainStop =
       failure instanceof BotCallFailed && failure.reason === `${NAME} stopped`;
     if (failure && !(isPlainStop && heard.failed)) throw failure;
-    if (heard.failed)
-      throw new BotCallFailed(
+    if (heard.failed) {
+      if (heard.limit)
+        await d
+          .usedUp?.()
+          .catch((e: unknown) =>
+            console.error('[codex] that it is used up could not be kept', e),
+          );
+      throw new (heard.limit ? BotUsedUp : BotCallFailed)(
         heard.failed,
         failure instanceof BotCallFailed ? failure.detail : undefined,
       );
+    }
     return { sessionId: heard.session, text: heard.text, requests };
   } finally {
     clearInterval(looking);

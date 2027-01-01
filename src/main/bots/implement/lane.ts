@@ -14,6 +14,7 @@ import type { BudgetStop } from '../../../shared/unattended';
 import type { NotBuilt } from '../../../shared/botImplement';
 import { isBotModel, whyNoBuild, type BotPage } from '../../../shared/bots';
 import { errorMessage } from '../../../shared/errors';
+import { UNTOLD_MS } from '../../../shared/planLimit';
 import type { Repo, Task } from '../../../shared/types';
 import { activeWorkspaces, taskConnectionId } from '../../../shared/workspaces';
 import { samePath } from '../../paths';
@@ -124,8 +125,6 @@ const WATCH_MS = 10_000;
 const MINUTE = 60_000;
 /** Before a build is tried again after a failure of this computer; longer after the second in a row. */
 const RETRY_MS = 10 * MINUTE;
-/** The same when a limit ended it while its own still has room: that of the subscription, which says no more. */
-const LIMIT_RETRY_MS = 30 * MINUTE;
 /** A timer that fires so long after Shellie heard of a sleep: the computer is awake, and nobody told. */
 const SLEPT_MS = 5 * MINUTE;
 /** A pause a person may have forgotten, while the build in it keeps every other one from starting. */
@@ -404,7 +403,8 @@ export function createLane(d: LaneDeps) {
         if (b.waitsFor === 'computer')
           notBefore.set(b.id, d.now() + RETRY_MS * count);
         if (b.waitsFor === 'limit')
-          notBefore.set(b.id, d.now() + LIMIT_RETRY_MS);
+          // Its own limit can have room: that of the subscription ended it then, which says no more.
+          notBefore.set(b.id, d.now() + UNTOLD_MS);
         return;
       case 'failed':
         await end(b, 'giveBack');

@@ -51,6 +51,7 @@ async function setup(
     now?: () => Date;
     store?: BudgetStore;
     limits?: PlanSaid[];
+    codexLimits?: PlanSaid[];
     inShellie?: (r: BudgetRecord) => boolean;
   } = {},
 ) {
@@ -77,6 +78,7 @@ async function setup(
       read: async (cursors) => ({
         records: o.codex ?? [],
         cursors,
+        limits: o.codexLimits,
         found: o.codex !== undefined,
         uncounted: [],
       }),
@@ -138,6 +140,48 @@ describe('BudgetService', () => {
     expect(planChanged).toHaveBeenCalledTimes(2);
     expect(changed).toHaveBeenCalled();
     expect(store.value.planLimits).toEqual([]);
+  });
+
+  it('holds Codex for half an hour when a run is refused and nothing says until when', async () => {
+    let now = new Date(2026, 9, 19, 12);
+    const at = (minute: number) =>
+      new Date(2026, 9, 19, 12, minute).toISOString();
+    const codexLimits: PlanSaid[] = [
+      // What the session of that run said of the plan before it was refused.
+      { agent: 'codex', model: null, at: at(-1), until: null },
+    ];
+    const { svc, planChanged } = await setup([], 5, {
+      codexLimits,
+      now: () => now,
+    });
+    await svc.codexUsedUp();
+    const held = { agent: 'codex', model: null, at: at(0), until: at(30) };
+    expect(svc.limits()).toEqual([held]);
+    expect(planChanged).toHaveBeenCalledTimes(1);
+    await svc.pass();
+    expect(svc.limits()).toEqual([held]);
+    // Another session was answered since.
+    codexLimits.push({ agent: 'codex', model: null, at: at(5), until: null });
+    now = new Date(2026, 9, 19, 12, 6);
+    await svc.pass();
+    expect(svc.limits()).toEqual([]);
+    expect(planChanged).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps to the reset that Codex named', async () => {
+    const now = new Date(2026, 9, 19, 12);
+    const limit = {
+      agent: 'codex' as const,
+      model: null,
+      at: now.toISOString(),
+      until: new Date(2026, 9, 19, 15).toISOString(),
+    };
+    const { svc } = await setup([], 5, {
+      codexLimits: [limit],
+      now: () => now,
+    });
+    await svc.codexUsedUp();
+    expect(svc.limits()).toEqual([limit]);
   });
 
   it('counts Codex in the OpenAI budget', async () => {

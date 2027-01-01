@@ -1,7 +1,12 @@
 import type { Vendor } from '../../shared/budget';
 import { shareIsUsed } from '../../shared/budgetToday';
 import type { BudgetView } from '../../shared/budgetView';
-import type { BudgetStop } from '../../shared/unattended';
+import type { PlanLimit } from '../../shared/planLimit';
+import {
+  planLimitOfModel,
+  vendorOfModel,
+  type BudgetStop,
+} from '../../shared/unattended';
 import type { AppSettings } from '../../shared/usage';
 
 /**
@@ -46,3 +51,14 @@ export function createBrake(d: {
   };
 }
 export type Brake = ReturnType<typeof createBrake>;
+
+/** Why unattended work on a model may not start: its budget, or the limit of the person's plan. */
+export const budgetStopsOf =
+  (d: { brake: Pick<Brake, 'stops'>; limits: () => PlanLimit[] }) =>
+  (model: string | null): BudgetStop | null => {
+    const stop = d.brake.stops(vendorOfModel(model));
+    // A plan's own limit holds whatever the budget has left, and whatever a person let go on.
+    return stop !== 'month' && planLimitOfModel(d.limits(), model)
+      ? 'plan'
+      : stop;
+  };

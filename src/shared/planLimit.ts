@@ -26,6 +26,12 @@ export const PLAN_VENDOR: Record<PlanLimit['agent'], Vendor> = {
   codex: 'openai',
 };
 
+/** How long an agent is left alone when it is used up and nothing says until when. */
+export const UNTOLD_MS = 30 * 60_000;
+/** Such a limit, said at this moment. */
+export const untoldUntil = (at: string): string =>
+  new Date(Date.parse(at) + UNTOLD_MS).toISOString();
+
 /** An answer this long after a limit was said means that it is over; one sooner had begun before it. */
 const GRACE_MS = 2 * 60_000;
 

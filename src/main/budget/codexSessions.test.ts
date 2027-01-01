@@ -143,6 +143,39 @@ describe('CodexSessionReader', () => {
     expect((await reader().read(c.cursors)).limits).toEqual([]);
   });
 
+  it('holds the plan for a while when Codex was stopped and names no moment', async () => {
+    const plan = (o: object) =>
+      line('event_msg', {
+        type: 'token_count',
+        info: null,
+        rate_limits: { limit_id: 'codex', ...o },
+      });
+    const untold = {
+      agent: 'codex',
+      model: null,
+      at: AT,
+      until: new Date(Date.parse(AT) + 30 * 60_000).toISOString(),
+    };
+    const reached = {
+      rate_limit_reached_type: 'workspace_owner_credits_depleted',
+    };
+    await put(meta() + plan(reached));
+    const a = await reader().read({});
+    expect(a.limits).toEqual([untold]);
+    await add(plan({ ...reached, primary: { used_percent: 100 } }));
+    const b = await reader().read(a.cursors);
+    expect(b.limits).toEqual([untold]);
+    // The windows have room: it is the credits that are gone, and no window's reset brings them back.
+    await add(
+      plan({ ...reached, primary: { used_percent: 20, resets_at: 9e9 } }),
+    );
+    const c = await reader().read(b.cursors);
+    expect(c.limits).toEqual([untold]);
+    // Without either it says nothing.
+    await add(plan({}));
+    expect((await reader().read(c.cursors)).limits).toEqual([]);
+  });
+
   it('is not found without a Codex folder', async () => {
     expect(
       await new CodexSessionReader(path.join(home, 'no')).read({}),

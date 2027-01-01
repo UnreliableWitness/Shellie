@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import { zstdDecompress } from 'node:zlib';
 import { z } from 'zod';
 import type { BudgetRecord, BudgetTokens } from '../../shared/budget';
-import type { PlanSaid } from '../../shared/planLimit';
+import { untoldUntil, type PlanSaid } from '../../shared/planLimit';
 import { tick } from '../async';
 import { samePath } from '../paths';
 import { KINDS, sizeOf, type Sized } from '../pricing/requests';
@@ -79,9 +79,9 @@ const MATTERS =
   /"(?:session_meta|turn_context|thread_settings_applied|token_usage_record|token_count|raw_response_completed)"/;
 
 /**
- * What a `token_count` says of the person's plan: full when one of its windows is, or Codex says that it was stopped,
- * until that one resets. Codex can go
- * on with credits then. Null when it says nothing, as with an API key, or speaks of a limit of its own for one model.
+ * What a `token_count` says of the person's plan: full when one of its windows is, or Codex says that it was stopped for
+ * one, until that one resets. Stopped for something else (credits, a spend cap) it is full for a while. Codex can go on
+ * with credits. Null when it says nothing, as with an API key, or speaks of a limit of its own for one model.
  */
 function planSaid(line: string): PlanSaid | null {
   if (!line.includes('"rate_limits"')) return null;
@@ -108,26 +108,30 @@ function planSaid(line: string): PlanSaid | null {
   const at = text(d?.timestamp, '');
   const r = d?.payload?.rate_limits;
   if (d?.type !== 'event_msg' || d.payload?.type !== 'token_count') return null;
-  if (!r || !at || text(r.limit_id, 'codex') !== 'codex') return null;
+  if (
+    !r ||
+    Number.isNaN(Date.parse(at)) ||
+    text(r.limit_id, 'codex') !== 'codex'
+  )
+    return null;
   const windows = [r.primary, r.secondary].flatMap((w) => (w ? [w] : []));
-  if (windows.length === 0) return null;
+  const stoppedBy = text(r.rate_limit_reached_type, '');
+  if (windows.length === 0 && !stoppedBy) return null;
   const most = Math.max(...windows.map((w) => n(w.used_percent)));
-  const from = text(r.rate_limit_reached_type, '') ? Math.min(most, 100) : 100;
+  const from = stoppedBy === 'rate_limit_reached' ? Math.min(most, 100) : 100;
   const full = windows
     .filter((w) => n(w.used_percent) >= from)
     .map((w) => n(w.resets_at) * 1000)
     .filter((ms) => ms > 0 && ms < 8.64e15);
   const goesOn =
     r.credits?.has_credits === true || r.credits?.unlimited === true;
-  return {
-    agent: 'codex',
-    model: null,
-    at,
-    until:
-      full.length > 0 && !goesOn
-        ? new Date(Math.max(...full)).toISOString()
-        : null,
-  };
+  const until =
+    full.length > 0
+      ? new Date(Math.max(...full)).toISOString()
+      : stoppedBy
+        ? untoldUntil(at)
+        : null;
+  return { agent: 'codex', model: null, at, until: goesOn ? null : until };
 }
 
 /** Takes one line in: remembers what it says, and returns the request it is, if it is one. */

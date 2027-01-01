@@ -8,9 +8,18 @@ import {
   BRAIN_JOB_KINDS,
   SOURCE_JOB_KINDS,
   type BrainJob,
+  type Brain,
   type BrainJobKind,
+  type BrainOptions,
 } from '../../shared/brain';
-import type { BudgetStop } from '../../shared/unattended';
+import { paidWorkModel } from '../../shared/brainWork';
+import { defaultBudgetSettings } from '../../shared/budget';
+import { codexHere } from '../bots/codexHere';
+import { budgetStopsOf, createBrake } from '../budget/brake';
+import { BudgetService } from '../budget/BudgetService';
+import { BudgetStore } from '../budget/BudgetStore';
+import { CodexSessionReader } from '../budget/codexSessions';
+import { agentClock, type AgentRun } from '../time/AgentRuns';
 import {
   codexAnswer,
   codexBegin,
@@ -27,7 +36,9 @@ import { splitDecisionsLine } from './mailDecisions';
 import { unsureOf } from './ontology/hooks';
 import { answerJson } from './project/relate';
 import { createSettleHooks } from './settleHooks';
+import { secondOf } from './second';
 import { readState, writeState } from './state';
+import { JOB_NEVER_WRITES } from './templates';
 
 const MODEL = 'gpt-6.3-astra';
 const LUNA = 'gpt-5.6-luna';
@@ -49,6 +60,9 @@ let commits: [string, BrainJob][];
 let act: (r: CodexRun) => Promise<void>;
 let used: number;
 let made: BrainJobRunner[];
+/** What the clock of this computer wrote down. */
+let hours: AgentRun[];
+let tick: number;
 
 const isClosed = (r: CodexRun) =>
   r.args.includes('--ignore-user-config') &&
@@ -77,7 +91,11 @@ function runner(over: Partial<BrainJobDeps> = {}) {
       opencodeCommand: no,
       codexCommand: codex.codexCommand,
     },
-    run: codex.run,
+    run: agentClock({
+      run: codex.run,
+      add: (r) => hours.push(r),
+      now: () => (tick += 1000),
+    }).run,
     codex: { home, find: async () => found },
     env: () => ({}),
     usedToday: () => used,
@@ -143,12 +161,22 @@ beforeEach(() => {
   act = good();
   used = 0;
   made = [];
+  hours = [];
+  tick = 0;
 });
 afterEach(() => {
   for (const r of made) r.stop();
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
   cleanupTempRepos();
 });
+
+/** One stretch of work in the session of the run; no person waited for it. */
+const WORKED = {
+  id: expect.any(String),
+  tool: 'codex',
+  session: CODEX_SESSION,
+  at: [[expect.any(Number), expect.any(Number)]],
+};
 
 describe('a brain job on Codex', () => {
   it.each(BRAIN_JOB_KINDS)(
@@ -182,6 +210,7 @@ describe('a brain job on Codex', () => {
         error: null,
       });
       expect(runs).toHaveLength(kind === 'capture' ? 2 : 1);
+      expect(hours).toEqual(runs.map(() => WORKED));
       const [run] = runs as [CodexRun];
       expect(isClosed(run)).toBe(true);
       expect(run.o.cwd).toBe(dir);
@@ -216,6 +245,60 @@ describe('a brain job on Codex', () => {
     expect(said).toContain('REPO');
     await ended(runner(), 'relate');
     expect(said).toContain('"isError":true');
+  });
+
+  it('relate reads no file that may hold a secret, in the brain or in a repository', async () => {
+    const repo = path.join(root, 'repo');
+    fs.mkdirSync(repo);
+    const files = [repo, dir].flatMap((d) =>
+      ['.env', 'server.pem'].map((name) => path.join(d, name)),
+    );
+    for (const f of files) fs.writeFileSync(f, 'HIDDEN');
+    const said: string[] = [];
+    act = async (r) => {
+      for (const file of files)
+        said.push(await r.call('read_file', { path: file }));
+      await good()(r);
+    };
+    const repositories = [{ repository: 'r', folder: repo, role: null }];
+    await ended(
+      runner({ rights: () => ({ ...RIGHTS, repositories }) }),
+      'relate',
+    );
+    expect(said).toHaveLength(4);
+    for (const s of said) {
+      expect(s).toContain('"isError":true');
+      expect(s).not.toContain('HIDDEN');
+    }
+  });
+
+  it('writes and removes no settings of an agent, and nothing of git', async () => {
+    const files = [
+      ...JOB_NEVER_WRITES.map((p) => (path.extname(p) ? p : `${p}/x.md`)),
+      '.git/hooks/pre-commit',
+    ];
+    const there = files.filter((f) => !f.startsWith('.git/'));
+    for (const f of there) {
+      fs.mkdirSync(path.dirname(path.join(dir, f)), { recursive: true });
+      if (!fs.existsSync(path.join(dir, f)))
+        fs.writeFileSync(path.join(dir, f), 'OLD');
+    }
+    const kept = there.map((f) => fs.readFileSync(path.join(dir, f), 'utf8'));
+    const said: string[] = [];
+    act = async (r) => {
+      for (const file of files) {
+        said.push(await r.call('write_file', { path: file, content: 'NEW' }));
+        said.push(await r.call('remove_file', { path: file }));
+      }
+      await good()(r);
+    };
+    await ended(runner(), 'lint');
+    expect(said).toHaveLength(files.length * 2);
+    for (const s of said) expect(s).toContain('"isError":true');
+    expect(
+      there.map((f) => fs.readFileSync(path.join(dir, f), 'utf8')),
+    ).toEqual(kept);
+    expect(fs.existsSync(path.join(dir, '.git/hooks/pre-commit'))).toBe(false);
   });
 
   it('notes a captured source with the session', async () => {
@@ -303,6 +386,7 @@ describe('a brain job on Codex', () => {
       ranOn: MODEL,
       sessionId: CODEX_SESSION,
     });
+    expect(hours).toEqual([WORKED]);
     expect(commits).toEqual([]);
   });
 
@@ -315,6 +399,31 @@ describe('a brain job on Codex', () => {
       'This needs Codex 0.180.0 or later, and this computer has 0.170.0.',
     );
     expect(runs).toHaveLength(0);
+  });
+
+  it('says so for a job that was waiting when Codex went away', async () => {
+    const r = runner();
+    act = async (x) => {
+      await good()(x);
+      found = { found: false, version: null, path: null };
+    };
+    r.enqueue('b1', 'lint');
+    r.enqueue('b1', 'tidy');
+    await vi.waitFor(() =>
+      expect(r.jobs('b1').map((j) => j.status)).toEqual(
+        expect.arrayContaining(['done', 'failed']),
+      ),
+    );
+    await idle(r);
+    const of = (kind: BrainJobKind) =>
+      r.jobs('b1').find((j) => j.kind === kind);
+    expect(of('lint')).toMatchObject({ status: 'done' });
+    expect(of('tidy')).toMatchObject({
+      status: 'failed',
+      reason: 'not-installed',
+      failedIn: 'agent',
+    });
+    expect(runs).toHaveLength(1);
   });
 
   it('Stop ends the run, and nothing it wrote is kept', async () => {
@@ -333,6 +442,7 @@ describe('a brain job on Codex', () => {
     await idle(r);
     expect(r.jobs('b1')[0]).toMatchObject({ status: 'stopped', error: null });
     expect(discard).toHaveBeenCalledOnce();
+    expect(hours).toEqual([WORKED]);
     expect(commits).toEqual([]);
   });
 
@@ -348,40 +458,166 @@ describe('a brain job on Codex', () => {
     await vi.waitFor(() => expect(r.jobs('b1')[0]!.status).toBe('done'));
   });
 
-  it('goes to the second model once the plan is used up, and from another agent to Codex', async () => {
-    let stop: BudgetStop | null = null;
-    const r = runner({
-      outOfUsage: async () => {
-        stop = 'plan';
-      },
-      budgetStops: () => stop,
-      second: () => ({ of: `codex:${MODEL}`, by: `codex:${LUNA}` }),
-    });
-    act = async (x) => {
-      x.say(codexBegin);
-      codexRequest(home, 'r0', MODEL);
-      x.say({
-        type: 'turn.failed',
-        error: { message: 'Your workspace is out of credits.' },
-      });
-      throw new Error('exit 1');
-    };
-    expect((await ended(r, 'lint')).reason).toBe('out-of-usage');
-    act = good('Done.', LUNA);
-    expect(await ended(r, 'tidy', { background: true })).toMatchObject({
-      status: 'done',
-      ranOn: LUNA,
-      instead: { by: `codex:${LUNA}`, why: 'plan' },
-    });
+  it('takes over from another agent that a budget holds', async () => {
     const other = runner({
       agent: () => 'claude',
       budgetStops: () => 'plan',
       second: () => ({ of: 'claude-code:sonnet', by: `codex:${LUNA}` }),
     });
+    act = good('Done.', LUNA);
     expect(await ended(other, 'tidy', { background: true })).toMatchObject({
       status: 'done',
       agent: 'codex',
       ranOn: LUNA,
+    });
+  });
+
+  describe('once Codex is used up', () => {
+    const SECOND = 'claude-code:haiku';
+    const b = {
+      templatesVersion: 999,
+      options: {
+        agent: 'codex',
+        model: 'sonnet',
+        codexModel: MODEL,
+        secondModel: SECOND,
+        dailyTokenCap: 1000,
+      } as BrainOptions,
+    } as Brain;
+    let now: number;
+    let onClaude: number;
+
+    /** The queue of a brain with a second model, held by what this computer knows of the plans. */
+    async function held() {
+      const store = new BudgetStore(path.join(root, 'budget.json'), () => []);
+      await store.load();
+      const none = { records: [], found: false };
+      const budget = new BudgetService({
+        store,
+        claude: { read: async (cursors) => ({ ...none, cursors }) },
+        openCode: { read: (cursor) => ({ ...none, cursor }) },
+        codex: new CodexSessionReader(home),
+        settings: defaultBudgetSettings,
+        extra: () => [],
+        inShellie: () => () => false,
+        now: () => new Date(now),
+        changed: () => undefined,
+        notify: () => undefined,
+      });
+      const stops = budgetStopsOf({
+        brake: createBrake({
+          view: (v) => budget.view(v, 0),
+          company: () => false,
+          settings: { get: () => ({}), save: async () => undefined },
+        }),
+        limits: () => budget.limits(),
+      });
+      const play = codexPlays(async (x) => {
+        runs.push(x);
+        await act(x);
+      });
+      const r = runner({
+        platform: {
+          claudeCommand: () => ({ command: 'claude', args: [] }),
+          opencodeCommand: () => ({ command: '', args: [] }),
+          codexCommand: play.codexCommand,
+        },
+        run: async (cmd, o) => {
+          if (cmd.command !== 'claude') return play.run(cmd, o);
+          onClaude += 1;
+          return JSON.stringify({
+            type: 'result',
+            result: 'Done.',
+            session_id: 's',
+          });
+        },
+        codex: codexHere({
+          home,
+          probe: async () => found,
+          now: () => now,
+          usedUp: () => budget.codexUsedUp(),
+        }),
+        outOfUsage: () => budget.passNow(),
+        budgetStops: (_id, work) => stops(paidWorkModel(b.options, work)),
+        second: (_id, work) => secondOf(b, work, stops),
+      });
+      return { r, budget, stops };
+    }
+    /** Codex refuses, and its session says of the plan what it is given. */
+    const refuses =
+      (message: string, limits: object | null) => async (x: CodexRun) => {
+        x.say(codexBegin);
+        codexRequest(home, `r${runs.length}`, MODEL);
+        if (limits)
+          fs.appendFileSync(
+            path.join(home, 'sessions', `rollout-1-${CODEX_SESSION}.jsonl`),
+            `${JSON.stringify({
+              timestamp: new Date(now).toISOString(),
+              type: 'event_msg',
+              payload: { type: 'token_count', info: null, rate_limits: limits },
+            })}\n`,
+          );
+        x.say({ type: 'turn.failed', error: { message } });
+        throw new Error('exit 1');
+      };
+
+    beforeEach(() => {
+      now = Date.parse('2026-12-31T08:00:00.000Z');
+      onClaude = 0;
+    });
+
+    it.each([
+      ['Your workspace is out of credits.', null],
+      ['You hit your spend cap set by the owner of your workspace.', null],
+      ['Quota exceeded. Check your plan and billing details.', null],
+      [
+        'Your workspace is out of credits.',
+        { rate_limit_reached_type: 'workspace_owner_credits_depleted' },
+      ],
+      // The windows of the plan have room: it is something else that is used up.
+      [
+        'Your workspace is out of credits.',
+        { primary: { used_percent: 20, resets_at: 1_798_800_000 } },
+      ],
+    ])(
+      'the next jobs go to the second model for a while: %s %j',
+      async (message, limits) => {
+        const { r, stops } = await held();
+        act = refuses(message, limits);
+        expect((await ended(r, 'tidy', { background: true })).reason).toBe(
+          'out-of-usage',
+        );
+        for (const minutes of [0, 29]) {
+          now = Date.parse('2026-12-31T08:00:00.000Z') + minutes * 60_000;
+          expect(await ended(r, 'tidy', { background: true })).toMatchObject({
+            status: 'done',
+            agent: 'claude',
+            instead: { of: `codex:${MODEL}`, by: SECOND, why: 'plan' },
+          });
+        }
+        expect([runs.length, onClaude]).toEqual([1, 2]);
+        // Nobody said until when, so it is tried again.
+        now += 2 * 60_000;
+        expect(stops(`codex:${MODEL}`)).toBeNull();
+        act = good();
+        expect(await ended(r, 'tidy', { background: true })).toMatchObject({
+          status: 'done',
+          agent: 'codex',
+        });
+      },
+    );
+
+    it('until the plan resets when Codex says when', async () => {
+      const { r, budget } = await held();
+      const resets = now / 1000 + 3 * 3600;
+      act = refuses("You've hit your usage limit.", {
+        rate_limit_reached_type: 'rate_limit_reached',
+        primary: { used_percent: 100, resets_at: resets },
+      });
+      await ended(r, 'tidy', { background: true });
+      expect(budget.limits().map((l) => l.until)).toEqual([
+        new Date(resets * 1000).toISOString(),
+      ]);
     });
   });
 });
