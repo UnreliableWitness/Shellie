@@ -216,11 +216,11 @@ export function CreateBrainForm({
         })}
       </select>
       {agent === 'codex' && (
-        <div className="small muted">{DREAMS_NOT_ON_CODEX}</div>
+        <div className="conn-note small muted">{DREAMS_NOT_ON_CODEX}</div>
       )}
-      {noList && <div className="small text-warn">{noList}</div>}
+      {noList && <div className="conn-note small text-warn">{noList}</div>}
       {detected && !fallback.found ? (
-        <div className="small muted">{NO_AGENT_NOTE}</div>
+        <div className="conn-note small muted">{NO_AGENT_NOTE}</div>
       ) : null}
       <span id={`${id}-folder`} className="conn-label">
         Folder

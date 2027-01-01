@@ -47,6 +47,7 @@ import { JOB_CLOSED, JOB_NEVER_WRITES } from './templates';
  *   SHELLIE_CODEX_PROBE=1 npx vitest run src/main/brain/codexBrain.real.test.ts
  *
  * What Codex can do by itself is tried in `src/main/agents/codexLimits.test.ts`.
+ * Not covered: Codex itself sends the folder's path, and the address and last commit of its git remote, with each request.
  */
 const isAsked = Boolean(process.env.SHELLIE_CODEX_PROBE);
 const isWindows = process.platform === 'win32';

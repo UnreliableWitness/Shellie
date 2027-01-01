@@ -131,7 +131,7 @@ Bots that look at pull requests on GitHub also keep marks in the remote reposito
 
 ## What Shellie puts elsewhere
 
-For a task with Codex, Shellie writes `shellie-<task>.config.toml` in your Codex folder. It removes the file when the task ends. Your own `config.toml` is read and not changed.
+For a task with Codex, Shellie writes `shellie-<task>.config.toml` in your Codex folder. It removes the file when the task ends. The terminal of a brain on Codex has one too, `shellie-brain-<brain>.config.toml`, until you remove the brain. Your own `config.toml` is read and not changed.
 
 For short jobs Shellie makes folders named `shellie-…` in the system's temporary folder.
 

@@ -17,7 +17,8 @@ One agent is enough. You use your own account with its maker. Shellie brings no 
 | [AI cost](AI-cost) is counted | Yes | Yes | Yes | Yes (2) |
 | **By itself** | | | | |
 | Runs [bots](Bots) | Yes | No | Yes | Yes, from version 0.180.0 |
-| Runs the brain and [dreams](Dreams) | Yes | No | Yes | No |
+| Runs the [brain](The-brain) | Yes | No | Yes | Yes, from version 0.180.0 |
+| Runs [dreams](Dreams) | Yes | No | Yes | No |
 | Builds with the [Implementer](Implementer) | Yes | No | Yes, from version 1.17.20 (3) | No |
 | Dreams learn from its conversations | Yes | No | Yes | No |
 | Writes the description of a [pull request](Finish-and-pull-requests) | Yes | No | Yes | No |
@@ -33,7 +34,7 @@ One agent is enough. You use your own account with its maker. Shellie brings no 
 ### What this means for your choice
 
 - **Only Copilot CLI?** You can work in tasks, and the cost is counted. You start each conversation yourself, because it gets no work item and no brain. Bots, the brain's own work and dreams need another agent.
-- **Only Codex?** Tasks and bots work. The brain's own work, dreams and the Implementer need Claude Code or OpenCode.
+- **Only Codex?** Tasks, bots and the brain work. Dreams and the Implementer need Claude Code or OpenCode.
 - **Claude Code or OpenCode?** Each of them can do everything in the table, with the limit in note 3 for OpenCode. OpenCode lets you choose the provider of the model.
 
 ## Add an agent

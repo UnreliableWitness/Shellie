@@ -26,7 +26,7 @@ A dream can also conclude a third thing: **something to know**, such as a decisi
 
 ## Switch it on
 
-You need a brain for the project, because that is where the results go. Dreaming uses the brain's agent, model and daily limit.
+You need a brain for the project, because that is where the results go. Dreaming uses the brain's agent, model and daily limit. Dreams cannot run on Codex: a brain on Codex needs a second model on Claude Code or OpenCode for them.
 
 1. Open the brain, go to the tab **Dreams** and press **Set up dreaming**.
 2. Check **What it runs on**. Change it in the brain's settings if needed.

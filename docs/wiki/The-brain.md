@@ -9,7 +9,7 @@ On disk, a brain is a plain git folder of Markdown. You can read it without Shel
 When you add a project, Shellie offers to make its brain. You can also do it later.
 
 1. Open **Settings**, choose the project, then **Brains**, and press **New brain**.
-2. Check the **Name**, the **Project** and the **Agent**. A brain runs on Claude Code or OpenCode.
+2. Check the **Name**, the **Project** and the **Agent**. A brain runs on Claude Code, OpenCode or Codex. On Codex it needs a second model, on one of the other two, for its [dreams](Dreams).
 3. Keep the default **Folder**, or press **Choose…** for another one.
 4. Choose whether the brain follows a wiki. You can also do that later: see [Brain sources](Brain-sources).
 5. Press **Create brain**. Shellie opens its **Project** tab, where you say which repositories belong to the project.
