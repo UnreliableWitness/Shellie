@@ -1,11 +1,10 @@
-import { useEffect, useState } from 'react';
 import type { BrainAgent, BrainView } from '../../../../shared/brain';
 import {
   claudeWorkModel,
   codexWorkModel,
   opencodeWorkModel,
 } from '../../../../shared/brainWork';
-import { api } from '../../../api';
+import { useModelsOf } from '../../models/taskModels';
 
 const CLAUDE: { id: string; label: string }[] = [
   { id: 'haiku', label: 'Haiku' },
@@ -43,17 +42,21 @@ const OPTIONS: Record<
       ...listed.filter((m) => m !== own).map((m) => ({ id: m, label: m })),
     ];
   },
-  codex: (brain) => {
+  codex: (brain, listed) => {
     const own = codexWorkModel(brain.options, 'reading');
     return [
-      { id: DEFAULT, label: `${own ?? 'Codex default'} (brain default)` },
+      {
+        id: DEFAULT,
+        label: `${own ?? 'The first model Codex lists'} (brain default)`,
+      },
+      ...listed.filter((m) => m !== own).map((m) => ({ id: m, label: m })),
     ];
   },
 };
 
 /**
  * Capture with: the model for this one add. The model it reads with is listed first-class as "(brain default)" and
- * stands for null; for an OpenCode brain the models `opencode models` lists.
+ * stands for null; on OpenCode and Codex the others are the models the agent lists.
  */
 export function ModelPicker({
   brain,
@@ -67,20 +70,7 @@ export function ModelPicker({
   disabled?: boolean;
 }) {
   const { agent } = brain.options;
-  const [listed, setListed] = useState<string[]>([]);
-  useEffect(() => {
-    if (agent !== 'opencode') return;
-    let live = true;
-    api()
-      .invoke('agents:opencodeModels')
-      .then(
-        (m) => live && setListed(m ?? []),
-        () => undefined,
-      );
-    return () => {
-      live = false;
-    };
-  }, [agent]);
+  const listed = useModelsOf(agent) ?? [];
 
   const options = OPTIONS[agent](brain, listed);
   // A chosen model the list does not hold (yet) still shows.

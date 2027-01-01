@@ -28,9 +28,6 @@ export const BRAIN_AGENT_LABELS: Record<BrainAgent, string> = {
   codex: 'Codex',
 };
 
-/** The agents a person is offered for a brain. Codex is not one of them yet. */
-export const BRAIN_AGENTS: readonly BrainAgent[] = ['claude', 'opencode'];
-
 /**
  * An agent this Shellie does not know must not make the whole file count as damaged: it is set aside in `newerAgent`,
  * and taken back by a Shellie that knows it.

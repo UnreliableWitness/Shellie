@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 import type { AgentsDetected } from '../shared/agents';
 import { defaultBrainAgent } from './brainAgent';
 
-const detected = (claude: boolean, opencode: boolean): AgentsDetected => {
+/** `codex`: its version; null when it is not here. */
+const detected = (
+  claude: boolean,
+  opencode: boolean,
+  codex: string | null = null,
+): AgentsDetected => {
   const probe = (found: boolean) => ({ found, version: null, path: null });
   return {
     checkedAt: '2026-11-07T10:00:00.000Z',
@@ -10,7 +15,7 @@ const detected = (claude: boolean, opencode: boolean): AgentsDetected => {
       claude: probe(claude),
       copilot: probe(false),
       opencode: probe(opencode),
-      codex: probe(false),
+      codex: { ...probe(codex !== null), version: codex },
     },
     shell: { label: 'zsh' },
   };
@@ -29,7 +34,22 @@ describe('defaultBrainAgent', () => {
       found: true,
     });
   });
-  it('falls back to Claude Code, not found, when neither is', () => {
+  it('takes Codex after the other two', () => {
+    expect(defaultBrainAgent(detected(false, false, '0.180.0'))).toEqual({
+      agent: 'codex',
+      found: true,
+    });
+    expect(defaultBrainAgent(detected(false, true, '0.180.0')).agent).toBe(
+      'opencode',
+    );
+  });
+  it('does not take a Codex that is too old', () => {
+    expect(defaultBrainAgent(detected(false, false, '0.179.0'))).toEqual({
+      agent: 'claude',
+      found: false,
+    });
+  });
+  it('falls back to Claude Code, not found, when none is', () => {
     expect(defaultBrainAgent(detected(false, false))).toEqual({
       agent: 'claude',
       found: false,

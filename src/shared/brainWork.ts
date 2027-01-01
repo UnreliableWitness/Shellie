@@ -114,16 +114,16 @@ export const codexWorkModel = (o: Models, work: BrainWork): string | null =>
 /** All of Codex's models are paid to OpenAI, so without one its agent alone says what is paid from. */
 const paid = (o: Models, model: string | null): string | null =>
   model ?? (o.agent === 'codex' && !o.newerAgent ? CODEX_BOT : null);
-/** The model that says what the work is paid from. */
+/** The model that says what the brain itself is paid from. */
+export const paidModel = (o: Models): string | null =>
+  paid(o, brainModelString(o));
+/** The same for one kind of its work. */
 export const paidWorkModel = (o: Models, work: BrainWork): string | null =>
   paid(o, workModel(o, work));
 
 /** Every model the brain's work and dreams run on, each once, as `paidWorkModel` names them. */
 export const brainModels = (o: Models): (string | null)[] => [
-  ...new Set([
-    paid(o, brainModelString(o)),
-    ...BRAIN_WORK.map((w) => paidWorkModel(o, w)),
-  ]),
+  ...new Set([paidModel(o), ...BRAIN_WORK.map((w) => paidWorkModel(o, w))]),
 ];
 
 /** The options that change for this choice. `work` null: the brain's own agent and model. `model` null: as standard. */

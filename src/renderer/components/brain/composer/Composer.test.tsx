@@ -189,6 +189,40 @@ describe('Composer', () => {
     expect(screen.queryByText(/may capture/)).toBeNull();
   });
 
+  it('a Codex brain offers what Codex lists, for one capture', async () => {
+    const a = installFakeApi({
+      'agents:codexModels': () => ['gpt-6.3-astra', 'gpt-5.6-luna'],
+      'brain:addText': () => ok('sources/t.md'),
+    });
+    render(
+      <Host
+        brain={brainView({
+          options: { ...brainView().options, agent: 'codex' },
+        })}
+      />,
+    );
+    const picker = screen.getByRole('combobox', { name: 'Capture with' });
+    await waitFor(() =>
+      expect(
+        within(picker)
+          .getAllByRole('option')
+          .map((o) => o.textContent),
+      ).toEqual([
+        'The first model Codex lists (brain default)',
+        'gpt-6.3-astra',
+        'gpt-5.6-luna',
+      ]),
+    );
+    fireEvent.change(text(), { target: { value: 'notes' } });
+    fireEvent.change(picker, { target: { value: 'gpt-5.6-luna' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Add text' }));
+    await waitFor(() =>
+      expect(calls(a, 'brain:addText')).toEqual([
+        ['b1', 'notes', 'notes', 'note', undefined, 'gpt-5.6-luna'],
+      ]),
+    );
+  });
+
   it('suggests Opus for a deck, never switches by itself, and the hint goes on Opus', async () => {
     installFakeApi();
     render(<Host />);

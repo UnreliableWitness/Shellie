@@ -4,7 +4,8 @@ import { beforeEach, expect, it } from 'vitest';
 import { BrainOptionsSchema, type BrainView } from '../../../shared/brain';
 import { useStore } from '../../store';
 import { installFakeApi } from '../../test-helpers/fakeApi';
-import { BrainWorkModels } from './BrainModels';
+import { BrainWorkModels, brainRunsOn } from './BrainModels';
+import type { Listed } from './useAgents';
 
 const brain = (options: object = {}) =>
   ({
@@ -18,11 +19,19 @@ const brain = (options: object = {}) =>
     options: BrainOptionsSchema.parse(options),
     health: null,
   }) as unknown as BrainView;
-const show = (b: BrainView, ok: object = { ok: true }) => {
+const LISTED: Listed = {
+  opencode: ['zai/glm-5', 'zai/glm-5-air'],
+  codex: ['codex:gpt-6.3-astra', 'codex:gpt-5.6-luna'],
+};
+const show = (
+  b: BrainView,
+  ok: object = { ok: true },
+  listed: Listed = LISTED,
+) => {
   const fake = installFakeApi({
     'brain:model': () => ok as { ok: true },
   });
-  render(<BrainWorkModels brain={b} listed={['zai/glm-5', 'zai/glm-5-air']} />);
+  render(<BrainWorkModels brain={b} listed={listed} />);
   return {
     ...fake,
     sent: () =>
@@ -83,4 +92,40 @@ it('on OpenCode offers its models, and says which leave the choice to OpenCode',
   expect(
     screen.getByText('Pictures are read only by models that can see images.'),
   ).toBeVisible();
+});
+
+it('on Codex offers what Codex lists, for each kind of work', async () => {
+  const api = show(brain({ agent: 'codex' }));
+  await userEvent.click(screen.getByText('A model for each kind of work'));
+  // No cheaper model is set by itself for connections.
+  expect(work('Connections')).toHaveDisplayValue(
+    'As the brain (the first model Codex lists)',
+  );
+  expect(
+    within(work('Connections'))
+      .getAllByRole('option')
+      .slice(1)
+      .map((o) => o.textContent),
+  ).toEqual(['gpt-6.3-astra', 'gpt-5.6-luna']);
+  await userEvent.selectOptions(work('Connections'), 'gpt-5.6-luna');
+  await waitFor(() =>
+    expect(api.sent()).toEqual([['b1', 'connections', 'codex:gpt-5.6-luna']]),
+  );
+});
+
+it('says what to do where Codex never listed its models', async () => {
+  show(brain({ agent: 'codex' }), undefined, { ...LISTED, codex: null });
+  await userEvent.click(screen.getByText('A model for each kind of work'));
+  expect(
+    screen.getByText('Open Codex once, so that it lists its models'),
+  ).toBeVisible();
+});
+
+it('says what a brain on Codex runs on, with and without a model', () => {
+  expect(brainRunsOn(brain({ agent: 'codex' }))).toBe(
+    'Codex, the first model it lists',
+  );
+  expect(
+    brainRunsOn(brain({ agent: 'codex', codexModel: 'gpt-5.6-luna' })),
+  ).toBe('Codex · gpt-5.6-luna');
 });

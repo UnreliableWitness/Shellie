@@ -14,7 +14,7 @@ import {
   type TaskChoice,
   taskLine,
 } from '../../../shared/agentRoles';
-import { BOT_AGENTS, type BotAgent } from '../../../shared/agentModel';
+import { WORKER_AGENTS, type BotAgent } from '../../../shared/agentModel';
 import type { RoomToday } from '../../../shared/roomToday';
 import {
   type AgentStand,
@@ -45,7 +45,7 @@ const STAND: Record<AgentStand, string> = {
   unknown: 'Could not check',
 };
 const isBotAgent = (id: AgentId): id is BotAgent =>
-  (BOT_AGENTS as readonly AgentId[]).includes(id);
+  (WORKER_AGENTS as readonly AgentId[]).includes(id);
 const isHere = (s: AgentStand) => s === 'ready' || s === 'unsure';
 
 /** "New tasks go to Claude Code · Opus, then Codex". */

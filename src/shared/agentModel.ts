@@ -14,7 +14,12 @@ import {
  * "tested" stays one comparison.
  */
 export type BotAgent = BrainAgent;
-export const BOT_AGENTS: BotAgent[] = ['claude', 'opencode', 'codex'];
+/** The agents a bot or a brain can run on, in the order they are offered. */
+export const WORKER_AGENTS: readonly BotAgent[] = [
+  'claude',
+  'opencode',
+  'codex',
+];
 export const BOT_AGENT_LABELS: Record<BotAgent, string> = BRAIN_AGENT_LABELS;
 /** The agents that can build. */
 export const BUILD_AGENTS = ['claude', 'opencode'] as const;

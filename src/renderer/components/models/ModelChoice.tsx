@@ -1,9 +1,5 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
-import {
-  codexOff,
-  whyNoCodex,
-  type AgentsDetected,
-} from '../../../shared/agents';
+import { whyNoCodex } from '../../../shared/agents';
 import {
   BOT_AGENT_LABELS,
   botAgentOf,
@@ -11,9 +7,10 @@ import {
   botModelName,
   CLAUDE_BOT_MODELS,
   NO_PRICE,
+  WORKER_AGENTS,
   type BotAgent,
 } from '../../../shared/bots';
-import { defaultBrainAgent } from '../../brainAgent';
+import { defaultBrainAgent, offHere } from '../../brainAgent';
 import { useStore } from '../../store';
 import { type Listed, useAgents } from './useAgents';
 
@@ -44,16 +41,6 @@ export function listSays(
   };
 }
 
-/** Why an agent cannot be picked on this computer, in a few words; null when it can. */
-export function offHere(
-  agent: BotAgent,
-  detected: AgentsDetected | null,
-): string | null {
-  const probe = detected?.agents[agent] ?? null;
-  if (agent === 'codex') return codexOff(probe);
-  return probe && !probe.found ? 'not on this computer' : null;
-}
-
 /** Why a model was not kept, naming it once: Try again tests that one, while the selects show the saved one. */
 export function failure(model: string, reason: string): string {
   const name = botModelLabel(model);
@@ -76,15 +63,12 @@ type Line = {
  * choice may have overtaken it.
  */
 export function ModelChoice({
-  offered,
   saved,
   follow,
   status,
   onPick,
   onTest,
 }: {
-  /** The agents to choose from: a brain runs on fewer than a bot. */
-  offered: readonly BotAgent[];
   /** The choice of its own that is kept, agent and model in one string. */
   saved: string | null;
   /** What it runs on without a choice of its own; absent when it must have one. */
@@ -134,9 +118,7 @@ export function ModelChoice({
       ? botAgentOf(settled)
       : follow
         ? DEFAULT
-        : (offered.find(
-            (a) => detected?.agents[a].found && offHere(a, detected) === null,
-          ) ?? defaultBrainAgent(detected).agent));
+        : defaultBrainAgent(detected).agent);
   const ofAgent = (m: string | null) =>
     m !== null && botAgentOf(m) === agent ? m : null;
   // What "Test again" tests: the model that is shown, or the default a bot follows.
@@ -256,7 +238,7 @@ export function ModelChoice({
                 )
               </option>
             )}
-            {offered.map((a) => {
+            {WORKER_AGENTS.map((a) => {
               const off = offHere(a, detected);
               return (
                 // One that cannot run here cannot be picked; the one in use stays shown.

@@ -112,9 +112,9 @@ export type DreamsWith = {
   limit: DayLimit;
 };
 
+export const NO_CODEX_DREAMS = 'Dreams cannot run on Codex yet.';
 /** What a person reads while a brain on Codex has no model to dream with. */
-export const DREAMS_NOT_ON_CODEX =
-  'Dreams cannot run on Codex yet. Give this brain a second model on Claude Code or OpenCode, and they go on.';
+export const DREAMS_NOT_ON_CODEX = `${NO_CODEX_DREAMS} Give this brain a second model on Claude Code or OpenCode, and they go on.`;
 
 /** The model a brain dreams with: its own, or on Codex the second when that is another agent's. */
 export function dreamModelOf(

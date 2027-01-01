@@ -2,12 +2,12 @@ import { brainRunsOn } from '../../components/models/BrainModels';
 import { LimitLine } from '../../components/cost/LimitLine';
 import { healthUsed } from '../../components/cost/limitWords';
 import { useEffect, useId, useState, type ReactNode } from 'react';
-import type { AgentsDetected } from '../../../shared/agents';
+import { WORKER_AGENTS } from '../../../shared/agentModel';
+import { CODEX_CLOSED_FROM } from '../../../shared/agents';
 import {
   agentReady,
   NEWER_AGENT_WORDS,
   BRAIN_AGENT_LABELS,
-  BRAIN_AGENTS,
   writeReady,
   type Brain,
   type BrainAgent,
@@ -17,10 +17,11 @@ import {
   brainLimitOf,
 } from '../../../shared/brain';
 import { isConfluence, wikiLabel } from '../../../shared/brainWiki';
+import { DREAMS_NOT_ON_CODEX, dreamModelOf } from '../../../shared/dreams';
 import type { Connection } from '../../../shared/types';
 import { errorMessage } from '../../../shared/errors';
 import { api } from '../../api';
-import { defaultBrainAgent } from '../../brainAgent';
+import { defaultBrainAgent, offHere } from '../../brainAgent';
 import { JoinSharedBrain } from '../../components/brain/join/JoinChoice';
 import { keeperElsewhere } from '../../components/brain/sharing';
 import {
@@ -29,6 +30,7 @@ import {
   isMember,
   SharingControls,
 } from '../../components/brain/SharingControls';
+import { useDetected } from '../../components/models/useAgents';
 import { WikiKindPicker } from '../../components/brain/confluence/WikiKindPicker';
 import { useReaderStatus } from '../../components/settings/PhoneRow';
 import { useBrains } from '../../hooks/useBrains';
@@ -87,8 +89,7 @@ const TOGGLES: {
   },
 ];
 
-const NO_AGENT_NOTE =
-  "Neither Claude Code nor OpenCode was found on this machine; the brain's jobs will fail until one is installed.";
+const NO_AGENT_NOTE = `This computer has no agent for a brain yet. Install Claude Code, OpenCode, or Codex ${CODEX_CLOSED_FROM} or later; until then the brain's jobs fail.`;
 
 /**
  * The create form; `onCreated` runs after a brain was created (`BrainNewScreen` is the one page with this form). With a
@@ -118,18 +119,8 @@ export function CreateBrainForm({
   const [wiki, setWiki] = useState<WikiChoice | null>(null);
   /** Each brain made starts the choice of a wiki over. */
   const [made, setMade] = useState(0);
-  const [detected, setDetected] = useState<AgentsDetected | null>(null);
+  const { detected, wantCodex } = useDetected();
   const [picked, setPicked] = useState<BrainAgent | null>(null);
-  useEffect(() => {
-    let live = true;
-    api()
-      .invoke('agents:detect', false)
-      .then((d) => live && setDetected(d))
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, []);
   const fallback = defaultBrainAgent(detected);
   const agent = picked ?? fallback.agent;
   const [busy, setBusy] = useState(false);
@@ -201,19 +192,27 @@ export function CreateBrainForm({
         id={`${id}-agent`}
         className="field"
         value={agent}
+        onFocus={wantCodex}
         onChange={(e) => setPicked(e.target.value as BrainAgent)}
       >
-        {BRAIN_AGENTS.map((a) => (
-          <option key={a} value={a}>
-            {BRAIN_AGENT_LABELS[a]}
-            {detected
-              ? detected.agents[a].found
-                ? ' (found)'
-                : ' (not found)'
-              : ''}
-          </option>
-        ))}
+        {WORKER_AGENTS.map((a) => {
+          const off = offHere(a, detected);
+          return (
+            // Claude Code and OpenCode can be picked before they are installed.
+            <option
+              key={a}
+              value={a}
+              disabled={a === 'codex' && off !== null && a !== agent}
+            >
+              {BRAIN_AGENT_LABELS[a]}
+              {off ? ` (${off})` : detected?.agents[a].found ? ' (found)' : ''}
+            </option>
+          );
+        })}
       </select>
+      {agent === 'codex' && (
+        <div className="small muted">{DREAMS_NOT_ON_CODEX}</div>
+      )}
       {detected && !fallback.found ? (
         <div className="small muted">{NO_AGENT_NOTE}</div>
       ) : null}
@@ -424,6 +423,9 @@ function BrainCard({ brain }: { brain: BrainView }) {
           </span>
         ) : null}
       </div>
+      {dreamModelOf(brain.options).held && (
+        <div className="small muted">{DREAMS_NOT_ON_CODEX}</div>
+      )}
       <div className="actions">
         <button
           type="button"

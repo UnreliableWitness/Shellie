@@ -136,6 +136,16 @@ describe('DreamSetupScreen: switching on', () => {
     expect(within(panel()).getByText(reason)).toBeInTheDocument();
   });
 
+  it('does not say that a brain on Codex has no model', async () => {
+    open(viewOf(ready(), { with: { ...BY, model: null, held: 'codex' } }));
+    render(<DreamSetupScreen />);
+    expect(
+      await screen.findByText(
+        "The Portal brain's agent, model and daily limit: no model that dreams can use, 5 000 000 tokens a day.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('says what it runs on, and opens the settings of the brain', async () => {
     open(viewOf(ready(), { with: { ...BY, model: 'claude-code:sonnet' } }));
     render(<DreamSetupScreen />);

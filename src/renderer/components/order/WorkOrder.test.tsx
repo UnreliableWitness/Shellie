@@ -16,6 +16,7 @@ import {
 } from '../../../shared/brain';
 import type { BotsSettings } from '../../../shared/bots';
 import type { BotCard } from '../../../shared/botView';
+import { DREAMS_NOT_ON_CODEX } from '../../../shared/dreams';
 import type { RoomToday } from '../../../shared/roomToday';
 import type { Connection } from '../../../shared/types';
 import { type AppSettings, defaultSettings } from '../../../shared/usage';
@@ -282,6 +283,7 @@ describe('Codex', () => {
       },
     }) as never;
   const LUNA = 'codex:gpt-5.6-luna';
+  const HAIKU = 'claude-code:haiku';
   const api = (codex: string | null = '0.180.0', more: FakeHandlers = {}) => ({
     'agents:detect': () => here(codex),
     'agents:codexModels': () => ['gpt-6.3-astra', 'gpt-5.6-luna'],
@@ -313,29 +315,88 @@ describe('Codex', () => {
     );
   });
 
-  it('is not offered to a brain yet, also where one is stored', async () => {
-    const more = show({ brain: { secondModel: LUNA }, api: api() });
+  it('can be a brain’s first and second model, among those it lists', async () => {
+    const asked: unknown[] = [];
+    const kept = (...a: unknown[]) => {
+      asked.push(a);
+      return { ok: true as const };
+    };
+    show({
+      brain: {},
+      api: api('0.180.0', { 'brain:model': kept, 'brain:second': kept }),
+    });
     const l = await lane('Brain Shop');
-    for (const n of [1, 2]) {
-      await userEvent.click(inLane(l, new RegExp(`^Brain Shop, ${n}`)));
-      expect(inLane(l, 'Claude Code')).toBeVisible();
-      expect(within(l).queryByRole('button', { name: /^Codex/ })).toBeNull();
-      expect(
-        within(l).queryByRole('button', { name: 'gpt-6.3-astra' }),
-      ).toBeNull();
-    }
-    expect(more.calls.some((c) => c.channel === 'brain:second')).toBe(false);
+    await userEvent.click(inLane(l, /^Brain Shop, 1/));
+    await userEvent.click(inLane(l, 'Codex'));
+    await userEvent.click(inLane(l, 'gpt-5.6-luna'));
+    await userEvent.click(inLane(l, /^Add a second/));
+    await userEvent.click(inLane(l, 'Codex'));
+    await userEvent.click(inLane(l, 'gpt-6.3-astra'));
+    await waitFor(() =>
+      expect(asked).toEqual([
+        ['b1', null, LUNA],
+        ['b1', 'codex:gpt-6.3-astra'],
+      ]),
+    );
+  });
+
+  it.each([
+    [{ agent: 'codex' }, DREAMS_NOT_ON_CODEX],
+    [{ agent: 'codex', secondModel: LUNA }, DREAMS_NOT_ON_CODEX],
+    [
+      { agent: 'codex', codexModel: 'gpt-5.6-luna', secondModel: HAIKU },
+      'Its dreams run on the second.',
+    ],
+    [{ secondModel: LUNA }, 'Its dreams run on the first.'],
+  ])('of a brain with %o says where its dreams run', async (brain, note) => {
+    show({ brain, api: api() });
+    expect(await lane('Brain Shop')).toHaveTextContent(
+      `What it does by itself. ${note}`,
+    );
+  });
+
+  it('without a model runs on the first it lists, paid from the OpenAI budget', async () => {
+    show({ brain: { agent: 'codex', secondModel: HAIKU }, api: api() });
+    const l = await lane('Brain Shop');
+    expect(cards(l)[0]).toContain('CodexThe first model it lists');
+    expect(lit(l)).toContain('Codex');
+    // Opened, it shows the agent it runs on and what that lists.
+    await userEvent.click(inLane(l, /^Brain Shop, 1/));
+    expect(inLane(l, 'Codex')).toHaveAttribute('aria-pressed', 'true');
+    expect(inLane(l, 'gpt-5.6-luna')).toBeEnabled();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Try OpenAI used up' }),
+    );
+    expect(cards(l)[0]).toContain('This month’s budget is used');
+    expect(lit(l)).toContain('Haiku');
+  });
+
+  it.each([
+    ['0.179.0', 'Needs Codex 0.180.0 or later'],
+    [null, 'Codex is not on this computer'],
+  ])('a brain on it does not run where it is %s', async (codex, why) => {
+    show({ brain: { agent: 'codex' }, api: api(codex) });
+    const l = await lane('Brain Shop');
+    await waitFor(() => expect(cards(l)[0]).toContain(why));
+    expect(lit(l)).toBeNull();
+    cleanup();
+    show({ brain: { secondModel: LUNA }, api: api(codex) });
+    const second = await lane('Brain Shop');
+    await waitFor(() => expect(cards(second)[1]).toContain(why));
+    expect(lit(second)).toContain('Sonnet');
   });
 
   it.each([
     ['0.179.0', 'Codex (Needs Codex 0.180.0 or later)'],
     [null, 'Codex (not on this computer)'],
   ])('cannot be picked where it is %s, and says why', async (codex, name) => {
-    show({ bots: [{}], api: api(codex) });
-    const l = await lane('Triage');
-    await userEvent.click(inLane(l, /^Triage, 1/));
-    await waitFor(() => expect(inLane(l, /^Codex/)).toBeDisabled());
-    expect(inLane(l, /^Codex/)).toHaveTextContent(name);
+    show({ brain: {}, bots: [{}], api: api(codex) });
+    for (const who of ['Triage', 'Brain Shop']) {
+      const l = await lane(who);
+      await userEvent.click(inLane(l, new RegExp(`^${who}, 1`)));
+      await waitFor(() => expect(inLane(l, /^Codex/)).toBeDisabled());
+      expect(inLane(l, /^Codex/)).toHaveTextContent(name);
+    }
   });
 
   it.each([
@@ -376,19 +437,25 @@ describe('Codex', () => {
     expect(l).toHaveTextContent('Moved to Claude Code · Haiku');
   });
 
-  it('is looked for again where a bot uses it, or a bot’s card is opened, not a brain’s', async () => {
+  it('is looked for again where one uses it, or a card is opened', async () => {
     const looks = (x: ReturnType<typeof show>) =>
       x.calls.filter((c) => c.channel === 'agents:detect' && c.args[0]).length;
     const detect = {
       'agents:detect': (force?: boolean) => here(force ? '0.180.0' : null),
     };
-    const page = show({ brain: {}, bots: [{}], api: api(null, detect) });
-    await userEvent.click(inLane(await lane('Brain Shop'), /^Brain Shop, 1/));
-    expect(looks(page)).toBe(0);
-    const l = await lane('Triage');
-    await userEvent.click(inLane(l, /^Triage, 1/));
-    await waitFor(() => expect(inLane(l, 'Codex')).toBeEnabled());
-    expect(looks(page)).toBe(1);
+    for (const who of ['Triage', 'Brain Shop']) {
+      const page = show({ brain: {}, bots: [{}], api: api(null, detect) });
+      const l = await lane(who);
+      expect(looks(page)).toBe(0);
+      await userEvent.click(inLane(l, new RegExp(`^${who}, 1`)));
+      await waitFor(() => expect(inLane(l, 'Codex')).toBeEnabled());
+      expect(looks(page)).toBe(1);
+      cleanup();
+      forgetLook();
+    }
+    show({ brain: { agent: 'codex' }, api: api(null, detect) });
+    const brain = await lane('Brain Shop');
+    await waitFor(() => expect(lit(brain)).toContain('Codex'));
     cleanup();
     forgetLook();
     show({
@@ -424,7 +491,7 @@ describe('Codex', () => {
     expect(l).toHaveTextContent('Open Codex once, so that it lists its models');
   });
 
-  it('is not asked to be opened for a brain, nor where it cannot run', async () => {
+  it('is not asked to be opened where it cannot run', async () => {
     const none = { 'agents:codexModels': () => null };
     show({
       brain: { secondModel: LUNA },

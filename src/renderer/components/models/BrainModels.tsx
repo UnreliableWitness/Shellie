@@ -4,7 +4,6 @@ import {
   botModelLabel,
   botModelName,
   brainModelString,
-  CLAUDE_BOT_MODELS,
 } from '../../../shared/agentModel';
 import {
   UNKNOWN_AGENT,
@@ -22,7 +21,8 @@ import {
 import { errorMessage } from '../../../shared/errors';
 import { api } from '../../api';
 import { track } from '../../telemetry';
-import { failure } from './ModelChoice';
+import { failure, listSays, modelsOf } from './ModelChoice';
+import type { Listed } from './useAgents';
 
 /** What an agent runs on while the brain names no model, as a person reads it. */
 const NO_MODEL: Record<BrainAgent, { runsOn: string; name: string }> = {
@@ -31,7 +31,10 @@ const NO_MODEL: Record<BrainAgent, { runsOn: string; name: string }> = {
     runsOn: 'OpenCode, its default model',
     name: 'OpenCode’s default',
   },
-  codex: { runsOn: 'Codex, its default model', name: 'Codex’s default' },
+  codex: {
+    runsOn: 'Codex, the first model it lists',
+    name: 'the first model Codex lists',
+  },
 };
 
 /** What a brain runs on, as a person reads it. */
@@ -70,8 +73,7 @@ function WorkRow({
 }: {
   brain: BrainView;
   work: BrainWork;
-  /** OpenCode's models; null when they could not be read, undefined while they are. */
-  listed: string[] | null | undefined;
+  listed: Listed;
 }) {
   const id = useId();
   const o = brain.options;
@@ -82,12 +84,7 @@ function WorkRow({
   const standardName = standard
     ? botModelName(standard)
     : NO_MODEL[o.agent].name;
-  const LIST: Record<BrainAgent, string[]> = {
-    claude: CLAUDE_BOT_MODELS,
-    opencode: listed ?? [],
-    codex: [],
-  };
-  const list = LIST[o.agent];
+  const list = modelsOf(o.agent, listed);
   const value = testing ?? chosen ?? '';
   const models = value && !list.includes(value) ? [value, ...list] : list;
   const pick = async (model: string | null) => {
@@ -137,12 +134,13 @@ export function BrainWorkModels({
   listed,
 }: {
   brain: BrainView;
-  listed: string[] | null | undefined;
+  listed: Listed;
 }) {
   const o = brain.options;
   // Each kind runs on a model of the brain's agent, so there is nothing to choose before that is known.
   if (o.newerAgent) return null;
   const own = BRAIN_WORK.filter((w) => chosenWorkModel(o, w) !== null);
+  const ofList = o.agent === 'codex' ? listSays(o.agent, listed) : null;
   return (
     <details className="work-models" open={own.length > 0 || undefined}>
       <summary>A model for each kind of work</summary>
@@ -154,6 +152,13 @@ export function BrainWorkModels({
           listed={listed}
         />
       ))}
+      {ofList && (
+        <p
+          className={ofList.tone === 'warn' ? 'text-warn small' : 'muted small'}
+        >
+          {ofList.text}
+        </p>
+      )}
       {botAgentOf(paidWorkModel(o, 'pictures')) === 'opencode' && (
         <p className="muted small">
           Pictures are read only by models that can see images.

@@ -311,6 +311,24 @@ describe('BrainTab', () => {
     await waitFor(() => expect(onTerminal).toHaveBeenCalledWith(def));
   });
 
+  it('says why the terminal of a brain on Codex cannot run', async () => {
+    const why =
+      'Codex’s non-admin sandbox runs no commands in a brain. Type /setup-default-sandbox in Codex.';
+    useStore.setState({ notices: [] });
+    show({
+      'brain:terminal': () => {
+        throw new Error(why);
+      },
+    });
+    await userEvent.click(
+      screen.getByRole('button', { name: "Open the brain's terminal" }),
+    );
+    await waitFor(() =>
+      expect(useStore.getState().notices.map((n) => n.message)).toEqual([why]),
+    );
+    expect(onTerminal).not.toHaveBeenCalled();
+  });
+
   describe('how much the agent used the brain', () => {
     const use = {
       reads: 0,

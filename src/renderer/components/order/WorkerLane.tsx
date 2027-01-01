@@ -6,6 +6,7 @@ import {
   botModelName,
   brainAgentOf,
   isBotModel,
+  WORKER_AGENTS,
   type BotAgent,
 } from '../../../shared/agentModel';
 import type { Vendor } from '../../../shared/budget';
@@ -13,7 +14,8 @@ import type { BudgetToday } from '../../../shared/budgetToday';
 import { atLimitWords, type PlanLimit } from '../../../shared/planLimit';
 import { type BudgetStop, vendorOfModel } from '../../../shared/unattended';
 import { track } from '../../telemetry';
-import { failure, listSays, modelsOf, offHere } from '../models/ModelChoice';
+import { offHere } from '../../brainAgent';
+import { failure, listSays, modelsOf } from '../models/ModelChoice';
 import type { Here, Listed } from '../models/useAgents';
 import { Lane, type LaneCard } from './Lane';
 import { type Option, StepEditor } from './StepEditor';
@@ -44,10 +46,10 @@ const STOPPED: Record<Exclude<BudgetStop, 'plan'>, string> = {
  */
 export function WorkerLane({
   work,
-  offered,
   name,
   note,
   first,
+  paid = first,
   unnamed,
   standard,
   second,
@@ -63,12 +65,12 @@ export function WorkerLane({
   children,
 }: {
   work: 'bot' | 'brain';
-  /** The agents to choose from: a brain runs on fewer than a bot. */
-  offered: readonly BotAgent[];
   name: string;
   note?: string;
   /** What it runs on; null when nothing is chosen. */
   first: string | null;
+  /** The model that says what the first is paid from, where it names none itself. */
+  paid?: string | null;
   /**
    * What it runs on while it names no model; absent: it cannot run then. `swaps`: the second can be put in its place.
    */
@@ -106,7 +108,7 @@ export function WorkerLane({
   const [problem, setProblem] = useState<string | null>(null);
 
   const runs = first !== null || unnamed !== undefined;
-  const stop = [first, second].map((m) => budgets.stops(m));
+  const stop = [paid, second].map((m) => budgets.stops(m));
   const active = held
     ? -1
     : !stop[0]
@@ -118,8 +120,8 @@ export function WorkerLane({
         : -1;
   const sameBudget =
     second !== null &&
-    vendorOfModel(first) !== null &&
-    vendorOfModel(first) === vendorOfModel(second) &&
+    vendorOfModel(paid) !== null &&
+    vendorOfModel(paid) === vendorOfModel(second) &&
     // The plan's limit can be for the first model alone.
     stop[0] !== 'plan';
   const stateOf = (i: number): CardState => {
@@ -127,7 +129,7 @@ export function WorkerLane({
     if (i === 0 && firstHeld) return { tone: 'warn', text: firstHeld };
     if (i === 1 && secondHeld) return { tone: 'warn', text: secondHeld };
     const s = stop[i];
-    const limit = budgets.limit(i === 0 ? first : second);
+    const limit = budgets.limit(i === 0 ? paid : second);
     if (s === 'plan' && limit)
       return { tone: 'warn', text: atLimitWords(limit) };
     if (s && s !== 'plan') return { tone: 'warn', text: STOPPED[s] };
@@ -146,8 +148,8 @@ export function WorkerLane({
     model: model
       ? botModelName(model)
       : (i === 0 && unnamed?.model) || 'Choose a model',
-    vendor: vendorOfModel(model),
-    budget: budgets.of(vendorOfModel(model)),
+    vendor: vendorOfModel(i === 0 ? paid : model),
+    budget: budgets.of(vendorOfModel(i === 0 ? paid : model)),
     state:
       model === null && i === 1
         ? { tone: 'muted', text: 'Nothing changes until one answers' }
@@ -160,7 +162,7 @@ export function WorkerLane({
   ];
 
   const show = (i: number | null) => {
-    if (i !== null && offered.includes('codex')) wantCodex();
+    if (i !== null) wantCodex();
     setOpen(i);
     setLooking(null);
     setProblem(null);
@@ -183,8 +185,8 @@ export function WorkerLane({
 
   const follows = open === 0 && standard?.follows === true;
   const cur = open === 0 ? first : second;
-  const agent =
-    looking ?? (follows ? DEFAULT : cur !== null ? botAgentOf(cur) : null);
+  const runsOn = open === 0 ? paid : second;
+  const agent = looking ?? (follows ? DEFAULT : runsOn && botAgentOf(runsOn));
   const agents: Option[] = [
     ...(open === 0 && standard
       ? [
@@ -197,14 +199,13 @@ export function WorkerLane({
           },
         ]
       : []),
-    ...offered.map((a) => ({
+    ...WORKER_AGENTS.map((a) => ({
       value: a,
       label: BOT_AGENT_LABELS[a],
       off: offHere(a, detected) ?? undefined,
     })),
   ];
-  // A stored model can be of an agent that is not offered here: only that one shows.
-  const lists = offered.find((a) => a === agent);
+  const lists = agent === DEFAULT ? null : agent;
   const known = lists ? modelsOf(lists, listed) : [];
   const ofList =
     lists && offHere(lists, detected) === null ? listSays(lists, listed) : null;

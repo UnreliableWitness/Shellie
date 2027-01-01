@@ -383,8 +383,8 @@ export function BrainTab({
                   task's conversation, which is the point of asking it.
                 </p>
                 <p>
-                  Not counted: OpenCode and Copilot sessions, and what you asked
-                  on this tab yourself.
+                  Not counted: OpenCode, Copilot and Codex sessions, and what
+                  you asked on this tab yourself.
                 </p>
               </HelpTip>
             </p>

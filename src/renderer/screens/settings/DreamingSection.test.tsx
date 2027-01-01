@@ -1,7 +1,11 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { defaultDreaming } from '../../../shared/dreams';
+import {
+  defaultDreaming,
+  DREAMS_NOT_ON_CODEX,
+  type DreamView,
+} from '../../../shared/dreams';
 import { useStore } from '../../store';
 import { installFakeApi } from '../../test-helpers/fakeApi';
 import { projectOf } from '../../test-helpers/project';
@@ -15,30 +19,30 @@ beforeEach(() => {
   useStore.setState({ screen: { kind: 'settings' }, previous: null });
 });
 
+const view = (over: Partial<DreamView['with'] & object> = {}): DreamView => ({
+  settings: { ...defaultDreaming(), enabled: true },
+  with: {
+    brainId: 'b1',
+    brainName: 'Portal',
+    model: 'zai/glm-5.3',
+    limit: { kind: 'tokens', perDay: 5_000_000 },
+    ...over,
+  },
+  usage: { day: '2026-11-20', tokens: 0, eur: 0 },
+  waiting: null,
+  next: null,
+  running: null,
+  switchedOff: null,
+  repos: [],
+  brains: {},
+  brainNotice: false,
+  journal: [],
+});
+
 describe('DreamingSection', () => {
   it('shows the state, model and limit, and opens Dreams', async () => {
     const { calls } = installFakeApi({
-      'dream:get': () => ({
-        settings: {
-          ...defaultDreaming(),
-          enabled: true,
-        },
-        with: {
-          brainId: 'b1',
-          brainName: 'Portal',
-          model: 'zai/glm-5.3',
-          limit: { kind: 'tokens' as const, perDay: 5_000_000 },
-        },
-        usage: { day: '2026-11-20', tokens: 0, eur: 0 },
-        waiting: null,
-        next: null,
-        running: null,
-        switchedOff: null,
-        repos: [],
-        brains: {},
-        brainNotice: false,
-        journal: [],
-      }),
+      'dream:get': () => view(),
     });
     render(section());
     expect(await screen.findByText('Dreaming is on')).toBeInTheDocument();
@@ -55,6 +59,15 @@ describe('DreamingSection', () => {
       'p2',
     ]);
     expect(useStore.getState().connectionId).toBe('p2');
+  });
+
+  it('says that the dreams of a brain on Codex wait for a second model', async () => {
+    installFakeApi({
+      'dream:get': () => view({ model: null, held: 'codex' }),
+    });
+    render(section());
+    expect(await screen.findByText(DREAMS_NOT_ON_CODEX)).toBeInTheDocument();
+    expect(screen.queryByText(/no model chosen/)).toBeNull();
   });
 
   it('says dreaming is off, and that it needs a brain', async () => {
