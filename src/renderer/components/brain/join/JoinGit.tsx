@@ -38,6 +38,7 @@ import {
   useJoinRun,
   type JoinPlace,
 } from './joinRun';
+import { OwnBrain } from './OwnBrain';
 import { useAfterJoin } from './useAfterJoin';
 
 /**
@@ -88,7 +89,12 @@ export function JoinGit({
   /** The brain this screen saw joined with a project page: the screen stays on it. */
   const [setUp, setSetUp] = useState<Brain | null>(null);
   /** What main is asked with again: the brain's typed token and the tracker's sign-in. */
-  const sent = useRef<{ pat?: string; signIn?: TrackerSignIn }>({});
+  const sent = useRef<{
+    pat?: string;
+    signIn?: TrackerSignIn;
+    /** The project picked of several: what it has already is asked about that one. */
+    picked?: string;
+  }>({});
   /** The brain's clone the preview on screen left waiting for this join (`JoinPreview.joinKey`). */
   const waitingKey = useRef<string | undefined>(undefined);
   /** The clone the running join was given: never abandoned by this screen. */
@@ -102,8 +108,17 @@ export function JoinGit({
       .catch(() => undefined);
   /** Asks main what the link leads to, with what was given so far and the clone that waits (only what there is). */
   const look = (typed: string | undefined) => {
-    const { signIn } = sent.current;
+    const { signIn, picked } = sent.current;
     const key = waitingKey.current;
+    if (picked)
+      return api().invoke(
+        'brain:previewJoin',
+        link,
+        typed,
+        signIn,
+        key,
+        picked,
+      );
     if (signIn || key)
       return api().invoke('brain:previewJoin', link, typed, signIn, key);
     return typed === undefined
@@ -255,7 +270,7 @@ export function JoinGit({
     askAgain();
   };
 
-  const join = () => {
+  const join = (replaces?: string) => {
     if (!known) return;
     setError(null);
     const token = pat.trim() || undefined;
@@ -264,8 +279,8 @@ export function JoinGit({
           seen: page.seen,
           ...(known.joinKey && { joinKey: known.joinKey }),
           ...(choice.signIn && { signInForTracker: choice.signIn }),
-          ...(page.connection?.state === 'several' &&
-            choice.picked && { connectionId: choice.picked }),
+          ...(choice.picked && { connectionId: choice.picked }),
+          ...(replaces && { replaces }),
           ...choiceOf(page, choice),
         }
       : // The clone the preview made is moved in, not made again.
@@ -443,7 +458,11 @@ export function JoinGit({
               picked={choice.picked}
               busy={checking}
               onSignIn={signInForTracker}
-              onPick={(picked) => setChoice((c) => ({ ...c, picked }))}
+              onPick={(picked) => {
+                setChoice((c) => ({ ...c, picked }));
+                sent.current = { ...sent.current, picked };
+                askAgain();
+              }}
             />
           )
         );
@@ -451,7 +470,11 @@ export function JoinGit({
         if (page && !known?.alreadyHave) return <ProjectProblems page={page} />;
         return known?.alreadyHave ? (
           <>
-            <p>You already have a brain for this project.</p>
+            <p>
+              {page?.ownBrain?.shared
+                ? 'This project already has a brain that is shared with others.'
+                : 'You already have a brain for this project.'}
+            </p>
             <p>{archiveFirst(known.project)}</p>
             {known.connectionId && (
               <OpenProjectBrains connectionId={known.connectionId} />
@@ -511,7 +534,12 @@ export function JoinGit({
               />
             )}
             <div className="share-row">
-              <button type="button" className="btn btn-primary" onClick={join}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={checking}
+                onClick={() => join()}
+              >
                 {page ? 'Set up' : failed !== null ? 'Try again' : 'Join'}
               </button>
             </div>
@@ -520,6 +548,21 @@ export function JoinGit({
     }
   };
 
+  const own = page?.ownBrain;
+  if (known && page && own && !own.shared && !joining && !joined && !setUp)
+    return (
+      <div ref={guide} tabIndex={-1}>
+        <OwnBrain
+          page={page}
+          own={own}
+          team={page.facts?.name ?? known.project}
+          error={shownError}
+          busy={checking}
+          onSwitch={() => join(own.id)}
+          onKeep={onBack}
+        />
+      </div>
+    );
   return (
     <div className="share-guide" ref={guide} tabIndex={-1}>
       {known && (
