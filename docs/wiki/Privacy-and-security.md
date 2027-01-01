@@ -89,6 +89,10 @@ Practical advice: give tokens the smallest rights that work, use Development val
 
 What is left is your tracker, your git remotes, the agents you start, a brain's own work if you have a brain, and the check for updates.
 
+## Found a weak spot?
+
+Report a weak spot in the security privately, as [SECURITY.md](https://github.com/UnreliableWitness/Shellie/blob/main/SECURITY.md) says.
+
 ## See also
 
 - [Secrets](Secrets)

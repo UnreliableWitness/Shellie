@@ -55,7 +55,7 @@ A dream reads up to 20 tasks and may take up to 30 minutes for a run. It reads s
 
 What waits shows as a number on the brain's **Dreams** tab, and in [Needs you](My-work-and-Needs-you). There are three kinds: **Something to know**, **Ways of working** and **Rules for a repository**. You see one proposal at a time.
 
-![A dream's result for one repository. On the left, two proposals under Skills and rules, with Create pull request and Open as a task. On the right, the chosen proposal: a new rule that money is always in cents, two quotes from earlier tasks it comes from, and the five lines it would add to a rule file. At the bottom is a box to ask for a change.](https://raw.githubusercontent.com/UnreliableWitness/Shellie/main/docs/screenshots/dream.png)
+![The Dreams tab of a brain. Two buttons choose between one way of working and two rules for a repository. The chosen proposal is a new way, When a screen needs a map, with three steps, how it ends well, and the buttons Keep it, Change the words first and Leave it out. At the bottom it says that dreaming is on, with Change setup and Switch off.](https://raw.githubusercontent.com/UnreliableWitness/Shellie/main/docs/screenshots/dream.png)
 
 Each proposal says why it is there, **Where it comes from** (your own words in an earlier task, a merged commit, or a way you pinned) and **What it changes**.
 

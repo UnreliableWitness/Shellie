@@ -1,8 +1,8 @@
 **My work** is the page Shellie opens on. It shows what waits for you, your open tasks and your pull requests, across every project you have connected. Open it at the start of the day, or when you want to know what to do next.
 
-![The page with a Needs you list of five rows at the top (one task, three reviews and one dream), then the open tasks with their state, time today and cost, the pull requests below, and on the right the AI cost of this month, the time of today and a list of places](https://raw.githubusercontent.com/UnreliableWitness/Shellie/main/docs/screenshots/home.png)
+![My work: a Needs you list of two reviews and one thing from dreaming, today's budget per provider with what is left, the line of the project in numbers, then the open tasks with their state, time today and cost, and the pull requests. On the right are the AI cost of this month, the time of today and a list of places.](https://raw.githubusercontent.com/UnreliableWitness/Shellie/main/docs/screenshots/home.png)
 
-The picture comes from an earlier version, in which this page was called Home and the button on the dream row read differently. Today **Home** is the page of one project. See [Project Home and the line](Project-Home-and-the-line).
+**Home** is the page of one project. See [Project Home and the line](Project-Home-and-the-line).
 
 ## Use the page
 

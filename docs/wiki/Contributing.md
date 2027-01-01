@@ -7,7 +7,7 @@ This page tells you how to propose a change to Shellie, from a first idea to a m
 - For a problem: say what you did, what Shellie did, and what you expected. Add your version, from **Settings › About**, and your system. Paste error text as text, also when you add a screenshot.
 - For an idea: describe the problem first. A real moment from your work helps more than a solution.
 
-Leave out names of customers, tokens and private paths. Issues are public. What happens next is in [Agents on GitHub](Agents-on-GitHub).
+Leave out names of customers, tokens and private paths. Issues are public. Report a weak spot in the security privately, as [SECURITY.md](https://github.com/UnreliableWitness/Shellie/blob/main/SECURITY.md) says. What happens next is in [Agents on GitHub](Agents-on-GitHub).
 
 ## Does your idea fit?
 
