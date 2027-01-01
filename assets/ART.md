@@ -144,6 +144,13 @@ as code is coloured in an editor.
 The first eight keep the names of the sea creatures they replaced: bot pages in brains say them, and older versions of
 Shellie read those pages.
 
+### The map of a project (2027-01-01)
+
+Drawn in code (`src/renderer/components/projectMap/symbols.tsx`), in the same box and colours: the brain is `snail.svg`, a
+repository whose code changes is a branch in near-white and `#6cb6ff`, one that is only read is a page, a person is
+`#4fd1a5`. What is not on this computer yet is grey with a dashed edge. The owner chose flat symbols in the app's own
+colours over pictures made with Gemini.
+
 ### The sea creatures, bots/*.png (2026-12-05 to 2026-12-29)
 
 - Generated 2026-12-05 with `gemini-2.5-flash-image`, 1:1, one candidate each (section "Bot avatar, sea creatures" in
