@@ -206,7 +206,7 @@ describe('CostSender', () => {
     expect(t.send).toHaveBeenCalledTimes(1);
     expect(t.notice).toHaveBeenCalledTimes(1);
     expect(t.notice).toHaveBeenCalledWith(
-      'Your cost server refused the key. Check Settings › Cost server.',
+      'Your cost server refused the key. Check AI and cost › Prices.',
     );
     expect(t.sender.status().error).toBe('The server refused the key');
     t.send.mockImplementation(async (_c, rs) => rs.length);

@@ -342,7 +342,7 @@ describe('ShareDialog', () => {
     // Shared to the customer project: the same way in for colleagues as for a repo of one's own.
     expect(
       screen.getByText(/They need access to the project in Azure DevOps\./),
-    ).toHaveTextContent(/Join your team's project/);
+    ).toHaveTextContent(/they choose Add project and paste it there/);
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Copy' }));
     expect(writeText).toHaveBeenCalledWith('shellie://join?z');

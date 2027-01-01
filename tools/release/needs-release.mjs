@@ -14,7 +14,7 @@ const NOT_APP = [
   // the phone reading site and its server are deployed apart from the app (docs/deploy-aktse.md)
   /^reader\//,
   /^deploy\//,
-  /^tools\/(agents|art|ado|ci|telemetry|release|reader)\//,
+  /^tools\/(agents|art|ado|ci|telemetry|release|reader|wiki)\//,
   /^tools\/budget-check\.mjs$/,
   /^[^/]+\.md$/,
   /^assets\/ART\.md$/,
