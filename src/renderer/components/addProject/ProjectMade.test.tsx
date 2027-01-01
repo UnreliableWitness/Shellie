@@ -247,3 +247,14 @@ it('an own task is a press away when there are issues, and setting up is over', 
     ).toMatchObject({ onboarding: {} }),
   );
 });
+
+it('does not promise an agent this computer does not have', async () => {
+  open([issue('1', 'Typo')], orders(), {
+    'setup:cached': () => ({
+      checkedAt: '2027-01-01T10:00:00.000Z',
+      checks: [{ id: 'claude', state: 'missing', detail: null, needed: true }],
+    }),
+  });
+  expect(await screen.findByText(/^Start gives .* makes a copy/)).toBeVisible();
+  expect(screen.queryByText(/opens Claude Code/)).toBeNull();
+});

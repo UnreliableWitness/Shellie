@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AGENT_LABELS } from '../../../shared/agents';
+import { AGENT_LABELS, isAgentKind } from '../../../shared/agents';
 import { sizeOf } from '../../../shared/botTags';
 import { agentsFor, startsOn } from '../../../shared/roomToday';
 import type { Connection, Repo, WorkItemSummary } from '../../../shared/types';
@@ -9,6 +9,7 @@ import { repoOfIssue, useGithubRepos } from '../../hooks/useGithubRepos';
 import { startTaskFor, useStartTask } from '../../startTask';
 import { useStore } from '../../store';
 import { ProjectMap } from '../projectMap/ProjectMap';
+import { useSetup } from '../setup/useSetup';
 import { roleNote } from './choice';
 import { SetUpPage } from './SetUpPage';
 import { rememberSetUp } from './settingUp';
@@ -28,11 +29,16 @@ const inList = (parts: string[]): string =>
     ? parts.join('')
     : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`;
 
-/** The agent a task of this computer opens now; null without one. */
+/** The agent a task of this computer opens now; null without one, or when it is not installed. */
 function useFirstAgent(): string | null {
+  const { report } = useSetup({ run: false });
   return useStore((s) => {
     if (!s.settings) return null;
-    const { defaultTerminals, taskOrder } = s.settings;
+    const { taskOrder } = s.settings;
+    const defaultTerminals = { ...s.settings.defaultTerminals };
+    for (const c of report?.checks ?? [])
+      if (isAgentKind(c.id) && c.state === 'missing')
+        defaultTerminals[c.id] = false;
     const step = startsOn(
       agentsFor(null, defaultTerminals, taskOrder),
       taskOrder,

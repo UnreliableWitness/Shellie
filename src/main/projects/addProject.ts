@@ -32,7 +32,7 @@ export type AddProjectDeps = {
     token: string;
     probe: Pick<
       ReturnType<typeof connectProbe>,
-      'owners' | 'repositories' | 'blocked' | 'repository' | 'brains'
+      'person' | 'owners' | 'repositories' | 'blocked' | 'repository' | 'brains'
     >;
   }>;
   /** Checks the sign-in and saves the project. */
@@ -313,6 +313,10 @@ export function createAddProjectHandlers(
       }, drop);
       return look;
     },
+    'addProject:person': async (connectionId) =>
+      d.connections.list().some((c) => c.id === connectionId && c.github)
+        ? (await d.probe({ connectionId })).probe.person()
+        : null,
     'addProject:state': async (owner, name) => {
       const identity = remoteIdentity(`https://github.com/${owner}/${name}`);
       const here = identity ? (await registered())(identity) : null;

@@ -538,6 +538,11 @@ export type Channels = {
     ];
     result: TeamBrains;
   };
+  /** The name and email of a GitHub project's sign-in, to put on commits; null for another project. */
+  'addProject:person': {
+    args: [connectionId: string];
+    result: { name: string; email: string } | null;
+  };
   /** The project a repository has here already, and its folder on this computer. */
   'addProject:state': {
     args: [owner: string, name: string];

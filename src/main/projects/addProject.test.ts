@@ -107,6 +107,7 @@ function setup(
             owners: o.owners ?? [],
             missingScopes: ['project'],
           }),
+          person: async () => ({ name: 'Anna', email: 'a@b.be' }),
           blocked: async (owners) => {
             askedBlocked.push(...owners);
             return o.blocked ?? [];
@@ -228,6 +229,25 @@ describe('addProject:sources', () => {
       { connectionId: 'good', login: 'Anna-X', host: 'github' },
       { connectionId: 'other', login: 'work-anna', host: 'github' },
     ]);
+  });
+});
+
+describe('addProject:person', () => {
+  it('asks only the sign-in of a GitHub project', async () => {
+    const t = setup({
+      connections: [
+        connection({
+          id: 'g',
+          provider: 'github',
+          github: { owner: 'acme', ownerKind: 'organization', board: null },
+        }),
+      ],
+    });
+    expect(await t.h['addProject:person']('g')).toEqual({
+      name: 'Anna',
+      email: 'a@b.be',
+    });
+    expect(await t.h['addProject:person']('gone')).toBeNull();
   });
 });
 

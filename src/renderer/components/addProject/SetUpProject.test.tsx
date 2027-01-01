@@ -193,16 +193,20 @@ it('makes the brain once, and can try again', async () => {
 
 it('coming back while the brain is made does not make a second one', async () => {
   let made: (b: ReturnType<typeof brainView>) => void = () => undefined;
+  const here: ReturnType<typeof brainView>[] = [];
   const first = open(
     { [API]: half, [APP]: half },
     { 'brain:create': () => new Promise((r) => (made = r)) },
-    [],
+    here,
   );
   await waitFor(() => expect(first.sent('brain:create')).toHaveLength(1));
   first.unmount();
   render(<SetUpProject connection={ORDERS} />);
   await screen.findByText('Making the project’s brain…');
-  await act(async () => made(brainView({ id: 'b1', connectionId: 'new' })));
+  await act(async () => {
+    here.push(brainView({ id: 'b1', connectionId: 'new' }));
+    made(here[0]);
+  });
   expect(await screen.findByText('Project and brain made')).toBeVisible();
   expect(first.sent('brain:create')).toHaveLength(1);
 });

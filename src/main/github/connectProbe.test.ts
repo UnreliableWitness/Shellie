@@ -81,6 +81,23 @@ describe('connectProbe', () => {
     expect(gh.calls.every((c) => c.auth === 'Bearer ghp_x')).toBe(true);
   });
 
+  it('says who the person is, with the address GitHub keeps for who hides theirs', async () => {
+    const who = (body: object) =>
+      connectProbe(
+        'ghp_x',
+        fakeGithub({ 'GET /user': { body } }).fetch,
+      ).person();
+    expect(
+      await who({ id: 7, login: 'anna-x', name: 'Anna', email: 'a@b.be' }),
+    ).toEqual({ name: 'Anna', email: 'a@b.be' });
+    expect(
+      await who({ id: 7, login: 'anna-x', name: null, email: null }),
+    ).toEqual({
+      name: 'anna-x',
+      email: '7+anna-x@users.noreply.github.com',
+    });
+  });
+
   it('says which scopes the token lacks', async () => {
     const gh = fakeGithub({ ...ME, 'GET /user/orgs': { body: [] } });
     gh.token.scopes = 'repo, read:project';

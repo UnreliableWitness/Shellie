@@ -1,407 +1,165 @@
-/* Adding a project: where to start, choosing its repositories and setting it up. */
-.set-up {
-  container-type: inline-size;
-}
-.set-up h1 {
-  margin: 0;
-  font-size: 20px;
-  line-height: 28px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.set-up h2,
-.set-up h3 {
-  margin: 0;
-  font-size: 14px;
-  line-height: 20px;
-  font-weight: 600;
-}
-.set-up p {
-  margin: 0;
-}
-.set-up header p {
-  margin-top: 4px;
-}
-.set-up-steps {
-  flex: none;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 24px;
-  margin: 0;
-  padding: 8px 32px 12px;
-  list-style: none;
-  border-bottom: 1px solid var(--line);
-}
-.set-up-steps li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-}
-.set-up-steps li[data-state='now'] {
-  color: var(--text);
-  font-weight: 600;
-}
-.set-up-badge {
-  flex: none;
-  width: 20px;
-  height: 20px;
-  border-radius: 10px;
-  background: var(--bg-selected);
-  color: var(--text);
-  font-size: 12px;
-  line-height: 20px;
-  font-weight: 600;
-  text-align: center;
-}
-[data-state='now'] > .set-up-badge {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-[data-state='done'] > .set-up-badge {
-  background: var(--green-bg);
-  color: var(--green);
-}
-[data-state='ask'] > .set-up-badge {
-  background: var(--warn-bg);
-  color: var(--warn);
-}
-.set-up-room {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  overflow: auto;
-}
-.set-up-body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  box-sizing: border-box;
-  min-height: 100%;
-  height: max-content;
-  padding: 24px 32px 0;
-}
-.set-up-map {
-  flex: none;
-  width: 380px;
-  box-sizing: border-box;
-  padding: 24px;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  background: var(--bg-chrome);
-  border-left: 1px solid var(--line);
-  position: sticky;
-  top: 0;
-  min-height: 100%;
-  height: max-content;
-}
-@container (max-width: 860px) {
-  .set-up-room {
-    display: block;
-  }
-  .set-up-body {
-    min-height: 0;
-  }
-  .set-up-map {
-    position: static;
-    width: auto;
-    min-height: 0;
-    border-left: 0;
-    border-top: 1px solid var(--line);
-  }
-}
-/* The buttons stay in sight under a long list. */
-.set-up-actions {
-  position: sticky;
-  bottom: 0;
-  z-index: 1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-  padding: 12px 0 16px;
-  background: var(--bg-page);
-}
-.set-up-buttons {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.set-up-box {
+/* The setup check's list (Settings › This computer, the This computer page) and Home's setup line. */
+.setup-list {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 16px;
 }
-.set-up-box ul,
-.set-up-box ol,
-.set-up-box dl {
-  margin: 0;
+.setup-head {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.set-up-box ul {
-  padding: 0 0 0 16px;
-}
-.set-up-box ol {
-  padding: 0 0 0 20px;
-}
-.set-up-box dt {
-  font-weight: 600;
-}
-.set-up-box dd {
-  margin: 0;
-  color: var(--muted);
-}
-.set-up-message {
-  margin: 0;
-  padding: 8px 12px;
-  background: var(--bg-chrome);
-  border-radius: var(--radius);
-  user-select: text;
-}
-.set-up-ask {
-  border: 1px solid var(--warn);
-}
-
-/* Where to start, and the three pictures of a task. */
-.start-ways,
-.tour {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.start-way {
-  flex: 1 1 300px;
-  min-width: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-.tour .start-way {
-  flex-basis: 220px;
-}
-.start-way-picture {
-  padding: 8px 24px;
-  background: var(--bg-chrome);
-  border-bottom: 1px solid var(--line);
-}
-.start-way-picture > svg {
-  max-width: 300px;
-  margin: 0 auto;
-}
-.start-way-body {
-  display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
   gap: 12px;
-  padding: 16px 24px 20px;
 }
-.start-way-body p,
-.start-way-body h3 {
-  margin: 0;
-}
-.start-way-body h3 {
-  font-size: 14px;
+.setup-group-title {
+  margin: 0 0 6px;
   font-weight: 600;
 }
-.start-link {
-  display: flex;
-  gap: 8px;
-}
-.start-link > .field {
-  flex: 1;
-}
-.field.is-wrong {
-  border-color: var(--warn);
-}
-.start-no-link {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-.github-code-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 16px;
-  padding: 24px;
-}
-.github-connect-code.is-over {
-  text-decoration: line-through;
-  color: var(--muted);
-}
-
-/* Lists of what is there, what needs the person and what can be chosen. */
-.set-up-note {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-}
-.set-up-note > :first-child {
-  flex: 1 1 260px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.set-up-list,
-.choice-rows {
+.setup-lines {
+  list-style: none;
   margin: 0;
   padding: 0;
-  list-style: none;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
 }
-.set-up-list > li,
-.choice-row {
+.setup-line {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 10px 16px;
-  border-bottom: 1px solid var(--line);
 }
-.set-up-list > li:last-child,
-.choice-row:last-child {
-  border-bottom: 0;
+.setup-line + .setup-line {
+  border-top: 1px solid var(--line);
 }
-.choice-row {
-  min-height: 44px;
-  box-sizing: border-box;
-  padding: 4px 16px;
-}
-.choice-row .grow {
+.setup-line-body {
+  flex: 1;
   min-width: 0;
+}
+.setup-line-state {
+  flex: none;
+  max-width: 45%;
+  text-align: right;
+  color: var(--muted);
   overflow-wrap: anywhere;
 }
-.choice-row > label {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  align-self: stretch;
-  cursor: pointer;
-}
-.choice-row > label input {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  accent-color: var(--accent);
-}
-.choice-row[data-picked] {
-  background: var(--accent-bg);
-}
-.choice-row:not(.is-off):not([data-picked]):hover {
-  background: var(--bg-hover);
-}
-/* No box to tick: the names stay in one line with those that have one. */
-.choice-row.is-off {
-  padding-left: 44px;
-}
-.choice-bar {
-  height: 12px;
-  border-radius: 2px;
-  background: var(--bg-selected);
-}
-.choice-owner {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 4px 16px;
-  margin-bottom: 8px;
-}
-.choice-owner h2 {
+.setup-line.is-problem .setup-line-state {
   color: var(--text);
 }
-.choice-owner h2 > span {
-  color: var(--muted);
-  font-weight: 400;
+/* One mark per line, the step cards' circle: ticked when ready, a quiet ring otherwise, warn only for a needed problem. */
+.setup-mark.is-ok {
+  border: 0;
+  background: var(--green-bg);
+  color: var(--green);
 }
-.choice-owner + p {
-  margin-bottom: 8px;
-}
-.choice-form {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.choice-form:empty {
-  display: none;
-}
-.choice-more summary {
-  cursor: pointer;
-  width: max-content;
-}
-.choice-more .connect-form {
-  padding-top: 12px;
-}
-.set-up-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.set-up-more {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  padding-top: 12px;
-}
-
-/* What Shellie does, a line each. */
-.set-up-list .grow {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  overflow-wrap: anywhere;
-}
-.set-up-list strong {
+.setup-mark.is-problem {
+  border: 0;
+  background: var(--warn-bg);
+  color: var(--warn);
   font-weight: 600;
 }
-.set-up-step {
+.page-body.computer-page {
+  gap: 16px;
+}
+/* Fixes: the line's button beside its state, what goes under its text (form, Other ways, download page). */
+.setup-line-fix {
+  display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 6px;
 }
-.set-up-step > .grow {
-  flex: 1 1 220px;
+.setup-other-ways {
+  margin-top: 4px;
 }
-.set-up-step progress {
-  width: 120px;
-  height: 8px;
-  margin-right: 8px;
-  accent-color: var(--accent);
+.setup-other-ways summary {
+  cursor: pointer;
+  color: var(--muted);
+  width: fit-content;
 }
-[data-state='run'] > .set-up-badge,
-[data-state='wait'] > .set-up-badge {
-  box-sizing: border-box;
-  background: none;
-  border: 2px solid var(--line-strong);
-}
-[data-state='run'] > .set-up-badge {
-  border-color: var(--accent);
-  border-right-color: transparent;
-  animation: set-up-turn 1s linear infinite;
-}
-@keyframes set-up-turn {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  [data-state='run'] > .set-up-badge {
-    animation: none;
-  }
-}
-.commands-list > div {
+.setup-identity {
   display: grid;
-  grid-template-columns: minmax(96px, max-content) 1fr auto;
-  align-items: start;
-  gap: 4px 16px;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 10px;
+  margin-top: 8px;
+  max-width: 420px;
 }
-.commands-list .repo-commands {
-  padding: 0;
+.setup-identity .btn {
+  grid-column: 2;
+  justify-self: start;
+}
+.setup-identity-error {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--red);
+}
+/* Set up everything: the button, then its confirmation in the same place. */
+.setup-everything {
+  display: flex;
+}
+.setup-everything-confirm {
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+.setup-everything-title {
+  margin: 0;
+  font-weight: 600;
+}
+.setup-everything-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
   gap: 4px;
+}
+.setup-everything-steps code,
+.setup-terminal-command {
+  font-family: var(--font-code);
+  overflow-wrap: anywhere;
+}
+.setup-everything-actions {
+  display: flex;
+  gap: 8px;
+}
+.setup-everything-confirm p {
+  margin: 0;
+}
+/* The terminal fixes run in, under the list: a bar with the command or how it ended, over the terminal. */
+.setup-terminal {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}
+.setup-terminal-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px 6px 16px;
+  background: var(--bg-card);
+}
+.setup-terminal-what {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.setup-terminal-view {
+  position: relative;
+  height: 320px;
+  max-height: 50vh;
+}
+.setup-everything-steps .checkbox {
+  display: inline-flex;
+  align-items: flex-start;
+}
+.setup-everything-steps .checkbox input {
+  margin-top: 2px;
 }

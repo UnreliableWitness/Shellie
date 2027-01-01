@@ -44,6 +44,8 @@ fragment boards on ProjectV2Connection { nodes { number id title closed fields(f
 type ConnectProbe = {
   /** A client for the token, to check it before a save. */
   client: GitHubClient;
+  /** The name and email of the account, to put on commits. */
+  person(): Promise<{ name: string; email: string }>;
   owners(): Promise<{
     login: string;
     owners: GithubOwner[];
@@ -119,6 +121,19 @@ export function connectProbe(
   const client = new GitHubClient(() => Promise.resolve(token), fetchImpl);
   return {
     client,
+    async person() {
+      const me = await client.rest<{
+        id: number;
+        login: string;
+        name?: string | null;
+        email?: string | null;
+      }>('GET', '/user');
+      return {
+        name: me.name?.trim() || me.login,
+        // Who hides their address gets the one GitHub gives them, which it knows a commit by.
+        email: me.email || `${me.id}+${me.login}@users.noreply.github.com`,
+      };
+    },
     async owners() {
       const me = await client.rest<{ login: string }>('GET', '/user');
       const owners: GithubOwner[] = [{ login: me.login, kind: 'user' }];

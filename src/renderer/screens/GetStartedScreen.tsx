@@ -11,6 +11,9 @@ import { andList } from '../../shared/text';
 import { api, saveSettings, tryInvoke } from '../api';
 import { pretick } from '../agentsPretick';
 import { defaultBrainAgent } from '../brainAgent';
+import { HowATaskGoes } from '../components/addProject/HowATaskGoes';
+import { SetUpPage } from '../components/addProject/SetUpPage';
+import { StartChoice } from '../components/addProject/StartChoice';
 import { ALL_HERE, fixText, unsureText } from '../components/setup/setupWords';
 import { useSetup } from '../components/setup/useSetup';
 import type { OnboardingStep } from '../components/ui/StepStrip';
@@ -20,15 +23,6 @@ import { useOnboardingSteps } from '../hooks/useOnboardingSteps';
 import { ONBOARDING_ORDER } from '../onboardingState';
 import { useStore } from '../store';
 import { track } from '../telemetry';
-
-// The art is picked later (tools/art/prompts.md); until the file exists there is no art box.
-const ART = Object.values(
-  import.meta.glob<string>('../../../assets/art/get-started.jpg', {
-    eager: true,
-    query: '?url',
-    import: 'default',
-  }),
-)[0];
 
 /** The tabs a new task opens, in a sentence. */
 function tabsLine(tabs: DefaultTerminals): string {
@@ -287,48 +281,6 @@ export function StepCards({ band }: { band?: boolean }) {
     );
   };
 
-  // Two ways in, while neither was started: a colleague's project (a link) or a new one (today's steps).
-  const twoWays =
-    !band &&
-    steps.connect === 'todo' &&
-    steps.repository === 'todo' &&
-    steps.brain === 'todo';
-  if (twoWays) {
-    const [first, ...rest] = keys;
-    return (
-      <div className="step-cards">
-        {card(first)}
-        <div className="step-ways">
-          <section aria-label="Join your team's project" className="step-card">
-            <div className="step-card-body">
-              <h3>Join your team&apos;s project</h3>
-              <p className="small muted">
-                A colleague sends you a link. Shellie sets up the project and
-                fetches its repositories.
-              </p>
-            </div>
-            <div className="step-card-actions">
-              <button
-                type="button"
-                className="btn"
-                onClick={() => go({ kind: 'brain-join', from: 'get-started' })}
-              >
-                Join
-              </button>
-            </div>
-          </section>
-          <div
-            className="step-way"
-            role="group"
-            aria-label="Start a new project"
-          >
-            <h3>Start a new project</h3>
-            {rest.map(card)}
-          </div>
-        </div>
-      </div>
-    );
-  }
   return (
     <div className={band ? 'step-cards in-band' : 'step-cards'}>
       {keys.map(card)}
@@ -356,21 +308,49 @@ export async function dismissOnboarding(
   return true;
 }
 
-function Art() {
-  const [failed, setFailed] = useState(false);
-  // No art yet (or it would not load): no box. An empty frame with a small icon read as something missing.
-  if (!ART || failed) return null;
+/** A new install: what Shellie is, and the one question setup starts with. */
+function Welcome({ onSkip }: { onSkip: () => void }) {
+  const [tour, setTour] = useState(false);
+  // This computer is looked at meanwhile: what it lacks is known by the time the project is set up.
+  useSetup({ run: true });
+  if (tour) return <HowATaskGoes onStart={() => setTour(false)} />;
   return (
-    <div className="get-started-art">
-      <img src={ART} alt="" onError={() => setFailed(true)} />
-    </div>
+    <SetUpPage
+      title="Welcome to Shellie"
+      sub="Your agents write the code. Shellie runs the project, and its brain remembers what your team learns."
+    >
+      <div>
+        <h2>Is your team already using Shellie?</h2>
+        <p className="muted">
+          Not sure? Ask a colleague, or sign in and let Shellie look.
+        </p>
+      </div>
+      <StartChoice from="get-started" />
+      <p className="muted">
+        First{' '}
+        <button type="button" className="link" onClick={() => setTour(true)}>
+          see how a task goes
+        </button>
+        , or{' '}
+        <button type="button" className="link" onClick={onSkip}>
+          skip this for now
+        </button>
+        .
+      </p>
+    </SetUpPage>
   );
 }
 
-/** First run: what Shellie is, and the setup steps. */
+/** First run: the question a new install starts with; who is half way in the steps goes on with them. */
 export function GetStartedScreen() {
   const go = useStore((s) => s.go);
   const notify = useStore((s) => s.notify);
+
+  const { steps } = useOnboardingSteps();
+  const fresh =
+    steps.connect === 'todo' &&
+    steps.repository === 'todo' &&
+    steps.brain === 'todo';
 
   useEffect(() => track('onboarding.shown'), []);
 
@@ -378,6 +358,7 @@ export function GetStartedScreen() {
     if (await dismissOnboarding(notify)) go({ kind: 'home' });
   };
 
+  if (fresh) return <Welcome onSkip={() => void skip()} />;
   return (
     <div className="page">
       <div className="page-body get-started">
@@ -397,7 +378,6 @@ export function GetStartedScreen() {
           </p>
         </div>
         <aside className="get-started-side">
-          <Art />
           <div className="card get-started-gets">
             <h3>What you get</h3>
             <ul>

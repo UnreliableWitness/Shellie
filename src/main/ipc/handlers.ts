@@ -931,6 +931,7 @@ export function createHandlers(s: Services): Handlers {
                 withConnection(auth.connectionId, () => p.probe.owners()),
               repositories: () => p.probe.repositories(),
               blocked: (orgs) => p.probe.blocked(orgs),
+              person: () => p.probe.person(),
               repository: (owner, name) => p.probe.repository(owner, name),
               brains: (owner, kind) => p.probe.brains(owner, kind),
             },

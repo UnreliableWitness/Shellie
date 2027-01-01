@@ -3,13 +3,18 @@ import { errorMessage } from '../../../shared/errors';
 import { isUnderWay } from '../../../shared/projectFetch';
 import type { Connection } from '../../../shared/types';
 import { api } from '../../api';
-import { useStore } from '../../store';
+import { AGENT_LABELS } from '../../../shared/agents';
+import { markAgentsChecked } from '../../agentsPretick';
+import { useStore, type Screen } from '../../store';
 import { ProjectMap } from '../projectMap/ProjectMap';
 import { CommandsCard } from './CommandsCard';
+import { AgentLines } from './AgentLines';
+import { asksOf, ComputerDone, ComputerLines } from './ComputerLines';
 import { useProjectBrain } from './projectBrain';
 import { SetUpPage } from './SetUpPage';
 import { rememberSetUp } from './settingUp';
 import { StepRow } from './StepRow';
+import { useComputer, type Computer } from './useComputer';
 import { useProjectHere, type Mine } from './useProjectHere';
 
 /** Cut off half way, where trying again has to get all of it once more; any other reason says itself what to do. */
@@ -39,6 +44,22 @@ function mapNote(r: Mine): string {
   return r.fetch?.state === 'fetching' && r.fetch.percent !== null
     ? `${r.fetch.percent}%`
     : 'waits';
+}
+
+/** What the page says under its title while something about this computer is asked or on its way; null otherwise. */
+function computerSub(c: Computer): string | null {
+  const { git, agent, later } = c;
+  const noAgent = agent.is === 'install' && agent.at === 'missing' && !later;
+  if (git === 'failed') return 'Git could not be installed.';
+  if (git === 'running' || git === 'queued')
+    return `Git is being installed.${noAgent ? ' You can choose your agent meanwhile.' : ''}`;
+  if (git !== 'ok' && git !== 'looking')
+    return noAgent
+      ? 'Two things are missing on this computer.'
+      : 'Git is missing on this computer.';
+  if (agent.is === 'install' && agent.id && agent.at === 'running')
+    return `${AGENT_LABELS[agent.id]} is being installed.`;
+  return asksOf(c) ? 'One thing needs you.' : null;
 }
 
 function Download({ connection, r }: { connection: Connection; r: Mine }) {
@@ -144,8 +165,12 @@ function Download({ connection, r }: { connection: Connection; r: Mine }) {
 export function SetUpProject({ connection }: { connection: Connection }) {
   const go = useStore((s) => s.go);
   const setConnectionId = useStore((s) => s.setConnectionId);
-  const { brain, again } = useProjectBrain(connection);
+  const computer = useComputer();
+  const { git } = computer;
+  const gitHere = git === 'ok';
+  const { brain, again } = useProjectBrain(connection, gitHere);
   const mine = useProjectHere(connection);
+  const [choosing, setChoosing] = useState(false);
   const [settled, setSettled] = useState<ReadonlySet<string>>(new Set());
   const [starts, setStarts] = useState<Record<string, string>>({});
   const [asks, setAsks] = useState(false);
@@ -155,45 +180,81 @@ export function SetUpProject({ connection }: { connection: Connection }) {
     rememberSetUp(id);
   }, [id, setConnectionId]);
 
+  // Without Git every download ended before it began: they start once it is there.
+  const held = useRef(false);
+  const waiting = mine.filter(missing).map((r) => r.identity);
+  const fetchHeld = useRef(waiting);
+  fetchHeld.current = waiting;
+  useEffect(() => {
+    if (git !== 'ok') {
+      if (git !== 'looking') held.current = true;
+      return;
+    }
+    if (!held.current) return;
+    held.current = false;
+    if (fetchHeld.current.length > 0)
+      void api()
+        .invoke('project:fetch', id, fetchHeld.current)
+        .catch(() => undefined);
+  }, [git, id]);
+
   const arrived = mine.filter((r) => r.repoId);
-  const lost = mine.filter(missing);
+  const lost = gitHere ? mine.filter(missing) : [];
+  const first = asksOf(computer);
   const busy = mine.filter(downloading);
   const canStart =
     brain.state !== 'making' &&
+    !first &&
     !asks &&
     arrived.some((r) => r.role === 'work') &&
     arrived.every((r) => settled.has(r.repoId!));
-  const sub = asks
-    ? 'One thing needs you.'
-    : lost.length > 0
-      ? canStart
-        ? `${lost.length > 1 ? 'Some repositories are not here' : lost[0].fetch ? 'One download stopped' : 'One repository is not here'}. You can start with the ${arrived.length === 1 ? 'other' : 'others'}.`
-        : 'One thing needs you.'
-      : canStart
-        ? busy.length > 0
-          ? 'You can start. The rest goes on by itself.'
-          : 'Everything is here. You can start.'
-        : busy.length > 0
-          ? 'Shellie is downloading. It may ask you one or two things after that.'
-          : arrived.length > 0 && !arrived.some((r) => r.role === 'work')
-            ? 'Everything is here.'
-            : 'This takes a moment.';
+  const sub =
+    computerSub(computer) ??
+    (asks
+      ? 'One thing needs you.'
+      : lost.length > 0
+        ? canStart
+          ? `${lost.length > 1 ? 'Some repositories are not here' : lost[0].fetch ? 'One download stopped' : 'One repository is not here'}. You can start with the ${arrived.length === 1 ? 'other' : 'others'}.`
+          : 'One thing needs you.'
+        : canStart
+          ? busy.length > 0
+            ? 'You can start. The rest goes on by itself.'
+            : 'Everything is here. You can start.'
+          : busy.length > 0
+            ? 'Shellie is downloading. It may ask you one or two things after that.'
+            : arrived.length > 0 && !arrived.some((r) => r.role === 'work')
+              ? 'Everything is here.'
+              : 'This takes a moment.');
+  const map = (
+    <ProjectMap
+      name={connection.project}
+      repositories={mine.map((r) => ({
+        name: r.name,
+        role: r.role,
+        note: gitHere || git === 'looking' ? mapNote(r) : 'waits for Git',
+        here: r.repoId !== null,
+      }))}
+    />
+  );
+  if (choosing)
+    return (
+      <AgentLines
+        computer={computer}
+        map={map}
+        onDone={() => setChoosing(false)}
+      />
+    );
+  const noGit = !gitHere && git !== 'looking';
+  const leave = (to: Screen) => {
+    void markAgentsChecked().catch(() => undefined);
+    go(to);
+  };
   return (
     <SetUpPage
       title={`Setting up ${connection.project}`}
       sub={<span role="status">{sub}</span>}
       at={1}
-      map={
-        <ProjectMap
-          name={connection.project}
-          repositories={mine.map((r) => ({
-            name: r.name,
-            role: r.role,
-            note: mapNote(r),
-            here: r.repoId !== null,
-          }))}
-        />
-      }
+      map={map}
       actions={
         <>
           {canStart && (
@@ -201,7 +262,7 @@ export function SetUpProject({ connection }: { connection: Connection }) {
               type="button"
               className="btn btn-primary"
               onClick={() =>
-                go({ kind: 'add-project', step: 'ready', project: id })
+                leave({ kind: 'add-project', step: 'ready', project: id })
               }
             >
               Go to your first task
@@ -212,18 +273,28 @@ export function SetUpProject({ connection }: { connection: Connection }) {
             className="btn"
             onClick={() => {
               rememberSetUp(null);
-              go({ kind: 'project' });
+              leave({ kind: 'project' });
             }}
           >
             Look around first
           </button>
-          {busy.length > 0 && !canStart && (
+          {noGit && (
+            <span className="muted">
+              Your project is saved. The rest starts as soon as Git is here.
+            </span>
+          )}
+          {!noGit && busy.length > 0 && !canStart && (
             <span className="muted">The downloads go on when you leave.</span>
           )}
         </>
       }
     >
-      {brain.state !== 'making' && (
+      <ComputerLines
+        computer={computer}
+        connectionId={id}
+        onChoose={() => setChoosing(true)}
+      />
+      {brain.state !== 'making' && !first && (
         <CommandsCard
           repositories={arrived.map((r) => ({
             repoId: r.repoId!,
@@ -240,47 +311,66 @@ export function SetUpProject({ connection }: { connection: Connection }) {
           }}
         />
       )}
-      <ul className="card set-up-list" aria-label="What Shellie does">
-        {brain.state === 'failed' ? (
-          <StepRow
-            state="ask"
-            title="The project’s brain was not made"
-            detail={`${brain.why} You can go on, and try again later.`}
-          >
-            <button type="button" className="btn" onClick={again}>
-              Try again
-            </button>
-          </StepRow>
-        ) : (
-          <StepRow
-            state={brain.state === 'made' ? 'done' : 'run'}
-            title={
-              brain.state === 'made'
-                ? 'Project and brain made'
-                : 'Making the project’s brain…'
-            }
-          />
-        )}
-        {/* What needs the person first. */}
-        {[...lost, ...mine.filter((r) => !missing(r))].map((r) =>
-          r.repoId ? (
+      {noGit ? (
+        <section className="set-up-then">
+          <h2 id="set-up-then">Then Shellie does this</h2>
+          <ul className="card set-up-list" aria-labelledby="set-up-then">
+            <StepRow state="wait" title="The brain is made" />
+            {mine.map((r) => (
+              <StepRow
+                key={r.name}
+                state={r.repoId ? 'done' : 'wait'}
+                title={
+                  r.repoId ? `${r.name} is here` : `${r.name} is downloaded`
+                }
+              />
+            ))}
+          </ul>
+        </section>
+      ) : (
+        <ul className="card set-up-list" aria-label="What Shellie does">
+          {brain.state === 'failed' ? (
             <StepRow
-              key={r.name}
-              state="done"
-              title={`${r.name} is here`}
-              detail={
-                starts[r.repoId]
-                  ? `Each task starts with ${starts[r.repoId]}`
-                  : r.fetch?.state === 'done'
-                    ? r.fetch.note
-                    : undefined
+              state="ask"
+              title="The project’s brain was not made"
+              detail={`${brain.why} You can go on, and try again later.`}
+            >
+              <button type="button" className="btn" onClick={again}>
+                Try again
+              </button>
+            </StepRow>
+          ) : (
+            <StepRow
+              state={brain.state === 'made' ? 'done' : 'run'}
+              title={
+                brain.state === 'made'
+                  ? 'Project and brain made'
+                  : 'Making the project’s brain…'
               }
             />
-          ) : (
-            <Download key={r.name} connection={connection} r={r} />
-          ),
-        )}
-      </ul>
+          )}
+          {/* What needs the person first. */}
+          {[...lost, ...mine.filter((r) => !missing(r))].map((r) =>
+            r.repoId ? (
+              <StepRow
+                key={r.name}
+                state="done"
+                title={`${r.name} is here`}
+                detail={
+                  starts[r.repoId]
+                    ? `Each task starts with ${starts[r.repoId]}`
+                    : r.fetch?.state === 'done'
+                      ? r.fetch.note
+                      : undefined
+                }
+              />
+            ) : (
+              <Download key={r.name} connection={connection} r={r} />
+            ),
+          )}
+          <ComputerDone computer={computer} />
+        </ul>
+      )}
     </SetUpPage>
   );
 }

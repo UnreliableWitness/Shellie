@@ -41,8 +41,11 @@ export type BrainStep =
   | { state: 'made'; brainId: string }
   | { state: 'failed'; why: string };
 
-/** Makes the project's brain when it has none, and says how that goes. */
-export function useProjectBrain(connection: Connection): {
+/** Makes the project's brain when it has none, once `ready` (it needs Git), and says how that goes. */
+export function useProjectBrain(
+  connection: Connection,
+  ready: boolean,
+): {
   brain: BrainStep;
   again: () => void;
 } {
@@ -60,10 +63,10 @@ export function useProjectBrain(connection: Connection): {
   }, []);
   useEffect(() => {
     live.current = true;
-    again();
+    if (ready) again();
     return () => {
       live.current = false;
     };
-  }, [again, connection.id]);
+  }, [again, ready, connection.id]);
   return { brain, again };
 }
