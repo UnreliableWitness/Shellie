@@ -24,6 +24,3 @@ export function useColorScheme(): ColorScheme {
 export const reducedMotion = (): boolean =>
   typeof window.matchMedia === 'function' &&
   window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-/** The Monaco theme for a scheme (defined in review/monacoSetup.ts). */
-export const monacoTheme = (s: ColorScheme) => `shellie-${s}`;

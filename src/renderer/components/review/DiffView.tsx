@@ -7,11 +7,7 @@ import type { ReviewSide } from '../../../shared/review';
 import { loadMonaco } from '../../review/loadMonaco';
 import { type LineChange, mapOriginalLine } from '../../review/mapOriginalLine';
 import { errorMessage } from '../../../shared/errors';
-import {
-  currentColorScheme,
-  monacoTheme,
-  useColorScheme,
-} from '../../colorScheme';
+import { currentPaint, monacoTheme, usePaint } from '../../look';
 
 export type DiffZone = {
   id: string;
@@ -69,7 +65,7 @@ const SHIELD = [
 ];
 
 export function DiffView(p: Props) {
-  const scheme = useColorScheme();
+  const paint = usePaint();
   const host = useRef<HTMLDivElement>(null);
   const latest = useRef(p);
   latest.current = p;
@@ -102,8 +98,8 @@ export function DiffView(p: Props) {
 
   // Monaco themes are global: one call re-colours every editor.
   useEffect(() => {
-    m?.editor.setTheme(monacoTheme(scheme));
-  }, [m, scheme]);
+    m?.editor.setTheme(monacoTheme(paint));
+  }, [m, paint]);
 
   useEffect(() => {
     if (!m || !host.current) return;
@@ -111,7 +107,7 @@ export function DiffView(p: Props) {
       .getPropertyValue('--font-code')
       .trim();
     const d = m.editor.createDiffEditor(host.current, {
-      theme: monacoTheme(currentColorScheme()),
+      theme: monacoTheme(currentPaint()),
       readOnly: true,
       originalEditable: false,
       domReadOnly: true,

@@ -116,6 +116,23 @@
   flex: none;
 }
 
+/* The area on screen, as a field of colour; Classic has none. */
+:root:not([data-look='classic']) [data-area='work'] {
+  --field: var(--area-work);
+}
+:root:not([data-look='classic']) [data-area='sprint'] {
+  --field: var(--area-sprint);
+}
+:root:not([data-look='classic']) [data-area='brain'] {
+  --field: var(--area-brain);
+}
+:root:not([data-look='classic']) [data-area='bots'] {
+  --field: var(--area-bots);
+}
+:root:not([data-look='classic']) [data-area='cost'] {
+  --field: var(--area-cost);
+}
+
 /* Left nav */
 .leftnav {
   width: 240px;
@@ -226,9 +243,9 @@ button.projecttile:hover {
 .navitem {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   height: 36px;
-  padding: 0 14px;
+  padding: 0 12px;
   border: 0;
   background: none;
   color: var(--text);
@@ -243,8 +260,17 @@ button.projecttile:hover {
   background: var(--bg-hover);
 }
 .navitem[aria-current='page'] {
-  background: var(--bg-selected);
+  background: var(--field, var(--bg-selected));
   font-weight: 600;
+}
+/* On a page of an area the selected item has that area's colour (area.ts), and needs no bar at its left. */
+:root:not([data-look='classic']) [data-area] .navitem[aria-current='page'] {
+  color: var(--on-area);
+}
+:root:not([data-look='classic'])
+  [data-area]
+  .navitem[aria-current='page']::before {
+  display: none;
 }
 .navitem[aria-current='page']::before,
 .navrow[data-current='true']::before,

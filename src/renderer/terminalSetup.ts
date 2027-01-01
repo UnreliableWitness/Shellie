@@ -2,7 +2,8 @@ import type { ITerminalOptions, Terminal } from '@xterm/xterm';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { api } from './api';
-import { currentColorScheme, onColorSchemeChange } from './colorScheme';
+import { currentColorScheme } from './colorScheme';
+import { currentPaint, onPaintChange } from './look';
 import type { ColorScheme } from '../shared/theme';
 import { MIN_CONTRAST, terminalTheme } from './terminalTheme';
 
@@ -18,7 +19,7 @@ export function terminalOptions(windowsBuild: number | null): ITerminalOptions {
   return {
     fontFamily: TERMINAL_FONT,
     fontSize: FONT_SIZE,
-    theme: terminalTheme(currentColorScheme()),
+    theme: terminalTheme(currentPaint()),
     minimumContrastRatio: MIN_CONTRAST[currentColorScheme()],
     cursorBlink: true,
     scrollback: 5000,
@@ -35,16 +36,20 @@ export function terminalOptions(windowsBuild: number | null): ITerminalOptions {
 }
 
 /**
- * Re-colours the terminal whenever the colour scheme changes, then calls `changed` (TerminalView tells the program,
- * see TerminalManager.reportScheme); returns the unsubscribe.
+ * Re-colours the terminal whenever the look or the colour scheme changes. Only for another scheme does it then call
+ * `changed` (TerminalView tells the program, see TerminalManager.reportScheme); returns the unsubscribe.
  */
 export function followColorScheme(
   t: Pick<Terminal, 'options'>,
   changed?: (s: ColorScheme) => void,
 ): () => void {
-  return onColorSchemeChange((s) => {
-    t.options.theme = terminalTheme(s);
+  let was = currentColorScheme();
+  return onPaintChange(() => {
+    const s = currentColorScheme();
+    t.options.theme = terminalTheme(currentPaint());
     t.options.minimumContrastRatio = MIN_CONTRAST[s];
+    if (s === was) return;
+    was = s;
     changed?.(s);
   });
 }

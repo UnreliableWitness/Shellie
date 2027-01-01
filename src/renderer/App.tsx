@@ -4,6 +4,8 @@ import { firstAgentAdded } from './components/agents/firstAgentAdded';
 import { addsFromList } from './components/setup/useSetupFix';
 import { useEffect } from 'react';
 import { api } from './api';
+import { areaOf } from './area';
+import { setLook } from './look';
 import { CommandPalette } from './components/CommandPalette';
 import { Notices } from './components/Notices';
 import { PlaceCommands } from './components/PlaceCommands';
@@ -198,10 +200,11 @@ export function Shell() {
     ),
   );
   useShortcuts();
+  const area = useStore((s) => areaOf(s.screen.kind));
   return (
     <div className={inFocus ? 'app in-focus' : 'app'}>
       <NeedsProvider>
-        <div className="shell">
+        <div className="shell" data-area={area ?? undefined}>
           {(!inFocus || navCollapsed) && <TaskNav />}
           <main className="content">
             {!taskBar && <div className="titlestrip" />}
@@ -263,6 +266,10 @@ export function App() {
   const setConnections = useStore((s) => s.setConnections);
   const notify = useStore((s) => s.notify);
   const go = useStore((s) => s.go);
+  const look = useStore((s) => s.settings?.look);
+  useEffect(() => {
+    if (look) setLook(look);
+  }, [look]);
   useTimeFocus();
   useAttention();
   useReadingFeed();

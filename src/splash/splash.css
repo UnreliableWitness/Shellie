@@ -1,6 +1,33 @@
-/* ADO-style splash: chrome background, the app icon, a thin indeterminate bar and the real boot step. */
+/* The splash: chrome background, the app icon, a thin indeterminate bar and the real boot step. */
 :root {
   color-scheme: light dark;
+  --sp-bg: #12151b;
+  --sp-text: #f3f5f8;
+  --sp-muted: #a3adbd;
+  --sp-disabled: #6d7686;
+  --sp-track: #2c313c;
+  --sp-accent: #6cb6ff;
+  --sp-red: #ff7b72;
+  --sp-red-bg: rgba(255, 123, 114, 0.12);
+  --sp-line-strong: #465062;
+  --sp-card: #1f232c;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --sp-bg: #eceff3;
+    --sp-accent: #1766b8;
+    --sp-text: #12151b;
+    --sp-muted: #4f5868;
+    --sp-disabled: #8b94a5;
+    --sp-track: #d3d9e2;
+    --sp-red: #b3261e;
+    --sp-red-bg: rgba(179, 38, 30, 0.08);
+    --sp-line-strong: #b9c1cd;
+    --sp-card: #ffffff;
+  }
+}
+/* The Classic look; its dark block outranks the light one above, so it sets all of them in both. */
+:root[data-look='classic'] {
   --sp-bg: #1b1a19;
   --sp-text: rgba(255, 255, 255, 0.9);
   --sp-muted: rgba(255, 255, 255, 0.55);
@@ -13,7 +40,7 @@
   --sp-card: #252423;
 }
 @media (prefers-color-scheme: light) {
-  :root {
+  :root[data-look='classic'] {
     --sp-bg: #f3f2f1;
     --sp-text: rgba(0, 0, 0, 0.9);
     --sp-muted: rgba(0, 0, 0, 0.55);

@@ -1,6 +1,8 @@
 import { Dismiss12Regular } from '@fluentui/react-icons';
 import { type ReactNode, useState } from 'react';
 import { foldNeeds, type NeedKind, type NeedRow } from '../../home/needsYou';
+import { thingOfNeed } from '../../home/needThing';
+import { ThingTile } from '../ui';
 import { plural } from '../../../shared/text';
 
 const KIND: Record<NeedKind, string> = {
@@ -85,7 +87,10 @@ export function NeedsList({
             return (
               <li key={r.key} className={`home-need is-${r.kind}`}>
                 <div className="home-need-row">
-                  <span className="home-need-kind small">{KIND[r.kind]}</span>
+                  <span className="home-need-kind small">
+                    <ThingTile thing={thingOfNeed(r.kind)} size={20} />
+                    {KIND[r.kind]}
+                  </span>
                   <span className="home-need-text">
                     {r.text}
                     {r.holds !== null && (

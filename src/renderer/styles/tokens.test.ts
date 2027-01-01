@@ -155,7 +155,14 @@ describe('status washes', () => {
         ['--red', '--red-bg'],
         ['--green', '--green-bg'],
       ].flatMap(([fg, wash]) =>
-        ['--bg-card', '--bg-page'].map((ground) => [name, fg, wash, ground]),
+        ['--bg-card', '--bg-page'].map(
+          (ground): [SetName, string, string, string] => [
+            name,
+            fg,
+            wash,
+            ground,
+          ],
+        ),
       ),
     ),
   )('%s: %s on %s over %s is at least 4.5:1', (name, fg, wash, ground) => {

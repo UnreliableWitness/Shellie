@@ -20,6 +20,9 @@
 @import './ask.css';
 @import './palette.css';
 @import './setup.css';
+@import './look-preview.css';
+/* Last: Loud changes what the sheets above set. */
+@import './look-loud.css';
 
 * {
   box-sizing: border-box;

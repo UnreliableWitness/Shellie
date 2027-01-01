@@ -2,26 +2,17 @@ import { openAddProject } from '../openAddProject';
 import {
   Add16Regular,
   Add20Regular,
-  Alert20Regular,
-  ArrowSprint20Regular,
   MoreHorizontal20Regular,
-  Bot20Regular,
-  Brain20Regular,
   CheckmarkCircle12Filled,
   CheckmarkCircle16Regular,
   ChevronDown12Regular,
   ChevronRight12Regular,
   Delete16Regular,
   Document16Regular,
-  Home20Regular,
-  TaskListSquareLtr20Regular,
   Open16Regular,
-  ChatSparkle20Regular,
-  WeatherMoon20Regular,
   PanelLeftContract20Regular,
   PanelLeftExpand20Regular,
   Search16Regular,
-  Settings20Regular,
 } from '@fluentui/react-icons';
 import {
   type KeyboardEvent,
@@ -62,7 +53,7 @@ import {
   rowTitle,
   taskMark,
 } from '../taskMark';
-import { navNeeds, type NeedKind } from '../home/needsYou';
+import { navNeeds } from '../home/needsYou';
 import { useNeedAct } from '../home/useNeedAct';
 import { useNeeds } from '../home/useNeeds';
 import { track } from '../telemetry';
@@ -75,7 +66,8 @@ import { useBots } from './bots/useBots';
 import { usePlaceCommands } from './PlaceCommands';
 import { railTag } from './railTag';
 import { useNarrowWindow } from '../hooks/useNarrowWindow';
-import { modKey, WorkItemTypeIcon } from './ui';
+import { thingOfNeed } from '../home/needThing';
+import { modKey, ThingTile, WorkItemTypeIcon } from './ui';
 import { hasSprints, onTracker } from '../../shared/trackers';
 
 const AVATAR = ['#0078d4', '#8764b8', '#038387', '#ca5010', '#498205'];
@@ -527,7 +519,7 @@ function BotsItem({ rail }: { rail: boolean }) {
   const mark = navMark(useBots());
   return (
     <NavItem
-      icon={<Bot20Regular aria-hidden="true" />}
+      icon={<ThingTile thing="bots" />}
       label="Bots"
       rail={rail}
       current={kind === 'bots' || kind.startsWith('bot-') || kind === 'bot'}
@@ -728,17 +720,6 @@ function NavResize({
   );
 }
 
-/** The icon of a kind of row; a bell for the others. */
-const NEED_ICON: Partial<Record<NeedKind, ReactNode>> = {
-  dream: <WeatherMoon20Regular aria-hidden="true" />,
-  answer: <ChatSparkle20Regular aria-hidden="true" />,
-  bot: <Bot20Regular aria-hidden="true" />,
-  conflict: <Brain20Regular aria-hidden="true" />,
-  proposal: <Brain20Regular aria-hidden="true" />,
-  structure: <Brain20Regular aria-hidden="true" />,
-  links: <Brain20Regular aria-hidden="true" />,
-};
-
 export function TaskNav() {
   const tasks = useStore((s) => s.tasks);
   const repos = useStore((s) => s.repos);
@@ -828,7 +809,7 @@ export function TaskNav() {
         )}
       </button>
       <NavItem
-        icon={<TaskListSquareLtr20Regular aria-hidden="true" />}
+        icon={<ThingTile thing="work" />}
         label="My work"
         rail={rail}
         current={screen.kind === 'home'}
@@ -853,7 +834,7 @@ export function TaskNav() {
       )}
       {connection && (
         <NavItem
-          icon={<Home20Regular aria-hidden="true" />}
+          icon={<ThingTile thing="home" />}
           label="Home"
           rail={rail}
           current={screen.kind === 'project'}
@@ -864,7 +845,7 @@ export function TaskNav() {
         />
       )}
       <NavItem
-        icon={<ArrowSprint20Regular aria-hidden="true" />}
+        icon={<ThingTile thing="sprint" />}
         // A GitHub project whose board has no sprints: its page lists the open issues.
         label={connection && !hasSprints(connection) ? 'Issues' : 'Sprint'}
         rail={rail}
@@ -875,7 +856,7 @@ export function TaskNav() {
       {brains.map((b) => (
         <NavItem
           key={b.id}
-          icon={<Brain20Regular aria-hidden="true" />}
+          icon={<ThingTile thing="brain" />}
           label={b.name}
           rail={rail}
           current={screen.kind === 'brain' && screen.brainId === b.id}
@@ -946,9 +927,7 @@ export function TaskNav() {
             {needs.shown.map((r) => (
               <NavItem
                 key={r.key}
-                icon={
-                  NEED_ICON[r.kind] ?? <Alert20Regular aria-hidden="true" />
-                }
+                icon={<ThingTile thing={thingOfNeed(r.kind)} />}
                 label={r.text}
                 rail={rail}
                 current={false}
@@ -985,7 +964,7 @@ export function TaskNav() {
       <div className="leftnav-foot">
         <NavBudgets rail={rail} />
         <NavItem
-          icon={<Settings20Regular aria-hidden="true" />}
+          icon={<ThingTile thing="settings" />}
           label="Settings"
           rail={rail}
           current={screen.kind === 'settings'}

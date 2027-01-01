@@ -1,0 +1,30 @@
+/*
+ * The Loud look (docs/style.md): Calm, with a field in the area's colour behind each page's title, and titles in a code
+ * font. The tokens are set again for what is inside the field, so its text and lines read on that colour.
+ */
+:root[data-look='loud'] .pagehead {
+  --text: var(--on-area);
+  --muted: var(--on-area-soft);
+  --link: var(--on-area);
+  --line-strong: color-mix(in srgb, var(--on-area) 45%, transparent);
+  padding-top: 20px;
+  margin-bottom: 4px;
+  border-bottom: 0;
+  background: var(--field, var(--area-none));
+  color: var(--text);
+}
+/* Without tabs nothing ends the field, so it gets the room it has at its top. */
+:root[data-look='loud'] .pagehead:not(:has(> .pagehead-bar)) {
+  padding-bottom: 12px;
+}
+:root[data-look='loud'] .pagehead h1 {
+  font-family: 'Geist Mono', var(--font-code);
+  font-size: 26px;
+  line-height: 32px;
+  letter-spacing: -0.05em;
+}
+:root[data-look='loud'] .pagehead .pivot[aria-selected='true']::after,
+:root[data-look='loud'] .pagehead .pivot[aria-pressed='true']::after {
+  height: 4px;
+  background: var(--on-area);
+}

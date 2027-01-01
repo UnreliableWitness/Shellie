@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { app, BrowserWindow, type NativeImage } from 'electron';
+import type { Look } from '../shared/look';
 import type { ColorScheme } from '../shared/theme';
 import { sleep } from './async';
 import { splashBackground } from './windowChrome';
@@ -131,6 +132,7 @@ const ERR_ABORTED = -3;
 export function createSplashWindow(
   icon: NativeImage | undefined,
   scheme: ColorScheme,
+  look: Look,
 ): BrowserWindow {
   const win = new BrowserWindow({
     width: 480,
@@ -140,7 +142,7 @@ export function createSplashWindow(
     center: true,
     show: false,
     alwaysOnTop: false,
-    backgroundColor: splashBackground(scheme),
+    backgroundColor: splashBackground(scheme, look),
     title: 'Shellie',
     ...(icon ? { icon } : {}),
     skipTaskbar: false,
@@ -159,7 +161,7 @@ export function createSplashWindow(
     if (isMainFrame && code !== ERR_ABORTED) drop();
   });
   win.webContents.on('render-process-gone', drop);
-  const hash = `v=${encodeURIComponent(app.getVersion())}`;
+  const hash = `v=${encodeURIComponent(app.getVersion())}&look=${look}`;
   const loading = SPLASH_WINDOW_VITE_DEV_SERVER_URL
     ? win.loadURL(`${SPLASH_WINDOW_VITE_DEV_SERVER_URL}/splash.html#${hash}`)
     : win.loadFile(

@@ -548,6 +548,8 @@ export type Services = {
   terminalFailures?: Pick<TerminalFailures, 'get' | 'clear' | 'spawnFailed'>;
   /** Sets nativeTheme.themeSource (main); absent in tests that don't care. */
   applyTheme?: (theme: ThemeChoice) => void;
+  /** Gives the window the colours of the look in the settings (main); absent in tests that don't care. */
+  applyLook?: () => void;
   appVersion: string;
   /** Windows OS build number (e.g. 22631), null elsewhere. */
   windowsBuild?: number | null;
@@ -4603,6 +4605,7 @@ export function createHandlers(s: Services): Handlers {
       const saved = await s.settings.save(next);
       const changed = changedKeys(before, saved);
       if (saved.theme !== before.theme) s.applyTheme?.(saved.theme);
+      if (saved.look !== before.look) s.applyLook?.();
       // Turning telemetry off is the one change that is not reported.
       if (changed.length > 0 && saved.sendTelemetry)
         tel.event('settings.changed', { keys: changed.join(',') });

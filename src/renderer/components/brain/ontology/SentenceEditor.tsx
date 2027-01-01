@@ -1,7 +1,7 @@
 import type * as Monaco from 'monaco-editor';
 import { useEffect, useRef, useState } from 'react';
 import type { SentenceProblem } from '../../../../shared/ontologySentences';
-import { monacoTheme, useColorScheme } from '../../../colorScheme';
+import { monacoTheme, usePaint } from '../../../look';
 import { loadMonaco } from '../../../review/loadMonaco';
 
 /**
@@ -29,7 +29,7 @@ export function SentenceEditor({
   const [m, setM] = useState<typeof Monaco | null>(null);
   const editor = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
   const host = useRef<HTMLDivElement>(null);
-  const scheme = useColorScheme();
+  const paint = usePaint();
   const latest = useRef({ value, onChange });
   latest.current = { value, onChange };
 
@@ -49,7 +49,7 @@ export function SentenceEditor({
     const e = m.editor.create(host.current, {
       value: latest.current.value,
       language,
-      theme: monacoTheme(scheme),
+      theme: monacoTheme(paint),
       readOnly,
       wordWrap: 'on',
       minimap: { enabled: false },
@@ -76,8 +76,8 @@ export function SentenceEditor({
   }, [m]);
 
   useEffect(() => {
-    m?.editor.setTheme(monacoTheme(scheme));
-  }, [m, scheme]);
+    m?.editor.setTheme(monacoTheme(paint));
+  }, [m, paint]);
   useEffect(() => {
     editor.current?.updateOptions({ readOnly });
   }, [m, readOnly]);

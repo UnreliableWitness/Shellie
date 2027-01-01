@@ -23,6 +23,7 @@ const base: AppSettings = {
   teamsSharing: false,
   shareTasks: false,
   theme: 'system',
+  look: 'calm',
   claudeBudget: { monthlyEur: null, monthStartDay: 1, alerts: alertsOn },
   copilotBudget: { monthlyEur: null, monthStartDay: 1, alerts: alertsOn },
   openaiBudget: { monthlyEur: null, monthStartDay: 1, alerts: alertsOn },

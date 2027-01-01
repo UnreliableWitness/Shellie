@@ -535,6 +535,7 @@ describe('SettingsScreen', () => {
       teamsSharing: false,
       shareTasks: false,
       theme: 'light',
+      look: 'calm',
       claudeBudget: {
         monthlyEur: null,
         monthStartDay: 1,
@@ -614,6 +615,7 @@ describe('SettingsScreen', () => {
       teamsSharing: false,
       shareTasks: false,
       theme: 'system',
+      look: 'calm',
       claudeBudget: {
         monthlyEur: null,
         monthStartDay: 1,
@@ -671,6 +673,7 @@ describe('SettingsScreen', () => {
       teamsSharing: false,
       shareTasks: false,
       theme: 'system',
+      look: 'calm',
       claudeBudget: {
         monthlyEur: null,
         monthStartDay: 1,
@@ -751,6 +754,7 @@ describe('SettingsScreen', () => {
       teamsSharing: false,
       shareTasks: false,
       theme: 'system',
+      look: 'calm',
       claudeBudget: {
         monthlyEur: null,
         monthStartDay: 1,

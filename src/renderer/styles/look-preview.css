@@ -1,0 +1,145 @@
+/* Settings › Appearance › Look: a small drawing of a page in each look, in that look's colours whatever look is on. */
+.looks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.look {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 184px;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  cursor: pointer;
+}
+.look:hover {
+  background: var(--bg-hover);
+}
+.look:has(:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.look:has(:focus-visible) {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+.look input {
+  position: absolute;
+  opacity: 0;
+}
+.look-name {
+  margin-top: 8px;
+  font-weight: 600;
+}
+.look-says {
+  color: var(--muted);
+  font-size: 12px;
+}
+.look-pic {
+  --p-page: #171a21;
+  --p-nav: #12151b;
+  --p-card: #2b303b;
+  --p-line: #6d7686;
+  --p-title: #f3f5f8;
+  --p-field: #173f6b;
+  --p-accent: #6cb6ff;
+  --p-radius: 4px;
+  display: flex;
+  height: 96px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--p-page);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.look-pic[data-pic='classic'] {
+  --p-page: #201f1e;
+  --p-nav: #1b1a19;
+  --p-card: #323130;
+  --p-line: #797775;
+  --p-title: #e8e8e8;
+  --p-field: #323130;
+  --p-accent: #0078d4;
+  --p-radius: 1px;
+}
+@media (prefers-color-scheme: light) {
+  .look-pic {
+    --p-page: #f7f8fa;
+    --p-nav: #e2e6ec;
+    --p-card: #ffffff;
+    --p-line: #a3adbd;
+    --p-title: #12151b;
+    --p-field: #6cb6ff;
+    --p-accent: #1766b8;
+  }
+  .look-pic[data-pic='classic'] {
+    --p-page: #faf9f8;
+    --p-nav: #edebe9;
+    --p-card: #ffffff;
+    --p-line: #b3b0ad;
+    --p-title: #1b1a19;
+    --p-field: #d2d0ce;
+    --p-accent: #0078d4;
+  }
+}
+.look-pic i,
+.look-pic b,
+.look-pic em {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--p-line);
+}
+.look-pic-nav {
+  display: grid;
+  flex: 0 0 44px;
+  align-content: start;
+  gap: 6px;
+  padding: 10px 0;
+  background: var(--p-nav);
+}
+.look-pic-nav i {
+  margin: 4px 8px;
+}
+.look-pic-nav i:first-child {
+  height: 12px;
+  margin: 0;
+  border-radius: 0;
+  background: var(--p-field);
+}
+.look-pic-page {
+  flex: 1;
+  min-width: 0;
+}
+.look-pic-page > b {
+  width: 48px;
+  height: 6px;
+  margin: 10px 10px 8px;
+  background: var(--p-title);
+}
+.look-pic[data-pic='loud'] .look-pic-page > b {
+  width: auto;
+  height: 26px;
+  margin: 0 0 8px;
+  border: 10px solid var(--p-field);
+  border-right-width: 78px;
+  border-radius: 0;
+}
+.look-pic-page > span {
+  display: grid;
+  gap: 8px;
+  margin: 0 10px;
+  padding: 9px;
+  border-radius: var(--p-radius);
+  background: var(--p-card);
+}
+.look-pic-page i:nth-child(2) {
+  width: 60%;
+}
+.look-pic-page em {
+  width: 30px;
+  height: 11px;
+  border-radius: var(--p-radius);
+  background: var(--p-accent);
+}

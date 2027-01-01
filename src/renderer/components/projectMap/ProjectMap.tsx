@@ -2,7 +2,8 @@
 import type { RepositoryRole } from '../../../shared/projectPages';
 import { andList } from '../../../shared/text';
 import { MAP_PLACES, MAP_WIDTH, mapLayout, type Place } from './layout';
-import { GREY, Link, Room, Stroke, Tile } from './symbols';
+import { GREY, Stroke } from '../ui/tileParts';
+import { Link, Room, Tile } from './symbols';
 
 export type MapRepository = {
   name: string;

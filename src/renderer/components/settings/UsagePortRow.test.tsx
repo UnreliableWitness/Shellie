@@ -17,6 +17,7 @@ const settings = {
   teamsSharing: false,
   shareTasks: false,
   theme: 'system' as const,
+  look: 'calm' as const,
   claudeBudget: {
     monthlyEur: null,
     monthStartDay: 1,
@@ -120,6 +121,7 @@ describe('UsagePortRow', () => {
       teamsSharing: false,
       shareTasks: false,
       theme: 'system',
+      look: 'calm',
       claudeBudget: {
         monthlyEur: null,
         monthStartDay: 1,

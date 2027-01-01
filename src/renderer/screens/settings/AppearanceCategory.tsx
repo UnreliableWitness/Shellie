@@ -1,5 +1,7 @@
+import { DEFAULT_LOOK, type Look } from '../../../shared/look';
 import type { ThemeChoice } from '../../../shared/theme';
 import { saveSettings, tryInvoke } from '../../api';
+import { LookPicker } from '../../components/settings/LookPicker';
 import {
   SettingRow,
   SettingsCategory,
@@ -7,12 +9,14 @@ import {
 import { SwitchRow } from '../../components/settings/SwitchRow';
 import { useStore } from '../../store';
 
-/** User › Appearance: the theme and the splash, each saved at once. */
+/** User › Appearance: the theme, the look and the splash, each saved at once. */
 export function AppearanceCategory() {
   const notify = useStore((s) => s.notify);
   const settings = useStore((s) => s.settings);
   const save = (theme: ThemeChoice) =>
     void tryInvoke(() => saveSettings({ theme }), notify);
+  const saveLook = (look: Look) =>
+    void tryInvoke(() => saveSettings({ look }), notify);
   return (
     <SettingsCategory id="appearance" title="Appearance">
       <SettingRow
@@ -35,6 +39,21 @@ export function AppearanceCategory() {
           <option value="light">Light</option>
           <option value="dark">Dark</option>
         </select>
+      </SettingRow>
+      <SettingRow
+        id="user-appearance-look"
+        category="Appearance"
+        title="Look"
+        description="The colours and shapes of Shellie. Each look has a light and a dark side."
+        keywords={['Calm', 'Loud', 'Classic', 'colour', 'color', 'style']}
+        modified={(settings?.look ?? DEFAULT_LOOK) !== DEFAULT_LOOK}
+        onReset={() => saveLook(DEFAULT_LOOK)}
+      >
+        <LookPicker
+          value={settings?.look ?? DEFAULT_LOOK}
+          disabled={!settings}
+          onPick={saveLook}
+        />
       </SettingRow>
       <SwitchRow
         setting="showSplash"
