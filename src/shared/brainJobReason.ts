@@ -3,7 +3,8 @@
  * (`brainJobReason` in src/main/brain/jobReason.ts); the window turns it into words here and never reads the job's
  * raw error to decide. The raw error stays on the job for Activity's details.
  */
-import type { BrainAgent, BrainJob } from './brain';
+import { whyNoCodex } from './agents';
+import { BRAIN_AGENT_LABELS, type BrainAgent, type BrainJob } from './brain';
 import type { SetupReport } from './setup';
 
 export const BRAIN_JOB_REASONS = [
@@ -25,15 +26,6 @@ type JobReasonWords = {
   fixes: JobReasonFix[];
   /** The raw error helps here: Activity shows it under Details, and other screens point there. */
   details: boolean;
-};
-
-/** Codex has its words before a brain can be set to it. */
-type Agent = BrainAgent | 'codex';
-
-const NAME: Record<Agent, string> = {
-  claude: 'Claude Code',
-  opencode: 'OpenCode',
-  codex: 'Codex',
 };
 
 /** Shellie's own sentence for an agent that is here and too old (`whyNoCodex`): it says what to do. */
@@ -62,7 +54,7 @@ const THERE = 'on the computer that ran it';
 /** The sentence for a reason on an agent, without the fix. */
 export function reasonSentence(
   reason: BrainJobReason,
-  agent: Agent,
+  agent: BrainAgent,
   c: ReasonContext = {},
 ): string {
   const where = c.elsewhere ? THERE : 'on this computer';
@@ -71,26 +63,26 @@ export function reasonSentence(
       if (c.elsewhere)
         return agent === 'opencode'
           ? `OpenCode was not signed in to its model provider ${THERE}.`
-          : `${NAME[agent]} was not signed in ${THERE}.`;
+          : `${BRAIN_AGENT_LABELS[agent]} was not signed in ${THERE}.`;
       return agent === 'opencode'
         ? 'OpenCode is not signed in to its model provider on this computer.'
-        : `${NAME[agent]} is not signed in on this computer.`;
+        : `${BRAIN_AGENT_LABELS[agent]} is not signed in on this computer.`;
     case 'not-installed':
       if (!c.elsewhere && c.error && TOO_OLD.test(c.error)) return c.error;
       return c.elsewhere
-        ? `${NAME[agent]} was not installed ${THERE}.`
-        : `${NAME[agent]} is not installed on this computer.`;
+        ? `${BRAIN_AGENT_LABELS[agent]} was not installed ${THERE}.`
+        : `${BRAIN_AGENT_LABELS[agent]} is not installed on this computer.`;
     case 'out-of-usage':
       if (c.elsewhere)
-        return `${agent === 'opencode' ? 'The model OpenCode runs on' : NAME[agent]} had reached its usage limit ${THERE}.`;
+        return `${agent === 'opencode' ? 'The model OpenCode runs on' : BRAIN_AGENT_LABELS[agent]} had reached its usage limit ${THERE}.`;
       return agent === 'opencode'
         ? 'The model OpenCode runs on has reached its usage limit. Try again later.'
-        : `${NAME[agent]} has reached its usage limit. Try again later.`;
+        : `${BRAIN_AGENT_LABELS[agent]} has reached its usage limit. Try again later.`;
     case 'model-not-offered':
       if (agent === 'opencode')
         // OpenCode says "Model not found" both for a model it does not offer and for a provider it is not signed in to.
         return `OpenCode ${where} could not use the model this job runs on: it may not be signed in to that model's provider, or it may not offer the model.`;
-      return `${NAME[agent]} ${where} does not offer ${MODEL_NAME[c.model ?? ''] ?? (agent === 'codex' && c.model ? c.model : 'the model')}, which this job runs on.`;
+      return `${BRAIN_AGENT_LABELS[agent]} ${where} does not offer ${MODEL_NAME[c.model ?? ''] ?? (agent === 'codex' && c.model ? c.model : 'the model')}, which this job runs on.`;
     case 'timed-out':
       return 'The agent did not answer in time.';
     case 'other':
@@ -155,14 +147,21 @@ export const FIX_BUTTON: Record<JobReasonFix, string> = {
 
 /**
  * Before a job starts: what the setup check's last report says of the brain's agent, when it says the agent cannot
- * run (not installed, or signed out). Null when it is fine, unknown or not checked. The report can be stale.
+ * run (not installed, a Codex that is too old, or signed out). Null when it is fine, unknown or not checked. The
+ * report can be stale. `error` is the sentence a job would fail with, as `BrainJob.error`.
  */
 export function agentSetupReason(
   report: SetupReport | null,
   agent: BrainAgent,
-): 'not-installed' | 'not-signed-in' | null {
+): { reason: 'not-installed' | 'not-signed-in'; error?: string } | null {
   const line = report?.checks.find((c) => c.id === agent);
-  if (line?.state === 'missing') return 'not-installed';
-  if (line?.state === 'signed-out') return 'not-signed-in';
+  if (line?.state === 'missing') return { reason: 'not-installed' };
+  // A line with a detail is of an agent that is here; the detail is Codex's version, when that could be read.
+  if (agent === 'codex' && line?.detail) {
+    const version = /^\d/.test(line.detail) ? line.detail : null;
+    const error = whyNoCodex({ found: true, version, path: null });
+    if (error) return { reason: 'not-installed', error };
+  }
+  if (line?.state === 'signed-out') return { reason: 'not-signed-in' };
   return null;
 }

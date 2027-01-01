@@ -1,25 +1,28 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  BOT_AGENTS,
   botAgentOf,
   brainAgentOf,
   brainModelString,
 } from '../../../shared/agentModel';
 import {
   agentReady,
-  BRAIN_AGENTS,
   NEWER_AGENT_WORDS,
   brainLimitOf,
+  type BrainAgent,
+  type BrainOptions,
   type BrainView,
 } from '../../../shared/brain';
 import { BUDGETS, type Vendor, VENDORS } from '../../../shared/budget';
 import type { BudgetToday } from '../../../shared/budgetToday';
+import { paidModel } from '../../../shared/brainWork';
+import { DREAMS_NOT_ON_CODEX, dreamModelOf } from '../../../shared/dreams';
 import { botModelOf, defaultModelOf } from '../../../shared/bots';
 import type { BotCard, BotsView, BotWait } from '../../../shared/botView';
 import { errorMessage } from '../../../shared/errors';
 import { withUsedUp } from '../../../shared/roomToday';
 import type { Connection } from '../../../shared/types';
 import { api } from '../../api';
+import { offHere } from '../../brainAgent';
 import { eur } from '../../format';
 import { useBrains } from '../../hooks/useBrains';
 import { useBudgetsToday } from '../../hooks/useBudgetsToday';
@@ -35,7 +38,6 @@ import { healthUsed, shareOf } from '../cost/limitWords';
 import { Loading } from '../ui/LoadState';
 import { HelpTip } from '../ui/HelpTip';
 import { BrainWorkModels, keepBrainModel } from '../models/BrainModels';
-import { offHere } from '../models/ModelChoice';
 import { useAgents } from '../models/useAgents';
 import { LeftBar } from './Lane';
 import { TaskLane } from './TaskLane';
@@ -104,6 +106,41 @@ function BudgetTile({
 
 const OLD_SKILLS = 'Update this brain’s skills first';
 
+/** What the lane says while the brain names no model. */
+const UNNAMED: Record<
+  BrainAgent,
+  { agent: string; model: string } | undefined
+> = {
+  claude: undefined,
+  opencode: { agent: 'OpenCode', model: 'Its own model' },
+  codex: { agent: 'Codex', model: 'The first model it lists' },
+};
+
+/** Where the dreams of a brain run. */
+function dreamsOn(o: BrainOptions): string {
+  const { model, held } = dreamModelOf(o);
+  if (held) return DREAMS_NOT_ON_CODEX;
+  if (!model) return 'Choose a model, or its dreams cannot run.';
+  return `Its dreams run on the ${o.agent === 'codex' ? 'second' : 'first'}.`;
+}
+
+/**
+ * Why a Codex that is used here cannot run, known before a run fails on it. One that is missing is looked for again.
+ */
+function useNoCodex(
+  { detected, wantCodex }: AgentsHere,
+  isUsed: boolean,
+): string | null {
+  useEffect(() => {
+    if (isUsed) wantCodex();
+  }, [isUsed, wantCodex]);
+  if (!isUsed) return null;
+  const off = offHere('codex', detected);
+  return off && !detected?.agents.codex.found ? `Codex is ${off}` : off;
+}
+const isOnCodex = (model: string | null): boolean =>
+  model !== null && botAgentOf(model) === 'codex';
+
 function BrainLane({
   brain,
   ...rest
@@ -115,24 +152,23 @@ function BrainLane({
   const o = brain.options;
   const limit = brainLimitOf(o);
   const second = o.secondModel ? brainAgentOf(o.secondModel) : null;
+  const paid = paidModel(o);
+  const noCodex = useNoCodex(
+    rest.agents,
+    isOnCodex(paid) || second === 'codex',
+  );
   const notReady = o.newerAgent ? NEWER_AGENT_WORDS : OLD_SKILLS;
   return (
     <WorkerLane
       work="brain"
-      offered={BRAIN_AGENTS}
       name={`Brain ${brain.name}`}
-      note={
-        brainModelString(o)
-          ? 'What it does by itself. Its dreams run on the first.'
-          : 'What it does by itself. Choose a model, or its dreams cannot run.'
-      }
+      note={`What it does by itself. ${dreamsOn(o)}`}
       first={brainModelString(o)}
+      paid={paid}
       unnamed={
         o.newerAgent
           ? { agent: 'Unknown agent', model: 'Choose a model', swaps: true }
-          : o.agent === 'opencode'
-            ? { agent: 'OpenCode', model: 'Its own model' }
-            : undefined
+          : UNNAMED[o.agent]
       }
       second={o.secondModel ?? null}
       held={
@@ -142,13 +178,16 @@ function BrainLane({
             ? 'Its daily limit is used'
             : null
       }
+      firstHeld={isOnCodex(paid) ? noCodex : null}
       secondHeld={
         !o.secondModel
           ? null
           : !second
             ? NEWER_AGENT_WORDS
             : agentReady({ ...brain, options: { ...o, agent: second } })
-              ? null
+              ? second === 'codex'
+                ? noCodex
+                : null
               : notReady
       }
       onSwap={() =>
@@ -164,7 +203,11 @@ function BrainLane({
       }
       {...rest}
     >
-      <BrainWorkModels brain={brain} listed={rest.agents.listed.opencode} />
+      <BrainWorkModels
+        brain={brain}
+        listed={rest.agents.listed}
+        detected={rest.agents.detected}
+      />
     </WorkerLane>
   );
 }
@@ -211,19 +254,10 @@ function BotLane({
   const { hold } = card;
   const first = botModelOf(s, id);
   const second = s.seconds?.[id] ?? null;
-  const { detected, wantCodex } = rest.agents;
-  const usesCodex = [first, second].some(
-    (m) => m !== null && botAgentOf(m) === 'codex',
+  const noCodex = useNoCodex(
+    rest.agents,
+    isOnCodex(first) || isOnCodex(second),
   );
-  useEffect(() => {
-    if (usesCodex) wantCodex();
-  }, [usesCodex, wantCodex]);
-  /** A Codex that cannot run here: known before a run fails on it. */
-  const noCodex = (model: string | null): string | null => {
-    if (model === null || botAgentOf(model) !== 'codex') return null;
-    const off = offHere('codex', detected);
-    return off && !detected?.agents.codex.found ? `Codex is ${off}` : off;
-  };
   const test = (channel: 'bot:test' | 'bot:second', model: string) =>
     (channel === 'bot:test'
       ? api().invoke('bot:test', project, model, id)
@@ -232,7 +266,6 @@ function BotLane({
   return (
     <WorkerLane
       work="bot"
-      offered={BOT_AGENTS}
       note={
         kind === 'implementer' && view.building
           ? (agentWords(view, first) ?? undefined)
@@ -256,8 +289,8 @@ function BotLane({
           ? null
           : (hold.reason ?? 'It waits, see its page'))
       }
-      firstHeld={noCodex(first)}
-      secondHeld={card.secondHold ?? noCodex(second)}
+      firstHeld={isOnCodex(first) ? noCodex : null}
+      secondHeld={card.secondHold ?? (isOnCodex(second) ? noCodex : null)}
       onSwap={() =>
         api()
           .invoke('bot:swap', project, id)
@@ -390,12 +423,14 @@ export function WorkOrder() {
           </p>
           <p>
             A second model of a bot or a brain is only for what it starts by
-            itself. What you start, dreams and pictures stay on the first.
+            itself. What you start, dreams and pictures stay on the first. Only
+            the dreams of a brain on Codex run on its second, as they cannot run
+            on Codex yet.
           </p>
           <p>
-            Bots run on Claude Code, OpenCode or Codex, brains on Claude Code or
-            OpenCode. A model you pick for them is tried with one short
-            question, and kept only when it answers.
+            Bots and brains run on Claude Code, OpenCode or Codex. A model you
+            pick for them is tried with one short question, and kept only when
+            it answers.
           </p>
         </HelpTip>
       </p>

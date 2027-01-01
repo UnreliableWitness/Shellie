@@ -1,12 +1,14 @@
 import { whyNoCodex } from '../../shared/agents';
 import type { BrainJobKind } from '../../shared/brain';
 import { closedCodex, otherModels } from '../agents/closedCodex';
+import type { Tool } from '../agents/fileTools';
 import type { FolderRules } from '../agents/folderRules';
 import { gitTool } from '../agents/gitTool';
 import type { runWithInput } from '../agents/run';
 import type { CodexHere } from '../bots/codexHere';
 import { BotCallFailed } from '../bots/opencodeBot';
 import type { Platform } from '../platform/Platform';
+import { codexModels } from '../services/codexModels';
 import type { RelateInput } from './project/relateAgent';
 import { SECRET_PATHS } from './project/secretPaths';
 import {
@@ -99,6 +101,8 @@ function toolNote(kind: Kind): string {
   return [
     `The skill names the tools of another agent: ${same.join(', ')}.`,
     `${named('search_files')} finds an exact text and not a pattern.`,
+    // Codex calls the tools from a script, where `text(…)` prints a picture as its data: the model then never sees it.
+    `To see a picture, show what ${named('read_file')} gives with image() and not with text(): \`image((await tools.${named('read_file')}({ path })).content.find((c) => c.type === 'image'))\`. Printed as text it is only data, and you have not seen it.`,
     ...(has === 'all'
       ? [
           insteadOfCommands({
@@ -133,6 +137,15 @@ export async function brainCodexPrompt(
     .join('\n\n');
 }
 
+/** What Codex runs on when nobody chose: the first model it lists. Codex has to be told one. */
+async function firstModel(home: string): Promise<string> {
+  const first = (await codexModels(home))?.[0];
+  if (first) return first;
+  throw new BotCallFailed(
+    'Codex lists no models yet on this computer. Start Codex once, or choose a model for this brain.',
+  );
+}
+
 /**
  * One run of Codex for a brain, that has only Shellie's tools. Throws `BotCallFailed`, whose reason `brainJobReason`
  * can read.
@@ -147,12 +160,14 @@ export async function brainCodexCall(
   o: {
     dir: string;
     kind: Kind;
-    /** Codex's own name for the model. */
-    model: string;
+    /** Codex's own name for the model; null: the first that Codex lists. */
+    model: string | null;
     /** What relate reads beside the brain. */
     repositories?: RelateInput;
     input: string;
     timeoutMs: number;
+    /** Gives the tool for git's history back, watched (`historyWatch`). */
+    watch?: (git: Tool) => Tool;
     /** The session to go on with. */
     resume?: string | null;
     signal: AbortSignal;
@@ -169,12 +184,14 @@ export async function brainCodexCall(
   const rules = rulesOf(o.kind, o.dir, o.repositories);
   const why = whyNoCodex(await d.codex.find());
   if (why !== null) throw new BotCallFailed(why);
+  const model = o.model ?? (await firstModel(d.codex.home));
+  const watch = o.watch ?? ((git: Tool) => git);
   const prompt = await brainCodexPrompt(o.dir, o.kind, o.input);
   if (o.signal.aborted) throw new BotCallFailed('stopped');
   const r = await closedCodex(
-    { platform: d.platform, run: d.run, home: d.codex.home },
+    { platform: d.platform, run: d.run, ...d.codex },
     {
-      model: o.model,
+      model,
       cwd: o.dir,
       prompt,
       timeoutMs: o.timeoutMs,
@@ -189,17 +206,17 @@ export async function brainCodexCall(
             rules,
             extraTools:
               toolsOf(o.kind) === 'all'
-                ? (r: FolderRules) => [gitTool(r)]
+                ? (r: FolderRules) => [watch(gitTool(r))]
                 : undefined,
           }
         : { rules }),
     },
   );
-  const others = otherModels(r.requests, o.model);
+  const others = otherModels(r.requests, model);
   if (!r.text.trim()) throw new BotCallFailed('Codex gave no result');
   return {
     result: r.text,
     sessionId: r.sessionId,
-    ranOn: others.length > 0 ? others.join(', ') : o.model,
+    ranOn: others.length > 0 ? others.join(', ') : model,
   };
 }

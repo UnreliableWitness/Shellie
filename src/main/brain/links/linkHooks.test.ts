@@ -1,3 +1,4 @@
+import { noCodexDeps } from '../../test-helpers/codex';
 import { withSettings } from '../../test-helpers/writeGuard';
 import { rulesIn } from '../../test-helpers/opencodeRules';
 import { skillAsked } from '../../test-helpers/skillAsked';
@@ -154,6 +155,7 @@ function setup(
         args: flags ?? [],
         env: {},
       }),
+      codexCommand: noCodexDeps.codexCommand,
       opencodeCommand: (_b, args) => ({
         command: 'opencode',
         args: args ?? [],
@@ -178,6 +180,7 @@ function setup(
     model: () => 'sonnet',
     agent: () => 'claude',
     opencodeModel: () => null,
+    ...noCodexDeps,
     ready: () => true,
     onChange: () => undefined,
     commit: async (_id, message, job) => {

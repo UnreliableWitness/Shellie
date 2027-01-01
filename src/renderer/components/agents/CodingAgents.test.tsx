@@ -10,6 +10,7 @@ import { type AppSettings, defaultSettings } from '../../../shared/usage';
 import type { Connection } from '../../../shared/types';
 import { useStore } from '../../store';
 import { botCard, botsView } from '../../test-helpers/botFixtures';
+import { listedBrain } from '../../test-helpers/brainFixture';
 import { type FakeHandlers, installFakeApi } from '../../test-helpers/fakeApi';
 import { SetupList } from '../setup/SetupList';
 import { CodingAgents } from './CodingAgents';
@@ -177,12 +178,12 @@ it('is honest about what an agent cannot do', async () => {
   expect(copilot).toHaveTextContent('It cannot read the work item.');
   expect(copilot).toHaveTextContent('It picks its model itself.');
   expect(copilot).toHaveTextContent(
-    'Not with Copilot CLI. Bots run on Claude Code, OpenCode or Codex, brains on Claude Code or OpenCode.',
+    'Not with Copilot CLI. Bots and brains run on Claude Code, OpenCode or Codex.',
   );
 });
 
 it.each(['0.180.0', '0.179.0'])(
-  'says which bots run on Codex %s, and that a brain does not yet',
+  'says which bots and brains run on Codex %s, and that dreams do not yet',
   async (version) => {
     useStore.setState({
       connections: [{ id: 'c1', name: 'Shop' } as Connection],
@@ -194,6 +195,12 @@ it.each(['0.180.0', '0.179.0'])(
           ({
             agents: { codex: { found: true, version, path: '/bin/codex' } },
           }) as never,
+        'brain:list': () => [
+          listedBrain({
+            name: 'Shop',
+            options: { ...listedBrain().options, agent: 'codex' },
+          }),
+        ],
         'bot:get': () => ({
           ...v,
           settings: {
@@ -205,12 +212,14 @@ it.each(['0.180.0', '0.179.0'])(
       },
     });
     const codex = await row('Codex CLI');
-    await waitFor(() => expect(codex).toHaveTextContent('Also: Triage'));
+    await waitFor(() =>
+      expect(codex).toHaveTextContent('Also: The brain Shop and Triage'),
+    );
     await open('Codex CLI');
     expect(codex).toHaveTextContent(
-      'Triage. You choose that on Who does the work. Only bots: a brain does not run on Codex yet.',
+      'The brain Shop and Triage. You choose that on Who does the work. Dreams cannot run on Codex yet.',
     );
-    const old = 'Bots need Codex 0.180.0 or later.';
+    const old = 'Bots and brains need Codex 0.180.0 or later.';
     if (version === '0.180.0') expect(codex).not.toHaveTextContent(old);
     else await waitFor(() => expect(codex).toHaveTextContent(old));
   },

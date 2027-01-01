@@ -132,20 +132,45 @@ describe('jobReasonWords', () => {
 });
 
 describe('agentSetupReason', () => {
-  const report = (state: string): SetupReport =>
+  const report = (
+    state: string,
+    id = 'claude',
+    detail: string | null = null,
+  ): SetupReport =>
     ({
       checkedAt: 'x',
-      checks: [{ id: 'claude', state, detail: null, needed: true }],
+      checks: [{ id, state, detail, needed: true }],
     }) as SetupReport;
 
   it('reads a missing or signed-out agent from the last report, nothing else', () => {
-    expect(agentSetupReason(report('missing'), 'claude')).toBe('not-installed');
-    expect(agentSetupReason(report('signed-out'), 'claude')).toBe(
-      'not-signed-in',
-    );
+    expect(agentSetupReason(report('missing'), 'claude')).toEqual({
+      reason: 'not-installed',
+    });
+    expect(agentSetupReason(report('signed-out'), 'claude')).toEqual({
+      reason: 'not-signed-in',
+    });
     expect(agentSetupReason(report('ok'), 'claude')).toBeNull();
     expect(agentSetupReason(report('unknown'), 'claude')).toBeNull();
     expect(agentSetupReason(report('missing'), 'opencode')).toBeNull();
     expect(agentSetupReason(null, 'claude')).toBeNull();
+  });
+
+  it('knows a Codex that is too old, signed in or not', () => {
+    const of = (state: string, detail: string | null) =>
+      agentSetupReason(report(state, 'codex', detail), 'codex');
+    for (const state of ['ok', 'signed-out', 'unknown'])
+      expect(of(state, '0.179.0')).toEqual({
+        reason: 'not-installed',
+        error:
+          'This needs Codex 0.180.0 or later, and this computer has 0.179.0.',
+      });
+    expect(of('ok', '0.180.0')).toBeNull();
+    expect(of('signed-out', '0.180.0')).toEqual({ reason: 'not-signed-in' });
+    // Here, and its version could not be read.
+    expect(of('unknown', 'installed')?.error).toBe(
+      'This needs Codex 0.180.0 or later, and Shellie cannot tell which version is on this computer.',
+    );
+    expect(of('missing', null)).toEqual({ reason: 'not-installed' });
+    expect(of('unknown', null)).toBeNull();
   });
 });

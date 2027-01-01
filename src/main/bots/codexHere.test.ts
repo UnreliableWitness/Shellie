@@ -12,7 +12,12 @@ it('keeps an answer that will do for an hour, and asks again after any other', a
   let now = 0;
   let found = at('0.179.0');
   const probe = vi.fn(async () => found);
-  const { find } = codexHere({ home: '/h', probe, now: () => now });
+  const { find } = codexHere({
+    home: '/h',
+    probe,
+    now: () => now,
+    usedUp: async () => undefined,
+  });
   expect(await find()).toEqual(at('0.179.0'));
   // The person may have just installed the new one.
   found = at('0.181.0');

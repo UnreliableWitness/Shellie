@@ -874,7 +874,9 @@
   padding: 4px 8px;
   background: var(--bg-card);
 }
+/* The terminal: in the flow here, where elsewhere it fills its box. Else it lies over the bar, and over the window. */
 .brain-terminal > :last-child {
+  position: relative;
   flex: 1;
   min-height: 0;
 }

@@ -62,12 +62,19 @@ const conn: Connection = {
   },
 };
 
-const found = (claude: boolean, opencode: boolean) => ({
+const found = (
+  claude: boolean,
+  opencode: boolean,
+  codex: string | null = null,
+) => ({
   ...detected,
   agents: {
     ...detected.agents,
     claude: claude ? detected.agents.claude : detected.agents.copilot,
     opencode: opencode ? detected.agents.opencode : detected.agents.copilot,
+    codex: codex
+      ? { found: true, version: codex, path: '/bin/codex' }
+      : detected.agents.copilot,
   },
 });
 
@@ -83,6 +90,7 @@ function open(s: AppSettings = settings(), connections: Connection[] = []) {
   });
 }
 
+const NEEDS = 'Needs Claude Code, OpenCode, or Codex 0.180.0 or later.';
 const card = (name: string) => screen.getByRole('region', { name });
 
 /** Half way: a repository was added, with no project connected. */
@@ -261,15 +269,17 @@ describe('Get started texts', () => {
   });
 
   it.each([
-    [true, true, 'Runs on Claude Code.'],
-    [true, false, 'Runs on Claude Code.'],
-    [false, true, 'Runs on OpenCode.'],
-    [false, false, 'Needs Claude Code or OpenCode.'],
+    [true, true, '0.180.0', 'Runs on Claude Code.'],
+    [true, false, null, 'Runs on Claude Code.'],
+    [false, true, '0.180.0', 'Runs on OpenCode.'],
+    [false, false, '0.180.0', 'Runs on Codex.'],
+    [false, false, '0.179.0', NEEDS],
+    [false, false, null, NEEDS],
   ])(
-    'with a project, Claude %s and OpenCode %s, the brain card says %s',
-    async (claude, opencode, runs) => {
+    'with a project, Claude %s, OpenCode %s and Codex %s, the brain card says %s',
+    async (claude, opencode, codex, runs) => {
       open(settings(), [conn]);
-      installFakeApi({ 'agents:detect': () => found(claude, opencode) });
+      installFakeApi({ 'agents:detect': () => found(claude, opencode, codex) });
       render(<Shell />);
       expect(
         await within(card('A brain for your project')).findByText(

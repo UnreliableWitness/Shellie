@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   AGENT_LABELS,
   AGENT_PICK_ORDER,
+  CODEX_CLOSED_FROM,
   type AgentsDetected,
 } from '../../shared/agents';
 import { BRAIN_AGENT_LABELS, type BrainView } from '../../shared/brain';
@@ -71,7 +72,7 @@ function brainLine(
   const { agent, found } = defaultBrainAgent(detected);
   return found
     ? `${todo} Runs on ${BRAIN_AGENT_LABELS[agent]}.`
-    : `${todo} Needs Claude Code or OpenCode.`;
+    : `${todo} Needs Claude Code, OpenCode, or Codex ${CODEX_CLOSED_FROM} or later.`;
 }
 
 /** Opens a step's page; Add folder… asks for the folder first, made brains open Settings › Project › Brains. */

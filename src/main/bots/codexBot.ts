@@ -67,7 +67,7 @@ async function call(d: Deps, o: Options) {
   let used = usedOf([]);
   try {
     const r = await closedCodex(
-      { platform: d.platform, run: d.run, home: d.codex.home },
+      { platform: d.platform, run: d.run, ...d.codex },
       {
         model: o.model,
         rules: codexBotRules(o.work, o.out, o.edit === true),

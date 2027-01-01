@@ -301,6 +301,8 @@ describe('what Codex is asked', () => {
       for (const tool of ['write_file', 'edit_file', 'remove_file', 'git_read'])
         expect(has(tool), `${kind} ${tool}`).toBe(!isReading);
       expect(said.includes(PAGE_NAMES), kind).toBe(!isReading);
+      // Printed as text, a picture is data that the model does not see.
+      expect(said.includes('image('), kind).toBe(!isBare);
     }
   });
 });

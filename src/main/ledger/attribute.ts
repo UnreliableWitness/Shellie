@@ -37,6 +37,8 @@ type BrainCtx = {
   project: string;
   /** The brain folder: transcripts of its Claude runs carry a cwd inside it. */
   path: string;
+  /** Its real path, when that is another: an agent may say that one (behind a link). */
+  realPath?: string;
 };
 
 /** What attribution needs from the tasks, repos and connections, built once per pass. `key` changes when any of it does. */
@@ -138,7 +140,7 @@ export function attributionContext(
   /** Claude sessions the usage store (OTLP) has for a task: `claude` typed in a shell, a resume with a new id. */
   usageSessions: (taskId: string) => Iterable<string> = () => [],
   /** Brains (a folder per Azure DevOps project); their usage is attributed to the brain, never billable. */
-  brains: BrainCtx[] = [],
+  brainFolders: BrainCtx[] = [],
   /** The folder of dream worktrees; usage inside it is a dream's, whatever else its path matches. */
   dreamsDir = '',
   /** Where bots run; usage inside it is a bot's, whatever else its path matches. */
@@ -210,6 +212,10 @@ export function attributionContext(
   );
   const dreamsDirs = dreamsDir === '' ? [] : bothPaths(dreamsDir);
   const botsDirs = bots ? bothPaths(bots.dir) : [];
+  const brains = brainFolders.map((b) => {
+    const [, realPath] = bothPaths(b.path);
+    return realPath === undefined ? b : { ...b, realPath };
+  });
   return {
     key: JSON.stringify([
       taskCtx,
@@ -276,10 +282,19 @@ function factsOf(cwd: string, ctx: AttributionContext): FolderFacts {
   if (!known) folderFacts.set(ctx, (known = new Map()));
   const kept = known.get(cwd);
   if (kept) return kept;
-  let brain: BrainCtx | null = null;
+  let brain: { b: BrainCtx; len: number; given: boolean } | null = null;
   for (const b of ctx.brains.values())
-    if (isInside(b.path, cwd) && (!brain || b.path.length > brain.path.length))
-      brain = b;
+    for (const p of [b.path, b.realPath]) {
+      if (!p || !isInside(p, cwd)) continue;
+      const given = p === b.path;
+      if (
+        !brain ||
+        p.length > brain.len ||
+        // Two brains can reach one folder: it is of the one that was given it.
+        (p.length === brain.len && given && !brain.given)
+      )
+        brain = { b, len: p.length, given };
+    }
   let repo: { r: RepoCtx; len: number } | null = null;
   for (const x of ctx.repos)
     for (const p of x.paths)
@@ -288,7 +303,7 @@ function factsOf(cwd: string, ctx: AttributionContext): FolderFacts {
   const facts: FolderFacts = {
     botsDir: ctx.botsDirs.find((d) => isInside(d, cwd)),
     dreamsDir: ctx.dreamsDirs.find((d) => isInside(d, cwd)),
-    brain,
+    brain: brain?.b ?? null,
     repo: repo?.r ?? null,
     worktrees: ctx.tasks.flatMap((t) =>
       t.worktrees

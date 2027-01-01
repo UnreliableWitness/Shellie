@@ -1,7 +1,9 @@
+import { ownNameFor } from '../../../../shared/agentModel';
 import { claudeWorkModel } from '../../../../shared/brainWork';
 import { useEffect, useRef, useState } from 'react';
 import type {
   AddSourceResult,
+  BrainModel,
   BrainView,
   SourceType,
 } from '../../../../shared/brain';
@@ -61,14 +63,17 @@ const args = <T extends unknown[]>(...a: T): T => {
 
 const nameOnly = (name: string) => name.replace(/\.[^.]+$/, '');
 
-/** The model kind telemetry may see: a Claude Code model's name, or just `opencode`. */
-const modelKind = (brain: BrainView, model: string | null) =>
-  brain.options.agent === 'opencode'
-    ? 'opencode'
-    : ((model ?? claudeWorkModel(brain.options, 'reading')) as
-        | 'haiku'
-        | 'sonnet'
-        | 'opus');
+/** The model kind telemetry may see: a Claude Code model's name, or just `opencode` or `codex`. */
+function modelKind(brain: BrainView, model: string | null) {
+  const { agent } = brain.options;
+  switch (agent) {
+    case 'claude':
+      return (model ?? claudeWorkModel(brain.options, 'reading')) as BrainModel;
+    case 'opencode':
+    case 'codex':
+      return agent;
+  }
+}
 
 /**
  * The composer's state for a brain: its draft (text, files, note, model), what could not be added, and what the
@@ -77,7 +82,10 @@ const modelKind = (brain: BrainView, model: string | null) =>
 export function useComposer(brain: BrainView) {
   const brainId = brain.id;
   const notify = useStore((s) => s.notify);
-  const { draft, update, clear, isEmpty } = useComposerDraft(brainId);
+  const { draft: kept, update, clear, isEmpty } = useComposerDraft(brainId);
+  // The brain can have gone to another agent since the model was chosen.
+  const model = kept.model && ownNameFor(brain.options.agent, kept.model);
+  const draft = { ...kept, model };
   const [problems, setProblems] = useState<string[]>([]);
   const [adding, setAdding] = useState(false);
   // Two clicks before a render must not send the same add twice.

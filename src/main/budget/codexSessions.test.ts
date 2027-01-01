@@ -2,13 +2,14 @@ import { promises as fs, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { usedOf } from '../agents/claudeOutput';
 import { priceRecord } from '../ledger/price';
 import { priceBook } from '../pricing/priceBook';
 import {
   codexHome,
   CodexSessionReader,
+  isCodexConversation,
   latestCodexSession,
   sessionMeter,
   sessionRequests,
@@ -140,6 +141,39 @@ describe('CodexSessionReader', () => {
     const c = await reader().read(b.cursors);
     expect(c.limits).toEqual([{ ...said, until: null }]);
     await add(plan(100, { limit_id: 'codex_other' }) + count);
+    expect((await reader().read(c.cursors)).limits).toEqual([]);
+  });
+
+  it('holds the plan for a while when Codex was stopped and names no moment', async () => {
+    const plan = (o: object) =>
+      line('event_msg', {
+        type: 'token_count',
+        info: null,
+        rate_limits: { limit_id: 'codex', ...o },
+      });
+    const untold = {
+      agent: 'codex',
+      model: null,
+      at: AT,
+      until: new Date(Date.parse(AT) + 30 * 60_000).toISOString(),
+    };
+    const reached = {
+      rate_limit_reached_type: 'workspace_owner_credits_depleted',
+    };
+    await put(meta() + plan(reached));
+    const a = await reader().read({});
+    expect(a.limits).toEqual([untold]);
+    await add(plan({ ...reached, primary: { used_percent: 100 } }));
+    const b = await reader().read(a.cursors);
+    expect(b.limits).toEqual([untold]);
+    // The windows have room: it is the credits that are gone, and no window's reset brings them back.
+    await add(
+      plan({ ...reached, primary: { used_percent: 20, resets_at: 9e9 } }),
+    );
+    const c = await reader().read(b.cursors);
+    expect(c.limits).toEqual([untold]);
+    // Without either it says nothing.
+    await add(plan({}));
     expect((await reader().read(c.cursors)).limits).toEqual([]);
   });
 
@@ -426,5 +460,53 @@ describe('latestCodexSession', () => {
     expect(await latestCodexSession(home, ['/work'], since)).toBe('b');
     expect(await latestCodexSession(home, ['/none'], since)).toBeNull();
     expect(await latestCodexSession(`${home}/no`, ['/work'], since)).toBeNull();
+  });
+});
+
+describe('isCodexConversation', () => {
+  const is = (id: string, folders = ['/other', '/work']) =>
+    isCodexConversation(home, id, folders);
+
+  it('knows a person’s own, also when it is compressed', async () => {
+    const of = (id: string) => meta({ id, session_id: id });
+    await put(of('a-1'), 'rollout-1-a-1.jsonl');
+    await put(
+      zstdCompressSync(Buffer.from(of('b-1'))),
+      'rollout-2-b-1.jsonl.zst',
+    );
+    expect(await is('a-1')).toBe(true);
+    expect(await is('b-1')).toBe(true);
+    // It ran in another folder.
+    expect(await is('a-1', ['/other'])).toBe(false);
+  });
+
+  it('is not a script’s, a helper’s, a broken one, or one that is gone', async () => {
+    await put(
+      meta({ id: 'x-1', session_id: 'x-1', source: 'exec' }),
+      'rollout-1-x-1.jsonl',
+    );
+    await put(meta({ id: 'x-2', session_id: 'a' }), 'rollout-1-x-2.jsonl');
+    await put('broken', 'rollout-1-x-3.jsonl');
+    await put('broken', 'rollout-1-x-5.jsonl.zst');
+    for (const id of ['x-1', 'x-2', 'x-3', 'x-4', 'x-5', 'ses_opencode'])
+      expect(await is(id), id).toBe(false);
+    expect(await isCodexConversation(`${home}/no`, 'x-1', ['/work'])).toBe(
+      false,
+    );
+  });
+
+  it('cannot tell of one that cannot be read now', async () => {
+    await put(meta({ id: 'a-1', session_id: 'a-1' }), 'rollout-1-a-1.jsonl');
+    const busy = Object.assign(new Error('busy'), {
+      code: 'EBUSY',
+      syscall: 'open',
+    });
+    const open = vi.spyOn(fs, 'open').mockRejectedValue(busy);
+    expect(await is('a-1')).toBeNull();
+    open.mockRestore();
+    const list = vi.spyOn(fs, 'readdir').mockRejectedValue(busy);
+    expect(await is('a-1')).toBeNull();
+    list.mockRestore();
+    expect(await is('a-1')).toBe(true);
   });
 });

@@ -36,7 +36,7 @@ import { listSources } from './sources';
 import { readState } from './state';
 import { lastTidy } from './takeBack';
 import { readTidy, sortFindings } from './tidy';
-import { tokensOf } from '../../shared/budget';
+import { newTokensOf } from '../../shared/budget';
 import { dayStart } from '../../shared/time';
 
 /** How Health titles one of Shellie's pages: the project page by that name, a repository page by its title. */
@@ -339,7 +339,7 @@ export async function brainHealth(
   };
 }
 
-/** The brain's ledger records of today's local date: all tokens (cache included) and the euros that are priced. */
+/** The brain's ledger records of today's local date: the tokens its daily limit counts and the euros that are priced. */
 export function ledgerToday(
   records: Iterable<CostRecord>,
   brainId: string,
@@ -356,7 +356,7 @@ export function ledgerToday(
       continue;
     const t = Date.parse(r.at);
     if (!(t >= start && t < end)) continue;
-    tokens += tokensOf(r);
+    tokens += newTokensOf(r);
     costEur += r.costEur ?? 0;
     if (r.costEur === null) unpriced = true;
   }

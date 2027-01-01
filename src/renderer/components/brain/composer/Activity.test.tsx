@@ -300,6 +300,34 @@ describe('Activity', () => {
     );
   });
 
+  it.each(['claude', 'opencode', 'codex'] as const)(
+    'offers no terminal on the session of a job that still runs on %s',
+    (agent) => {
+      installFakeApi({});
+      const row = (status: 'running' | 'done') =>
+        brainView({
+          jobs: [
+            brainJob({
+              id: 'j1',
+              sessionId: 's-1',
+              agent,
+              status,
+              endedAt: null,
+            }),
+          ],
+        });
+      const name = { name: 'Continue in terminal' };
+      show(row('running'));
+      expect(screen.queryByRole('button', name)).toBeNull();
+      cleanup();
+      show(row('done'));
+      // A job's session on Codex has only Shellie's tools: a person cannot go on in it.
+      expect(screen.queryAllByRole('button', name)).toHaveLength(
+        agent === 'codex' ? 0 : 1,
+      );
+    },
+  );
+
   it('a source put in by hand needs you, with Capture; the wiki mirror and captured sources do not', async () => {
     const a = installFakeApi({
       'brain:run': () => brainJob({ status: 'queued' }),

@@ -154,6 +154,16 @@ describe('codexLimitsNeeded', () => {
       'src/main/bots/opencodeBot.ts',
       'src/main/test-helpers/codexStandIn.ts',
       'src/main/budget/codexSessions.ts',
+      'src/main/services/codexProfile.ts',
+      'src/main/brain/codexTerminal.ts',
+      'src/main/brain/codexBrain.ts',
+      'src/main/brain/codexBrain.real.test.ts',
+      'src/main/brain/project/secretPaths.ts',
+      'src/main/test-helpers/codexTries.ts',
+      'src/shared/claudeProtected.ts',
+      'src/main/bots/codexHere.ts',
+      'src/main/services/gitBinary.ts',
+      'src/main/test-helpers/gitRepo.ts',
       'src/main/fsRetry.ts',
       'package.json',
       'package-lock.json',
@@ -167,6 +177,7 @@ describe('codexLimitsNeeded', () => {
       codexLimitsNeeded([
         'src/renderer/App.tsx',
         'src/main/git.ts',
+        'src/main/brain/ask.ts',
         'src/main/bots/triage.ts',
         '.github/workflows/agents-pr.yml',
       ]),
@@ -222,5 +233,15 @@ describe('the weekly look at the newest Codex', () => {
   it('looks for the step by the name it has in the workflow', () => {
     const workflow = readFileSync('.github/workflows/codex-weekly.yml', 'utf8');
     expect(workflow).toContain(`- name: ${STEP}\n`);
+  });
+
+  it('runs the same files as a pull request', () => {
+    const filesOf = (name: string) =>
+      readFileSync(`.github/workflows/${name}`, 'utf8')
+        .split('\n')
+        .filter((line) => line.includes('run: npx vitest run src/main/agents/'))
+        .flatMap((line) => line.match(/src\/\S+\.test\.ts/g) ?? []);
+    expect(filesOf('codex-weekly.yml')).toHaveLength(3);
+    expect(filesOf('codex-weekly.yml')).toEqual(filesOf('ci.yml'));
   });
 });

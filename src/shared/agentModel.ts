@@ -1,4 +1,3 @@
-import { AGENTS } from './agents';
 import {
   BRAIN_AGENT_LABELS,
   isBrainModel,
@@ -14,12 +13,14 @@ import {
  * `provider/model`, `claude-code:<sonnet|opus|haiku>` for Claude Code, or `codex:<model>` for Codex. One string, so
  * "tested" stays one comparison.
  */
-export type BotAgent = BrainAgent | 'codex';
-export const BOT_AGENTS: BotAgent[] = ['claude', 'opencode', 'codex'];
-export const BOT_AGENT_LABELS: Record<BotAgent, string> = {
-  ...BRAIN_AGENT_LABELS,
-  codex: AGENTS.codex.tab,
-};
+export type BotAgent = BrainAgent;
+/** The agents a bot or a brain can run on, in the order they are offered. */
+export const WORKER_AGENTS: readonly BotAgent[] = [
+  'claude',
+  'opencode',
+  'codex',
+];
+export const BOT_AGENT_LABELS: Record<BotAgent, string> = BRAIN_AGENT_LABELS;
 /** The agents that can build. */
 export const BUILD_AGENTS = ['claude', 'opencode'] as const;
 const CLAUDE_BOT = 'claude-code:';
@@ -34,11 +35,25 @@ export function claudeModelOf(model: string | null): BrainModel | null {
   const m = model.slice(CLAUDE_BOT.length);
   return isBrainModel(m) ? m : null;
 }
+/** Whether Codex can have a model of this name. It goes on a command line. */
+export const isCodexName = (name: string): boolean => /^\w[\w.-]*$/.test(name);
+/**
+ * A model by its agent's own name for it, as a capture has it, for a brain on `agent`. Null when it is a model of
+ * another agent, chosen before the brain went to this one: the brain's own model is used then.
+ */
+export function ownNameFor(agent: BrainAgent, model: string): string | null {
+  const of = isBrainModel(model)
+    ? 'claude'
+    : isOpencodeModel(model)
+      ? 'opencode'
+      : 'codex';
+  return of === agent ? model : null;
+}
 /** Codex's own name of a bot model string; null when it is another agent's, or no name (it goes on a command line). */
 export function codexModelOf(model: string | null): string | null {
   if (!model?.startsWith(CODEX_BOT)) return null;
   const m = model.slice(CODEX_BOT.length);
-  return /^\w[\w.-]*$/.test(m) ? m : null;
+  return isCodexName(m) ? m : null;
 }
 export const botAgentOf = (model: string | null): BotAgent =>
   model?.startsWith(CLAUDE_BOT)
@@ -56,11 +71,9 @@ const IS_MODEL: Record<BotAgent, (model: string) => boolean> = {
 /** A model a bot can run with. */
 export const isBotModel = (model: string): boolean =>
   IS_MODEL[botAgentOf(model)](model);
-/** The agent of a model a brain can run with; null for any other. A brain does not run on Codex yet. */
-export function brainAgentOf(model: string): BrainAgent | null {
-  const agent = botAgentOf(model);
-  return agent !== 'codex' && isBotModel(model) ? agent : null;
-}
+/** The agent of a model a brain can run with; null for any other. */
+export const brainAgentOf = (model: string): BrainAgent | null =>
+  isBotModel(model) ? botAgentOf(model) : null;
 /** The model without its agent: "Sonnet", Codex's own name, or OpenCode's own `provider/model`. */
 export function botModelName(model: string): string {
   const c = claudeModelOf(model);
@@ -77,14 +90,24 @@ export function botModelLabel(model: string): string {
 }
 
 /**
- * A brain's agent and model as such a string; null while it leaves OpenCode's model to OpenCode, and while it is on an
+ * A brain's agent and model as such a string; null while it leaves the model to OpenCode or Codex, and while it is on an
  * agent only a newer Shellie knows: it has no model then that anybody chose.
  */
-export const brainModelString = (
-  o: Pick<BrainOptions, 'agent' | 'model' | 'opencodeModel' | 'newerAgent'>,
-): string | null =>
-  o.newerAgent
-    ? null
-    : o.agent === 'claude'
-      ? `${CLAUDE_BOT}${o.model}`
-      : opencodeModelArg(o.opencodeModel);
+export function brainModelString(
+  o: Pick<
+    BrainOptions,
+    'agent' | 'model' | 'opencodeModel' | 'codexModel' | 'newerAgent'
+  >,
+): string | null {
+  if (o.newerAgent) return null;
+  switch (o.agent) {
+    case 'claude':
+      return `${CLAUDE_BOT}${o.model}`;
+    case 'opencode':
+      return opencodeModelArg(o.opencodeModel);
+    case 'codex': {
+      const model = `${CODEX_BOT}${o.codexModel ?? ''}`;
+      return codexModelOf(model) && model;
+    }
+  }
+}

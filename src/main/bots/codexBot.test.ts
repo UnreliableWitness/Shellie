@@ -16,6 +16,7 @@ import {
 } from '../test-helpers/codex';
 import { testPlatform } from '../test-helpers/shell';
 import { agentCall } from './agentCall';
+import { BotUsedUp } from './opencodeBot';
 import { codexBotCall, codexBotRules, testCodexBot } from './codexBot';
 import { BotCallFailed } from './opencodeBot';
 
@@ -447,6 +448,31 @@ describe('what a Codex run used', () => {
       reason: 'Codex stopped: no luck',
     });
     once(onUsed);
+  });
+  it.each([
+    ['Your workspace is out of credits.', true],
+    ['You hit your spend cap set by the owner of your workspace.', true],
+    ['Quota exceeded. Check your plan and billing details.', true],
+    ["You've hit your usage limit.", true],
+    ['no luck', false],
+  ])('tells this computer that Codex is used up: %s', async (message, is) => {
+    const usedUp = vi.fn(async () => undefined);
+    const d = deps(async (s) => {
+      s.say(begin);
+      request('r1');
+      return s.say({ type: 'turn.failed', error: { message } });
+    });
+    const e = await agentCall(
+      {
+        ...d,
+        codex: { ...d.codex, usedUp },
+        sessionModels: () => [],
+      },
+      { ...options(), project: 'c1', model: `codex:${MODEL}` },
+    ).catch((x: unknown) => x);
+    expect(e).toMatchObject({ reason: `Codex stopped: ${message}` });
+    expect(e instanceof BotUsedUp).toBe(is);
+    expect(usedUp).toHaveBeenCalledTimes(is ? 1 : 0);
   });
   it('and when it is stopped', async () => {
     const stop = new AbortController();

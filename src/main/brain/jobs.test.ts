@@ -1,3 +1,4 @@
+import { noCodexDeps } from '../test-helpers/codex';
 import { rulesIn } from '../test-helpers/opencodeRules';
 import { CLAUDE_UNATTENDED } from '../agents/claudeUnattended';
 import { existsSync } from 'node:fs';
@@ -80,6 +81,7 @@ function runner(over: Partial<BrainJobDeps> = {}) {
         contexts.push(context);
         return { command: 'claude', args: flags ?? [], env: {} };
       },
+      codexCommand: noCodexDeps.codexCommand,
       opencodeCommand: (_b, args) => ({
         command: 'opencode',
         args: args ?? [],
@@ -97,6 +99,7 @@ function runner(over: Partial<BrainJobDeps> = {}) {
     model: () => 'sonnet',
     agent: () => 'claude',
     opencodeModel: () => null,
+    ...noCodexDeps,
     ready: () => true,
     onChange: () => undefined,
     commit: async (id, message) => {
@@ -2052,6 +2055,72 @@ describe('stopJob', () => {
     );
     // No lint after a stopped capture; the next one ran.
     expect(r.jobs('b').find((j) => j.id === next.id)?.status).toBe('done');
+  });
+
+  describe('as the app quits', () => {
+    /** Runs until it is stopped. */
+    const untilStopped: typeof run = (_cmd, o) =>
+      new Promise((_resolve, reject) => {
+        (o as { signal?: AbortSignal }).signal?.addEventListener('abort', () =>
+          reject(new Error('stopped')),
+        );
+      });
+    /** A runner that says what it did, in order. */
+    const told = (over: Partial<BrainJobDeps> = {}) => {
+      const said: string[] = [];
+      const say = (what: string) => async () => void said.push(what);
+      const r = runner({
+        began: say('began'),
+        ended: say('ended'),
+        leftBehind: say('left behind'),
+        discard: say('put back'),
+        afterJob: (j) => void said.push(`told ${j.status}`),
+        ...over,
+      });
+      return { r, said };
+    };
+
+    it('ends the running job and puts its work back; nothing else starts', async () => {
+      run = untilStopped;
+      const { r, said } = told();
+      r.enqueue('b1', 'capture', 'sources/a.md');
+      await vi.waitFor(() => expect(calls).toHaveLength(1));
+      r.enqueue('b1', 'sync');
+      await r.quit();
+      expect(said).toEqual(['began', 'put back', 'ended']);
+      expect(commits).toEqual([]);
+      expect(calls).toHaveLength(1);
+      expect(await acquireLock(dirs.b1)).toBe(true);
+    });
+
+    it('keeps a job whose result is being kept', async () => {
+      let keep!: () => void;
+      const { r, said } = told({
+        commit: () => new Promise<void>((done) => (keep = done)),
+      });
+      r.enqueue('b1', 'sync', null);
+      await vi.waitFor(() => expect(keep).toBeTypeOf('function'));
+      const quit = r.quit();
+      keep();
+      await quit;
+      expect(said).toEqual(['began', 'ended', 'told done']);
+    });
+
+    it('has nothing to wait for when nothing runs', () => {
+      expect(told().r.quit()).toBeNull();
+    });
+
+    it('says so of a job whose work could not be put back', async () => {
+      run = untilStopped;
+      const { r, said } = told({
+        discard: () => Promise.reject(new Error('index.lock')),
+      });
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      r.enqueue('b1', 'capture', 'sources/a.md');
+      await vi.waitFor(() => expect(calls).toHaveLength(1));
+      await r.quit();
+      expect(said).toEqual(['began', 'left behind']);
+    });
   });
 
   it('stops a job that is about to start, before its lock is taken: it never runs', async () => {

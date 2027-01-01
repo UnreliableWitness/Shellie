@@ -121,6 +121,10 @@ describe('DreamSetupScreen: switching on', () => {
   it.each([
     [{ with: null }, /has no brain here/],
     [{ with: { ...BY, model: null } }, /Choose a model in the brain/],
+    [
+      { with: { ...BY, model: null, held: 'codex' } },
+      /Dreams cannot run on Codex yet\. Give this brain a second model/,
+    ],
     [{ settings: ready({ repos: {} }) }, /Tick a repo/],
   ] as const)('is disabled and says why: %j', async (patch, reason) => {
     open(viewOf(ready(), patch as Partial<DreamView>));
@@ -130,6 +134,27 @@ describe('DreamSetupScreen: switching on', () => {
     // The box cannot be ticked while something is missing.
     expect(tick()).toBeDisabled();
     expect(within(panel()).getByText(reason)).toBeInTheDocument();
+  });
+
+  it('does not say that a brain on Codex has no model', async () => {
+    open(viewOf(ready(), { with: { ...BY, model: null, held: 'codex' } }));
+    render(<DreamSetupScreen />);
+    expect(
+      await screen.findByText(
+        "The Portal brain's agent, model and daily limit: no model that dreams can use, 5 000 000 tokens a day.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it('says that a brain on Codex dreams on its second model', async () => {
+    const by = { ...BY, model: 'claude-code:haiku', isSecond: true as const };
+    open(viewOf(ready(), { with: by }));
+    render(<DreamSetupScreen />);
+    expect(
+      await screen.findByText(
+        "The Portal brain's second model and daily limit: Claude Code · Haiku, 5 000 000 tokens a day.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it('says what it runs on, and opens the settings of the brain', async () => {

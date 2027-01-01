@@ -1,4 +1,4 @@
-import type { Vendor } from '../../shared/budget';
+import { newTokensOf, type Vendor } from '../../shared/budget';
 import { dayLimit, type DayLimit } from '../../shared/dayLimit';
 import type { BudgetView } from '../../shared/budgetView';
 import {
@@ -81,6 +81,7 @@ export async function dailyLimits(
     limit: b.limit,
     models: b.models,
     vendor: oneVendor(b.models),
+    tokensOf: newTokensOf,
     counts: ({ attribution: a }) =>
       (a.level === 'brain' && a.brainId === b.id) ||
       (a.level === 'dream' && b.projects.some((p) => isOf(p, a))),

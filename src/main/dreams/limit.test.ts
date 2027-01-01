@@ -183,6 +183,24 @@ describe('limitChecks', () => {
     return { c, clock, dreamTokens };
   };
 
+  it('leaves out what OpenCode read from the cache', async () => {
+    const dreamTokens = () => ({
+      tokens: 500,
+      requests: [
+        { model: 'x/y', t: { ...zero, cacheReadTokens: 450 }, size: 1 },
+      ],
+    });
+    const { c } = make({
+      reader: { dreamTokens },
+      readerNow: { dreamTokens },
+      projectsOf: () => ['p1'],
+    });
+    expect((await c.usage('p1')).tokens).toBe(50);
+    expect(c.dreamsToday('b1').tokens).toBe(50);
+    // What the dream itself used is all of it.
+    expect(await c.tokens('p1', at(20, 0, 0), 2)).toBe(500);
+  });
+
   it('has no room without a brain', async () => {
     expect(await make().c.hasRoom('none', true)).toBe(false);
     expect(await make().c.overLimitFor('none', at(20, 10, 0))).toBe(true);

@@ -1,5 +1,5 @@
 import { movedTo, wasMoved } from '../../shared/roomToday';
-import { isBriefedKind } from '../../shared/agents';
+import { isTypedKind } from '../../shared/agents';
 import { brainAskKey } from '../../shared/askProgress';
 import { askFocusCommand } from './ask';
 import {
@@ -947,7 +947,7 @@ export const TerminalTabs = memo(function TerminalTabs({
           <BrainTab
             brain={brain}
             taskId={task.id}
-            hasAgentTab={task.terminals.some((t) => isBriefedKind(t.kind))}
+            hasAgentTab={task.terminals.some((t) => isTypedKind(t.kind))}
             onTerminal={(def) => {
               setBrainTerm(def);
               setTab(task.id, def.id);

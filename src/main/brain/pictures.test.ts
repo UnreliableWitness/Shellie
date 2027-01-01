@@ -1,3 +1,4 @@
+import { noCodexDeps } from '../test-helpers/codex';
 import { skillAsked } from '../test-helpers/skillAsked';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -1061,6 +1062,7 @@ describe('createPictureHooks', () => {
           args: flags ?? [],
           env: {},
         }),
+        codexCommand: noCodexDeps.codexCommand,
         opencodeCommand: () => ({ command: 'opencode', args: [] }),
       },
       run: (async (_cmd: unknown, o: { input: string }) => {
@@ -1090,6 +1092,7 @@ describe('createPictureHooks', () => {
       model: () => 'sonnet',
       agent: () => 'claude',
       opencodeModel: () => null,
+      ...noCodexDeps,
       ready: () => true,
       onChange: () => undefined,
       commit: async () => undefined,

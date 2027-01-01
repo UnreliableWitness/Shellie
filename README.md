@@ -93,6 +93,7 @@ turns them into a linked wiki with sources, and every task's Claude Code, OpenCo
 - **It argues with itself.** When two sources disagree, Shellie shows both claims side by side and you decide once.
 - **It reads like a book.** Chapters in order, long reads that explain a topic, and a letter when something you read
   has changed. Host the small [Shellie Reader](reader) and they are on your phone too, encrypted end to end.
+- **It runs on the agent you choose:** Claude Code, OpenCode or Codex, with a second model for when a budget or plan is used.
 - **Share it with one link.** A new colleague pastes the link, signs in once, and gets the project: its connection, its
   brain and its repositories.
 
@@ -133,7 +134,8 @@ open. On Codex it only checks and asks for now; it builds on Claude Code or Open
 You told the agent "cents, not euros" on Monday. And again on Thursday. While your machine is idle, Shellie reads back
 over past sessions and proposes what would have saved you the trouble, **with your own words as the evidence**. It
 starts as a way of working in the brain; make it a rule and the next dream proposes the rule file as a pull request.
-Dreams are off until you switch them on, and run on the brain's agent and within its daily limit.
+Dreams are off until you switch them on, and run on the brain's agent and within its daily limit. They
+cannot run on Codex yet: a brain on Codex needs a second model on Claude Code or OpenCode for them.
 
 Shellie also learns **ways of working**: how a kind of work went well in this project, step by step, learned from
 your team's sessions and from what happened to the pull request afterwards. They live in the brain. Most go in by

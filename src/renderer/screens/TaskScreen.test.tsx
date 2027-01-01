@@ -1123,6 +1123,45 @@ describe('tabs and focus', () => {
     );
   });
 
+  it.each([
+    ['codex', 0],
+    ['opencode', 1],
+  ] as const)(
+    'offers to send an answer to a task with only a %s tab: %i',
+    async (kind, n) => {
+      setup(
+        { terminals: [{ id: 'x1', kind, label: kind }] },
+        { 'brain:forTask': () => listedBrain() },
+      );
+      useStore.setState({
+        brainAsksByTask: {
+          a: [
+            {
+              id: 'q1',
+              question: 'What was decided?',
+              startedAt: 0,
+              status: 'done',
+              answer: {
+                sessionId: null,
+                answer: 'Semicolons.',
+                durationMs: 1000,
+                costEur: null,
+                changed: false,
+              },
+            },
+          ],
+        } as never,
+        brainAskOpenByTask: { a: true },
+      });
+      render(<Shell />);
+      await userEvent.click(await screen.findByRole('tab', { name: /Brain/ }));
+      expect(await screen.findByRole('button', { name: 'Copy' })).toBeVisible();
+      expect(
+        screen.queryAllByRole('button', { name: "Send to this task's agent" }),
+      ).toHaveLength(n);
+    },
+  );
+
   it('has no Brain tab without a brain', async () => {
     const { calls } = setup();
     render(<Shell />);

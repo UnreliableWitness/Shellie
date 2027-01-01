@@ -540,7 +540,7 @@ export type Services = {
   brainAgentPlugin?: (brain: Brain) => string | null;
   /** A Claude Code tab was started (or resumed) with the theme claudeThemeSettings gave. */
   claudeSpawned?: (terminalId: string) => void;
-  /** A Claude Code or OpenCode tab was started (or resumed): its activity starts clean (TabActivity). */
+  /** An agent tab was started (or resumed): its activity starts clean (TabActivity). */
   agentSpawned?: (terminalId: string) => void;
   /** What each agent tab is doing, so the PR draft can tell whether typing into one is safe; absent in tests that don't care. */
   tabActivity?: Pick<TabActivity, 'view' | 'onState'>;
@@ -631,6 +631,7 @@ export type Services = {
   opencodeSessionExists?: (sessionId: string) => boolean | null;
   codexSession?: AgentLaunchDeps['codexSession'];
   codexProfile?: AgentLaunchDeps['codexProfile'];
+  codexLook?: AgentLaunchDeps['codexLook'];
   /** What was said in the top-level OpenCode sessions in `dirs` since `since` (epoch ms), oldest first (main); none when absent. */
   opencodeSessionTexts?: OpenCodeAsk['sessionTexts'];
   /** The OpenCode session in `dirs` updated last, created since `since` (main); none when absent. */
@@ -1452,6 +1453,7 @@ export function createHandlers(s: Services): Handlers {
     codexSession: async (folders, since) =>
       (await s.codexSession?.(folders, since)) ?? null,
     codexProfile: (taskId, t) => s.codexProfile?.(taskId, t) ?? null,
+    codexLook: async () => s.codexLook?.(),
     claudeSettings: (o) => s.claudeThemeSettings?.(o) ?? null,
     brainAgentPlugin: (b) => s.brainAgentPlugin?.(b) ?? null,
     terminalEnv: (def, ctx) => s.terminalEnv?.(def, ctx),
@@ -2687,6 +2689,7 @@ export function createHandlers(s: Services): Handlers {
     sendAnswer(
       {
         pick: async () =>
+          // Not a Codex tab: Codex can open a menu of its own without saying so, and a digit typed there chooses.
           pickSendTab(await taskWriter.agentTabs(taskById(taskId)), Date.now()),
         nextFile: async (cwd) => {
           for (let n = 1; ; n++) {

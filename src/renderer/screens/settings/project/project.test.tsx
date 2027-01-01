@@ -76,6 +76,7 @@ const brain = (
       weeklyDigest: false,
       dailyTokenCap: 500000,
       openBrainTerminalOnStart: false,
+      agent: 'claude',
       model: 'sonnet',
     },
     health: null,

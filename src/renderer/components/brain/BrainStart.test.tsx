@@ -81,6 +81,26 @@ describe('BrainStart', () => {
     ).toBeTruthy();
   });
 
+  it('names the Codex account where the brain will run on Codex', async () => {
+    const missing = { found: false, version: null, path: null };
+    open({
+      'agents:detect': () => ({
+        checkedAt: '2026-12-31T10:00:00.000Z',
+        agents: {
+          claude: missing,
+          copilot: missing,
+          opencode: missing,
+          codex: { found: true, version: '0.180.0', path: '/bin/codex' },
+        },
+        shell: { label: 'zsh' },
+      }),
+    });
+    await userEvent.type(box(), 'We never deploy on Friday.');
+    expect(
+      await screen.findByText(/3 runs on your own Codex account\./),
+    ).toBeTruthy();
+  });
+
   it('adds the text as a note and the documents, then goes on', async () => {
     const { onDone, sent } = open();
     await userEvent.type(box(), 'We never deploy on Friday.');

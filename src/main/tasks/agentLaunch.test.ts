@@ -636,6 +636,15 @@ describe('Codex', () => {
     expect(x.codexProfile.mock.calls[0]![1].ownLevel).toBe(true);
   });
 
+  it('has the person’s own rules for Codex looked up before the start, for Codex only', async () => {
+    const codexLook = vi.fn(async () => {});
+    const x = make({ codexLook });
+    await x.launch.prepare(x.task, CLAUDE);
+    expect(codexLook).not.toHaveBeenCalled();
+    await x.launch.prepare(x.task, CODEX);
+    expect(codexLook).toHaveBeenCalledOnce();
+  });
+
   it('still opens for a person when the file cannot be written', async () => {
     const x = withCodex();
     x.codexProfile.mockReturnValue(null);

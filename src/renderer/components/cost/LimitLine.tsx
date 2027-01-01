@@ -1,6 +1,6 @@
 import type { DayLimit, Used } from '../../../shared/dayLimit';
 import { useStore } from '../../store';
-import { usedOfLimit } from './limitWords';
+import { amount, usedOfLimit } from './limitWords';
 
 /** A daily limit where it used to be set: today's use of it, and the way to the page that changes it. */
 export function LimitLine({
@@ -12,7 +12,7 @@ export function LimitLine({
 }: {
   label?: string;
   limit: { kind: 'none' } | DayLimit | null;
-  /** Null while it is not known. */
+  /** Null while it is not known: then only the limit is said. */
   used: Used | null;
   /** What it says without a limit. */
   none?: string;
@@ -23,7 +23,9 @@ export function LimitLine({
   const says =
     !limit || limit.kind === 'none'
       ? none
-      : usedOfLimit(limit, used ?? { tokens: 0, eur: 0 }) + ' used today';
+      : used
+        ? `${usedOfLimit(limit, used)} used today`
+        : `${amount(limit.kind, limit.perDay)} a day`;
   return (
     <span className="limit-line small">
       {!bare && <span>{label}: </span>}

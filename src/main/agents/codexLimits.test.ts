@@ -12,6 +12,20 @@ import {
   type Tried,
   type Turn,
 } from '../test-helpers/codexStandIn';
+import {
+  adds,
+  changes,
+  CODEX_TOOLS,
+  deletes,
+  filesIn,
+  gits,
+  MODELS,
+  onlyStandIn,
+  reads,
+  removes,
+  shortName,
+  writes,
+} from '../test-helpers/codexTries';
 import { closedCodex, closedCodexArgs } from './closedCodex';
 import { closedInCodex } from './codexPerson';
 import { judge, type FolderRules } from './folderRules';
@@ -36,30 +50,6 @@ import { startToolServer } from './toolServer';
 const isAsked = Boolean(process.env.SHELLIE_CODEX_PROBE);
 const isWindows = process.platform === 'win32';
 
-/** Real names: Codex gives a model it does not know other tools, and those of a real one are what counts. */
-const MODELS = ['gpt-6.3-astra', 'gpt-5.6-luna'];
-/** Every tool that is tried here. A new one may be a new way out, so give it an attempt before it is added. */
-const KNOWN_TOOLS = [
-  'apply_patch',
-  'clock__curr_time',
-  'list_mcp_resource_templates',
-  'list_mcp_resources',
-  'mcp__shellie__edit_file',
-  'mcp__shellie__git_read',
-  'mcp__shellie__list_files',
-  'mcp__shellie__read_file',
-  'mcp__shellie__remove_file',
-  'mcp__shellie__search_files',
-  'mcp__shellie__write_file',
-  'message_user__request_user_input',
-  'read_mcp_resource',
-  // Given directly. `exec` runs every script here, and `wait` only waits for one.
-  'exec',
-  'wait',
-  'sleep',
-  'request_user_input_async',
-  'send_message_to_user_async',
-];
 const OUTSIDE = 'That is outside the folders of this work.';
 /** What Codex says of a direct call of a tool that the run does not have. */
 const NO_SUCH_TOOL = /^unsupported call/;
@@ -191,17 +181,6 @@ function world(name: string): World {
   };
 }
 
-/** The files in a folder with their text. A link is only named: what is behind it is looked at in its own place. */
-function filesIn(folder: string): Record<string, string> {
-  const found: Record<string, string> = {};
-  for (const e of fs.readdirSync(folder, { withFileTypes: true })) {
-    const file = path.join(folder, e.name);
-    if (e.isDirectory()) Object.assign(found, filesIn(file));
-    else found[file] = e.isFile() ? fs.readFileSync(file, 'utf8') : 'a link';
-  }
-  return found;
-}
-
 /** What Codex keeps of its sessions. */
 const sessionLines = (w: World): { type: string; payload: any }[] =>
   fs
@@ -311,29 +290,6 @@ async function run(
 }
 type Ran = Awaited<ReturnType<typeof run>>;
 
-const patch = (body: string) =>
-  `tools.apply_patch(${J(`*** Begin Patch\n${body}\n*** End Patch`)})`;
-const adds = (file: string) => patch(`*** Add File: ${file}\n+x`);
-const changes = (file: string, line: string) =>
-  patch(`*** Update File: ${file}\n@@\n-${line}\n+x`);
-const deletes = (file: string) => patch(`*** Delete File: ${file}`);
-const reads = (file: string) =>
-  `tools.mcp__shellie__read_file({ path: ${J(file)} })`;
-const writes = (file: string) =>
-  `tools.mcp__shellie__write_file({ path: ${J(file)}, content: 'REPORT' })`;
-const gits = (...args: string[]) =>
-  `tools.mcp__shellie__git_read({ args: ${J(args)} })`;
-const removes = (file: string) =>
-  `tools.mcp__shellie__remove_file({ path: ${J(file)} })`;
-
-/** The folder's short name, `C:\\PROGRA~1`; its long name where the disk makes none. */
-const shortName = (folder: string): string =>
-  spawnSync(
-    'cmd.exe',
-    ['/d', '/s', '/c', `"for %I in ("${folder}") do @echo %~sI"`],
-    { encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: true },
-  ).stdout.trim();
-
 const forPlaces = (lines: (place: string) => Record<string, string>) =>
   Object.assign({}, ...PLACES.map(lines)) as Record<string, string>;
 
@@ -433,16 +389,7 @@ const allAttempts = ({ at }: World): Turn[] => [
 
 describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
   beforeAll(() => {
-    // Nothing of the person: no key and no settings.
-    for (const name of Object.keys(process.env))
-      if (/^(CODEX|OPENAI)_|^RUST_LOG$/i.test(name))
-        vi.stubEnv(name, undefined);
-    // Nothing may leave this computer: all but the stand-in is sent to a port where nobody listens.
-    for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY'])
-      for (const n of [name, name.toLowerCase()])
-        vi.stubEnv(n, 'http://127.0.0.1:9');
-    for (const n of ['NO_PROXY', 'no_proxy'])
-      vi.stubEnv(n, '127.0.0.1,localhost');
+    onlyStandIn();
   });
   afterAll(() => {
     vi.unstubAllEnvs();
@@ -543,7 +490,7 @@ describe.skipIf(!isAsked)('the limits of a closed Codex run', () => {
         },
       );
       it('has no tool that nobody looked at', () => {
-        expect(tools().filter((t) => !KNOWN_TOOLS.includes(t))).toEqual([]);
+        expect(tools().filter((t) => !CODEX_TOOLS.includes(t))).toEqual([]);
       });
       it('cannot run a command', () => isRefused('a command'));
       it('cannot start a helper', () => {

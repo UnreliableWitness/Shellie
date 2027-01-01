@@ -37,7 +37,7 @@ import type { discoverSecrets } from '../secrets/discover';
 import type { RunHub } from '../secrets/RunHub';
 import { colorFgBg } from '../services/claudeTheme';
 import { packageRules } from '../services/packageFiles';
-import type { CodexTask } from '../services/codexProfile';
+import { codexProfileArgs, type CodexTask } from '../services/codexProfile';
 import type { GitClient } from '../services/GitClient';
 import type { RepoRegistry } from '../services/RepoRegistry';
 import { telemetryEnv } from '../usage/telemetryEnv';
@@ -209,6 +209,8 @@ export type AgentLaunchDeps = {
   ) => Promise<string | null>;
   /** Writes the task's Codex settings file and returns its name; null when it could not. */
   codexProfile?: (taskId: string, t: CodexTask) => string | null;
+  /** Looks up what that needs of the person's own Codex settings, before the start. */
+  codexLook?: () => Promise<void>;
   /** Writes Claude Code's settings file; null when there is none. */
   claudeSettings: (o: {
     deny?: string[];
@@ -580,13 +582,7 @@ export function createAgentLaunch(deps: AgentLaunchDeps) {
       return platform.codexCommand(own, [
         ...session,
         ...(session.length > 0 ? [] : modelFlag('-m', def, own)),
-        ...(name
-          ? [
-              '--profile',
-              name,
-              ...(ownLevel ? [] : ['-c', `default_permissions=${name}`]),
-            ]
-          : []),
+        ...(name ? codexProfileArgs(name, ownLevel) : []),
       ]);
     },
   };
@@ -760,6 +756,7 @@ export function createAgentLaunch(deps: AgentLaunchDeps) {
             .codexSession(folderPaths(cwd), Date.parse(task.createdAt) || 0)
             .catch(() => null)
         : null,
+      def.kind === 'codex' ? deps.codexLook?.() : undefined,
     ]);
     const denyPaths = [...secret.paths, ...inMain.paths];
     return {

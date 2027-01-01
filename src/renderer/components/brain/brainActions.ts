@@ -1,4 +1,4 @@
-import type { BrainAgent } from '../../../shared/brain';
+import type { BrainAgent, BrainModel } from '../../../shared/brain';
 import type { TerminalDef } from '../../../shared/types';
 import { api, tryInvoke } from '../../api';
 import { track } from '../../telemetry';
@@ -256,7 +256,7 @@ export const trackBrainAdd = (p: {
   files: number;
   note: boolean;
   ownNotes: number;
-  model: 'haiku' | 'sonnet' | 'opus' | 'opencode';
+  model: BrainModel | 'opencode' | 'codex';
   overridden: boolean;
 }) => track('brain.screen.action', { action: 'add', ...p });
 

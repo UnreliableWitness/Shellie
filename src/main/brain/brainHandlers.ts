@@ -1,4 +1,9 @@
-import { brainAgentOf, brainModelString } from '../../shared/agentModel';
+import {
+  brainAgentOf,
+  brainModelString,
+  isCodexName,
+  ownNameFor,
+} from '../../shared/agentModel';
 import { brainModelPatch, isBrainWork } from '../../shared/brainWork';
 import { NO_PRICE } from '../../shared/bots';
 import type { BrainRun } from '../../shared/brainRuns';
@@ -256,10 +261,14 @@ const unscannedWords = (n: number): string =>
 
 const SETTLE_SKILLS = 'Update skills to settle conflicts here';
 
-/** A model from Capture with: a Claude Code one or an OpenCode `provider/model`; anything else never reaches a command line. */
-function checkModel(model: string): string {
-  if (isBrainModel(model) || isOpencodeModel(model)) return model;
-  throw new Error(`Unknown model ${model}`);
+/**
+ * A model from Capture with or Try again, for the agent the brain is on now; null for another agent's. What no agent
+ * can have as a name never reaches a command line.
+ */
+function checkModel(b: Brain, model: string): string | null {
+  if (!isBrainModel(model) && !isOpencodeModel(model) && !isCodexName(model))
+    throw new Error(`Unknown model ${model}`);
+  return ownNameFor(b.options.agent, model);
 }
 
 type BrainChannels =
@@ -671,10 +680,10 @@ export function createBrainHandlers(
   };
   /**
    * Queues a capture the person asked for (by hand), on the model asked for (Capture with), checked before anything
-   * is written; none is the brain's.
+   * is written; none, or one of another agent, is the brain's.
    */
-  const captureWith = (model: string | undefined) => {
-    const m = model ? checkModel(model) : null;
+  const captureWith = (b: Brain, model: string | undefined) => {
+    const m = model ? checkModel(b, model) : null;
     return (id: string, source: string) =>
       d.runner.enqueue(id, 'capture', source, {
         ...(m && { model: m }),
@@ -1542,7 +1551,7 @@ export function createBrainHandlers(
     'brain:addFiles': async (id, files, model, opts) => {
       let b = live(id);
       const capture =
-        opts?.capture === false ? () => undefined : captureWith(model);
+        opts?.capture === false ? () => undefined : captureWith(b, model);
       const out: AddSourceResult[] = [];
       const added = async (
         file: string,
@@ -1634,7 +1643,7 @@ export function createBrainHandlers(
     },
     'brain:addText': async (id, text, title, type, note, model, opts) => {
       const b = live(id);
-      const capture = captureWith(model);
+      const capture = captureWith(b, model);
       const t = SourceTypeSchema.parse(type);
       const r = await addSource(d.git, b.path, { text, title, note }, t);
       sourceAdded(t, 'text', Buffer.byteLength(text), r, !!note?.trim());
@@ -1811,7 +1820,7 @@ export function createBrainHandlers(
         throw new Error('Ask for this on the live view');
       // A retried capture keeps the model it was added with; every other job runs on the brain's.
       if (kind === 'capture' && source && model)
-        return captureWith(model)(id, source);
+        return captureWith(b, model)(id, source);
       if (kind === 'pictures' && !picturesReady(b))
         throw new Error('Update skills to re-evaluate pictures');
       if (kind === 'tidy' && !tidyReady(b))

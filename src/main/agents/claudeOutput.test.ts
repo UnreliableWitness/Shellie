@@ -94,7 +94,7 @@ describe('what a Claude Code run says', () => {
           cacheWrite1hTokens: 0,
         },
       }),
-    ).toEqual({ tokens: 2, eur: null });
+    ).toEqual({ tokens: 2, newTokens: 2, eur: null });
   });
 });
 

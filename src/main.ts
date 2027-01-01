@@ -4,8 +4,9 @@ import { buildOfRecords, practisedRecords } from './main/budget/buildSessions';
 import {
   brainModels,
   claudeWorkModel,
+  codexWorkModel,
   opencodeWorkModel,
-  workModel,
+  paidWorkModel,
 } from './shared/brainWork';
 import { limitRows } from './main/budget/limits';
 import { usedOf } from './shared/dayLimit';
@@ -77,6 +78,7 @@ import {
   brainLimitOf,
 } from './shared/brain';
 import { createBrainTerminals } from './main/brain/brainTerminal';
+import { brainCodexTask } from './main/brain/codexTerminal';
 import { capturedSessionIds } from './main/brain/state';
 import { SiteStore } from './main/brain/confluence/SiteStore';
 import { BrainStore } from './main/brain/BrainStore';
@@ -178,7 +180,7 @@ import { testClaudeBot } from './main/bots/claudeBot';
 import { testCodexBot } from './main/bots/codexBot';
 import { codexHere } from './main/bots/codexHere';
 import { testCodexModel } from './main/services/codexTest';
-import type { AgentId } from './shared/agents';
+import { whyNoCodex, type AgentId } from './shared/agents';
 import {
   BUILDS_ON,
   botRunsFor,
@@ -193,7 +195,6 @@ import { createBotHandlers } from './main/bots/botHandlers';
 import { memberCache } from './main/bots/fix/team';
 import { createDraftStore } from './main/bots/ask/draftStore';
 import { botLimit, botModelPriced } from './main/bots/limit';
-import { brainModelString } from './shared/agentModel';
 import { secondOf } from './main/brain/second';
 import {
   botAgentOf,
@@ -215,9 +216,14 @@ import { createDreamHandlers } from './main/dreams/dreamHandlers';
 import type { DreamCallDeps } from './main/dreams/dreamRun';
 import { limitChecks } from './main/dreams/limit';
 import { pinnedWays } from './main/dreams/ruleWays';
-import type { DreamsWith } from './shared/dreams';
+import { dreamModelOf, type DreamsWith } from './shared/dreams';
 import { opencodeModelList } from './main/dreams/models';
-import { commitJobOutput, discardJobOutput } from './main/brain/jobOutput';
+import {
+  commitJobOutput,
+  discardJobOutput,
+  putBackCutOff,
+} from './main/brain/jobOutput';
+import { forgetJob, leaveJob, noteJob } from './main/brain/cutOff';
 import { OUTSIDE_EDIT_MESSAGE } from './main/brain/brainCommits';
 import { telemetryEnv } from './main/usage/telemetryEnv';
 import { colorFgBg } from './main/services/claudeTheme';
@@ -265,10 +271,8 @@ import {
 import { mapLimit, sleep, withTimeout } from './main/async';
 import { BudgetService, inShellieFor } from './main/budget/BudgetService';
 import { effectiveBudget } from './main/budget/serverBudgets';
-import { planLimitOfModel } from './shared/unattended';
-import { createBrake } from './main/budget/brake';
+import { budgetStopsOf, createBrake } from './main/budget/brake';
 import { createUnattended, dailyLimits } from './main/budget/unattended';
-import { vendorOfModel } from './shared/unattended';
 import { readBotPages } from './main/bots/pages';
 import { BudgetStore } from './main/budget/BudgetStore';
 import { budgetRecordsFromUsage } from './main/budget/usageRecords';
@@ -276,9 +280,14 @@ import { ClaudeTranscriptReader } from './main/budget/claudeTranscripts';
 import {
   codexHome,
   CodexSessionReader,
+  isCodexConversation,
   latestCodexSession,
 } from './main/budget/codexSessions';
-import { CodexProfiles, endedTasks } from './main/services/codexProfile';
+import {
+  codexBrainId,
+  CodexProfiles,
+  endedTasks,
+} from './main/services/codexProfile';
 import { OpenCodeReader, openCodeDbPath } from './main/budget/openCode';
 import { OpenCodeRemote, type WorkerLike } from './main/budget/openCodeRemote';
 import { CostSender } from './main/costServer/CostSender';
@@ -724,7 +733,9 @@ let stopTime: () => void = () => {};
 let stopBudget: () => void = () => {};
 let stopLedger: () => void = () => {};
 /** Stops the brains' scheduler and job queue (on quit). */
-let stopBrains: () => void = () => {};
+let stopBrains: () => Promise<void> | null = () => null;
+/** Set on quit while a brain's job runs: its stop, its work put back; waited for at most 3 s, else the next launch does it. */
+let brainsQuit: Promise<void> | null = null;
 /** The dream scheduler, once started; null before (or when it could not start). */
 let dreams: DreamScheduler | null = null;
 /** Set on quit: the running dream's bounded wait (at most 3 s); the next launch's sweep removes what is left. */
@@ -1422,7 +1433,8 @@ async function boot(): Promise<void> {
         const t = store.state.tasks.find((x) =>
           x.terminals.some((d) => d.id === terminalId && d.kind === 'codex'),
         );
-        return t && terminals.isRunning(terminalId) ? { taskId: t.id } : null;
+        const taskId = t?.id ?? brainTerminals?.taskOf(terminalId, 'codex');
+        return taskId && terminals.isRunning(terminalId) ? { taskId } : null;
       },
       onInterval: (taskId, iv) => keep(time.addAgent(taskId, 'codex', [iv])),
     });
@@ -1715,7 +1727,7 @@ async function boot(): Promise<void> {
         b && {
           brainId: b.id,
           brainName: b.name,
-          model: brainModelString(b.options),
+          ...dreamModelOf(b.options),
           limit: brainLimitOf(b.options),
         }
       );
@@ -1729,13 +1741,10 @@ async function boot(): Promise<void> {
         save: (budgetGoOn) => settings.update((c) => ({ ...c, budgetGoOn })),
       },
     });
-    const budgetStops = (model: string | null) => {
-      const stop = brake.stops(vendorOfModel(model));
-      // A plan's own limit holds whatever the budget has left, and whatever a person let go on.
-      return stop !== 'month' && planLimitOfModel(budget.limits(), model)
-        ? 'plan'
-        : stop;
-    };
+    const budgetStops = budgetStopsOf({
+      brake,
+      limits: () => budget.limits(),
+    });
     // The brain's day with its projects' dreams in it, one for `dream:get`, the scheduler and the runner.
     const dreamLimit = limitChecks({
       reader: openCodeLater,
@@ -1758,10 +1767,12 @@ async function boot(): Promise<void> {
     });
     // What a Claude Code run of a dream used: counted while it runs, and kept once it ended.
     const dreamUsed: DreamCallDeps['onUsed'] = (project, used, done) => {
-      dreamLimit.using(project, done ? null : used);
+      // Kept for the brain's limit only, so what it counts.
+      const counted = { tokens: used.newTokens, eur: used.eur };
+      dreamLimit.using(project, done ? null : counted);
       if (done)
         void dreamStore
-          .addReported(project, dayKey(new Date()), used)
+          .addReported(project, dayKey(new Date()), counted)
           .catch((e: unknown) =>
             console.error('[dreams] what a run used was not kept', e),
           );
@@ -2077,6 +2088,13 @@ async function boot(): Promise<void> {
         connections.find(brains.get(id)?.connectionId ?? null)?.user ??
         'Shellie',
     });
+    /** Codex as runs without a person use it: bots, and the jobs and questions of a brain. */
+    const codexOfRuns = codexHere({
+      home: codexDir,
+      probe: () => probeAgent(platform, runProbe, 'codex'),
+      now: Date.now,
+      usedUp: () => budget.codexUsedUp(),
+    });
     // What a job and a question from a task share: how the brain's agent is run, and when it may not be.
     const brainRunDeps = {
       platform,
@@ -2094,6 +2112,11 @@ async function boot(): Promise<void> {
       opencodeModel: (id, work) => {
         const b = brains.get(id);
         return b ? opencodeWorkModel(b.options, work) : null;
+      },
+      codex: codexOfRuns,
+      codexModel: (id, work) => {
+        const b = brains.get(id);
+        return b ? codexWorkModel(b.options, work) : null;
       },
       // A brain that is gone is ready: its job fails on the folder, as before. Skills newer than this Shellie (a
       // colleague's update, or an older Shellie installed again) stop the jobs.
@@ -2144,7 +2167,7 @@ async function boot(): Promise<void> {
       asleep: (id) => brains.get(id)?.archived ?? true,
       budgetStops: (id, work) => {
         const b = brains.get(id);
-        return b ? budgetStops(workModel(b.options, work)) : null;
+        return b ? budgetStops(paidWorkModel(b.options, work)) : null;
       },
       outOfUsage: () => budget.passNow(),
       second: (id, work) => {
@@ -2157,6 +2180,9 @@ async function boot(): Promise<void> {
         await linkHooks.discard(id);
         await discardJobOutput(git, brainOf(id).path);
       },
+      began: (id) => noteJob(brainOf(id).path),
+      ended: (id) => forgetJob(brainOf(id).path),
+      leftBehind: (id) => leaveJob(brainOf(id).path),
       progress: (_brainId, jobId, p) =>
         broadcast('ask:progress', { key: brainJobKey(jobId), ...p }),
       commit: async (id, message, job) => {
@@ -2252,6 +2278,13 @@ async function boot(): Promise<void> {
       },
     });
     planChanged = () => brainRunner.roomChanged();
+    // What a job wrote that a killed Shellie could not end goes before a person edits beside it.
+    for (const b of brains.list())
+      void putBackCutOff(git, b.path).then(
+        (any) => any && broadcast('brain:changed', { brainId: b.id }),
+        (e: unknown) =>
+          console.error('[brain] a cut off job could not be put back', e),
+      );
     // The reader's requests are not recorded as dependencies (a first push is hundreds of them, and a missing item
     // is an ordinary answer); `reader.push` and `reader.connect` say how it went.
     await readerLoaded;
@@ -2271,7 +2304,7 @@ async function boot(): Promise<void> {
       stopBrainScheduler();
       stopWayEnds();
       brainSyncing.stop();
-      brainRunner.stop();
+      return brainRunner.quit();
     };
     /**
      * Whether the installed Claude Code knows `--plugin-dir` (the brain agent of a task's tab), read from its own
@@ -2309,6 +2342,10 @@ async function boot(): Promise<void> {
       SHELLIE_ATTENTION_URL: `http://127.0.0.1:${settings.get().receiverPort}/v1/attention`,
       SHELLIE_ATTENTION_TOKEN: attentionToken,
     });
+    const codexProfiles = new CodexProfiles(
+      codexDir,
+      path.join(userData, 'codex-trust.json'),
+    );
     brainTerminals = createBrainTerminals({
       brains,
       terminals,
@@ -2333,6 +2370,22 @@ async function boot(): Promise<void> {
         env: attentionEnv(),
         plugin: opencodePluginReady ? opencodePlugin : null,
       }),
+      codex: {
+        whyNot: async () =>
+          whyNoCodex(await codexOfRuns.find()) ??
+          codexProfiles.whyNoBrain(platform),
+        session: async (brain, since) =>
+          latestCodexSession(codexDir, folderPaths(brain.path), since),
+        isConversation: (brain, id) =>
+          isCodexConversation(codexDir, id, folderPaths(brain.path)),
+        profile: async (brain) => {
+          await codexProfiles.look(brain.path);
+          return codexProfiles.write(
+            codexBrainId(brain.id),
+            brainCodexTask(brain, platform),
+          );
+        },
+      },
     });
     protocol.handle(VIEW_SCHEME, (req) => serveView(htmlViews, req.url));
     // Agent tabs that stop right after starting (a missing CLI, an invalid OpenCode config) say why (#109).
@@ -2492,11 +2545,6 @@ async function boot(): Promise<void> {
       now: Date.now,
     });
     const botUsage = botUse.usage;
-    const codexOfBots = codexHere({
-      home: codexDir,
-      probe: () => probeAgent(platform, runProbe, 'codex'),
-      now: Date.now,
-    });
     /** One real call of an agent's model, for a bot's or a brain's choice. */
     const testAgentModel = (model: string, project: string) => {
       const folder = path.join(botsDirOf(userData), project, 'test');
@@ -2511,7 +2559,7 @@ async function boot(): Promise<void> {
           );
         case 'codex':
           return testCodexBot(
-            { platform, run, codex: codexOfBots },
+            { platform, run, codex: codexOfRuns },
             codexModelOf(model)!,
             folder,
           );
@@ -2814,18 +2862,19 @@ async function boot(): Promise<void> {
       );
     /** The tasks as the last `tasks:changed` left them, to tell which repos' tasks changed. */
     const tasksSeen: Parameters<typeof changedTaskRepos>[0] = new Map();
-    const codexProfiles = new CodexProfiles(
-      codexDir,
-      path.join(userData, 'codex-trust.json'),
-    );
-    /** The tasks that may have a settings file for Codex; at launch also those that ended while Shellie closed. */
-    const codexTasks = new Set(store.state.tasks.map((t) => t.id));
+    /** The tasks and brains that may have a settings file for Codex; a brain has it for as long as it is here. */
+    const codexOwners = () => [
+      ...store.state.tasks,
+      ...brains.list().map((b) => ({ id: codexBrainId(b.id), status: 'here' })),
+    ];
+    /** At launch also the tasks that ended while Shellie closed. */
+    const codexFiles = new Set(codexOwners().map((o) => o.id));
     const dropCodexProfiles = () => {
-      for (const id of endedTasks(codexTasks, store.state.tasks))
+      for (const id of endedTasks(codexFiles, codexOwners()))
         codexProfiles
           .remove(id)
           .catch((e: unknown) =>
-            console.error('[codex] could not remove a task’s settings', e),
+            console.error('[codex] could not remove a settings file', e),
           );
     };
     dropCodexProfiles();
@@ -3184,6 +3233,7 @@ async function boot(): Promise<void> {
       opencodeSessionExists: (id) => openCodeSessions.sessionExists(id),
       codexSession: (folders, since) =>
         latestCodexSession(codexDir, folders, since),
+      codexLook: () => codexProfiles.look(),
       codexProfile: (taskId, t) => {
         try {
           return codexProfiles.write(taskId, t);
@@ -3362,8 +3412,9 @@ async function boot(): Promise<void> {
           // Only the repos of the tasks that changed lose their known material.
           for (const id of changedTaskRepos(tasksSeen, store.state.tasks))
             dreams?.materialChanged(id);
-          dropCodexProfiles();
         }
+        if (event === 'tasks:changed' || event === 'brain:changed')
+          dropCodexProfiles();
         broadcast(event, payload);
       },
     });
@@ -3697,7 +3748,7 @@ async function boot(): Promise<void> {
         git,
         platform,
         run: agents.run,
-        codex: codexOfBots,
+        codex: codexOfRuns,
         reader: openCodeLater,
         trackers: botTrackers,
         teamMembers: botTeamMembers,
@@ -4125,7 +4176,7 @@ app.on('before-quit', (e) => {
   stopBudget();
   closeAgentRuns();
   stopLedger();
-  stopBrains();
+  brainsQuit ??= stopBrains();
   stopReader();
   updates?.stop();
   stallWatchdog?.stop();
@@ -4145,6 +4196,7 @@ app.on('will-quit', (e) => {
       timeWrites.size === 0 &&
       !dreamsQuit &&
       !botsQuit &&
+      !brainsQuit &&
       !fetchesQuit &&
       !terminalsQuit)
   )
@@ -4162,9 +4214,14 @@ app.on('will-quit', (e) => {
       ...(sendTelemetry ? [telemetry.flush()] : []),
       ...(dreamsQuit ? [dreamsQuit] : []),
       ...(botsQuit ? [botsQuit] : []),
+      ...(brainsQuit ? [brainsQuit] : []),
       ...(fetchesQuit ? [fetchesQuit] : []),
       ...(terminalsQuit ? [terminalsQuit] : []),
     ]),
-    sleep(dreamsQuit || botsQuit || fetchesQuit || terminalsQuit ? 3000 : 2000),
+    sleep(
+      dreamsQuit || botsQuit || brainsQuit || fetchesQuit || terminalsQuit
+        ? 3000
+        : 2000,
+    ),
   ]).finally(() => app.exit(0));
 });

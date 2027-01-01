@@ -21,6 +21,10 @@ describe('darwinPlatform', () => {
     );
   });
   const p = darwinPlatform({ SHELL: '/bin/zsh' });
+
+  it('holds Codex to its limits itself', () => {
+    expect(p.codexSandbox).toBe('system');
+  });
   it('converts TIFF, BMP and GIF pictures with sips, not EMF', () => {
     const p = darwinPlatform({});
     expect(p.rasterizeCommand?.('/t/a.tiff', '/t/a.png')).toEqual({
@@ -223,6 +227,9 @@ describe('darwinPlatform', () => {
     expect(
       p.codexCommand('codex --search', ['resume', 's 1']).args.at(-1),
     ).toBe("exec codex --search 'resume' 's 1'");
+    expect(
+      p.codexCommand(undefined, ['-m', 'x'], "what's new").args.at(-1),
+    ).toBe("exec codex '-m' 'x' 'what'\\''s new'");
     expect(p.copilotCommand()).toEqual({
       command: '/bin/zsh',
       args: ['-l', '-c', 'exec copilot'],

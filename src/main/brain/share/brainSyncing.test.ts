@@ -1,3 +1,4 @@
+import { noCodexDeps } from '../../test-helpers/codex';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -78,6 +79,7 @@ beforeEach(async () => {
   runner = new BrainJobRunner({
     platform: {
       claudeCommand: () => ({ command: 'claude', args: [], env: {} }),
+      codexCommand: noCodexDeps.codexCommand,
       opencodeCommand: () => ({ command: 'opencode', args: [], env: {} }),
     },
     run: ((_cmd, o) => claude(o)) as BrainJobDeps['run'],
@@ -88,6 +90,7 @@ beforeEach(async () => {
     model: () => 'sonnet',
     agent: () => 'claude',
     opencodeModel: () => null,
+    ...noCodexDeps,
     ready: () => true,
     onChange: () => undefined,
     commit: async () => undefined,

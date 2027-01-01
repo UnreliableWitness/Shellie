@@ -20,12 +20,28 @@ export function useTaskModels(listed: string[] | null | undefined): TaskModels {
   };
 }
 
-/** One agent's, read while its card is open. `fresh`: another value reads them again. */
+/**
+ * One agent's, read while its card is open. `fresh`: another value reads them again. Codex without a list is asked again
+ * when the person comes back: they may have opened it.
+ */
 export function useModelsOf(
   id: AgentId,
   fresh?: string,
 ): string[] | null | undefined {
-  const [read, setRead] = useState<string[] | null | undefined>(undefined);
+  const [read, setRead] = useState<{
+    id: AgentId;
+    models: string[] | null;
+  } | null>(null);
+  // What was read of another agent is not this one's.
+  const models = read?.id === id ? read.models : undefined;
+  const [asked, setAsked] = useState(0);
+  const isMissing = id === 'codex' && models === null;
+  useEffect(() => {
+    if (!isMissing) return;
+    const again = () => setAsked((n) => n + 1);
+    window.addEventListener('focus', again);
+    return () => window.removeEventListener('focus', again);
+  }, [isMissing]);
   useEffect(() => {
     const channel =
       id === 'codex'
@@ -38,14 +54,14 @@ export function useModelsOf(
     api()
       .invoke(channel)
       .then(
-        (m) => live && setRead(m),
-        () => live && setRead(null),
+        (m) => live && setRead({ id, models: m }),
+        () => live && setRead({ id, models: null }),
       );
     return () => {
       live = false;
     };
-  }, [id, fresh]);
-  return id === 'claude' ? CLAUDE_TASK_MODELS : read;
+  }, [id, fresh, asked]);
+  return id === 'claude' ? CLAUDE_TASK_MODELS : models;
 }
 
 /** The models to choose from, its own choice first. One in use that is not listed any more stays shown. */

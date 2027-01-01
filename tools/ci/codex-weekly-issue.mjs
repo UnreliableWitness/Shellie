@@ -51,7 +51,7 @@ Codex updates itself, so people can have this version already.
 
 **What to do**
 - A limit that is gone: close it again in \`src/main/agents/closedCodex.ts\`.
-- Only “has no tool that nobody looked at”: Codex has a new tool. Try what it can do, then switch it off or add it to the list in \`src/main/agents/codexLimits.test.ts\`.
+- Only “has no tool that nobody looked at”: Codex has a new tool. Try what it can do, then switch it off or add it to the list in \`src/main/test-helpers/codexTries.ts\`.
 - Only the known gap, the person’s own \`AGENTS.md\`: good news. The comment at that test says what to change.
 - Codex does not start: an argument of Shellie’s is gone or has another name.
 

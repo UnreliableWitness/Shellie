@@ -26,6 +26,7 @@ const runsFor = (sources: number): number => sources * 2 + 1;
 const ACCOUNT: Record<BrainAgent, string> = {
   claude: `${BRAIN_AGENT_LABELS.claude} subscription`,
   opencode: `${BRAIN_AGENT_LABELS.opencode} account`,
+  codex: `${BRAIN_AGENT_LABELS.codex} account`,
 };
 
 /** Why the agent cannot write anything up now; null when it can, or when that is not known. */

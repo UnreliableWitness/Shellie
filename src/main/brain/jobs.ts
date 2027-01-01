@@ -1,4 +1,9 @@
-import { brainAgentOf, claudeModelOf } from '../../shared/agentModel';
+import {
+  brainAgentOf,
+  claudeModelOf,
+  CODEX_BOT,
+  codexModelOf,
+} from '../../shared/agentModel';
 import type { BudgetStop } from '../../shared/unattended';
 import { OWN_WORK_SHARE } from '../../shared/brain';
 import { WORK_OF, type BrainWork } from '../../shared/brainWork';
@@ -38,10 +43,11 @@ import {
   ExitError,
   type runWithInput,
 } from '../agents/run';
-import type { AskProgress } from '../../shared/askProgress';
+import type { AskProgress, AskStep } from '../../shared/askProgress';
 import {
   claudeEvent,
   claudeStreamResult,
+  codexStep,
   isClaudeResultLine,
   opencodeStep,
   progressLog,
@@ -57,7 +63,10 @@ import { AS_AGENT, rulesOf, unattendedEnv } from '../agents/opencodeUnattended';
 import { closedIn, SettingsRefusal } from '../agents/opencodePerson';
 import { PluginRefusal, prepareOpencodeRun } from '../agents/opencodeRun';
 import { UnguardedRun } from '../agents/opencodeWriteGuard';
+import type { CodexHere } from '../bots/codexHere';
 import { jobSubject } from './brainCommits';
+import { brainCodexCall } from './codexBrain';
+import { historyWatch, type HistorySeen } from './historyWatch';
 import { brainJobReason } from './jobReason';
 import {
   claudeJobSettings,
@@ -381,8 +390,12 @@ export async function claudeSkillInput(
 export type JobPrompt = string | { skip: string } | undefined;
 
 export type BrainJobDeps = {
-  platform: Pick<Platform, 'claudeCommand' | 'opencodeCommand'>;
+  platform: Pick<
+    Platform,
+    'claudeCommand' | 'opencodeCommand' | 'codexCommand'
+  >;
   run: typeof runWithInput;
+  codex: CodexHere;
   /** The full environment of the spawned process. */
   env: (brainId: string) => Record<string, string>;
   usedToday: (brainId: string) => number;
@@ -396,6 +409,8 @@ export type BrainJobDeps = {
   agent: (brainId: string) => BrainAgent;
   /** The OpenCode model (`provider/model`); null is OpenCode's own default. */
   opencodeModel: (brainId: string, work: BrainWork) => string | null;
+  /** The Codex model, by Codex's own name; null is the first that Codex lists. */
+  codexModel: (brainId: string, work: BrainWork) => string | null;
   /** False while the brain's skills are too old for its agent: its jobs wait (no run, no timer) until release. */
   ready: (brainId: string) => boolean;
   /** Whether the monthly budget the brain's agent is paid from stops work: what no person asked for waits in the queue. */
@@ -443,6 +458,14 @@ export type BrainJobDeps = {
    * job's beforeJob would otherwise commit it as an outside edit). Runs with the lock held. Absent: nothing is done.
    */
   discard?: (brainId: string) => Promise<void>;
+  /**
+   * Before the agent of a job that writes starts, and once what it wrote is committed, put back or left to a person:
+   * between the two, a Shellie that is killed leaves half a job's work behind (`cutOff.ts`). Absent: nothing is noted.
+   */
+  began?: (brainId: string) => Promise<void>;
+  ended?: (brainId: string) => Promise<void>;
+  /** In place of `ended`, when what the job wrote could not be put back. */
+  leftBehind?: (brainId: string) => Promise<void>;
   /** What a running job's agent is doing (its steps), at most once a second; absent: not told. */
   progress?: (brainId: string, jobId: string, p: AskProgress) => void;
   /** Called when a held lock arms the retry timer (tests wait for it). */
@@ -467,6 +490,8 @@ type Lane = {
   retry: ReturnType<typeof setTimeout> | null;
   /** Stops the run of the job being executed (Stop). */
   stop: AbortController | null;
+  /** Settles once the job being executed has ended, its output committed or put back. */
+  ending: Promise<void> | null;
 };
 
 const prompt = (j: BrainJob) =>
@@ -488,6 +513,171 @@ const byItself = (j: BrainJob): boolean =>
     j.kind === 'digest' ||
     (j.kind === 'pictures' && j.source === MIRROR_SOURCE));
 
+/** One run of a job's agent, as the runner asks for it. */
+type JobRun = {
+  brainId: string;
+  dir: string;
+  job: BrainJob;
+  /** `/<kind> <argument>`. */
+  input: string;
+  rights: JobRights | undefined;
+  env: Record<string, string>;
+  timeoutMs: number;
+  signal: AbortSignal;
+  /** Starts Shellie's tools, held to what the agent's own rules close; null for a job with rights of its own. */
+  start: (
+    closed: Pick<FolderRules, 'closed' | 'isClosed'>,
+  ) => Promise<JobTools | null>;
+  /** Told each line the agent prints. */
+  line: (line: string) => void;
+  step: (step: AskStep | null | undefined) => void;
+};
+type JobAnswer = {
+  result: string;
+  sessionId: string | null;
+  /** What came of its look at the history, when Shellie's tools are not started through `start`. */
+  history?: HistorySeen;
+};
+
+async function onOpencode(d: BrainJobDeps, r: JobRun): Promise<JobAnswer> {
+  const { brainId, dir, job, input, rights, env, timeoutMs, signal, start } = r;
+  const model =
+    opencodeModelArg(job.instead?.by ?? job.model) ??
+    d.opencodeModel(brainId, WORK_OF[job.kind]);
+  if (model) job.ranOn = model;
+  const {
+    env: jobEnv,
+    person,
+    run,
+  } = await prepareOpencodeRun(d, {
+    cwd: dir,
+    baseEnv: env,
+    signal,
+    guarded: true,
+  }).catch((e: unknown) => {
+    throw opencodeFailure(e);
+  });
+  const configOf = (t: JobTools | null) =>
+    opencodeJobConfig(t, rights?.opencodePermission, person);
+  const at = await realpath(dir);
+  const top = (await checkoutTop(at)) ?? at;
+  const tools = await start({
+    isClosed: closedIn(rulesOf(configOf(null)), toRel(top, at)),
+  });
+  const config = configOf(tools);
+  const stdout = await run(
+    d.platform.opencodeCommand(undefined, opencodeJobArgs(job.kind, model)),
+    {
+      cwd: dir,
+      input: [
+        ...(tools ? [jobNote('opencode')] : []),
+        opencodeInput(job.kind, input),
+      ].join('\n\n'),
+      timeoutMs,
+      env: {
+        ...jobEnv,
+        OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
+      },
+      signal,
+      agent: { tool: 'opencode' },
+      ownGroup: true,
+      onLine: (line) => {
+        r.line(line);
+        r.step(opencodeStep(line, dir));
+      },
+    },
+  ).catch(async (e: unknown) => {
+    throw await opencodeFailureOf(d, dir, model, e);
+  });
+  return opencodeResultWithSession(stdout);
+}
+
+async function onClaude(d: BrainJobDeps, r: JobRun): Promise<JobAnswer> {
+  const { brainId, dir, job, input, rights, env, timeoutMs, signal, start } = r;
+  let resultLine: string | null = null;
+  const own =
+    (job.instead && claudeModelOf(job.instead.by)) ??
+    d.model(brainId, WORK_OF[job.kind]);
+  const model =
+    !job.instead && job.model && isBrainModel(job.model) ? job.model : own;
+  job.ranOn = model;
+  const asked = await claudeSkillInput(dir, input);
+  const servers = await start({ closed: await closedInClaude(dir, env) });
+  const stdout = await withFlagFiles(
+    {
+      '--settings': await claudeJobSettings(dir, rights?.claudeSettings, env),
+      ...(servers && { '--mcp-config': claudeServers(servers) }),
+    },
+    (files) =>
+      d
+        .run(
+          d.platform.claudeCommand(servers ? jobNote('claude') : null, [
+            ...brainJobFlags(model, rights?.claudeTools),
+            ...(rights?.claudeFlags ?? []),
+            ...files,
+          ]),
+          {
+            cwd: dir,
+            input: asked,
+            timeoutMs,
+            env: {
+              ...env,
+              ...CLAUDE_UNATTENDED,
+              ...(servers && { [TOOLS_TOKEN]: servers.token }),
+            },
+            signal,
+            agent: { tool: 'claude-code' },
+            onLine: (line) => {
+              // Kept as it passes: a long run prints more than the runner collects, and the result comes last.
+              if (isClaudeResultLine(line)) resultLine = line;
+              r.line(line);
+              r.step(claudeEvent(line, dir)?.step);
+            },
+          },
+        )
+        .catch((e: unknown) => {
+          throw claudeFailure(e, resultLine);
+        }),
+  );
+  return resultLine
+    ? claudeResultWithSession(resultLine)
+    : claudeStreamResult(stdout);
+}
+
+async function onCodex(d: BrainJobDeps, r: JobRun): Promise<JobAnswer> {
+  const { brainId, dir, job, input, rights, timeoutMs, signal } = r;
+  // A job can have waited since the brain ran on another agent, with a model of that one.
+  const own = job.model && !isBrainModel(job.model) ? job.model : '';
+  const model =
+    codexModelOf(job.instead?.by ?? `${CODEX_BOT}${own}`) ??
+    d.codexModel(brainId, WORK_OF[job.kind]);
+  if (model) job.ranOn = model;
+  const { on, ...history } = historyWatch();
+  const { ranOn, ...answer } = await brainCodexCall(d, {
+    dir,
+    kind: job.kind,
+    model,
+    repositories: rights?.repositories,
+    input,
+    timeoutMs,
+    watch: on,
+    signal,
+    onLine: (line) => r.step(codexStep(line, dir)),
+    // A run that fails has a cost too.
+    onSession: (id) => {
+      job.sessionId = id;
+    },
+  });
+  job.ranOn = ranOn;
+  return { ...answer, history };
+}
+
+/** How each agent does a job. Each says on the job which model it runs on. */
+const ON_AGENT: Record<
+  BrainAgent,
+  (d: BrainJobDeps, r: JobRun) => Promise<JobAnswer>
+> = { claude: onClaude, opencode: onOpencode, codex: onCodex };
+
 /** Runs the brain's skills headless, one job at a time per brain (brains in parallel). */
 export class BrainJobRunner {
   private lanes = new Map<string, Lane>();
@@ -508,6 +698,7 @@ export class BrainJobRunner {
         held: false,
         retry: null,
         stop: null,
+        ending: null,
       };
       this.lanes.set(id, l);
     }
@@ -569,6 +760,8 @@ export class BrainJobRunner {
   }
 
   private finished(job: BrainJob) {
+    // Ended by the quit and not by a person: nobody is told that it was stopped.
+    if (this.stopped && job.status === 'stopped') return;
     try {
       this.deps.afterJob?.(job);
     } catch (e) {
@@ -864,6 +1057,21 @@ export class BrainJobRunner {
     }
   }
 
+  /**
+   * As the app quits: nothing starts any more, and the running jobs end as with Stop, so no half of one stays behind.
+   * Settles once they have; null when none runs.
+   */
+  quit(): Promise<void> | null {
+    this.stop();
+    const ending: Promise<void>[] = [];
+    for (const l of this.lanes.values()) {
+      // One whose result is being kept has no Stop any more: it ends by itself.
+      l.stop?.abort();
+      if (l.ending) ending.push(l.ending);
+    }
+    return ending.length ? Promise.all(ending).then(() => undefined) : null;
+  }
+
   private pump(brainId: string): void {
     const l = this.lane(brainId);
     if (this.pausedEarlier(brainId, l)) this.unpause(l);
@@ -894,7 +1102,8 @@ export class BrainJobRunner {
     l.current = job;
     // From now on Stop reaches the job, also while it waits for the brain's lock.
     l.stop = new AbortController();
-    void this.execute(brainId, l, job, l.stop).finally(() => {
+    l.ending = this.execute(brainId, l, job, l.stop).finally(() => {
+      l.ending = null;
       l.busy = false;
       l.current = null;
       l.stop = null;
@@ -965,6 +1174,17 @@ export class BrainJobRunner {
     let agentRan = false;
     // Its run ended and its output is being kept (the commit and its checks).
     let keeping = false;
+    // `ended` is still to be told, or `leftBehind`.
+    let noted = false;
+    let isLeft = false;
+    const putBack = async (what: string) => {
+      try {
+        await d.discard?.(brainId);
+      } catch (err) {
+        console.error(`[brain] a ${what}’s output could not be put back`, err);
+        isLeft = true;
+      }
+    };
     let tools = null as JobTools | null;
     try {
       job.status = 'running';
@@ -990,6 +1210,14 @@ export class BrainJobRunner {
               (await whyLinked(dir)) ??
               (needsHistory(job, asked) ? await whyNoHistory(dir) : null);
             if (why) throw new Error(why);
+          }
+          if (!NOTHING_TO_PUT_BACK.has(job.kind)) {
+            noted = true;
+            await d
+              .began?.(brainId)
+              .catch((err: unknown) =>
+                console.error('[brain] a job’s start was not noted', err),
+              );
           }
           agentRan = true;
           await this.runSkill(
@@ -1023,15 +1251,7 @@ export class BrainJobRunner {
         // Stopped by the person: not a failure, and nothing it wrote is kept.
         job.status = 'stopped';
         job.error = null;
-        if (!NOTHING_TO_PUT_BACK.has(job.kind))
-          await d
-            .discard?.(brainId)
-            .catch((err: unknown) =>
-              console.error(
-                '[brain] a stopped job’s output could not be put back',
-                err,
-              ),
-            );
+        if (!NOTHING_TO_PUT_BACK.has(job.kind)) await putBack('stopped job');
       } else {
         job.status = 'failed';
         job.failedIn = keeping ? 'output' : agentRan ? 'agent' : 'start';
@@ -1054,19 +1274,17 @@ export class BrainJobRunner {
           (d.unattended?.(job) || e instanceof NotKept) &&
           !NOTHING_TO_PUT_BACK.has(job.kind)
         )
-          await d
-            .discard?.(brainId)
-            .catch((err: unknown) =>
-              console.error(
-                `[brain] a failed ${job.kind}’s output could not be put back`,
-                err,
-              ),
-            );
+          await putBack(`failed ${job.kind}`);
       }
     } finally {
       await tools?.close();
       l.stop = null;
       if (!heldBack) job.endedAt = this.now().toISOString();
+      if (noted)
+        await (isLeft ? d.leftBehind : d.ended)?.(brainId).catch(
+          (err: unknown) =>
+            console.error('[brain] a job’s end was not noted', err),
+        );
       await releaseLock(dir).catch(() => undefined);
       if (!heldBack) done();
     }
@@ -1110,7 +1328,7 @@ export class BrainJobRunner {
         : job.kind === 'sync'
           ? SYNC_TIMEOUT_MS
           : JOB_TIMEOUT_MS);
-    let tools: JobTools | null = null;
+    let tools = null as JobTools | null;
     const without = new AbortController();
     const signal = AbortSignal.any([stop, without.signal]);
     const look = (line: string) => {
@@ -1119,10 +1337,7 @@ export class BrainJobRunner {
     const syncedTo = async () =>
       (await readState(dir)).state?.lastSyncCommit ?? null;
     const before = await syncedTo();
-    let result: string;
-    let sessionId: string | null;
-    let resultLine: string | null = null;
-    const work = WORK_OF[job.kind];
+    let answer: JobAnswer;
     // The steps only: what the agent writes as it thinks is not shown.
     const env = ownRights
       ? d.env(brainId)
@@ -1131,117 +1346,21 @@ export class BrainJobRunner {
       everyMs: 1000,
     });
     try {
-      if (job.agent === 'opencode') {
-        const model =
-          opencodeModelArg(job.instead?.by ?? job.model) ??
-          d.opencodeModel(brainId, work);
-        if (model) job.ranOn = model;
-        const {
-          env: jobEnv,
-          person,
-          run,
-        } = await prepareOpencodeRun(d, {
-          cwd: dir,
-          baseEnv: env,
-          signal,
-          guarded: true,
-        }).catch((e: unknown) => {
-          throw opencodeFailure(e);
-        });
-        const configOf = (t: JobTools | null) =>
-          opencodeJobConfig(t, ownRights?.opencodePermission, person);
-        const at = await realpath(dir);
-        const top = (await checkoutTop(at)) ?? at;
-        tools = await start({
-          isClosed: closedIn(rulesOf(configOf(null)), toRel(top, at)),
-        });
-        const config = configOf(tools);
-        const stdout = await run(
-          d.platform.opencodeCommand(
-            undefined,
-            opencodeJobArgs(job.kind, model),
-          ),
-          {
-            cwd: dir,
-            input: [
-              ...(tools ? [jobNote('opencode')] : []),
-              opencodeInput(job.kind, input),
-            ].join('\n\n'),
-            timeoutMs,
-            env: {
-              ...jobEnv,
-              OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
-            },
-            signal,
-            agent: { tool: 'opencode' },
-            ownGroup: true,
-            onLine: (line) => {
-              look(line);
-              const step = opencodeStep(line, dir);
-              if (step) log.step(step);
-            },
-          },
-        ).catch(async (e: unknown) => {
-          throw await opencodeFailureOf(d, dir, model, e);
-        });
-        ({ result, sessionId } = opencodeResultWithSession(stdout));
-      } else {
-        const own =
-          (job.instead && claudeModelOf(job.instead.by)) ??
-          d.model(brainId, work);
-        const model =
-          !job.instead && job.model && isBrainModel(job.model)
-            ? job.model
-            : own;
-        job.ranOn = model;
-        const asked = await claudeSkillInput(dir, input);
-        const servers = await start({ closed: await closedInClaude(dir, env) });
-        tools = servers;
-        const stdout = await withFlagFiles(
-          {
-            '--settings': await claudeJobSettings(
-              dir,
-              ownRights?.claudeSettings,
-              env,
-            ),
-            ...(servers && { '--mcp-config': claudeServers(servers) }),
-          },
-          (files) =>
-            d
-              .run(
-                d.platform.claudeCommand(servers ? jobNote('claude') : null, [
-                  ...brainJobFlags(model, ownRights?.claudeTools),
-                  ...(ownRights?.claudeFlags ?? []),
-                  ...files,
-                ]),
-                {
-                  cwd: dir,
-                  input: asked,
-                  timeoutMs,
-                  env: {
-                    ...env,
-                    ...CLAUDE_UNATTENDED,
-                    ...(servers && { [TOOLS_TOKEN]: servers.token }),
-                  },
-                  signal,
-                  agent: { tool: 'claude-code' },
-                  onLine: (line) => {
-                    // Kept as it passes: a long run prints more than the runner collects, and the result comes last.
-                    if (isClaudeResultLine(line)) resultLine = line;
-                    look(line);
-                    const step = claudeEvent(line, dir)?.step;
-                    if (step) log.step(step);
-                  },
-                },
-              )
-              .catch((e: unknown) => {
-                throw claudeFailure(e, resultLine);
-              }),
-        );
-        ({ result, sessionId } = resultLine
-          ? claudeResultWithSession(resultLine)
-          : claudeStreamResult(stdout));
-      }
+      answer = await ON_AGENT[job.agent](d, {
+        brainId,
+        dir,
+        job,
+        input,
+        rights: ownRights,
+        env,
+        timeoutMs,
+        signal,
+        start: async (closed) => (tools = await start(closed)),
+        line: look,
+        step: (step) => {
+          if (step) log.step(step);
+        },
+      });
     } catch (e) {
       throw without.signal.aborted ? new NotKept(NOT_FOUND) : e;
     } finally {
@@ -1249,10 +1368,12 @@ export class BrainJobRunner {
     }
     // Stopped as the run ended: nothing of it is kept.
     if (stop.aborted) throw new Error('stopped');
-    if (tools && needsHistory(job, input)) {
-      const why = tools.whyNothing();
+    const { result, sessionId } = answer;
+    const history = answer.history ?? tools;
+    if (history && needsHistory(job, input)) {
+      const why = history.whyNothing();
       if (why) throw new NotKept(why);
-      if (!tools.toldChanges() && (await syncedTo()) !== before)
+      if (!history.toldChanges() && (await syncedTo()) !== before)
         throw new NotKept(NOT_ASKED);
     }
     keeping();

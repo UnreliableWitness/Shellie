@@ -15,6 +15,7 @@ import { brainView } from '../../../test-helpers/brainFixture';
 import { installFakeApi } from '../../../test-helpers/fakeApi';
 import { dateTime } from '../../../format';
 import { Composer } from './Composer';
+import { EMPTY_DRAFT } from './draftStorage';
 import { useComposer } from './useComposer';
 
 vi.mock('../../../review/loadMonaco', () => ({
@@ -188,6 +189,124 @@ describe('Composer', () => {
     await screen.findByText('deck.pptx');
     expect(screen.queryByText(/may capture/)).toBeNull();
   });
+
+  it('a Codex brain offers what Codex lists, for one capture', async () => {
+    const a = installFakeApi({
+      'agents:codexModels': () => ['gpt-6.3-astra', 'gpt-5.6-luna'],
+      'brain:addText': () => ok('sources/t.md'),
+    });
+    render(
+      <Host
+        brain={brainView({
+          options: { ...brainView().options, agent: 'codex' },
+        })}
+      />,
+    );
+    const picker = screen.getByRole('combobox', { name: 'Capture with' });
+    await waitFor(() =>
+      expect(
+        within(picker)
+          .getAllByRole('option')
+          .map((o) => o.textContent),
+      ).toEqual([
+        'The first model Codex lists (brain default)',
+        'gpt-6.3-astra',
+        'gpt-5.6-luna',
+      ]),
+    );
+    fireEvent.change(text(), { target: { value: 'notes' } });
+    fireEvent.change(picker, { target: { value: 'gpt-5.6-luna' } });
+    await userEvent.click(screen.getByRole('button', { name: 'Add text' }));
+    await waitFor(() =>
+      expect(calls(a, 'brain:addText')).toEqual([
+        ['b1', 'notes', 'notes', 'note', undefined, 'gpt-5.6-luna'],
+      ]),
+    );
+  });
+
+  it.each([
+    ['gpt-5.6-luna', 'claude', 'Sonnet (brain default)'],
+    ['opus', 'opencode', 'OpenCode default (brain default)'],
+    ['zai/glm-5', 'codex', 'The first model Codex lists (brain default)'],
+  ] as const)(
+    'a draft with %s is on the brain’s model once that runs on %s',
+    async (model, agent, shown) => {
+      const a = installFakeApi({ 'brain:addText': () => ok('sources/t.md') });
+      useStore.setState({
+        brainDrafts: { b1: { ...EMPTY_DRAFT, text: 'notes', model } },
+      });
+      render(
+        <Host
+          brain={brainView({ options: { ...brainView().options, agent } })}
+        />,
+      );
+      const picker = screen.getByRole('combobox', { name: 'Capture with' });
+      expect(picker).toHaveDisplayValue(shown);
+      await userEvent.click(screen.getByRole('button', { name: 'Add text' }));
+      await waitFor(() =>
+        expect(calls(a, 'brain:addText')).toEqual([
+          ['b1', 'notes', 'notes', 'note'],
+        ]),
+      );
+    },
+  );
+
+  const on = (agent: 'codex' | 'opencode') =>
+    brainView({ options: { ...brainView().options, agent } });
+  const names = () =>
+    within(screen.getByRole('combobox', { name: 'Capture with' }))
+      .getAllByRole('option')
+      .map((o) => o.textContent);
+
+  it('offers no model of the agent the brain came from', async () => {
+    installFakeApi({
+      'agents:codexModels': () => ['gpt-6.3-astra'],
+      'agents:opencodeModels': () => new Promise<never>(() => undefined),
+    });
+    const { rerender } = render(<Host brain={on('codex')} />);
+    await waitFor(() => expect(names()).toContain('gpt-6.3-astra'));
+    rerender(<Host brain={on('opencode')} />);
+    expect(names()).toEqual(['OpenCode default (brain default)']);
+  });
+
+  const NO_LIST = 'Open Codex once, so that it lists its models';
+  const codexHere = (version: string | null) => ({
+    'agents:detect': () =>
+      ({
+        agents: {
+          claude: { found: true },
+          opencode: { found: true },
+          codex: { found: version !== null, version },
+        },
+      }) as never,
+  });
+
+  it('says so when Codex lists no models, until it does', async () => {
+    let list: string[] | null = null;
+    installFakeApi({
+      ...codexHere('0.180.0'),
+      'agents:codexModels': () => list,
+    });
+    render(<Host brain={on('codex')} />);
+    expect(await screen.findByText(NO_LIST)).toBeVisible();
+    list = ['gpt-6.3-astra'];
+    fireEvent.focus(window);
+    await waitFor(() => expect(names()).toContain('gpt-6.3-astra'));
+    expect(screen.queryByText(NO_LIST)).toBeNull();
+  });
+
+  it.each(['0.179.0', null])(
+    'does not ask to open a Codex that is %s',
+    async (version) => {
+      const a = installFakeApi({
+        ...codexHere(version),
+        'agents:codexModels': () => null,
+      });
+      render(<Host brain={on('codex')} />);
+      await waitFor(() => expect(calls(a, 'agents:detect')).not.toEqual([]));
+      await waitFor(() => expect(screen.queryByText(NO_LIST)).toBeNull());
+    },
+  );
 
   it('suggests Opus for a deck, never switches by itself, and the hint goes on Opus', async () => {
     installFakeApi();

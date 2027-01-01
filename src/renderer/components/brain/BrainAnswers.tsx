@@ -134,7 +134,7 @@ export function BrainAnswers({
   boxRef?: RefObject<HTMLTextAreaElement | null>;
   rows: BrainPageRow[];
   sources: BrainSourceRow[];
-  /** The task has a Claude Code or OpenCode tab an answer can be handed to. */
+  /** The task has an agent tab an answer can be handed to. */
   hasAgentTab: boolean;
   /** Opens a page or a source in place. */
   onOpen: (path: string, anchor?: string) => void;
@@ -187,8 +187,15 @@ export function BrainAnswers({
   const sourceOf = (p: string) => sources.find((s) => s.path === p);
   const exists = (p: string) => !!pageOf(p) || !!sourceOf(p);
 
-  const terminal = async (sessionId?: string | null) => {
-    const def = await openBrainTerminal(brain.id, notify, sessionId);
+  const terminal = async (answer?: AskExchange['answer']) => {
+    const def = await openBrainTerminal(
+      brain.id,
+      notify,
+      answer?.sessionId,
+      undefined,
+      // Codex cannot go on with another agent's session.
+      brain.options.agent === 'codex' ? answer?.agent : undefined,
+    );
     if (def) onTerminal(def);
   };
   const send = async (e: AskExchange) => {
@@ -383,11 +390,11 @@ export function BrainAnswers({
                         Add to the brain as a note
                       </button>
                     )}
-                    {e.answer.sessionId && (
+                    {e.answer.sessionId && e.answer.agent !== 'codex' && (
                       <button
                         type="button"
                         className="btn btn-sm"
-                        onClick={() => void terminal(e.answer?.sessionId)}
+                        onClick={() => void terminal(e.answer)}
                       >
                         Continue in the terminal
                       </button>

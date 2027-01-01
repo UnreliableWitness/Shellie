@@ -12,11 +12,16 @@ import {
   ASK_TIMEOUT_MS,
   type AskOutcome,
 } from '../../shared/brainAsk';
-import { NO_PROGRESS, type AskProgress } from '../../shared/askProgress';
+import {
+  NO_PROGRESS,
+  type AskProgress,
+  type AskStep,
+} from '../../shared/askProgress';
 import type { BrainRunOutcome } from '../../shared/brainRuns';
 import {
   claudeEvent,
   claudeStreamResult,
+  codexStep,
   isClaudeResultLine,
   opencodeStep,
   progressLog,
@@ -38,6 +43,7 @@ import {
   withSettingsFile,
   type BrainJobDeps,
 } from './jobs';
+import { brainCodexCall } from './codexBrain';
 import { opencodeResultWithSession } from './opencodeResult';
 import { recordRun, type RunRecorder } from './runRecorder';
 
@@ -118,6 +124,8 @@ export type BrainRunDeps = Pick<
   | 'model'
   | 'agent'
   | 'opencodeModel'
+  | 'codex'
+  | 'codexModel'
   | 'ready'
 >;
 
@@ -140,6 +148,135 @@ export type BrainAsksDeps = BrainRunDeps & {
   /** What a conversation's first question is given before the agent starts (askGiven); tests pass their own. */
   given?: (brainDir: string) => Promise<string>;
 };
+
+/** One question to a brain's agent. */
+type AskRun = {
+  brainId: string;
+  cwd: string;
+  /** The question, with what is given beside it. */
+  asked: string;
+  resume: string | null;
+  signal: AbortSignal;
+  step: (step: AskStep | null | undefined) => void;
+  text: (text: string) => void;
+  resetText: () => void;
+  /** The session, for an agent that names it before its answer. */
+  session: (id: string) => void;
+};
+type AskFound = { result: string; sessionId: string | null };
+
+const askRun = ({ cwd, signal }: AskRun) => ({
+  cwd,
+  timeoutMs: ASK_TIMEOUT_MS,
+  signal,
+});
+
+async function onClaude(d: BrainAsksDeps, r: AskRun): Promise<AskFound> {
+  const { brainId, cwd, asked, resume } = r;
+  let resultLine: string | null = null;
+  const input = await claudeSkillInput(cwd, askPrompt('claude', asked));
+  const stdout = await withSettingsFile(
+    {
+      permissions: {
+        deny: [...closeGit(), ...(await denyRulesIn(cwd, d.env(brainId)))],
+      },
+    },
+    (settings) =>
+      d.run(
+        d.platform.claudeCommand(null, [
+          ...askClaudeFlags(d.model(brainId, 'questions'), resume),
+          '--settings',
+          settings,
+        ]),
+        {
+          ...askRun(r),
+          agent: { tool: 'claude-code', asked: true },
+          onLine: (line) => {
+            // Kept as it passes: a long run prints more than the runner collects, and the result comes last.
+            if (isClaudeResultLine(line)) resultLine = line;
+            const e = claudeEvent(line, cwd);
+            if (!e) return;
+            if (e.reset) r.resetText();
+            r.step(e.step);
+            if (e.text) r.text(e.text);
+          },
+          input,
+          env: { ...d.env(brainId), ...CLAUDE_UNATTENDED },
+        },
+      ),
+  );
+  return claudeStreamResult(
+    resultLine === null ? stdout : `${stdout}\n${resultLine}`,
+  );
+}
+
+async function onOpencode(d: BrainAsksDeps, r: AskRun): Promise<AskFound> {
+  const { brainId, cwd, asked, resume, signal } = r;
+  const { env, person, run } = await prepareOpencodeRun(d, {
+    cwd,
+    baseEnv: d.env(brainId),
+    signal,
+    guarded: true,
+  }).catch((e: unknown) => {
+    throw signal.aborted ? e : opencodeFailure(e);
+  });
+  const stdout = await run(
+    d.platform.opencodeCommand(
+      undefined,
+      askOpencodeArgs(d.opencodeModel(brainId, 'questions'), resume),
+    ),
+    {
+      ...askRun(r),
+      agent: { tool: 'opencode', asked: true },
+      onLine: (line) => r.step(opencodeStep(line, cwd)),
+      input: askPrompt('opencode', asked),
+      env: {
+        ...env,
+        OPENCODE_CONFIG_CONTENT: JSON.stringify(
+          onlyTools(askOpencodePermission(), person),
+        ),
+      },
+      ownGroup: true,
+    },
+  ).catch(async (e: unknown) => {
+    if (signal.aborted) throw e;
+    throw await opencodeFailureOf(
+      d,
+      cwd,
+      d.opencodeModel(brainId, 'questions'),
+      e,
+    );
+  });
+  return opencodeResultWithSession(stdout);
+}
+
+async function onCodex(d: BrainAsksDeps, r: AskRun): Promise<AskFound> {
+  const { brainId, cwd, asked, resume, signal } = r;
+  return brainCodexCall(
+    {
+      ...d,
+      run: (cmd, o) =>
+        d.run(cmd, { ...o, agent: { ...o.agent!, asked: true } }),
+    },
+    {
+      dir: cwd,
+      kind: 'ask',
+      model: d.codexModel(brainId, 'questions'),
+      input: askPrompt('codex', asked),
+      timeoutMs: ASK_TIMEOUT_MS,
+      resume,
+      signal,
+      onLine: (line) => r.step(codexStep(line, cwd)),
+      onSession: r.session,
+    },
+  );
+}
+
+/** How each agent answers. */
+const ON_AGENT: Record<
+  BrainAgent,
+  (d: BrainAsksDeps, r: AskRun) => Promise<AskFound>
+> = { claude: onClaude, opencode: onOpencode, codex: onCodex };
 
 /**
  * Questions asked from a task's Brain tab: a headless, read-only run of the brain's agent in the brain's folder.
@@ -193,10 +330,13 @@ export class BrainAsks {
       return { ok: false, refused: 'cap', message: ASK_CAP_MESSAGE };
     }
     const agent = d.agent(brainId);
-    const opencode = agent === 'opencode';
     // A session is the agent's own: after the brain changed agents the follow-up is a new conversation.
-    const restarted = resume !== null && !!resumeAgent && resumeAgent !== agent;
+    // One whose agent is not known is never Codex's: that is kept with every answer of it.
+    const restarted =
+      resume !== null &&
+      (resumeAgent ? resumeAgent !== agent : agent === 'codex');
     if (restarted) resume = null;
+    let session = resume;
     let quiet = () => undefined as void;
     try {
       const cwd = d.brainDir(brainId);
@@ -212,98 +352,27 @@ export class BrainAsks {
       if (stop.signal.aborted) throw new Error('stopped');
       if (given) log.step({ kind: 'read', label: 'index.md' });
       const asked = given ? `${question}\n\n${given}` : question;
-      let resultLine: string | null = null;
-      const onLine = (line: string) => {
-        // After Stop nothing more is said of the run.
-        if (stop.signal.aborted) return;
-        if (opencode) {
-          const step = opencodeStep(line, cwd);
-          if (step) log.step(step);
-          return;
-        }
-        // Kept as it passes: a long run prints more than the runner collects, and the result comes last.
-        if (isClaudeResultLine(line)) resultLine = line;
-        const e = claudeEvent(line, cwd);
-        if (!e) return;
-        if (e.reset) log.resetText();
-        if (e.step) log.step(e.step);
-        if (e.text) log.text(e.text);
-      };
-      const o = {
+      /** After Stop nothing more is said of the run. */
+      const unlessStopped =
+        <T extends unknown[]>(say: (...x: T) => void) =>
+        (...x: T) => {
+          if (!stop.signal.aborted) say(...x);
+        };
+      const found = await ON_AGENT[agent](d, {
+        brainId,
         cwd,
-        timeoutMs: ASK_TIMEOUT_MS,
+        asked,
+        resume,
         signal: stop.signal,
-        onLine,
-        agent: {
-          tool: opencode ? ('opencode' as const) : ('claude-code' as const),
-          asked: true,
+        step: unlessStopped((step) => {
+          if (step) log.step(step);
+        }),
+        text: unlessStopped((t) => log.text(t)),
+        resetText: unlessStopped(() => log.resetText()),
+        session: (id) => {
+          session = id;
         },
-      };
-      let found: { result: string; sessionId: string | null };
-      if (opencode) {
-        const { env, person, run } = await prepareOpencodeRun(d, {
-          cwd,
-          baseEnv: d.env(brainId),
-          signal: stop.signal,
-          guarded: true,
-        }).catch((e: unknown) => {
-          throw stop.signal.aborted ? e : opencodeFailure(e);
-        });
-        const stdout = await run(
-          d.platform.opencodeCommand(
-            undefined,
-            askOpencodeArgs(d.opencodeModel(brainId, 'questions'), resume),
-          ),
-          {
-            ...o,
-            input: askPrompt('opencode', asked),
-            env: {
-              ...env,
-              OPENCODE_CONFIG_CONTENT: JSON.stringify(
-                onlyTools(askOpencodePermission(), person),
-              ),
-            },
-            ownGroup: true,
-          },
-        ).catch(async (e: unknown) => {
-          if (stop.signal.aborted) throw e;
-          throw await opencodeFailureOf(
-            d,
-            cwd,
-            d.opencodeModel(brainId, 'questions'),
-            e,
-          );
-        });
-        found = opencodeResultWithSession(stdout);
-      } else {
-        const input = await claudeSkillInput(cwd, askPrompt('claude', asked));
-        const stdout = await withSettingsFile(
-          {
-            permissions: {
-              deny: [
-                ...closeGit(),
-                ...(await denyRulesIn(cwd, d.env(brainId))),
-              ],
-            },
-          },
-          (settings) =>
-            d.run(
-              d.platform.claudeCommand(null, [
-                ...askClaudeFlags(d.model(brainId, 'questions'), resume),
-                '--settings',
-                settings,
-              ]),
-              {
-                ...o,
-                input,
-                env: { ...d.env(brainId), ...CLAUDE_UNATTENDED },
-              },
-            ),
-        );
-        found = claudeStreamResult(
-          resultLine === null ? stdout : `${stdout}\n${resultLine}`,
-        );
-      }
+      });
       log.flush();
       const { steps } = log.snapshot();
       const read = new Set(
@@ -332,8 +401,8 @@ export class BrainAsks {
         },
       };
     } catch (e) {
-      // The session it continued, if any: what the failed run cost is on it.
-      logRun(stop.signal.aborted ? 'stopped' : 'failed', resume);
+      // The session it continued or began, if known: what the failed run cost is on it.
+      logRun(stop.signal.aborted ? 'stopped' : 'failed', session);
       if (stop.signal.aborted)
         return {
           ok: false,
@@ -341,7 +410,7 @@ export class BrainAsks {
           message: ASK_STOPPED,
           stopped: true,
         };
-      if (!opencode && programMissing(e))
+      if (agent === 'claude' && programMissing(e))
         return {
           ok: false,
           refused: null,

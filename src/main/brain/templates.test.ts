@@ -62,7 +62,7 @@ const KINDS = [
 
 describe('templates v8', () => {
   it('is the version the book needs, and has what OpenCode needs', () => {
-    expect(TEMPLATES_VERSION).toBe(36);
+    expect(TEMPLATES_VERSION).toBe(37);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(PROJECT_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(ONTOLOGY_TEMPLATES);
     expect(TEMPLATES_VERSION).toBeGreaterThanOrEqual(TIDY_TEMPLATES);
@@ -519,6 +519,14 @@ describe('templates v18: names, record lists and relations to a page that goes',
       "A record type's `list` is never named like one of these keys, nor `type`",
     );
   });
+  it('has retract look in the other sources before it keeps a claim, and bring back what they say', () => {
+    const skill = content('.claude/skills/retract/SKILL.md');
+    expect(skill).toContain(
+      'Before you change a page, open every source that is left',
+    );
+    expect(skill).toContain('as the current fact, with its citation');
+    expect(skill).toContain('it is not a superseded fact');
+  });
   it('has retract and sync fix front matter relations to a page they delete or rename', () => {
     expect(content('.claude/skills/retract/SKILL.md')).toContain(
       'and every front matter relation that points at it',
@@ -768,7 +776,7 @@ describe('templates v20: the repositories’ relations', () => {
       'Read only: never write, edit or run anything.',
     );
     // In the same version as the rest of the project in the brain.
-    expect(TEMPLATES_VERSION).toBe(36);
+    expect(TEMPLATES_VERSION).toBe(37);
   });
   it('denies the file to every agent', () => {
     const deny = (

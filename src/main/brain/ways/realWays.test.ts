@@ -1,3 +1,4 @@
+import { noCodexDeps } from '../../test-helpers/codex';
 import { BrainOptionsSchema } from '../../../shared/brain';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -486,6 +487,7 @@ describe.skipIf(!AGENT)('a real ways job', () => {
         model: () => MODEL,
         agent: () => 'claude',
         opencodeModel: () => null,
+        ...noCodexDeps,
         ready: () => true,
         onChange: (_id, jobs) => shown.push(...jobs.map((j) => j.result)),
         commit: (_id, _message, job) => hooks.commit(job),

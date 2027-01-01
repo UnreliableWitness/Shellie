@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { isTypedKind } from '../../shared/agents';
 import { errorMessage } from '../../shared/errors';
 import type { Task } from '../../shared/types';
 import { HOME_ID, workspaceById } from '../../shared/workspaces';
@@ -229,15 +230,15 @@ export function createTaskWriter(d: TaskWriterDeps) {
     if (!activity) return [];
     const since = Date.parse(task.createdAt) || 0;
     // The cheap checks first: only a tab that runs and is not paused has its session read, all at once.
-    const tabs = task.terminals.filter(
-      (def) =>
-        (def.kind === 'claude' || def.kind === 'opencode') &&
-        d.terminals.isRunning(def.id) &&
-        !d.paused(def.id),
+    const tabs = task.terminals.flatMap((def) =>
+      isTypedKind(def.kind) &&
+      d.terminals.isRunning(def.id) &&
+      !d.paused(def.id)
+        ? [{ def, kind: def.kind }]
+        : [],
     );
     return Promise.all(
-      tabs.map(async (def): Promise<AgentTab> => {
-        const kind = def.kind as 'claude' | 'opencode';
+      tabs.map(async ({ def, kind }): Promise<AgentTab> => {
         const cwd = workspaceById(
           task,
           def.workspaceId ?? HOME_ID,

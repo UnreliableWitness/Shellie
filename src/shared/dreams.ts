@@ -1,7 +1,13 @@
 import { z } from 'zod';
 import type { DayLimit } from './dayLimit';
-import { BOT_AGENT_LABELS, botAgentOf, botModelName } from './agentModel';
-import { ConflictClaimSchema } from './brain';
+import {
+  BOT_AGENT_LABELS,
+  botAgentOf,
+  botModelName,
+  brainAgentOf,
+  brainModelString,
+} from './agentModel';
+import { ConflictClaimSchema, type BrainOptions } from './brain';
 import { isRecord } from './guards';
 import { oneLine, plural, spacedNumber } from './text';
 
@@ -100,9 +106,29 @@ export type DreamsWith = {
   brainName: string;
   /** `claude-code:<model>`, or OpenCode's `provider/model`; null while the brain leaves OpenCode's model to OpenCode. */
   model: string | null;
+  /** The model is the brain's second: the brain runs on Codex, and dreams do not. */
+  isSecond?: true;
+  /** Why there is no model, when that is not for want of a choice: the brain runs on Codex, and dreams do not. */
+  held?: 'codex';
   /** For everything the brain does in a day. */
   limit: DayLimit;
 };
+
+export const NO_CODEX_DREAMS = 'Dreams cannot run on Codex yet.';
+/** What a person reads while a brain on Codex has no model to dream with. */
+export const DREAMS_NOT_ON_CODEX = `${NO_CODEX_DREAMS} Give this brain a second model on Claude Code or OpenCode, and they go on.`;
+
+/** The model a brain dreams with: its own, or on Codex the second when that is another agent's. */
+export function dreamModelOf(
+  o: BrainOptions,
+): Pick<DreamsWith, 'model' | 'isSecond' | 'held'> {
+  if (o.agent !== 'codex') return { model: brainModelString(o) };
+  const second = o.secondModel ?? null;
+  const agent = second && brainAgentOf(second);
+  return agent && agent !== 'codex'
+    ? { model: second, isSecond: true }
+    : { model: null, held: 'codex' };
+}
 
 export const defaultDreaming = (): DreamingSettings => ({
   enabled: false,
@@ -828,6 +854,8 @@ export type DreamWait =
   | 'off'
   /** No repository of the project has a brain on this computer: a dream has nowhere to put what it concludes. */
   | 'no-brain'
+  /** Its brain runs on Codex and has no second model on another agent. */
+  | 'codex'
   | 'model-missing'
   | 'active'
   | 'battery'

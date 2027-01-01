@@ -1,6 +1,13 @@
-import { brainAgentOf, brainModelString, claudeModelOf } from './agentModel';
+import {
+  brainAgentOf,
+  brainModelString,
+  claudeModelOf,
+  CODEX_BOT,
+  codexModelOf,
+} from './agentModel';
 import {
   opencodeModelArg,
+  type BrainAgent,
   type BrainJobKind,
   type BrainModel,
   type BrainOptions,
@@ -52,7 +59,12 @@ export const WORK_OF: Record<BrainJobKind, BrainWork> = {
 
 type Models = Pick<
   BrainOptions,
-  'agent' | 'model' | 'opencodeModel' | 'newerAgent' | 'workModels'
+  | 'agent'
+  | 'model'
+  | 'opencodeModel'
+  | 'codexModel'
+  | 'newerAgent'
+  | 'workModels'
 >;
 
 /** The model a person chose for this work; null when none, or one of the agent the brain no longer runs on. */
@@ -61,17 +73,20 @@ export function chosenWorkModel(o: Models, work: BrainWork): string | null {
   return m && brainAgentOf(m) === o.agent ? m : null;
 }
 
+const STANDARD: Record<BrainAgent, Partial<Record<BrainWork, string>>> = {
+  claude: { connections: 'claude-code:haiku' },
+  opencode: {},
+  codex: {},
+};
 /**
  * What the work runs on without a choice: the brain's model, but Haiku for connections on Claude Code (the owner's
- * call, 2026-12-21: it reads and names, which Haiku does well and cheaply). Null: OpenCode's own default.
+ * call, 2026-12-21: it reads and names, which Haiku does well and cheaply). Null: the agent's own default.
  */
 export const standardWorkModel = (o: Models, work: BrainWork): string | null =>
-  work === 'connections' && o.agent === 'claude'
-    ? 'claude-code:haiku'
-    : brainModelString(o);
+  STANDARD[o.agent][work] ?? brainModelString(o);
 
 /**
- * The model the work runs on, as agent and model in one string; null leaves it to OpenCode, or there is none
+ * The model the work runs on, as agent and model in one string; null leaves it to the agent, or there is none
  * (`brainModelString`).
  */
 export const workModel = (o: Models, work: BrainWork): string | null =>
@@ -88,9 +103,27 @@ export const opencodeWorkModel = (o: Models, work: BrainWork): string | null =>
     ? opencodeModelArg(workModel(o, work))
     : opencodeModelArg(o.opencodeModel);
 
-/** Every model the brain's work and dreams run on, each once. */
+/** The same by Codex's own name; null: the first model that Codex lists. */
+export const codexWorkModel = (o: Models, work: BrainWork): string | null =>
+  codexModelOf(
+    o.agent === 'codex'
+      ? workModel(o, work)
+      : `${CODEX_BOT}${o.codexModel ?? ''}`,
+  );
+
+/** All of Codex's models are paid to OpenAI, so without one its agent alone says what is paid from. */
+const paid = (o: Models, model: string | null): string | null =>
+  model ?? (o.agent === 'codex' && !o.newerAgent ? CODEX_BOT : null);
+/** The model that says what the brain itself is paid from. */
+export const paidModel = (o: Models): string | null =>
+  paid(o, brainModelString(o));
+/** The same for one kind of its work. */
+export const paidWorkModel = (o: Models, work: BrainWork): string | null =>
+  paid(o, workModel(o, work));
+
+/** Every model the brain's work and dreams run on, each once, as `paidWorkModel` names them. */
 export const brainModels = (o: Models): (string | null)[] => [
-  ...new Set([brainModelString(o), ...BRAIN_WORK.map((w) => workModel(o, w))]),
+  ...new Set([paidModel(o), ...BRAIN_WORK.map((w) => paidWorkModel(o, w))]),
 ];
 
 /** The options that change for this choice. `work` null: the brain's own agent and model. `model` null: as standard. */
@@ -103,14 +136,17 @@ export function brainModelPatch(
     const { [work]: _was, ...rest } = o.workModels ?? {};
     return { workModels: model ? { ...rest, [work]: model } : rest };
   }
+  const agent = model ? brainAgentOf(model) : null;
   // None of its agents has this model: the brain stays as it is.
-  if (!model || brainAgentOf(model) === null) return {};
-  const claude = claudeModelOf(model);
+  if (!model || agent === null) return {};
   // A person's choice takes the place of an agent only a newer Shellie knows.
-  return {
-    newerAgent: undefined,
-    ...(claude
-      ? { agent: 'claude', model: claude }
-      : { agent: 'opencode', opencodeModel: model }),
-  };
+  const chosen = { newerAgent: undefined, agent };
+  switch (agent) {
+    case 'claude':
+      return { ...chosen, model: claudeModelOf(model)! };
+    case 'opencode':
+      return { ...chosen, opencodeModel: model };
+    case 'codex':
+      return { ...chosen, codexModel: codexModelOf(model)! };
+  }
 }

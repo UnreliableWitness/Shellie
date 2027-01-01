@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   picturesReady,
   UNKNOWN_AGENT,
+  type BrainAgent,
   type BrainView,
 } from '../../../shared/brain';
 import { ASK_SUGGESTIONS } from '../../../shared/brainAsk';
@@ -31,6 +32,13 @@ import { AddedNotes, PendingFiles } from './PendingFiles';
 import { useBrainDrop } from './useBrainDrop';
 import { useBrainNav } from './useBrainNav';
 
+/** The brain's agent and model, as the tab says them. */
+const RUNS_ON: Record<BrainAgent, (o: BrainView['options']) => string> = {
+  claude: (o) => `Claude Code, ${o.model}`,
+  codex: (o) => `Codex${o.codexModel ? `, ${o.codexModel}` : ''}`,
+  opencode: (o) => `OpenCode${o.opencodeModel ? `, ${o.opencodeModel}` : ''}`,
+};
+
 /**
  * A task's Brain tab, as a guide: what the brain is, then three steps. Ask (the answers show in place, BrainAnswers),
  * read what applies to this task (its long reads and the pages that mention it; every page behind a disclosure),
@@ -45,7 +53,7 @@ export function BrainTab({
 }: {
   brain: BrainView;
   taskId: string;
-  /** The task has a Claude Code or OpenCode tab an answer can be handed to. */
+  /** The task has an agent tab an answer can be handed to. */
   hasAgentTab: boolean;
   onTerminal: (def: TerminalDef) => void;
 }) {
@@ -134,9 +142,7 @@ export function BrainTab({
   };
   const agent = brain.options.newerAgent
     ? UNKNOWN_AGENT
-    : brain.options.agent === 'opencode'
-      ? `OpenCode${brain.options.opencodeModel ? `, ${brain.options.opencodeModel}` : ''}`
-      : `Claude Code, ${brain.options.model}`;
+    : RUNS_ON[brain.options.agent](brain.options);
   const empty = loaded && rows.length === 0;
   const showAnswers = answersOpen && asked > 0;
 
@@ -377,8 +383,8 @@ export function BrainTab({
                   task's conversation, which is the point of asking it.
                 </p>
                 <p>
-                  Not counted: OpenCode and Copilot sessions, and what you asked
-                  on this tab yourself.
+                  Not counted: OpenCode, Copilot and Codex sessions, and what
+                  you asked on this tab yourself.
                 </p>
               </HelpTip>
             </p>

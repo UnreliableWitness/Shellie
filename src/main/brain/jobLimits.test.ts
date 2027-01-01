@@ -1,3 +1,4 @@
+import { noCodexDeps } from '../test-helpers/codex';
 import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -229,6 +230,7 @@ describe.skipIf(!ON).each(['claude', 'opencode'] as const)(
         model: () => 'sonnet',
         agent: () => agent,
         opencodeModel: () => 'lab/m1',
+        ...noCodexDeps,
         ready: () => true,
         onChange: () => undefined,
         commit: async () => undefined,
@@ -445,6 +447,7 @@ describe.skipIf(!ON).each(['claude', 'opencode'] as const)(
         model: () => 'sonnet',
         agent: () => agent,
         opencodeModel: () => 'lab/m1',
+        ...noCodexDeps,
         ready: () => true,
         now: () => Date.now(),
         heldReason: () => '',

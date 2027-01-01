@@ -115,6 +115,7 @@ describe('brain shared types', () => {
     expect(BRAIN_AGENT_LABELS).toEqual({
       claude: 'Claude Code',
       opencode: 'OpenCode',
+      codex: 'Codex',
     });
   });
   it('BrainStateSchema accepts an empty object', () => {
@@ -208,6 +209,17 @@ describe('a brain from a newer Shellie', () => {
     });
     expect(o.agent).toBe('opencode');
     expect(o.newerAgent).toBeUndefined();
+  });
+
+  it('goes back to Codex, with its model', () => {
+    const o = BrainOptionsSchema.parse({
+      agent: 'claude',
+      newerAgent: 'codex',
+      codexModel: 'gpt-6.3-astra',
+    });
+    expect(o).toMatchObject({ agent: 'codex', codexModel: 'gpt-6.3-astra' });
+    expect(o.newerAgent).toBeUndefined();
+    expect(agentReady({ options: o, templatesVersion: 1 })).toBe(true);
   });
 
   it('has no model for any work meanwhile', () => {

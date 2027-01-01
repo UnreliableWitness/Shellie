@@ -115,6 +115,10 @@
 .conn-form .conn-label {
   color: var(--muted);
 }
+/* Under the value it is about: alone in its row, so the fields after it keep their columns. */
+.conn-form .conn-note {
+  grid-column: 2;
+}
 .conn-form .wiki-picker {
   grid-column: 1 / -1;
   display: grid;

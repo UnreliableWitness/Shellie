@@ -1,5 +1,5 @@
 import { BOT_AGENT_LABELS } from '../../shared/bots';
-import { tokensOf, type BudgetTokens } from '../../shared/budget';
+import { newTokensOf, tokensOf, type BudgetTokens } from '../../shared/budget';
 import { folderPaths } from '../paths';
 import { eurOf, sizeOf, withTold, type Sized } from '../pricing/requests';
 
@@ -163,11 +163,12 @@ export function claudeRunOf(stdout: string): {
 export function usedOf(
   requests: Sized[],
   told: Record<string, BudgetTokens> = {},
-): { tokens: number; eur: number | null } {
+): { tokens: number; newTokens: number; eur: number | null } {
   const all = withTold(requests, told);
   return {
     // A part that was spread is no whole number.
     tokens: Math.round(all.reduce((n, r) => n + tokensOf(r.t), 0)),
+    newTokens: Math.round(all.reduce((n, r) => n + newTokensOf(r.t), 0)),
     eur: eurOf(all),
   };
 }

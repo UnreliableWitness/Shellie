@@ -1,15 +1,15 @@
-import { amount } from '../components/cost/limitWords';
 import { useEffect, useId, useRef, useState } from 'react';
 import {
   canSwitchOn,
   confirmSentence,
+  DREAMS_NOT_ON_CODEX,
   type DreamingSettings,
   type DreamView,
   widenings,
   widens,
 } from '../../shared/dreams';
 import { errorMessage } from '../../shared/errors';
-import { botModelLabel } from '../../shared/agentModel';
+import { dreamsRunOn } from '../components/dreams/dreamWords';
 import { api } from '../api';
 import { IdleStep } from '../components/dreams/IdleStep';
 import { RepoRow } from '../components/dreams/RepoRow';
@@ -132,11 +132,13 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
   const missing =
     by === null
       ? 'This project has no brain here: make one first.'
-      : by.model === null
-        ? "Choose a model in the brain's settings."
-        : canSwitchOn(shown) !== null
-          ? 'Tick a repo that has a folder a dream may change.'
-          : null;
+      : by.held
+        ? DREAMS_NOT_ON_CODEX
+        : by.model === null
+          ? "Choose a model in the brain's settings."
+          : canSwitchOn(shown) !== null
+            ? 'Tick a repo that has a folder a dream may change.'
+            : null;
   const brainNames = [
     ...new Set(
       view.repos
@@ -236,7 +238,7 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
               {by ? (
                 <>
                   <p>
-                    {`The ${by.brainName} brain's agent, model and daily limit: ${by.model ? botModelLabel(by.model) : 'no model chosen'}, ${amount(by.limit.kind, by.limit.perDay)} a day.`}{' '}
+                    {`The ${dreamsRunOn(by)}`}{' '}
                     <HelpTip label="What the limit holds">
                       Every token the brain&rsquo;s own runs and its
                       projects&rsquo; dreams use on this computer in one day,

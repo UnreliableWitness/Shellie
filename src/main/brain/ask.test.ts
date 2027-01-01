@@ -1,3 +1,4 @@
+import { noCodexDeps } from '../test-helpers/codex';
 import { loadsGuard } from '../test-helpers/writeGuard';
 import { onlyTools } from '../agents/opencodeUnattended';
 import { CLAUDE_UNATTENDED } from '../agents/claudeUnattended';
@@ -40,6 +41,7 @@ function asks(over: Partial<BrainAsksDeps> = {}) {
   return new BrainAsks({
     platform: {
       claudeCommand: (_c, flags) => ({ command: 'claude', args: flags ?? [] }),
+      codexCommand: noCodexDeps.codexCommand,
       opencodeCommand: (_b, args) => ({
         command: 'opencode',
         args: args ?? [],
@@ -56,6 +58,7 @@ function asks(over: Partial<BrainAsksDeps> = {}) {
     model: () => 'sonnet',
     agent: () => 'claude',
     opencodeModel: () => null,
+    ...noCodexDeps,
     ready: () => true,
     now: () => clock,
     heldReason: () => 'The skills are out of date',

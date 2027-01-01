@@ -23,6 +23,7 @@ import {
   type Mock,
 } from 'vitest';
 import {
+  DREAMS_NOT_ON_CODEX,
   dreamingOf,
   type DreamFileDiff,
   type DreamingSettings,
@@ -479,6 +480,10 @@ describe('dream:switchOn', () => {
     };
     await expect(api().handlers['dream:switchOn'](P, true)).rejects.toThrow(
       "Choose a model in the brain's settings first",
+    );
+    by = { ...by, held: 'codex' };
+    await expect(api().handlers['dream:switchOn'](P, true)).rejects.toThrow(
+      DREAMS_NOT_ON_CODEX,
     );
     expect(block().enabled).toBe(false);
   });
@@ -3196,7 +3201,11 @@ describe('asking for a change to a proposal', () => {
     await expect(h['dream:adjust']('r1', 'p2', 'shorter')).rejects.toThrow(
       'The brain has no model to do this with',
     );
-    by = { ...by, model: MODEL };
+    by = { ...by, held: 'codex' };
+    await expect(h['dream:adjust']('r1', 'p2', 'shorter')).rejects.toThrow(
+      DREAMS_NOT_ON_CODEX,
+    );
+    by = { ...by, model: MODEL, held: undefined };
     await store.setSwitchedOff(P, {
       answered: 'x/y',
       chosen: MODEL,

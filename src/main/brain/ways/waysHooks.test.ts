@@ -1,3 +1,4 @@
+import { noCodexDeps } from '../../test-helpers/codex';
 import { withSettings } from '../../test-helpers/writeGuard';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -172,6 +173,7 @@ function setup(
         args: flags ?? [],
         env: {},
       }),
+      codexCommand: noCodexDeps.codexCommand,
       opencodeCommand: (_b, args) => ({
         command: 'opencode',
         args: args ?? [],
@@ -194,6 +196,7 @@ function setup(
     model: () => 'opus',
     agent: () => 'claude',
     opencodeModel: () => null,
+    ...noCodexDeps,
     ready: () => true,
     onChange: (_id, jobs) => seen.push(...jobs.map((j) => j.result)),
     commit: (_id, _message, job) => {

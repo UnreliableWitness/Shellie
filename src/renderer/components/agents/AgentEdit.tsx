@@ -6,7 +6,6 @@ import {
   CODEX_CLOSED_FROM,
   codexOff,
 } from '../../../shared/agents';
-import { BRAIN_AGENT_LABELS, BRAIN_AGENTS } from '../../../shared/brain';
 import {
   type AgentRole,
   modelOf,
@@ -16,7 +15,8 @@ import {
   withModel,
   withRole,
 } from '../../../shared/agentRoles';
-import { BOT_AGENT_LABELS, BOT_AGENTS } from '../../../shared/bots';
+import { BOT_AGENT_LABELS, WORKER_AGENTS } from '../../../shared/bots';
+import { NO_CODEX_DREAMS } from '../../../shared/dreams';
 import { BUDGETS } from '../../../shared/budget';
 import { paidFrom, type RoomToday } from '../../../shared/roomToday';
 import { MAX_TASK_STEPS, type TaskStep } from '../../../shared/taskOrder';
@@ -95,19 +95,19 @@ function Fact({ name, children }: { name: string; children: ReactNode }) {
 const orList = (names: string[]): string =>
   `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`;
 
-/** What Codex cannot do for bots and brains that the others can. */
-function CodexForBots() {
+/** What Codex cannot do for bots and brains that the others can, and the version they need. */
+function CodexForWorkers() {
   const { detected, wantCodex } = useDetected();
   useEffect(wantCodex, [wantCodex]);
   const isOld = codexOff(detected?.agents.codex ?? null) !== null;
   return (
     <>
       {' '}
-      Only bots: a brain does not run on Codex yet.
+      {NO_CODEX_DREAMS}
       {isOld && (
         <span className="text-warn">
           {' '}
-          Bots need Codex {CODEX_CLOSED_FROM} or later.
+          Bots and brains need Codex {CODEX_CLOSED_FROM} or later.
         </span>
       )}
     </>
@@ -211,11 +211,11 @@ export function AgentEdit({
       )}
       <Fact name="Bots and brains">
         {workers === null ? (
-          `Not with ${tab}. Bots run on ${orList(BOT_AGENTS.map((a) => BOT_AGENT_LABELS[a]))}, brains on ${orList(BRAIN_AGENTS.map((a) => BRAIN_AGENT_LABELS[a]))}.`
+          `Not with ${tab}. Bots and brains run on ${orList(WORKER_AGENTS.map((a) => BOT_AGENT_LABELS[a]))}.`
         ) : (
           <>
             {workers.length > 0 ? `${words(workers)}. ` : 'None on it now. '}
-            You choose that on {toOrder}.{id === 'codex' && <CodexForBots />}
+            You choose that on {toOrder}.{id === 'codex' && <CodexForWorkers />}
           </>
         )}
       </Fact>

@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import { zstdDecompress } from 'node:zlib';
 import { z } from 'zod';
 import type { BudgetRecord, BudgetTokens } from '../../shared/budget';
-import type { PlanSaid } from '../../shared/planLimit';
+import { untoldUntil, type PlanSaid } from '../../shared/planLimit';
 import { tick } from '../async';
 import { samePath } from '../paths';
 import { KINDS, sizeOf, type Sized } from '../pricing/requests';
@@ -79,9 +79,9 @@ const MATTERS =
   /"(?:session_meta|turn_context|thread_settings_applied|token_usage_record|token_count|raw_response_completed)"/;
 
 /**
- * What a `token_count` says of the person's plan: full when one of its windows is, or Codex says that it was stopped,
- * until that one resets. Codex can go
- * on with credits then. Null when it says nothing, as with an API key, or speaks of a limit of its own for one model.
+ * What a `token_count` says of the person's plan: full when one of its windows is, or Codex says that it was stopped for
+ * one, until that one resets. Stopped for something else (credits, a spend cap) it is full for a while. Codex can go on
+ * with credits. Null when it says nothing, as with an API key, or speaks of a limit of its own for one model.
  */
 function planSaid(line: string): PlanSaid | null {
   if (!line.includes('"rate_limits"')) return null;
@@ -108,26 +108,30 @@ function planSaid(line: string): PlanSaid | null {
   const at = text(d?.timestamp, '');
   const r = d?.payload?.rate_limits;
   if (d?.type !== 'event_msg' || d.payload?.type !== 'token_count') return null;
-  if (!r || !at || text(r.limit_id, 'codex') !== 'codex') return null;
+  if (
+    !r ||
+    Number.isNaN(Date.parse(at)) ||
+    text(r.limit_id, 'codex') !== 'codex'
+  )
+    return null;
   const windows = [r.primary, r.secondary].flatMap((w) => (w ? [w] : []));
-  if (windows.length === 0) return null;
+  const stoppedBy = text(r.rate_limit_reached_type, '');
+  if (windows.length === 0 && !stoppedBy) return null;
   const most = Math.max(...windows.map((w) => n(w.used_percent)));
-  const from = text(r.rate_limit_reached_type, '') ? Math.min(most, 100) : 100;
+  const from = stoppedBy === 'rate_limit_reached' ? Math.min(most, 100) : 100;
   const full = windows
     .filter((w) => n(w.used_percent) >= from)
     .map((w) => n(w.resets_at) * 1000)
     .filter((ms) => ms > 0 && ms < 8.64e15);
   const goesOn =
     r.credits?.has_credits === true || r.credits?.unlimited === true;
-  return {
-    agent: 'codex',
-    model: null,
-    at,
-    until:
-      full.length > 0 && !goesOn
-        ? new Date(Math.max(...full)).toISOString()
-        : null,
-  };
+  const until =
+    full.length > 0
+      ? new Date(Math.max(...full)).toISOString()
+      : stoppedBy
+        ? untoldUntil(at)
+        : null;
+  return { agent: 'codex', model: null, at, until: goesOn ? null : until };
 }
 
 /** Takes one line in: remembers what it says, and returns the request it is, if it is one. */
@@ -217,21 +221,26 @@ async function list(
   dir: string,
   into: Map<string, Listed>,
   only?: string,
+  failed?: (e: unknown) => void,
 ): Promise<void> {
   const entries = await fs
     .readdir(dir, { withFileTypes: true })
-    .catch(() => []);
+    .catch((e: unknown) => {
+      failed?.(e);
+      return [];
+    });
   for (const e of entries) {
     const file = path.join(dir, e.name);
-    if (e.isDirectory()) await list(file, into, only);
+    if (e.isDirectory()) await list(file, into, only, failed);
     const name = /^(.+\.jsonl)(\.zst)?$/.exec(e.name);
     if (!e.isFile() || !name || (name[2] && into.get(name[1]!)?.zst === false))
       continue;
     if (only !== undefined && !name[1]!.endsWith(`-${only}.jsonl`)) continue;
     try {
       into.set(name[1]!, { file, st: await fs.stat(file), zst: !!name[2] });
-    } catch {
-      // Gone since its folder was read.
+    } catch (e) {
+      // Gone since its folder was read, or not to be read now.
+      failed?.(e);
     }
   }
 }
@@ -298,7 +307,46 @@ async function headOf(f: Listed): Promise<Record<string, unknown> | null> {
   return d?.type === 'session_meta' && d.payload ? d.payload : null;
 }
 
-/** The session last used in one of `folders` since then, to go on with; a helper's own is not one. Null without. */
+/** The id of a session that a person can go on with: not a helper's own, nor one that a script ran (`codex exec`). */
+function conversationOf(p: Record<string, unknown> | null): string | null {
+  const id = text(p?.id, '');
+  return id && text(p?.session_id, id) === id && p?.source !== 'exec'
+    ? id
+    : null;
+}
+
+/** What the disk itself refused for a moment, unlike what is not there or cannot be understood. */
+function isUnread(e: unknown): boolean {
+  const err = e as NodeJS.ErrnoException | null;
+  return typeof err?.syscall === 'string' && err.code !== 'ENOENT';
+}
+
+/**
+ * Whether Codex has this session of one of `folders`, and a person can go on with it. Null when that cannot be read
+ * now.
+ */
+export async function isCodexConversation(
+  home: string,
+  id: string,
+  folders: readonly string[],
+): Promise<boolean | null> {
+  const files = new Map<string, Listed>();
+  let unread = false;
+  const failed = (e: unknown) => {
+    unread ||= isUnread(e);
+    return null;
+  };
+  await list(path.join(home, 'sessions'), files, id, failed);
+  for (const f of files.values()) {
+    const p = await headOf(f).catch(failed);
+    const cwd = text(p?.cwd, '');
+    if (conversationOf(p) === id && folders.some((x) => samePath(x, cwd)))
+      return true;
+  }
+  return unread ? null : false;
+}
+
+/** The session last used in one of `folders` since then, to go on with. Null without. */
 export async function latestCodexSession(
   home: string,
   folders: readonly string[],
@@ -312,11 +360,8 @@ export async function latestCodexSession(
   for (const f of recent) {
     const p = await headOf(f).catch(() => null);
     const cwd = text(p?.cwd, '');
-    const id = text(p?.id, '');
-    // Nor is one that a script ran (`codex exec`).
-    if (!id || !cwd || text(p?.session_id, id) !== id || p?.source === 'exec')
-      continue;
-    if (folders.some((x) => samePath(x, cwd))) return id;
+    const id = conversationOf(p);
+    if (id && cwd && folders.some((x) => samePath(x, cwd))) return id;
   }
   return null;
 }

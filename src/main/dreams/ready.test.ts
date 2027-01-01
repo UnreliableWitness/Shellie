@@ -112,6 +112,15 @@ describe('nextDream', () => {
     });
   });
 
+  it('waits for another model while the brain runs on Codex, also when asked for now', () => {
+    const held = input({ model: null, held: 'codex' });
+    expect(nextDream(held)).toEqual({ wait: 'codex' });
+    expect(nextDream(held, { repoId: 'a' })).toEqual({ wait: 'codex' });
+    expect(
+      nextDream({ ...held, settings: settings({ enabled: false }) }),
+    ).toEqual({ wait: 'off' });
+  });
+
   it('does not ask OpenCode’s list about a model of Claude Code', () => {
     expect(
       nextDream(input({ model: 'claude-code:sonnet', models: null })),

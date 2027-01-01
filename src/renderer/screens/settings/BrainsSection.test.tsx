@@ -1,4 +1,10 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { act } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,7 +14,9 @@ import {
   type BrainView,
   NEWER_AGENT_WORDS,
 } from '../../../shared/brain';
+import { DREAMS_NOT_ON_CODEX } from '../../../shared/dreams';
 import type { Connection } from '../../../shared/types';
+import { forgetLook } from '../../components/models/useAgents';
 import { useStore } from '../../store';
 import { installFakeApi } from '../../test-helpers/fakeApi';
 import { SharingControls } from '../../components/brain/SharingControls';
@@ -66,7 +74,12 @@ const brain = {
   newerShellie: false,
 } as unknown as BrainView;
 
-const detected = (claude: boolean, opencode: boolean): AgentsDetected => {
+/** `codex`: its version; null when it is not here. */
+const detected = (
+  claude: boolean,
+  opencode: boolean,
+  codex: string | null = null,
+): AgentsDetected => {
   const probe = (found: boolean) => ({ found, version: null, path: null });
   return {
     checkedAt: '2026-11-07T10:00:00.000Z',
@@ -74,7 +87,7 @@ const detected = (claude: boolean, opencode: boolean): AgentsDetected => {
       claude: probe(claude),
       copilot: probe(false),
       opencode: probe(opencode),
-      codex: probe(false),
+      codex: { ...probe(codex !== null), version: codex },
     },
     shell: { label: 'zsh' },
   };
@@ -85,8 +98,8 @@ const onOpenCode = (over: object = {}) =>
     options: { ...brain.options, agent: 'opencode' },
     ...over,
   }) as unknown as BrainView;
-const NEITHER =
-  "Neither Claude Code nor OpenCode was found on this machine; the brain's jobs will fail until one is installed.";
+const NONE =
+  "This computer has no agent for a brain yet. Install Claude Code, OpenCode, or Codex 0.180.0 or later; until then the brain's jobs fail.";
 
 beforeEach(() => useStore.setState({ connections: [conn] }));
 
@@ -444,9 +457,13 @@ describe('archiving', () => {
     expect(
       screen.getByRole('option', { name: 'OpenCode (found)' }),
     ).toBeInTheDocument();
-    expect(screen.queryByText(NEITHER)).not.toBeInTheDocument();
-    // A brain does not run on Codex yet.
-    expect(within(agent).getAllByRole('option')).toHaveLength(2);
+    expect(screen.queryByText(NONE)).not.toBeInTheDocument();
+    expect(
+      within(agent)
+        .getAllByRole('option')
+        .map((o) => (o as HTMLOptionElement).value),
+    ).toEqual(['claude', 'opencode', 'codex']);
+    expect(screen.queryByText(DREAMS_NOT_ON_CODEX)).not.toBeInTheDocument();
   });
 
   it('pre-selects OpenCode when only it is found', async () => {
@@ -455,15 +472,98 @@ describe('archiving', () => {
     const agent = await screen.findByLabelText('Agent');
     await waitFor(() => expect(agent).toHaveValue('opencode'));
     expect(
-      screen.getByRole('option', { name: 'Claude Code (not found)' }),
+      screen.getByRole('option', {
+        name: 'Claude Code (not on this computer)',
+      }),
     ).toBeInTheDocument();
-    expect(screen.queryByText(NEITHER)).not.toBeInTheDocument();
+    expect(screen.queryByText(NONE)).not.toBeInTheDocument();
   });
 
-  it('pre-selects Claude Code and says so when neither is found', async () => {
+  it('makes a brain where only Codex is, and says that its dreams wait', async () => {
+    const { calls } = installFakeApi({
+      'agents:detect': () => detected(false, false, '0.180.0'),
+      'brain:create': () => brain,
+    });
+    render(<CreateBrainForm connection={conn} />);
+    const agent = await screen.findByLabelText('Agent');
+    await waitFor(() => expect(agent).toHaveValue('codex'));
+    expect(screen.getByRole('option', { name: 'Codex (found)' })).toBeEnabled();
+    expect(screen.queryByText(NONE)).not.toBeInTheDocument();
+    expect(screen.getByText(DREAMS_NOT_ON_CODEX)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Create brain' }));
+    await waitFor(() =>
+      expect(
+        calls.find((c) => c.channel === 'brain:create')?.args[0],
+      ).toMatchObject({ agent: 'codex' }),
+    );
+  });
+
+  it('says so when Codex lists no models for the new brain', async () => {
+    let list: string[] | null = null;
+    const api = installFakeApi({
+      'agents:detect': () => detected(true, true, '0.180.0'),
+      'agents:codexModels': () => list,
+    });
+    render(<CreateBrainForm connection={conn} />);
+    await screen.findByRole('option', { name: 'Codex (found)' });
+    const noList = 'Open Codex once, so that it lists its models';
+    expect(api.calls.map((c) => c.channel)).not.toContain('agents:codexModels');
+    expect(screen.queryByText(noList)).toBeNull();
+    await userEvent.selectOptions(screen.getByLabelText('Agent'), 'codex');
+    expect(await screen.findByText(noList)).toBeVisible();
+    list = ['gpt-6.3-astra'];
+    fireEvent.focus(window);
+    await waitFor(() => expect(screen.queryByText(noList)).toBeNull());
+  });
+
+  it.each([
+    ['0.179.0', 'Codex (Needs Codex 0.180.0 or later)'],
+    [null, 'Codex (not on this computer)'],
+  ])('offers no Codex that is %s, and says why', async (codex, name) => {
+    installFakeApi({ 'agents:detect': () => detected(false, false, codex) });
+    render(<CreateBrainForm connection={conn} />);
+    expect(await screen.findByRole('option', { name })).toBeDisabled();
+    expect(screen.getByLabelText('Agent')).toHaveValue('claude');
+    expect(screen.getByText(NONE)).toBeInTheDocument();
+  });
+
+  it('sees a Codex that was just installed', async () => {
+    forgetLook();
+    installFakeApi({
+      'agents:detect': (force) =>
+        detected(true, true, force ? '0.180.0' : null),
+    });
+    render(<CreateBrainForm connection={conn} />);
+    expect(
+      await screen.findByRole('option', {
+        name: 'Codex (not on this computer)',
+      }),
+    ).toBeDisabled();
+    act(() => screen.getByLabelText('Agent').focus());
+    expect(
+      await screen.findByRole('option', { name: 'Codex (found)' }),
+    ).toBeEnabled();
+  });
+
+  it.each([
+    [{ agent: 'codex' }, 1],
+    [{ agent: 'codex', secondModel: 'claude-code:haiku' }, 0],
+    [{}, 0],
+  ])('the card of a brain with %o says that dreams wait: %i', async (o, n) => {
+    installFakeApi({
+      'brain:list': () => [
+        { ...brain, options: { ...brain.options, ...o } } as BrainView,
+      ],
+    });
+    render(<BrainsForConnection connection={conn} />);
+    await screen.findByText('/data/brains/b1');
+    expect(screen.queryAllByText(DREAMS_NOT_ON_CODEX)).toHaveLength(n);
+  });
+
+  it('pre-selects Claude Code and says so when none is found', async () => {
     installFakeApi({ 'agents:detect': () => detected(false, false) });
     render(<CreateBrainForm connection={conn} />);
-    expect(await screen.findByText(NEITHER)).toBeInTheDocument();
+    expect(await screen.findByText(NONE)).toBeInTheDocument();
     expect(screen.getByLabelText('Agent')).toHaveValue('claude');
   });
 

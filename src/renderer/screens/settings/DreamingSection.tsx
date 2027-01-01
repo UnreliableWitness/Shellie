@@ -1,5 +1,4 @@
-import { amount } from '../../components/cost/limitWords';
-import type { DreamView } from '../../../shared/dreams';
+import { DREAMS_NOT_ON_CODEX, type DreamView } from '../../../shared/dreams';
 import type { Connection } from '../../../shared/types';
 import { useDreams } from '../../components/dreams/useDreams';
 import {
@@ -7,7 +6,7 @@ import {
   SettingsCategory,
 } from '../../components/settings/SettingRow';
 import { useStore } from '../../store';
-import { modelWords } from '../../components/dreams/dreamWords';
+import { dreamsRunOn } from '../../components/dreams/dreamWords';
 
 const stateLine = (v: DreamView): string => {
   if (v.settings.enabled) return 'Dreaming is on';
@@ -40,9 +39,11 @@ export function DreamingSection({
           <div className="conn-form">
             <span>{stateLine(view)}</span>
             <span>
-              {view.with
-                ? `Runs on the ${view.with.brainName} brain's agent, model and daily limit: ${modelWords(view) || 'no model chosen'}, ${amount(view.with.limit.kind, view.with.limit.perDay)} a day.`
-                : 'This project has no brain here, and dreams need one.'}
+              {view.with?.held
+                ? DREAMS_NOT_ON_CODEX
+                : view.with
+                  ? `Runs on the ${dreamsRunOn(view.with)}`
+                  : 'This project has no brain here, and dreams need one.'}
             </span>
             <div className="actions">
               <button

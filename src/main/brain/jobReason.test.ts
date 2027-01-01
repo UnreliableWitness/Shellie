@@ -66,6 +66,11 @@ const USED_UP = [
   'Your workspace is out of credits. Add credits to continue.',
   'You hit your spend cap set in your workspace. Increase your spend cap to continue.',
   'Quota exceeded. Check your plan and billing details.',
+  'Your API key has reached its spend limit.',
+  'Your API project has reached its spend limit.',
+  'Your API organization has reached its spend limit.',
+  "You've reached your spend limit. Contact your administrator for more access.",
+  'rate limit exceeded: Rate limit reached for gpt-6.3-astra. Try again in 20s.',
 ];
 
 describe('brainJobReason', () => {
@@ -212,6 +217,12 @@ describe('brainJobReason', () => {
     ).toBe('out-of-usage');
     for (const said of USED_UP)
       expect(of(`Codex stopped: ${said}`), said).toBe('out-of-usage');
+    // Only how Codex begins says it: the rest can quote a limit of something else.
+    for (const said of [
+      'unexpected status 400 Bad Request: the rate limit of the API',
+      'Rate limit reached for tokens per minute. Please try again in 2s.',
+    ])
+      expect(of(`Codex stopped: ${said}`), said).toBe('other');
     // Only Shellie's own sentence says it: Codex can quote a 401 of something else.
     expect(of('Codex stopped: unexpected status 403: req 401 abc')).toBe(
       'other',

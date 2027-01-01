@@ -133,12 +133,11 @@ export function Composer({
   // A mail still being read has attachments not counted yet: the label says more may come.
   const reading = mails.some((f) => !f.mail);
   const nothing = !hasText && going.length === 0;
-  const opencode = brain.options.agent === 'opencode';
   const stronger = suggestStronger(
     draft.files.map((f) => ({ name: f.name, bytes: f.bytes })),
   );
   const hint =
-    !opencode &&
+    brain.options.agent === 'claude' &&
     stronger &&
     draft.model !== 'opus' &&
     claudeWorkModel(brain.options, 'reading') !== 'opus';

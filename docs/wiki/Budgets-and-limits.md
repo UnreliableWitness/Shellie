@@ -70,6 +70,7 @@ A limit stays in the unit you typed it in. The other unit is shown as "about", f
 Good to know:
 
 - The brain's own jobs and dreams stop at 80% of the brain's limit. The rest is kept for your questions and for what you start yourself. A dream starts by itself only while less than half of the limit is used.
+- A brain's limit in tokens leaves out cached text: what the agent read before and reads again at each step, at about a tenth of the price. In euros it is counted. The limits of bots count it in both.
 - The Implementer's builds and the Security auditor do not count against the limit of the other bots.
 - The bots of a project can go without a limit. They then take all new work, up to the limit for the bots of all projects.
 - A limit in euros needs a model with a price. Without one, use tokens.

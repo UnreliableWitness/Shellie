@@ -340,6 +340,25 @@ describe('handlers: finish with a pull request', () => {
     ).toBe(false);
   });
 
+  it('types no answer in a Codex tab, where a menu of its own would take it for a choice', async () => {
+    const hx = await prHarness();
+    await hx.store.update((st) => {
+      st.tasks[0].terminals.push({ id: 'x1', kind: 'codex', label: 'x1' });
+    });
+    hx.services.tabActivity = {
+      view: () => ({ state: 'done', typed: false, quietFor: 60_000 }),
+      onState: () => () => undefined,
+    };
+    hx.services.terminals.isRunning = () => true;
+    const write = vi.fn();
+    hx.services.terminals.write = write;
+    expect(await hx.h['brain:sendAnswer'](hx.t.id, 'Q', 'A')).toEqual({
+      ok: false,
+      reason: 'none',
+    });
+    expect(write).not.toHaveBeenCalled();
+  });
+
   describe('prDrafts:write (headless)', () => {
     const result = (text: string) =>
       JSON.stringify({
@@ -348,6 +367,29 @@ describe('handlers: finish with a pull request', () => {
         is_error: false,
         result: text,
       });
+
+    it('does not ask an idle Codex tab', async () => {
+      const hx = await prHarness();
+      await hx.store.update((st) => {
+        st.tasks[0].terminals.push({ id: 'x1', kind: 'codex', label: 'x' });
+      });
+      hx.services.tabActivity = {
+        view: () => ({ state: 'idle', typed: false, quietFor: 60_000 }),
+        onState: () => () => undefined,
+      };
+      const session = vi.fn(async () => 'cx');
+      hx.services.codexSession = session;
+      hx.services.terminals.isRunning = () => true;
+      const write = vi.fn();
+      hx.services.terminals.write = write;
+      hx.services.runAgent = async () => result('- Dates');
+      expect(await hx.h['prDrafts:write'](hx.t.id, 'home')).toMatchObject({
+        status: 'ready',
+        source: 'headless',
+      });
+      expect(write).not.toHaveBeenCalled();
+      expect(session).not.toHaveBeenCalled();
+    });
 
     it("asks Claude Code with the branch, the work item and the developer's requests", async () => {
       const events: [string, unknown, unknown][] = [];

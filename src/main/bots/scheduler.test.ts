@@ -3910,6 +3910,106 @@ describe('what a person starts on an item', () => {
       // The hold names the first; that the second cannot take over is said on its own.
       expect(s.secondHold('c1', bot)).not.toBeNull();
     });
+    const usedUp: BotResult = {
+      outcome: 'failed',
+      kind: 'used-up',
+      reason: 'Out of credits',
+      runId: 'a',
+    };
+    it('takes the item over once the first is used up, and that is no failure of the first', async () => {
+      let isUsedUp = false;
+      start({
+        budgetStops: (m) => (isUsedUp && m === FIRST ? 'plan' : null),
+      });
+      has();
+      for (let i = 0; i < 6; i += 1) {
+        candidates = [7 + i];
+        isUsedUp = false;
+        results = [
+          async () => {
+            isUsedUp = true;
+            return usedUp;
+          },
+        ];
+        now += LOOK_MS;
+        await tick();
+        await tick();
+      }
+      expect(jobs.slice(0, 2)).toMatchObject([
+        { itemId: 7, model: FIRST },
+        { itemId: 7, model: SECOND, instead: { of: FIRST, why: 'plan' } },
+      ]);
+      expect(jobs).toHaveLength(12);
+      expect(store.modelSetup('c1', FIRST)).toMatchObject({
+        failures: 0,
+        off: null,
+      });
+    });
+    describe('an item that ends used up again and again', () => {
+      let isUsedUp = false;
+      const begin = () => {
+        isUsedUp = false;
+        const s = start({ budgetStops: () => (isUsedUp ? 'plan' : null) });
+        has({ seconds: {} });
+        candidates = [7, 8];
+        return s;
+      };
+      const refused = async () => {
+        isUsedUp = true;
+        return usedUp;
+      };
+      /** The plan has room again, and this is how the next run ends. */
+      const runs = async (end: (typeof results)[number], later = 0) => {
+        isUsedUp = false;
+        results = [end];
+        now += later;
+        await tick();
+      };
+      const done: BotResult = { outcome: 'posted', runId: null };
+      const ran = () => jobs.map((j) => j.itemId);
+
+      it.each([
+        ['in the same line', 0],
+        ['also after a new look', LOOK_MS],
+      ])('goes behind the others after three times, %s', async (_, later) => {
+        begin();
+        for (let i = 0; i < 3; i += 1) await runs(refused, later);
+        expect(ran()).toEqual([7, 7, 7]);
+        await runs(done, later);
+        expect(ran().at(-1)).toBe(8);
+        candidates = [7];
+        await runs(done, later);
+        expect(ran().at(-1)).toBe(7);
+        expect(store.modelSetup('c1', FIRST).failures).toBe(0);
+      });
+
+      it('starts anew when a person gives it back', async () => {
+        const s = begin();
+        for (let i = 0; i < 3; i += 1) await runs(refused);
+        s.forget('c1', 'triage', { itemId: 7, repo: null });
+        await runs(refused, LOOK_MS);
+        await runs(done);
+        expect(ran()).toEqual([7, 7, 7, 7, 7]);
+      });
+
+      it('goes first again once it ended in another way', async () => {
+        begin();
+        await runs(refused);
+        await runs(refused);
+        await runs(done);
+        await runs(refused, LOOK_MS);
+        expect(ran()).toEqual([7, 7, 7, 7]);
+        await runs(done);
+        expect(ran().at(-1)).toBe(7);
+      });
+    });
+    it('used up without a hold is a failure as any other', async () => {
+      start({ budgetStops: () => null });
+      has();
+      results = [usedUp];
+      await tick();
+      expect(store.modelSetup('c1', FIRST).failures).toBe(1);
+    });
     it('does not do what a person starts', async () => {
       const s = start({ budgetStops: (m) => (m === FIRST ? 'month' : null) });
       has();
@@ -4031,7 +4131,9 @@ describe('the Security auditor', () => {
     for (let i = 0; i < 20; i += 1) await new Promise((r) => setTimeout(r, 0));
     while (s.busy()) await new Promise((r) => setTimeout(r, 1));
   };
-  const failed = (kind: 'agent' | 'setup' | 'item' | 'repository') => ({
+  const failed = (
+    kind: 'agent' | 'used-up' | 'setup' | 'item' | 'repository',
+  ) => ({
     outcome: 'failed' as const,
     kind,
     reason: 'why',
@@ -4359,6 +4461,26 @@ describe('the Security auditor', () => {
       expect(audits).toHaveLength(1);
       expect(store.setup('c1').failures).toBe(0);
       expect(store.modelSetup('c1', MODEL).failures).toBe(0);
+    });
+
+    it('an agent that is used up waits for its plan, and nobody failed', async () => {
+      let isUsedUp = false;
+      const s = startAudit({ budgetStops: () => (isUsedUp ? 'plan' : null) });
+      ends = [
+        async () => {
+          isUsedUp = true;
+          return failed('used-up');
+        },
+      ];
+      await tick();
+      await nextLook();
+      expect(audits).toHaveLength(1);
+      expect(store.modelSetup('c1', MODEL).failures).toBe(0);
+      expect(s.holdOfBot('c1', auditor).hold).toBe('plan-limit');
+      isUsedUp = false;
+      await nextLook();
+      expect(audits).toHaveLength(2);
+      expect(auditLooks.at(-1)!.skip(auditKey(4))).toBe(false);
     });
 
     it('the agent’s failures are its model’s, the rest nobody else’s', async () => {

@@ -5,6 +5,7 @@ import {
   designReady,
   type Brain,
   type BrainJob,
+  BRAIN_AGENT_LABELS,
   UNKNOWN_AGENT,
 } from '../../shared/brain';
 import type { AzureConfig } from '../../shared/brainAzure';
@@ -229,7 +230,7 @@ export function createLiveDesign(d: LiveDesignDeps) {
           ? UNKNOWN_AGENT
           : model
             ? botModelLabel(model)
-            : 'OpenCode',
+            : BRAIN_AGENT_LABELS[b.options.agent],
         work: !job ? null : job.status === 'running' ? 'running' : 'waiting',
         problem: !job && last?.status === 'failed' ? last.error : null,
         kept,

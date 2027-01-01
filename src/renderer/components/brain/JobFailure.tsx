@@ -78,18 +78,20 @@ export function JobFailure({
 }
 
 /**
- * Before a job starts: one quiet line when the setup check's last report says the brain's agent is not installed or
- * not signed in here, with its fix. Only main's cached report is read (no check starts), and the job can still run:
+ * Before a job starts: one quiet line when the setup check's last report says the brain's agent is not installed,
+ * too old or not signed in here, with its fix. Only main's cached report is read (no check starts), and the job can still run:
  * the report can be stale.
  */
 export function AgentSetupLine({ agent }: { agent: BrainAgent }) {
   const { report } = useSetup({ run: false });
-  const reason = agentSetupReason(report, agent);
-  if (!reason) return null;
+  const why = agentSetupReason(report, agent);
+  if (!why) return null;
   return (
     <p className="muted small" role="status" data-testid="agent-setup-line">
-      {reasonSentence(reason, agent)}{' '}
-      <JobFixButton fix={reason === 'not-installed' ? 'install' : 'sign-in'} />
+      {reasonSentence(why.reason, agent, why)}{' '}
+      <JobFixButton
+        fix={why.reason === 'not-installed' ? 'install' : 'sign-in'}
+      />
     </p>
   );
 }

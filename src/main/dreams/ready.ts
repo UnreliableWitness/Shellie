@@ -7,6 +7,7 @@ import { claudeModelOf } from '../../shared/agentModel';
 import type {
   DreamingSettings,
   DreamRepoState,
+  DreamsWith,
   DreamWait,
 } from '../../shared/dreams';
 
@@ -16,6 +17,8 @@ export type ReadyInput = {
   settings: DreamingSettings;
   /** The model to dream with (`DreamsWith`); null when the brain names none. */
   model: string | null;
+  /** As `DreamsWith.held`. */
+  held?: DreamsWith['held'];
   /** OpenCode's model list; null when it is not known (OpenCode missing or failing). Not asked about a Claude model. */
   models: string[] | null;
   idleSeconds: number;
@@ -70,6 +73,7 @@ export function nextDream(
 ): { repoId: string } | { wait: Wait } {
   const s = i.settings;
   if (!s.enabled) return { wait: 'off' };
+  if (i.held) return { wait: i.held };
   if (!canUse(i.model, i.models)) return { wait: 'model-missing' };
   if (!manual) {
     if (i.idleSeconds < s.idleMinutes * 60) return { wait: 'active' };

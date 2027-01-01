@@ -18,7 +18,7 @@ export function BrainToday({
     <button
       type="button"
       className={`link small${share >= 1 ? ' text-warn' : ''}`}
-      title="This brain’s jobs, your questions to it and its project’s dreams, since midnight on this computer"
+      title="This brain’s jobs, your questions to it and its project’s dreams, since midnight on this computer. Tokens leave out cached text that was read again."
       onClick={() => go({ kind: 'cost', tab: 'limits' })}
     >
       {usedAlone(used)} today, {percent}% of its limit

@@ -109,6 +109,29 @@ describe('limitRows', () => {
     ]);
   });
 
+  it('works out a brain’s price by the tokens its limit counts: not those read from the cache', async () => {
+    const limits = await dailyLimits({
+      installId: 'here',
+      brains: [brain],
+      projects: [],
+      bots: BotsAllSchema.parse({}),
+      pagesOf: async () => [],
+    });
+    const rows = await limitRows({
+      limits,
+      used,
+      priced: () => true,
+      records: () => [
+        {
+          ...rec({ level: 'brain', brainId: 'b1' }, 1000, 0.05),
+          cacheReadTokens: 9000,
+        },
+      ],
+      now,
+    });
+    expect(rows[0]!.eurPerToken).toBe(0.05 / 1000);
+  });
+
   it('shares one walk with the brake: its limits are rows that count the same records, the pages read once', async () => {
     const builder = page('implementer', 'implementer');
     const pagesOf = vi.fn(async () => [page('triage', 'triage'), builder]);

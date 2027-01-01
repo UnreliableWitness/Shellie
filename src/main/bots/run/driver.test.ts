@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { BotPage } from '../../../shared/bots';
 import { BotStore } from '../BotStore';
-import { BotCallFailed, BotLimitReached } from '../opencodeBot';
+import { BotCallFailed, BotLimitReached, BotUsedUp } from '../opencodeBot';
 import { TrackerError, TrackerRateLimited } from '../../trackers/TrackerError';
 import {
   failure,
@@ -443,6 +443,19 @@ describe('one rule when it goes wrong', () => {
       outcome: 'stopped',
       sessionId: 'ses-early',
     });
+  });
+
+  it('an agent that is used up gives the claim back, as a failure of its own kind', async () => {
+    agent = () => {
+      throw new BotUsedUp('Codex stopped: Your workspace is out of credits.');
+    };
+    expect(await runBot(deps(), toy(), job())).toMatchObject({
+      outcome: 'failed',
+      kind: 'used-up',
+      reason: 'Codex stopped: Your workspace is out of credits.',
+    });
+    expect(steps.slice(-1)).toEqual(['release']);
+    expect(store.itemFailures('c1', 7)).toBeNull();
   });
 
   it('this computer’s failure gives the claim back and counts nothing against the target', async () => {

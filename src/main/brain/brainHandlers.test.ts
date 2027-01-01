@@ -24,7 +24,7 @@ import type {
 import type { GitHubClient } from '../trackers/github/GitHubClient';
 import { TrackerError } from '../trackers/TrackerError';
 import { BUSY } from './share/share';
-import { findingKey, NEWER_AGENT_WORDS } from '../../shared/brain';
+import { agentReady, findingKey, NEWER_AGENT_WORDS } from '../../shared/brain';
 import { updateTidy } from './tidy';
 import type { Repo, Task } from '../../shared/types';
 import { isFile } from '../fsRetry';
@@ -471,7 +471,7 @@ describe('brain handlers', () => {
 
     it('does not swap in a second model that it cannot run', async () => {
       const { id } = await made();
-      const astra = 'codex:gpt-6.3-astra';
+      const astra = 'codex:no model';
       for (const newerAgent of ['codex-next', undefined]) {
         await brains.patch(id, {
           options: {
@@ -522,18 +522,122 @@ describe('brain handlers', () => {
       );
     });
 
-    it('takes no Codex model yet, though a bot can run with it', async () => {
+    it('takes a Codex model that answers, and swaps it with the second', async () => {
       const testModel = vi.fn(async () => null);
       h = createBrainHandlers({ ...deps, testModel });
       const { id } = await made();
-      const model = 'codex:gpt-6.3-astra';
-      const refused = {
-        ok: false,
-        message: `${model} is not a model a brain can run with`,
-      };
-      expect(await h['brain:model'](id, null, model)).toEqual(refused);
-      expect(await h['brain:second'](id, model)).toEqual(refused);
-      expect(testModel).not.toHaveBeenCalled();
+      const astra = 'codex:gpt-6.3-astra';
+      expect(await h['brain:model'](id, null, astra)).toEqual({ ok: true });
+      expect(testModel).toHaveBeenCalledWith(astra, expect.anything());
+      expect(brains.get(id)!.options).toMatchObject({
+        agent: 'codex',
+        codexModel: 'gpt-6.3-astra',
+        model: 'sonnet',
+      });
+      expect(released).toEqual([id]);
+      expect(
+        await h['brain:model'](id, 'wiki', 'claude-code:haiku'),
+      ).toMatchObject({ ok: false, message: 'This brain runs on Codex' });
+      await h['brain:second'](id, 'claude-code:opus');
+      await h['brain:swap'](id);
+      expect(brains.get(id)!.options).toMatchObject({
+        agent: 'claude',
+        model: 'opus',
+        secondModel: astra,
+      });
+      await h['brain:swap'](id);
+      expect(brains.get(id)!.options).toMatchObject({
+        agent: 'codex',
+        codexModel: 'gpt-6.3-astra',
+        secondModel: 'claude-code:opus',
+      });
+      const refused = await h['brain:model'](id, null, 'codex:no model');
+      expect(refused.ok).toBe(false);
+    });
+
+    it('asks for new skills on Codex as on Claude Code, and not for Codex itself', async () => {
+      const { id, path: dir } = await made();
+      await fs.writeFile(
+        path.join(dir, '.claude', 'skills', 'lint', 'SKILL.md'),
+        'An old skill.\n',
+      );
+      await brains.patch(id, { templatesVersion: 6 });
+      const said = async () => ({
+        ready: agentReady(brains.get(id)!),
+        held: (await h['brain:get'](id)).health?.queueHeld,
+        old: (await h['brain:templateDiff'](id))
+          .filter((d) => d.status !== 'same')
+          .map((d) => d.path),
+        tidy: await h['brain:run'](id, 'tidy').catch((e: Error) => e.message),
+      });
+      const onClaude = await said();
+      expect(onClaude).toEqual({
+        ready: true,
+        held: null,
+        old: ['.claude/skills/lint/SKILL.md'],
+        tidy: 'Update skills to tidy',
+      });
+      await h['brain:model'](id, null, 'codex:gpt-6.3-astra');
+      expect(await said()).toEqual(onClaude);
+      await h['brain:model'](id, null, 'zai/glm-5');
+      expect((await said()).ready).toBe(false);
+    });
+
+    it('captures with a model by its own agent’s name for it', async () => {
+      const { id } = await made();
+      // Each a text of its own: one the brain has already is not captured again.
+      let n = 0;
+      const add = (model: string) =>
+        h['brain:addText'](id, `Notes ${++n}`, model, 'note', undefined, model);
+      const last = () => enqueued.at(-1)![3];
+      // A model of another agent, chosen before the brain went to this one: the brain's own.
+      await add('gpt-5.6-luna');
+      expect(last()).toEqual({ byHand: true });
+      await add('zai/glm-5');
+      expect(last()).toEqual({ byHand: true });
+      await h['brain:model'](id, null, 'zai/glm-5');
+      await add('opus');
+      expect(last()).toEqual({ byHand: true });
+      await h['brain:model'](id, null, 'codex:gpt-6.3-astra');
+      await add('gpt-5.6-luna');
+      expect(enqueued.at(-1)).toEqual([
+        id,
+        'capture',
+        expect.any(String),
+        { model: 'gpt-5.6-luna', byHand: true },
+      ]);
+      await add('opus');
+      expect(last()).toEqual({ byHand: true });
+      await expect(add('-m x')).rejects.toThrow('Unknown model');
+      // Done again after the brain went to another agent, it is on the model of that one.
+      pending = [
+        {
+          ...job(id, 'capture', 'sources/a.md'),
+          status: 'done',
+          agent: 'codex',
+          model: 'gpt-5.6-luna',
+        },
+      ];
+      await h['brain:model'](id, null, 'claude-code:opus');
+      await h['brain:run'](id, 'capture', 'sources/a.md', 'gpt-5.6-luna');
+      expect(enqueued.at(-1)).toEqual([
+        id,
+        'capture',
+        'sources/a.md',
+        { byHand: true },
+      ]);
+      // It was queued with that model, and ran after the brain went to the other agent.
+      pending = [{ ...pending[0]!, agent: 'claude' }];
+      await h['brain:run'](id, 'capture', 'sources/a.md', 'gpt-5.6-luna');
+      expect(enqueued.at(-1)).toEqual([
+        id,
+        'capture',
+        'sources/a.md',
+        { byHand: true },
+      ]);
+      await expect(
+        h['brain:run'](id, 'capture', 'sources/a.md', 'gpt 5; rm'),
+      ).rejects.toThrow('Unknown model gpt 5; rm');
     });
 
     it('keeps a second model of any agent that answers, and drops it again', async () => {
@@ -3101,17 +3205,13 @@ describe('brain handlers', () => {
     expect(enqueued).toEqual([
       [v.id, 'capture', t.path, { model: 'opus', byHand: true }],
       [v.id, 'capture', f.path, { model: 'haiku', byHand: true }],
-      [
-        v.id,
-        'capture',
-        t.path,
-        { model: 'anthropic/claude-opus', byHand: true },
-      ],
+      // Claude Code has no model of that name.
+      [v.id, 'capture', t.path, { byHand: true }],
       [v.id, 'lint', null, { byHand: true }],
     ]);
   });
 
-  it('refuses a model that is neither a Claude Code nor an OpenCode one, before adding anything', async () => {
+  it('refuses what is no model of any agent, before adding anything', async () => {
     const v = await h['brain:create'](NEW);
     await expect(
       h['brain:addText'](

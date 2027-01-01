@@ -5,10 +5,13 @@ import {
   brainModelPatch,
   brainModels,
   claudeWorkModel,
+  codexWorkModel,
   opencodeWorkModel,
+  paidWorkModel,
   WORK_OF,
   workModel,
 } from './brainWork';
+import { vendorOfModel } from './unattended';
 
 const options = (over: object = {}) => BrainOptionsSchema.parse(over);
 
@@ -64,8 +67,33 @@ describe('a model for each kind of brain work', () => {
     });
   });
 
-  it('a brain cannot take a Codex model yet', () => {
-    const o = options({ model: 'opus' });
-    expect(brainModelPatch(o, null, 'codex:gpt-6.3-astra')).toEqual({});
+  it('on Codex all of it follows the brain, connections too', () => {
+    const o = options({
+      agent: 'codex',
+      codexModel: 'gpt-6.3-astra',
+      workModels: { reading: 'claude-code:haiku', wiki: 'codex:gpt-5.6-luna' },
+    });
+    expect(codexWorkModel(o, 'connections')).toBe('gpt-6.3-astra');
+    expect(codexWorkModel(o, 'reading')).toBe('gpt-6.3-astra');
+    expect(codexWorkModel(o, 'wiki')).toBe('gpt-5.6-luna');
+    expect(codexWorkModel(options({ agent: 'codex' }), 'reading')).toBeNull();
+    // What a second model on Codex stands in for has its own.
+    expect(codexWorkModel(options({}), 'reading')).toBeNull();
+    expect(brainModelPatch(options(), null, 'codex:gpt-6.3-astra')).toEqual({
+      agent: 'codex',
+      codexModel: 'gpt-6.3-astra',
+    });
+    expect(brainModelPatch(o, null, 'codex:x y')).toEqual({});
+  });
+
+  it('on Codex it is paid to OpenAI, also when no model is chosen', () => {
+    const o = options({ agent: 'codex' });
+    expect(brainModels(o).map(vendorOfModel)).toEqual(['openai']);
+    expect(vendorOfModel(paidWorkModel(o, 'reading'))).toBe('openai');
+    expect(paidWorkModel(options({ agent: 'opencode' }), 'reading')).toBeNull();
+    expect(paidWorkModel(options(), 'reading')).toBe('claude-code:sonnet');
+    expect(
+      paidWorkModel(options({ agent: 'codex-next' }), 'reading'),
+    ).toBeNull();
   });
 });
