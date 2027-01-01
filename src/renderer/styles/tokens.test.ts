@@ -33,13 +33,36 @@ function decls(body: string): Record<string, string> {
   return out;
 }
 
-const darkBlock = /:root\s*\{([^}]*)\}/.exec(tokensCss)![1];
-const lightBlock =
-  /@media \(prefers-color-scheme: light\)\s*\{\s*:root\s*\{([^}]*)\}/.exec(
-    tokensCss,
-  )![1];
-const DARK = decls(darkBlock);
-const LIGHT = { ...DARK, ...decls(lightBlock) };
+const classicCss = readFileSync(path.join(dir, 'look-classic.css'), 'utf8');
+
+/** The dark and the light block of one look's file. */
+function blocks(css: string, root: string) {
+  const dark = css.slice(css.indexOf(`${root} {`) + root.length + 2);
+  const light = css.slice(css.indexOf('@media (prefers-color-scheme: light)'));
+  const body = (s: string) => decls(s.slice(0, s.indexOf('}')));
+  return {
+    dark: body(dark),
+    light: body(light.slice(light.indexOf(`${root} {`) + root.length + 2)),
+  };
+}
+const SYNTAX = blocks(tokensCss, ':root');
+const CLASSIC = blocks(classicCss, ":root[data-look='classic']");
+const DARK = { ...SYNTAX.dark, ...CLASSIC.dark };
+const LIGHT = { ...SYNTAX.light, ...DARK, ...CLASSIC.light };
+// What Classic shares with the light base is not in its own dark block, so the base's light value stands.
+for (const k of Object.keys(SYNTAX.light))
+  if (!(k in CLASSIC.dark)) LIGHT[k] = SYNTAX.light[k];
+
+/** Every look (Loud has Calm's colours) in each theme, as the page computes it. */
+const SETS = {
+  'calm dark': SYNTAX.dark,
+  'calm light': { ...SYNTAX.dark, ...SYNTAX.light },
+  'classic dark': DARK,
+  'classic light': LIGHT,
+} as const;
+type SetName = keyof typeof SETS;
+const NAMES = Object.keys(SETS) as SetName[];
+const isColour = (v: string) => /^(#|rgba?\()/.test(v);
 
 function over(fg: RGBA, bg: RGBA): RGBA {
   const a = fg[3];
@@ -90,10 +113,19 @@ const CHART = [
   '--repo-6',
 ];
 
-describe.each([
-  ['dark', DARK],
-  ['light', LIGHT],
-] as const)('%s tokens', (name, t) => {
+describe.each(Object.entries(SETS))('%s tokens', (name, t) => {
+  it.each([
+    ['--on-accent', '--accent'],
+    ['--on-accent', '--accent-hover'],
+    ['--on-fill', '--danger'],
+    ['--on-fill', '--danger-hover'],
+    ...['work', 'sprint', 'brain', 'bots', 'cost', 'none'].flatMap((a) => [
+      ['--on-area', `--area-${a}`],
+      ['--on-area-soft', `--area-${a}`],
+    ]),
+  ])(`${name}: %s on %s is at least 4.5:1`, (fg, bg) =>
+    expect(contrast(fg, bg, t)).toBeGreaterThanOrEqual(4.5),
+  );
   it.each(
     TEXT.flatMap((fg) =>
       ['--bg-page', '--bg-card', '--bg-pane'].map((bg) => [fg, bg]),
@@ -117,7 +149,7 @@ describe.each([
 describe('status washes', () => {
   // A warning, an error and a success row: the status colour as text on its own wash, laid over a card or the page.
   it.each(
-    (['dark', 'light'] as const).flatMap((name) =>
+    NAMES.flatMap((name) =>
       [
         ['--warn', '--warn-bg'],
         ['--red', '--red-bg'],
@@ -127,7 +159,7 @@ describe('status washes', () => {
       ),
     ),
   )('%s: %s on %s over %s is at least 4.5:1', (name, fg, wash, ground) => {
-    const t = name === 'dark' ? DARK : LIGHT;
+    const t = SETS[name];
     const bg = over(parseColor(t[wash]), parseColor(t[ground]));
     const text = over(parseColor(t[fg]), bg);
     const [a, b] = [lum(text), lum(bg)].sort((x, y) => y - x);
@@ -158,10 +190,10 @@ describe('panes (#96)', () => {
     expect(LIGHT['--bg-pane']).not.toBe(LIGHT['--bg-page']);
     expect(LIGHT['--bg-pane']).toBe(LIGHT['--bg-chrome']);
   });
-  it.each(['dark', 'light'] as const)(
+  it.each(NAMES)(
     '%s: text on a selected pane row is at least 4.5:1',
     (name) => {
-      const t = name === 'dark' ? DARK : LIGHT;
+      const t = SETS[name];
       const sel = over(
         parseColor(t['--bg-pane-selected']),
         parseColor(t['--bg-pane']),
@@ -173,15 +205,30 @@ describe('panes (#96)', () => {
   );
 });
 
-describe('light block', () => {
-  it('overrides every colour token of the dark block', () => {
-    const colourKeys = Object.keys(DARK).filter((k) =>
-      /^(#|rgba?\()/.test(DARK[k]),
-    );
-    const missing = colourKeys.filter(
-      (k) => !(k in decls(lightBlock)) && k !== '--accent',
-    );
-    expect(missing).toEqual([]);
+describe('light blocks', () => {
+  it('of the base overrides every colour of its dark one', () =>
+    expect(
+      Object.keys(SYNTAX.dark).filter(
+        (k) => isColour(SYNTAX.dark[k]) && !(k in SYNTAX.light),
+      ),
+    ).toEqual([]));
+  it('of Classic overrides every colour of its dark one, which outranks the base', () =>
+    expect(
+      Object.keys(CLASSIC.dark).filter(
+        (k) => isColour(CLASSIC.dark[k]) && !(k in CLASSIC.light),
+      ),
+    ).toEqual([]));
+});
+
+describe('Classic', () => {
+  it('sets every colour but those that are the same in each look', () => {
+    const shared = /^--(series|on-series|repo|live|area|on-area)/;
+    expect(
+      Object.keys(SYNTAX.dark).filter(
+        (k) =>
+          isColour(SYNTAX.dark[k]) && !shared.test(k) && !(k in CLASSIC.dark),
+      ),
+    ).toEqual([]);
   });
 });
 
@@ -191,7 +238,7 @@ describe('stylesheets', () => {
   it('use tokens instead of colour literals', () => {
     const hits: string[] = [];
     for (const f of readdirSync(dir).filter(
-      (f) => f.endsWith('.css') && f !== 'tokens.css',
+      (f) => f.endsWith('.css') && f !== 'tokens.css' && !f.startsWith('look-'),
     ))
       readFileSync(path.join(dir, f), 'utf8')
         .split('\n')

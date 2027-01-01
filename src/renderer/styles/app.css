@@ -1,4 +1,5 @@
 @import './tokens.css';
+@import './look-classic.css';
 @import './shell.css';
 @import './screens.css';
 @import './home.css';
@@ -141,7 +142,7 @@ h3 {
 .btn-danger {
   background: var(--danger);
   border-color: var(--danger);
-  color: var(--on-accent);
+  color: var(--on-fill);
 }
 .btn-danger:hover:not(:disabled) {
   background: var(--danger-hover);

@@ -184,7 +184,7 @@ button.projecttile:hover {
   align-items: center;
   justify-content: center;
   border-radius: var(--radius);
-  color: var(--on-accent);
+  color: var(--on-fill);
   font-size: 12px;
   font-weight: 600;
 }
@@ -993,14 +993,14 @@ button.navmark:hover {
   padding: 16px;
   color: var(--red);
 }
-/* Pages expect a browser's white canvas in either theme (--on-accent is white in both). */
+/* Pages expect a browser's white canvas in either theme (--on-fill is white in all). */
 .htmlview-frame {
   flex: 1;
   min-height: 0;
   width: 100%;
   border: 0;
   color-scheme: light;
-  background: var(--on-accent);
+  background: var(--on-fill);
 }
 /* xterm's layers carry their own z-indexes (the link layer canvas is above the screen); keeping them in this
    box stops them covering the exit bar, whose Restart button otherwise never got the click. */
