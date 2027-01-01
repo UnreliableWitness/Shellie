@@ -246,7 +246,7 @@ import { fetchRepository } from './main/projects/fetchRepository';
 import { createProjectHandlers } from './main/projects/projectHandlers';
 import { ownRepositoryItems } from './main/projects/addProject';
 import { repositoriesStarted } from './main/projects/projectRepositories';
-import { createOwnPages } from './main/brain/project/ownPages';
+import { addPages, createOwnPages } from './main/brain/project/ownPages';
 import { connectProbe } from './main/github/connectProbe';
 import { migrateDataFolder } from './main/migrate/dataFolder';
 import {
@@ -3019,6 +3019,26 @@ async function boot(): Promise<void> {
         },
         remoteUrl: registeredRemoteUrl,
         ownPages,
+        projectPages: {
+          brainOf: async (connectionId) => {
+            const b = brainOfConnection(connectionId);
+            if (!b) return 'none';
+            if (shellieOutdated(b)) return 'newer';
+            if (!projectReady(b)) return 'old';
+            // A brain whose first pages wait gets them now.
+            await ownPages.retry(connectionId);
+            const pages = await readShelliePages(b.path);
+            return pages.repositories.size > 0 ? 'ready' : 'undescribed';
+          },
+          addPages: async (connectionId, repositories) => {
+            const b = brainOfConnection(connectionId);
+            if (
+              b &&
+              (await addPages({ git, now: new Date() }, b, repositories))
+            )
+              broadcast('brain:changed', { brainId: b.id });
+          },
+        },
         // A joined project's repositories: fetched by the same queue as the Project view's Fetch.
         projectFetch: (connectionId, items) =>
           fetchQueue

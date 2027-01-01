@@ -560,6 +560,21 @@ export type Channels = {
     ];
     result: { connection: Connection; repositories: AddedRepository[] };
   };
+  /**
+   * Adds repositories to a GitHub project that is there. `everyone`: to its brain first, so the team gets them too;
+   * `note`: why they are on this computer only.
+   */
+  'addProject:into': {
+    args: [
+      input: {
+        connectionId: string;
+        auth: GithubAuth;
+        repositories: PickedRepository[];
+        everyone: boolean;
+      },
+    ];
+    result: { repositories: AddedRepository[]; note: string | null };
+  };
   'github:connect:start': {
     args: [];
     result: { userCode: string; verificationUri: string };

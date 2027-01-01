@@ -18,6 +18,7 @@ import type { Connection, ConnectionInput, Repo } from '../../shared/types';
 import { mapLimit, serial } from '../async';
 import type { connectProbe } from '../github/connectProbe';
 import { pathExists } from '../fsRetry';
+import type { NewRepository } from '../brain/project/ownPages';
 import type { RepoRegistry } from '../services/RepoRegistry';
 import { repositoriesStarted } from './projectRepositories';
 import { readRemote, remotesOf, type RemoteUrl } from './remotes';
@@ -45,6 +46,15 @@ export type AddProjectDeps = {
   /** `FetchQueue.fetch`. */
   fetch: (connectionId: string, items: FetchItem[]) => Promise<void>;
   reposChanged: () => void;
+  /** The project's brain: `old`, its skills do not know pages yet; `newer`, a newer Shellie made it; `undescribed`, it has no repository pages. */
+  brainOf: (
+    connectionId: string,
+  ) => Promise<'none' | 'old' | 'newer' | 'undescribed' | 'ready'>;
+  /** Gives the project's brain a page for each of these it has none for. */
+  addPages: (
+    connectionId: string,
+    repositories: NewRepository[],
+  ) => Promise<void>;
   /** The connect sign-in lets go of its token: the project has it. */
   forgetSignIn: () => void;
   event: (
@@ -53,6 +63,16 @@ export type AddProjectDeps = {
   ) => void;
   now?: () => number;
 };
+
+/** Why a repository went to this computer only. */
+const HERE_ONLY = {
+  none: 'Only on this computer: the project has no brain yet.',
+  old: 'Only on this computer: update the skills of the project’s brain first, then add it there.',
+  newer:
+    'Only on this computer: update Shellie first, then add it to the project’s brain.',
+  undescribed:
+    'Only on this computer: the brain does not list the project’s repositories yet. Add them on the Project page.',
+} as const;
 
 /** What was found under an owner is good for this long. */
 const BRAINS_KEPT_MS = 5 * 60_000;
@@ -323,6 +343,50 @@ export function createAddProjectHandlers(
           board: board !== null,
         });
         return { connection, repositories };
+      }),
+    'addProject:into': (input) =>
+      locked(async () => {
+        const c = d.connections.list().find((x) => x.id === input.connectionId);
+        if (!c?.github)
+          throw new Error('This project is not on GitHub, or it is gone.');
+        const { probe } = await d.probe(input.auth);
+        const chosen = await check(
+          probe,
+          c.github.owner,
+          input.repositories,
+          c.id,
+        );
+        const brain = input.everyone ? await d.brainOf(c.id) : 'ready';
+        const taken = await takeIn(chosen);
+        if (input.everyone && brain === 'ready')
+          await d
+            .addPages(
+              c.id,
+              chosen.map(({ choice, role }) => ({
+                name: choice.name,
+                address: choice.address,
+                defaultBranch: choice.defaultBranch,
+                role,
+              })),
+            )
+            .catch(async (e: unknown) => {
+              await taken.undo();
+              throw e;
+            });
+        const repositories = await place(c.id, chosen, taken.ids);
+        d.forgetSignIn();
+        d.event('project.repositoriesAdded', {
+          repositories: chosen.length,
+          everyone: input.everyone && brain === 'ready',
+        });
+        return {
+          repositories,
+          note: !input.everyone
+            ? 'Only on this computer.'
+            : brain === 'ready'
+              ? null
+              : HERE_ONLY[brain],
+        };
       }),
   };
 }

@@ -219,7 +219,10 @@ import { runWork } from '../ledger/runHours';
 import type { BuildOf } from '../budget/buildSessions';
 import { withoutBuilds, type AgentRun } from '../time/AgentRuns';
 import { createConnectionHandlers } from '../trackers/connectionHandlers';
-import { createAddProjectHandlers } from '../projects/addProject';
+import {
+  createAddProjectHandlers,
+  type AddProjectDeps,
+} from '../projects/addProject';
 import { TrackerError } from '../trackers/TrackerError';
 import { createGithubReposOf } from '../trackers/github/reposOf';
 import type { ConnectSignIn } from '../github/connectSignIn';
@@ -420,6 +423,8 @@ export type Services = {
     /** Main's cached remote reads of registered folders (`RemoteCache`); absent: each read runs git. */
     remoteUrl?: BrainHandlerDeps['remoteUrl'];
     ownPages?: BrainHandlerDeps['ownPages'];
+    /** A project's brain and its pages, for repositories added to it; absent: no brain. */
+    projectPages?: Pick<AddProjectDeps, 'brainOf' | 'addPages'>;
   };
   /** What needs the developer's attention (main); absent in tests. */
   attention?: Pick<AttentionHub, 'setView' | 'snapshot'> &
@@ -924,6 +929,10 @@ export function createHandlers(s: Services): Handlers {
       (() =>
         Promise.reject(new Error('Fetching repositories is not available'))),
     reposChanged,
+    brainOf: (id) =>
+      s.brain?.projectPages?.brainOf(id) ?? Promise.resolve('none'),
+    addPages: (id, repositories) =>
+      s.brain?.projectPages?.addPages(id, repositories) ?? Promise.resolve(),
     forgetSignIn: () => s.githubConnect?.forget(),
     event: (name, props) => tel.event(name, props),
   });

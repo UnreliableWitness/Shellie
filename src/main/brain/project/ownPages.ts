@@ -15,7 +15,7 @@ import type { Connection } from '../../../shared/types';
 import { connectionTracker } from '../../projects/projectTracker';
 import type { GitClient } from '../../services/GitClient';
 import { saveProjectPages } from './accept';
-import { readShelliePages, repositoryPagePath } from './pages';
+import { pageIdentities, readShelliePages, repositoryPagePath } from './pages';
 
 export type OwnPages = {
   /** A brain was made: writes its first pages, or lets it wait for them. Never throws. */
@@ -65,6 +65,31 @@ function newPages(
       },
     ];
   });
+}
+
+/** Gives the brain a page for each of these it has none for; whether anything was written. */
+export async function addPages(
+  d: { git: Pick<GitClient, 'run'>; now: Date },
+  brain: Pick<Brain, 'path' | 'name'>,
+  repositories: readonly NewRepository[],
+): Promise<boolean> {
+  const taken = pageIdentities(
+    (await readShelliePages(brain.path)).repositories,
+  );
+  const there = new Set(taken.values());
+  const missing = repositories.filter((r) => {
+    const identity = remoteIdentity(r.address);
+    return identity !== null && !there.has(identity);
+  });
+  if (missing.length === 0) return false;
+  await saveProjectPages(
+    brain.path,
+    d.git,
+    brain.name,
+    { repositories: newPages(missing, taken) },
+    d.now,
+  );
+  return true;
 }
 
 export function createOwnPages(d: {

@@ -64,6 +64,9 @@ function setup(
     addFails?: string;
     brains?: () => Promise<{ brains: TeamBrain[]; unread: number }>;
     now?: () => number;
+    /** The project's brain, and what adding pages to it does. */
+    brain?: 'none' | 'ready' | 'old' | 'newer' | 'undescribed';
+    pagesFail?: string;
     /** GitHub's repositories by the name asked for; KWITO for any other. */
     github?: Record<string, Partial<RepositoryChoice>>;
   } = {},
@@ -79,6 +82,7 @@ function setup(
   const events: [string, unknown][] = [];
   const looked: string[] = [];
   const removed: string[] = [];
+  const order: string[] = [];
   let forgotten = 0;
   const d: AddProjectDeps = {
     connections: { list: () => connections },
@@ -129,7 +133,13 @@ function setup(
     },
     remoteUrl: async (folder) => remotes[folder] ?? null,
     folderExists: async () => true,
+    brainOf: async () => o.brain ?? 'none',
+    addPages: async (_c, repositories) => {
+      if (o.pagesFail) throw new Error(o.pagesFail);
+      order.push(`pages ${repositories.map((r) => `${r.name}:${r.role}`)}`);
+    },
     fetch: async (connectionId, items) => {
+      order.push('fetch');
       queued.push({ connectionId, items });
     },
     reposChanged: () => undefined,
@@ -149,6 +159,7 @@ function setup(
     linked,
     added,
     removed,
+    order,
     events,
     forgotten: () => forgotten,
   };
@@ -571,6 +582,118 @@ describe('addProject:add with several repositories', () => {
     ).rejects.toThrow('not valid YAML');
     expect(t.saved).toEqual([]);
     expect(t.removed).toEqual(['r1']);
+  });
+});
+
+describe('addProject:into', () => {
+  const shop = connection({
+    id: 'shop',
+    project: 'Shop',
+    github: {
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: null,
+      repository: 'kwito',
+    },
+  });
+  const into = (
+    t: ReturnType<typeof setup>,
+    repositories = [pick('web'), pick('docs', 'reference')],
+    everyone = true,
+  ) =>
+    t.h['addProject:into']({
+      connectionId: 'shop',
+      auth: { connectionId: 'shop' },
+      repositories,
+      everyone,
+    });
+
+  it('puts them in the brain for everyone first, then downloads them', async () => {
+    const t = setup({ ...SHOP, connections: [shop], brain: 'ready' });
+    const r = await into(t);
+    expect(t.order).toEqual(['pages web:work,docs:reference', 'fetch']);
+    expect(t.queued[0].items.map((i) => [i.identity, i.asksFirst])).toEqual([
+      ['github.com/acme/web', true],
+      ['github.com/acme/docs', true],
+    ]);
+    expect(r.note).toBeNull();
+    expect(t.saved).toEqual([]);
+  });
+
+  it.each([
+    ['ready', false, 'Only on this computer.'],
+    ['none', true, 'Only on this computer: the project has no brain yet.'],
+    [
+      'old',
+      true,
+      'Only on this computer: update the skills of the project’s brain first, then add it there.',
+    ],
+    [
+      'newer',
+      true,
+      'Only on this computer: update Shellie first, then add it to the project’s brain.',
+    ],
+    [
+      'undescribed',
+      true,
+      'Only on this computer: the brain does not list the project’s repositories yet. Add them on the Project page.',
+    ],
+  ] as const)(
+    'with a brain that is %s (everyone: %s) says it is here only',
+    async (brain, everyone, note) => {
+      const t = setup({ ...SHOP, connections: [shop], brain });
+      expect((await into(t, [pick('web')], everyone)).note).toBe(note);
+      expect(t.order).toEqual(['fetch']);
+    },
+  );
+
+  it('uses one that is in the project already where it is', async () => {
+    const t = setup({
+      connections: [shop],
+      repos: [repo({ connectionId: 'shop' })],
+      remotes: { '/code/kwito': 'https://github.com/acme/kwito' },
+      brain: 'ready',
+    });
+    const r = await into(t, [pick('kwito')]);
+    expect(r.repositories[0].state).toBe('here');
+    expect(t.queued).toEqual([]);
+  });
+
+  it('refuses another owner’s, and one of another project by its name', async () => {
+    const t = setup({
+      ...SHOP,
+      brain: 'ready',
+      connections: [
+        shop,
+        connection({
+          id: 'site',
+          project: 'Site',
+          github: { ...shop.github!, repository: 'web' },
+        }),
+      ],
+    });
+    await expect(into(t, [pick('hers')])).rejects.toThrow(
+      'hers is of anna. All repositories of a project are of one owner.',
+    );
+    await expect(into(t, [pick('web')])).rejects.toThrow(
+      'web is already in the project Site.',
+    );
+    expect(t.order).toEqual([]);
+  });
+
+  it('downloads nothing and takes no folder in when the brain could not be changed', async () => {
+    const t = setup({
+      ...SHOP,
+      connections: [shop],
+      brain: 'ready',
+      pagesFail: 'A page has a change that is not committed.',
+      remotes: { '/mine/web': 'https://github.com/acme/web' },
+    });
+    await expect(
+      into(t, [pick('web', 'work', '/mine/web'), pick('docs')]),
+    ).rejects.toThrow('not committed');
+    expect(t.removed).toEqual(['r1']);
+    expect([t.queued, t.linked]).toEqual([[], []]);
   });
 });
 
