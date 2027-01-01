@@ -21,7 +21,11 @@ describe('the copy of a wiki in a brain', () => {
     text: 'Text\n',
   });
   /** Writes what a reader with these pages, and nothing else unless given, found. */
-  const write = (pages: WikiPage[], more: Partial<WikiRead> = {}) =>
+  const write = (
+    pages: WikiPage[],
+    more: Partial<WikiRead> = {},
+    clock = now,
+  ) =>
     writeWikiCopy(
       git,
       dir,
@@ -33,7 +37,7 @@ describe('the copy of a wiki in a brain', () => {
         warnings: [],
         ...more,
       },
-      now,
+      clock,
     );
 
   beforeEach(async () => {
@@ -189,6 +193,117 @@ describe('the copy of a wiki in a brain', () => {
       source_url: 'https://wiki.example/pages/2',
     });
     expect(await write([plan('Plan*', 2)])).toMatchObject({ changed: 0 });
+  });
+
+  describe('a name that an agent takes as its own', () => {
+    const files = async () => (await walk(inWiki())).sort();
+    const head = async () => (await git.run(dir, ['rev-parse', 'HEAD'])).trim();
+
+    it('is not given to a page or a folder, at any depth and in any letter case', async () => {
+      await write([
+        page('CLAUDE.md'),
+        page('CLAUDE', 'Child.md'),
+        page('Team', 'agents.md'),
+        page('Team', 'Context.md'),
+        page('.claude', 'rules', 'a.md'),
+        page('.Agents', 'b.md'),
+        page('.config', 'git', 'c.md'),
+        page('Claude code.md'),
+        page('.NET', 'd.md'),
+      ]);
+      expect(await files()).toEqual(
+        [
+          'CLAUDE.page.md',
+          'CLAUDE/Child.md',
+          'Team/agents.page.md',
+          'Team/Context.page.md',
+          '_claude/rules/a.md',
+          '_Agents/b.md',
+          '_config/git/c.md',
+          'Claude code.md',
+          '.NET/d.md',
+        ].sort(),
+      );
+      const text = await fs.readFile(inWiki('CLAUDE.page.md'), 'utf8');
+      expect(parseSourceFrontmatter(text)).toMatchObject({
+        title: 'CLAUDE',
+        source_url: 'https://wiki.example/1',
+      });
+    });
+
+    it('never puts two pages in one file, in whatever order they come', async () => {
+      const pages = [
+        page('CLAUDE.md'),
+        page('claude.PAGE.md'),
+        page('.claude', 'x.md'),
+        page('_claude', 'x.md'),
+      ];
+      await write(pages);
+      const names = await files();
+      expect(names).toEqual(
+        [
+          'CLAUDE.page-2.md',
+          'claude.PAGE.md',
+          '_claude/x-2.md',
+          '_claude/x.md',
+        ].sort(),
+      );
+      const before = await head();
+      expect(await write(pages.reverse())).toMatchObject({
+        added: 0,
+        changed: 0,
+        removed: 0,
+      });
+      expect(await files()).toEqual(names);
+      expect(await head()).toBe(before);
+    });
+
+    /** The copy as a Shellie that does not know this writes it. */
+    const byAnother = async () => {
+      const from = (await files()).find((f) =>
+        /^CLAUDE(\.page)?\.md$/.test(f),
+      )!;
+      await fs.rename(inWiki(from), inWiki('CLAUDE.md'));
+      await git.run(dir, ['add', '-A', '--', 'sources/wiki']);
+      await git.run(dir, [
+        '-c',
+        'user.name=Anna',
+        '-c',
+        'user.email=anna@example.com',
+        'commit',
+        '-q',
+        '-m',
+        'Brain: refresh wiki mirror (+1 ~0 -1)',
+      ]);
+    };
+
+    it('is put right in a copy that has it, and not each time a colleague’s Shellie brings it back', async () => {
+      const at = new Date();
+      const later = (hours: number) => () =>
+        new Date(at.getTime() + hours * 3600_000);
+      const refresh = (hours: number, text = 'Text\n') =>
+        write([{ ...page('CLAUDE.md'), text }], {}, later(hours));
+      // A copy that has the name.
+      await fs.mkdir(inWiki(), { recursive: true });
+      await write([page('Other.md')]);
+      await fs.rename(inWiki('Other.md'), inWiki('CLAUDE.md'));
+      await byAnother();
+      expect(await refresh(1)).toMatchObject({ added: 1, removed: 1 });
+      expect(await files()).toEqual(['CLAUDE.page.md']);
+
+      await byAnother();
+      const before = await head();
+      expect(await refresh(2)).toMatchObject({ added: 0, removed: 0 });
+      expect(await head()).toBe(before);
+      // A page that changed is a commit anyway.
+      await refresh(3, 'New\n');
+      expect(await files()).toEqual(['CLAUDE.page.md']);
+
+      await byAnother();
+      expect(await refresh(4, 'New\n')).toMatchObject({ added: 0 });
+      await refresh(26, 'New\n');
+      expect(await files()).toEqual(['CLAUDE.page.md']);
+    });
   });
 
   it('lets git handle long paths on Windows', async () => {

@@ -1144,8 +1144,7 @@ export class BrainJobRunner {
           cwd: dir,
           baseEnv: env,
           signal,
-          // Rights of its own are to read only.
-          guarded: !ownRights,
+          guarded: true,
         }).catch((e: unknown) => {
           throw opencodeFailure(e);
         });

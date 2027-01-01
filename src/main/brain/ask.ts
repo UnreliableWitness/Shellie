@@ -24,6 +24,7 @@ import {
 import { programMissing } from '../agents/run';
 import {
   CLAUDE_UNATTENDED,
+  closeGit,
   denyRulesIn,
   PERSON_SETTINGS,
 } from '../agents/claudeUnattended';
@@ -240,46 +241,51 @@ export class BrainAsks {
       };
       let found: { result: string; sessionId: string | null };
       if (opencode) {
-        const { env, person } = await prepareOpencodeRun(d, {
+        const { env, person, run } = await prepareOpencodeRun(d, {
           cwd,
           baseEnv: d.env(brainId),
           signal: stop.signal,
-          guarded: false,
+          guarded: true,
         }).catch((e: unknown) => {
           throw stop.signal.aborted ? e : opencodeFailure(e);
         });
-        const stdout = await d
-          .run(
-            d.platform.opencodeCommand(
-              undefined,
-              askOpencodeArgs(d.opencodeModel(brainId, 'questions'), resume),
-            ),
-            {
-              ...o,
-              input: askPrompt('opencode', asked),
-              env: {
-                ...env,
-                OPENCODE_CONFIG_CONTENT: JSON.stringify(
-                  onlyTools(askOpencodePermission(), person),
-                ),
-              },
-              ownGroup: true,
+        const stdout = await run(
+          d.platform.opencodeCommand(
+            undefined,
+            askOpencodeArgs(d.opencodeModel(brainId, 'questions'), resume),
+          ),
+          {
+            ...o,
+            input: askPrompt('opencode', asked),
+            env: {
+              ...env,
+              OPENCODE_CONFIG_CONTENT: JSON.stringify(
+                onlyTools(askOpencodePermission(), person),
+              ),
             },
-          )
-          .catch(async (e: unknown) => {
-            if (stop.signal.aborted) throw e;
-            throw await opencodeFailureOf(
-              d,
-              cwd,
-              d.opencodeModel(brainId, 'questions'),
-              e,
-            );
-          });
+            ownGroup: true,
+          },
+        ).catch(async (e: unknown) => {
+          if (stop.signal.aborted) throw e;
+          throw await opencodeFailureOf(
+            d,
+            cwd,
+            d.opencodeModel(brainId, 'questions'),
+            e,
+          );
+        });
         found = opencodeResultWithSession(stdout);
       } else {
         const input = await claudeSkillInput(cwd, askPrompt('claude', asked));
         const stdout = await withSettingsFile(
-          { permissions: { deny: await denyRulesIn(cwd, d.env(brainId)) } },
+          {
+            permissions: {
+              deny: [
+                ...closeGit(),
+                ...(await denyRulesIn(cwd, d.env(brainId))),
+              ],
+            },
+          },
           (settings) =>
             d.run(
               d.platform.claudeCommand(null, [

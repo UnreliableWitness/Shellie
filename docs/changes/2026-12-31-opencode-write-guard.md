@@ -2,7 +2,7 @@
 
 When Shellie starts OpenCode by itself and the run may write, a small plugin of Shellie's looks at every file that one of OpenCode's own writing tools would change. This holds for brain jobs that write, dreams (the run, the asks about it, its check and the test of a model) and the bots.
 
-Ask, pull request texts and the jobs that only answer write nothing and have no guard. The Implementer has its own (`opencodeGuard.ts`). A person's own tabs and terminals are not part of this.
+Ask and the jobs that only answer write nothing; they have the guard for what they read (`2027-01-01-git-folder-not-read.md`). Pull request texts have none. The Implementer has its own (`opencodeGuard.ts`). A person's own tabs and terminals are not part of this.
 
 ## How it works
 

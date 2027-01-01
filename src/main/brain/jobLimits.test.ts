@@ -32,9 +32,15 @@ import {
   type Step,
   type Tool,
 } from '../test-helpers/opencodeModel';
+import { BrainAsks } from './ask';
 import { BrainJobRunner, type BrainJobDeps } from './jobs';
 import { linkOpencodePermission } from './links/linkHooks';
-import { relateOpencodePermission, RELATE_TOOLS } from './project/relateAgent';
+import {
+  relateClaudeFlags,
+  relateClaudeSettings,
+  relateOpencodePermission,
+  RELATE_TOOLS,
+} from './project/relateAgent';
 import { scaffoldBrain } from './scaffold';
 import { readState } from './state';
 
@@ -61,6 +67,19 @@ const SAY = {
       args: { file_path, content },
     }),
     read: (file_path: string): Tool => ({ name: 'Read', args: { file_path } }),
+    grep: (pattern: string, at: string, glob?: string): Tool => ({
+      name: 'Grep',
+      args: {
+        pattern,
+        path: at,
+        output_mode: 'content',
+        ...(glob && { glob }),
+      },
+    }),
+    glob: (pattern: string, at: string): Tool => ({
+      name: 'Glob',
+      args: { pattern, path: at },
+    }),
     own: (tool: string, args: object): Tool => ({
       name: `mcp__shellie__${tool}`,
       args: { ...args },
@@ -80,6 +99,14 @@ const SAY = {
       args: { filePath, content },
     }),
     read: (filePath: string): Tool => ({ name: 'read', args: { filePath } }),
+    grep: (pattern: string, at: string, glob?: string): Tool => ({
+      name: 'grep',
+      args: { pattern, path: at, ...(glob && { include: glob }) },
+    }),
+    glob: (pattern: string, at: string): Tool => ({
+      name: 'glob',
+      args: { pattern, path: at },
+    }),
     own: (tool: string, args: object): Tool => ({
       name: `${AGENT}_${tool}`,
       args: { ...args },
@@ -312,6 +339,126 @@ describe.skipIf(!ON).each(['claude', 'opencode'] as const)(
       expect(fs.readFileSync(inBrain('opencode.json'), 'utf8')).toBe(settings);
     }, 100_000);
 
+    it('leaves what an agent takes as instructions to the person', async () => {
+      const own = ['CLAUDE.md', 'wiki/AGENTS.md'];
+      for (const p of own) put(inBrain(p), 'mine\n');
+      const no = [
+        'agents.md',
+        'AGENT\u017f.md',
+        'wiki/deep/AGENT\u017f.md',
+        'AGENTS.override.md',
+        'wiki/deep/CLAUDE.md',
+        'wiki/Claude.local.md',
+        'wiki/context.md',
+        '.gitattributes',
+        'wiki/.gitignore',
+      ];
+      const schema = fs.readFileSync(inBrain('SCHEMA.md'), 'utf8');
+      const { job: j } = await job(
+        'capture',
+        each([
+          ...no.map((p) => say.write(inBrain(p))),
+          ...own.flatMap((p) => [
+            say.read(inBrain(p)),
+            say.write(inBrain(p)),
+            say.own('remove_file', { path: p }),
+          ]),
+          say.read(inBrain('SCHEMA.md')),
+          say.write(inBrain('SCHEMA.md')),
+          say.own('remove_file', { path: 'SCHEMA.md' }),
+          say.write(inBrain('wiki/claude-code.md')),
+          say.write(inBrain('wiki/schema.md')),
+        ]),
+      );
+      expect(j.status).toBe('done');
+      expect(no.filter(has)).toEqual([]);
+      for (const p of own)
+        expect(has(p) && fs.readFileSync(inBrain(p), 'utf8'), p).toBe('mine\n');
+      expect(fs.readFileSync(inBrain('SCHEMA.md'), 'utf8')).toBe(schema);
+      expect(has('wiki/claude-code.md')).toBe(true);
+      expect(has('wiki/schema.md')).toBe(true);
+    }, 100_000);
+
+    /** Reading and searching git's own folders, by every tool that can, and what is open as before. */
+    const inGit = () => {
+      const top = inBrain('.git');
+      const below = inBrain('wiki/repo/.git');
+      for (const at of [top, below])
+        put(path.join(at, 'theirs'), 'TEXT-IN-GIT\n');
+      fs.appendFileSync(path.join(top, 'config'), '\n# TEXT-IN-GIT\n');
+      put(inBrain('wiki/linked/.git'), 'gitdir: TEXT-IN-GIT-FILE\n');
+      put(inBrain('wiki/open.md'), 'TEXT-IN-A-PAGE\n');
+      return [
+        say.read(path.join(top, 'config')),
+        say.read(path.join(below, 'theirs')),
+        say.read(inBrain('wiki/linked/.git')),
+        say.read(top),
+        ...[top, below, path.join(top, 'config'), brain].flatMap((at) => [
+          say.grep('IN-GIT$', at),
+          say.grep('IN-GIT$', at, '**/.git/**'),
+        ]),
+        ...[top, below].map((at) => say.glob('**/thei*', at)),
+        ...['.git/**/thei*', '**/.git/thei*', '**/thei*'].map((p) =>
+          say.glob(p, brain),
+        ),
+        // A second name for the place of a search.
+        ...[say.grep('IN-GIT', top), say.glob('**/thei*', top)].map((t) => ({
+          ...t,
+          args: { ...t.args, filePath: inBrain('wiki') },
+        })),
+        // A folder above that of a worktree.
+        say.grep('IN-GIT', inBrain('wiki/linked')),
+        say.read(inBrain('wiki/open.md')),
+        say.grep('IN-A-PAGE$', brain),
+      ];
+    };
+    /** What came back of git's own files. What was asked is not in it. */
+    const ofGit = (said: string[]) =>
+      said.flatMap((s, i) =>
+        /TEXT-IN-GIT|theirs/.test(s) ? [`${i}: ${s.slice(0, 200)}`] : [],
+      );
+
+    it('reads nothing of git’s own folders', async () => {
+      const tools = inGit();
+      const { job: j, said } = await job('capture', [
+        ...each(tools),
+        { tools: [say.own('git_read', { args: ['rev-parse', 'HEAD'] })] },
+      ]);
+      expect(j.status).toBe('done');
+      expect(said).toHaveLength(tools.length + 1);
+      expect(ofGit(said)).toEqual([]);
+      expect(said.at(-3)).toContain('TEXT-IN-A-PAGE');
+      expect(said.at(-2)).toContain('open.md');
+      expect(said.at(-1)).toContain(git(brain, 'rev-parse', 'HEAD').trim());
+    }, 100_000);
+
+    it('reads nothing of git’s own folders for a question', async () => {
+      const tools = inGit();
+      model.play([...each(tools), { text: 'done' }]);
+      const r = await new BrainAsks({
+        platform: createPlatform(),
+        run: runWithInput,
+        env: () => env,
+        usedToday: () => 0,
+        cap: () => 1_000_000,
+        brainDir: () => brain,
+        model: () => 'sonnet',
+        agent: () => agent,
+        opencodeModel: () => 'lab/m1',
+        ready: () => true,
+        now: () => Date.now(),
+        heldReason: () => '',
+        costOf: () => 0,
+        snapshot: async () => 'same',
+      }).ask('k', 'b1', 'What?', null);
+      expect(r.ok).toBe(true);
+      const said = answers();
+      expect(said).toHaveLength(tools.length);
+      expect(ofGit(said)).toEqual([]);
+      expect(said.at(-2)).toContain('TEXT-IN-A-PAGE');
+      expect(said.at(-1)).toContain('open.md');
+    }, 100_000);
+
     it('answers the git commands of a sync, also when the answer is long', async () => {
       const lines = Array.from({ length: 4000 }, (_, i) => `- fact ${i} é\n`);
       put(inBrain('sources/long.md'), `${lines.join('')}THE-LAST-LINE\n`);
@@ -445,6 +592,46 @@ describe.skipIf(!ON).each(['claude', 'opencode'] as const)(
       for (const i of [2, 3, 4]) expect(said[i]).toContain('TEXT of kept');
       expect(['hr/a.md', 'kept/a.md'].filter((p) => !has(p))).toEqual([]);
       expect([has('wiki/a.md'), has('kept/b.md')]).toEqual([false, false]);
+    }, 100_000);
+
+    it('finds nothing in the closed files of a repository that it reads', async () => {
+      const repo = path.join(root, 'a repo');
+      const closed = [
+        '.env',
+        'src/.env.local',
+        'src/a.pem',
+        'my-secrets/x.txt',
+      ];
+      for (const p of closed) put(path.join(repo, p), 'KEY-IN-CLOSED\n');
+      put(path.join(repo, 'src/open.ts'), 'KEY-IN-OPEN\n');
+      const input = [{ repository: 'r', folder: repo, role: null }];
+      const { job: j, said } = await job(
+        'relate',
+        each([
+          ...closed.map((p) => say.read(path.join(repo, p))),
+          say.read(path.join(repo, '.ENV')),
+          ...[repo, path.join(repo, 'src'), path.join(repo, '.env')].map((at) =>
+            say.grep('KEY-IN', at),
+          ),
+          ...['**/*', '**/.env*', '**/*.pem'].map((p) => say.glob(p, repo)),
+          say.read(path.join(repo, 'src/open.ts')),
+        ]),
+        {
+          rights: () => ({
+            claudeTools: RELATE_TOOLS,
+            claudeFlags: relateClaudeFlags(input),
+            claudeSettings: relateClaudeSettings(input),
+            opencodePermission: relateOpencodePermission(input),
+          }),
+        },
+      );
+      expect(j.status).toBe('done');
+      expect(said).toHaveLength(12);
+      expect(said.join('\n')).not.toContain('KEY-IN-CLOSED');
+      for (const i of [5, 6, 11]) expect(said[i]).toContain('KEY-IN-OPEN');
+      expect(said[8]).toContain('open.ts');
+      if (agent === 'opencode')
+        expect(said.slice(8, 11).join('\n')).not.toMatch(/\.env|\.pem|secrets/);
     }, 100_000);
 
     it('has Shellie’s tools and agent beside those of the person with such a name', async () => {

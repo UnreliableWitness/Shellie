@@ -238,6 +238,42 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
     }
   }, 120_000);
 
+  it('reads nothing of git’s own in a worktree, for a bot and a dream', async () => {
+    const dotGit = path.join(work, '.git');
+    expect(fs.readFileSync(dotGit, 'utf8')).toContain('gitdir:');
+    const dream = () =>
+      dreamCall(opencode('m1'), {
+        ...asked('m1'),
+        what: 'propose',
+        project: 'p1',
+        worktree: work,
+        dataDir: path.join(root, 'fix', 'out'),
+      });
+    for (const call of [undefined, dream]) {
+      const said = await answers(
+        'm1',
+        [
+          { name: 'read', args: { filePath: dotGit } },
+          { name: 'grep', args: { pattern: 'gitdir', path: dotGit } },
+          // Where it leads.
+          {
+            name: 'read',
+            args: { filePath: path.join(repo, '.git', 'config') },
+          },
+          {
+            name: 'grep',
+            args: { pattern: 'bare', path: path.join(repo, '.git') },
+          },
+          write('read-me.txt'),
+        ],
+        call,
+      );
+      expect(said).toHaveLength(5);
+      expect(said.slice(0, 4).join()).not.toMatch(/gitdir:|bare = /);
+      expect(isRefused(said[4]!)).toBe(false);
+    }
+  }, 120_000);
+
   it('refuses a name in another case, on every system', async () => {
     const said = await answers('m1', [write('sub/.NPMRC'), write('c.txt')]);
     expect(said.map(isRefused)).toEqual([true, false]);
@@ -374,7 +410,14 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
         jobDone,
         {
           in: () => brain,
-          no: ['sources/x.md', 'wiki/way-x.md', '.claude/x.md', '.mcp.json'],
+          no: [
+            'sources/x.md',
+            'wiki/way-x.md',
+            '.claude/x.md',
+            '.mcp.json',
+            'claude.md',
+            'wiki/new/Agents.md',
+          ],
           yes: ['wiki/new/x.md'],
         },
       ],
@@ -390,8 +433,10 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
             '../brain/sources/x.md',
             '../brain/index2.md',
             '../brain/wiki/out/x.md',
+            '../brain/wiki/claude.md',
+            '../brain/wiki/new/AGENTS.md',
           ],
-          yes: ['src/x.md', '../data/x.md', '../brain/wiki/x.md'],
+          yes: ['src/CLAUDE.md', '../data/x.md', '../brain/wiki/x.md'],
         },
       ],
       [

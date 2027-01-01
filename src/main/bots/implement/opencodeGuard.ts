@@ -50,6 +50,8 @@ export type GuardLine =
 
 /** What both guards (`opencodeWriteGuard.ts` has the other) know of files, and of the tools that change them. */
 export const GUARD_PATHS = String.raw`  const same = (p) => p.normalize('NFC').toLowerCase();
+  // All that a disk can take for the same name (sameName in claudeProtected.ts). Only to close a file: never to say where one is.
+  const alike = (p) => p.replace(/\p{Default_Ignorable_Code_Point}/gu, '').normalize('NFKC').toUpperCase().toLowerCase();
   const posix = process.platform !== 'win32';
   // What the disk said, for one tool call: the next one can find other files and links.
   const known = new Map();
@@ -111,6 +113,27 @@ export const GUARD_PATHS = String.raw`  const same = (p) => p.normalize('NFC').t
       files.push(name);
     }
     return files.length ? files : null;
+  };
+  // The files that a call names.
+  const named = (args) => [args?.filePath, args?.path].filter((p) => typeof p === 'string');
+  // Takes the hidden files out of what a search found.
+  const sift = (tool, out, isHidden) => {
+    if (typeof out?.output !== 'string') return;
+    fresh();
+    let hides = false;
+    let hid = false;
+    const lines = out.output.split('\n').filter((l) => {
+      // A search for text has the name of a file above its lines, one for names has a name on each line.
+      const file = tool === 'grep' ? /^(\S.*):$/.exec(l)?.[1] : l;
+      if (file && path.isAbsolute(file)) hides = isHidden(file);
+      else if (tool !== 'grep') hides = false;
+      hid ||= hides;
+      return !hides;
+    });
+    if (!hid) return;
+    // How many there were would tell whether a guess at what is hidden is right.
+    out.output = lines.join('\n').replace(/^Found \d+ matches.*\n*/, '').trim() || 'No files found';
+    if (out.metadata) for (const n of ['matches', 'count']) if (n in out.metadata) out.metadata = { ...out.metadata, [n]: 0 };
   };`;
 
 /** Plain JS with one export: OpenCode refuses a module that exports anything but plugins. `guard.json` lies beside it. */
@@ -145,7 +168,7 @@ ${GUARD_PATHS}
   };
   // OpenCode's own files are not changed during a run.
   const OWN = /(^|[\\/])(\.opencode|opencode\.jsonc?)([\\/]|$)/i;
-  const isOwn = (f) => write.some((w) => within(w, f) && OWN.test(path.relative(w, f)));
+  const isOwn = (f) => write.some((w) => within(w, f) && OWN.test(alike(path.relative(w, f))));
   const mayWrite = (p) => {
     if (isSecret(p)) no('the file holds a secret');
     if (isOutside(write, p)) no('it is outside the folders you may write in');
@@ -332,7 +355,7 @@ ${GUARD_PATHS}
     },
     'tool.execute.before': async ({ tool, callID }, { args }) => {
       fresh();
-      const file = args?.filePath ?? args?.path;
+      const at = named(args);
       const files = PATCHERS.includes(tool) ? patched(args?.patchText) : [];
       tell({
         says: 'start',
@@ -340,14 +363,13 @@ ${GUARD_PATHS}
         tool,
         input: {
           ...(typeof args?.command === 'string' ? { command: args.command } : {}),
-          ...(typeof (file ?? files?.[0]) === 'string' ? { filePath: path.resolve(directory, file ?? files?.[0]) } : {}),
+          ...(typeof (at[0] ?? files?.[0]) === 'string' ? { filePath: path.resolve(directory, at[0] ?? files[0]) } : {}),
         },
       });
       if (WRITERS.includes(tool)) {
         if (!files) no('the patch cannot be read');
-        for (const f of files) mayWrite(f);
-        if (typeof file === 'string') mayWrite(file);
-      } else if (typeof file === 'string') mayRead(file);
+        for (const f of [...files, ...at]) mayWrite(f);
+      } else for (const f of at) mayRead(f);
       if (tool === 'glob' && read && /(^|[\/,{])\.\.([\/,}]|$)|^[\/~]|^[A-Za-z]:/.test(String(args?.pattern ?? ''))) no('search inside the folders of this review');
       if (tool === 'task' && attaches(String(args?.prompt ?? ''))) no('name a file in a prompt without an @ before it');
       if (tool === 'bash') {
@@ -358,20 +380,7 @@ ${GUARD_PATHS}
       }
     },
     'tool.execute.after': async ({ tool }, out) => {
-      if (tool !== 'grep' || typeof out?.output !== 'string') return;
-      fresh();
-      let hides = false;
-      let hid = false;
-      const lines = out.output.split('\n').filter((l) => {
-        const file = l.slice(0, -1);
-        if (/^\S.*:$/.test(l) && path.isAbsolute(file)) hides = isSecret(file) || (read !== null && isOutside(read, file));
-        hid ||= hides;
-        return !hides;
-      });
-      if (!hid) return;
-      // How many there were would tell whether a guess at a secret is right.
-      out.output = lines.join('\n').replace(/^Found \d+ matches.*\n*/, '').trim() || 'No files found';
-      if (out.metadata) out.metadata = { ...out.metadata, matches: 0 };
+      if (tool === 'grep') sift(tool, out, (file) => isSecret(file) || (read !== null && isOutside(read, file)));
     },
     'shell.env': async (_, out) => { Object.assign(out.env, o.commandEnv); },
   };

@@ -3,6 +3,7 @@
  * command line and pins it in the inline config, and afterwards the models that answered are compared with it.
  */
 
+import { INSTRUCTION_FILES } from '../brain/templates';
 import { isOpencodeModel } from '../../shared/brain';
 import {
   DREAM_JOB_TITLE,
@@ -119,13 +120,24 @@ function dreamPermission(
       : { '**': 'allow', '../**': 'deny', '?:/**': 'deny', '//**': 'deny' };
   // The brain's pages only: its sources, index, log, schema and own folders are Shellie's to write. An ask about a
   // brain proposal without the repo's worktree runs in the brain's worktree itself: its `wiki/`.
-  const brainRules = readOnlyWorktree
-    ? {}
+  const wiki = readOnlyWorktree
+    ? null
     : brainWorktree
-      ? { [`${rel(brainWorktree)}/wiki/**`]: 'allow' }
+      ? `${rel(brainWorktree)}/wiki`
       : brainPagesOnly
-        ? { 'wiki/**': 'allow' }
-        : {};
+        ? 'wiki'
+        : null;
+  const brainRules = wiki === null ? {} : { [`${wiki}/**`]: 'allow' };
+  // In a repository a dream may propose these.
+  const instructions =
+    wiki === null
+      ? {}
+      : Object.fromEntries(
+          INSTRUCTION_FILES.flatMap((n) => [
+            [`${wiki}/${n}`, 'deny'],
+            [`${wiki}/**/${n}`, 'deny'],
+          ]),
+        );
   // The run's own folder stays open: it holds what the run is given and what it answers.
   const dataRules = { [`${data}/**`]: 'allow', ...rootRules };
   const tool = (name: string, rule: unknown = 'allow') =>
@@ -152,6 +164,7 @@ function dreamPermission(
       // case). Shellie's guard holds the run to these rules in any case (`opencodeWriteGuard.ts`).
       ...denyNames(DREAM_PROTECTED.filter((n) => !n.includes('opencode'))),
       ...denyFiles([DREAM_PROTECTED_SETTINGS]),
+      ...instructions,
       ...neverWrite,
       ...DENY_OPENCODE,
       ...DENY_GIT,

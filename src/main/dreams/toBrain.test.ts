@@ -585,6 +585,20 @@ describe('addToBrain', () => {
     expect(existsSync(path.join(brainDir, file))).toBe(true);
   });
 
+  it('refuses the whole add when a page has the name of a file that tells an agent what to do', async () => {
+    await makeBrain(brainDir);
+    const head = git(brainDir, 'rev-parse', 'HEAD').trim();
+    const r = await result([
+      { id: 'p1', title: 'Billing', file: 'wiki/billing.md', text: 'B\n' },
+      { id: 'p2', title: 'Claude', file: 'wiki/a/Claude.md', text: 'C\n' },
+    ]);
+    await expect(addToBrain(deps(), r, 'Portal')).rejects.toThrow(
+      'A page cannot be named claude, agents or context',
+    );
+    expect(git(brainDir, 'rev-parse', 'HEAD').trim()).toBe(head);
+    expect(status()).toBe('');
+  });
+
   it('refuses the whole add when a page proposal changes a link, or a page that is one in the brain by now', async () => {
     for (const when of ['before', 'since']) {
       rmSync(root, { recursive: true, force: true });

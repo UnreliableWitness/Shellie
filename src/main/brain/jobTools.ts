@@ -15,23 +15,27 @@ import {
 } from '../agents/folderRules';
 import { gitFolderOf, linksBelow, type Look } from '../agents/gitFolder';
 import { gitTool } from '../agents/gitTool';
-import { denyRulesIn } from '../agents/claudeUnattended';
+import { rulePaths } from '../agents/claudeOutput';
+import { closeGit, denyRulesIn } from '../agents/claudeUnattended';
 import type { PersonRules } from '../agents/opencodePerson';
 import {
   AGENT,
   DENY_OPENCODE,
-  denyNames,
+  denyFiles,
   onlyTools,
 } from '../agents/opencodeUnattended';
 import { startToolServer, type ToolServer } from '../agents/toolServer';
+import { nameIn } from '../../shared/claudeProtected';
 import { errorMessage } from '../../shared/errors';
 import { toRel } from '../paths';
 import { brainCodexRules } from './codexBrain';
-import { insteadOfCommands } from './skillText';
+import { insteadOfCommands, PAGE_NAMES } from './skillText';
 import {
   brainOpencodePermission,
+  INSTRUCTION_FILES,
   JOB_CLOSED,
   JOB_NEVER_WRITES,
+  JOB_ONLY_READS,
 } from './templates';
 
 /** What each agent calls the server. OpenCode has those of the person beside it, so there no person can have one like it. */
@@ -46,12 +50,12 @@ const nameOn: Record<BrainAgent, (tool: string) => string> = {
   opencode: (tool) => `${SERVER.opencode}_${tool}`,
 };
 
-/** What an agent is told about them. */
+/** What an agent is told about them, and about the names of pages. */
 export const jobNote = (agent: BrainAgent): string =>
-  insteadOfCommands({
+  `${insteadOfCommands({
     git: nameOn[agent]('git_read'),
     remove: nameOn[agent]('remove_file'),
-  });
+  })} ${PAGE_NAMES}`;
 
 export type JobTools = Pick<
   ToolServer,
@@ -159,8 +163,13 @@ export async function claudeJobSettings(
           // `Edit` is the rule for every tool that changes a file.
           ...[
             ...JOB_CLOSED,
+            // By their whole path: the name alone would close a page of that name too.
+            ...rulePaths(dir).flatMap((d) =>
+              JOB_ONLY_READS.map((p) => `${d}/${p}`),
+            ),
             ...JOB_NEVER_WRITES.flatMap((n) => [`**/${n}`, `**/${n}/**`]),
           ].map((p) => `Edit(${p})`),
+          ...closeGit(),
           ...(await denyRulesIn(dir, env)),
           ...(own?.permissions.deny ?? []),
         ]),
@@ -172,7 +181,10 @@ export async function claudeJobSettings(
 /** What an ordinary job may write on OpenCode. In its rules `*` also stands for `/`, and the last rule that fits wins. */
 const jobEdit = () => ({
   ...brainOpencodePermission().edit,
-  ...denyNames(JOB_NEVER_WRITES.filter((n) => !/^(\.|opencode)/.test(n))),
+  // From the folder of the brain.
+  ...Object.fromEntries(JOB_ONLY_READS.map((p) => [p, 'deny' as const])),
+  // All of these are files. In another letter case the write guard refuses them.
+  ...denyFiles(JOB_NEVER_WRITES.filter((n) => !/^(\.|opencode)/.test(n))),
   // The other names, whatever their letter case. No page has such a name.
   '.*': 'deny',
   '*/.*': 'deny',
@@ -240,6 +252,8 @@ export async function whyLinked(
     const name = toRel(root, link);
     if (!(await isOpen('read', link)))
       return `This brain has a link that leads outside it: ${name}. Remove it, and the job can run.`;
+    // By a name that is closed itself a job writes nothing: a person's CLAUDE.md can lead to their AGENTS.md.
+    if (nameIn(INSTRUCTION_FILES, [path.basename(link)])) continue;
     // One that lies where a job may not write opens nothing.
     if (
       !(await isOpen('write', link)) &&

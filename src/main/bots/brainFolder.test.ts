@@ -50,6 +50,31 @@ describe('placeBrain', () => {
     ]);
   });
 
+  it('gives no file a name that an agent takes as its own, and names it so in the lists', async () => {
+    const put = async (rel: string, text = 'x\n') => {
+      const p = path.join(brainDir, rel);
+      await fs.mkdir(path.dirname(p), { recursive: true });
+      await fs.writeFile(p, text);
+    };
+    await put('sources/wiki/Team/CLAUDE.md');
+    await put('sources/wiki/Team/Home.md');
+    await put('wiki/claude.md', '# Claude\n\nInvoices.\n');
+    await put('wiki/sub/AGENTS.md');
+    await put('index.md', '# Index\n\n- [Claude](wiki/claude.md): Invoices.\n');
+    await placeBrain({ brainDir, dest, texts: ['Invoices'], prefix: 'brain/' });
+    for (const [is, not] of [
+      ['sources/wiki/Team/CLAUDE.page.md', 'sources/wiki/Team/CLAUDE.md'],
+      ['sources/wiki/Team/Home.md'],
+      ['wiki/claude.page.md', 'wiki/claude.md'],
+      ['wiki/sub/AGENTS.page.md', 'wiki/sub/AGENTS.md'],
+    ]) {
+      expect(await exists(path.join(dest, is!)), is).toBe(true);
+      if (not) expect(await exists(path.join(dest, not)), not).toBe(false);
+    }
+    const index = await fs.readFile(path.join(dest, 'index.md'), 'utf8');
+    expect(index).toContain('(wiki/claude.page.md)');
+  });
+
   it('lays every source, one of an unknown kind too, but not Shellie’s own records nor the originals', async () => {
     const put = async (rel: string) => {
       const p = path.join(brainDir, 'sources', rel);

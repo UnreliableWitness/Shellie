@@ -464,7 +464,14 @@ async function look(
         : NOT_CHANGED
       : null);
   const yes = { judged: { ok: true, file } satisfies Judged, spots };
-  if (use === 'read') return why === null ? yes : no(why);
+  if (use === 'read') {
+    const given = all.flatMap((f) => [f.given, f.real]);
+    // For every run: git's settings can hold a sign-in, and `git_read` tells the history.
+    const isGits = [plain, file].some((at) =>
+      closedName(['.git'], given, at, p),
+    );
+    return why === null && !isGits ? yes : no(why ?? NOT_READ);
+  }
 
   if (!write.some((f) => isInside(f.real, file, p)))
     return no('That may be read but not written.');

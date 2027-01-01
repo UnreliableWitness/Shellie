@@ -47,7 +47,7 @@ const NEVER_WRITE = [...CLAUDE_PROTECTED, '.codex', '.opencode', '.agents'];
 
 /**
  * What a bot may touch on Codex: the folders it has on Claude Code (`claudeBotSettings`), without the files that
- * Claude Code refuses to change by itself. It may read those, as there.
+ * Claude Code refuses to change by itself. It may read those, as there, but for git's own.
  */
 export const codexBotRules = (
   work: string,

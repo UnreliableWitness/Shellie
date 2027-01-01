@@ -1,4 +1,4 @@
-import { withSettings } from '../test-helpers/writeGuard';
+import { loadsGuard } from '../test-helpers/writeGuard';
 import { onlyTools } from '../agents/opencodeUnattended';
 import { CLAUDE_UNATTENDED } from '../agents/claudeUnattended';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -45,7 +45,7 @@ function asks(over: Partial<BrainAsksDeps> = {}) {
         args: args ?? [],
       }),
     },
-    run: withSettings((cmd, o) => {
+    run: loadsGuard((cmd, o) => {
       calls.push({ cmd, ...o });
       return run(cmd, o);
     }),

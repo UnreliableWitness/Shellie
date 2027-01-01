@@ -16,6 +16,7 @@ import {
 } from '../../test-helpers/gitRepo';
 import { BotStore } from '../BotStore';
 import { preparePr } from '../pr/prepare';
+import { placeWiki } from './prepare';
 import {
   forgiveMerged,
   lookMerged,
@@ -253,6 +254,40 @@ describe('the look for merged pull requests', () => {
         skip: [],
       }),
     ).toEqual({ found: [], note: NO_WIKI });
+  });
+});
+
+describe('the wiki laid down for a run', () => {
+  it('gives no page a file name that an agent takes as its own', async () => {
+    const texts = new Map([
+      ['/CLAUDE', 'one'],
+      ['/CLAUDE.page', 'two'],
+      ['/Team/Agents', 'three'],
+    ]);
+    const work = fs.mkdtempSync(path.join(data, 'laid-'));
+    await placeWiki(
+      {
+        paths: async () => [...texts.keys()],
+        page: async (p) => ({
+          path: p,
+          content: texts.get(p)!,
+          etag: '"1"',
+          url: '',
+        }),
+      },
+      { work, wikiName: 'W' },
+    );
+    const index = fs.readFileSync(path.join(work, 'wiki.md'), 'utf8');
+    for (const [page, file] of [
+      ['/CLAUDE', 'CLAUDE.page-2.md'],
+      ['/CLAUDE.page', 'CLAUDE.page.md'],
+      ['/Team/Agents', 'Team/Agents.page.md'],
+    ]) {
+      expect(index).toContain(`- \`${page}\`: \`wiki/${file}\``);
+      expect(fs.readFileSync(path.join(work, 'wiki', file!), 'utf8')).toBe(
+        texts.get(page!),
+      );
+    }
   });
 });
 

@@ -144,6 +144,16 @@ export async function denyRulesIn(
   return [...new Set([...folders, ...asked.flat()])];
 }
 
+/**
+ * Closes git's own folders to a run without a person, and the `.git` file of a worktree: git's settings can hold a
+ * sign-in. In the folder of the run, or below each of `folders` (`rulePaths`).
+ */
+export const closeGit = (folders?: string[]): string[] =>
+  (folders?.map((f) => `${f}/`) ?? ['']).flatMap((f) => [
+    `Read(${f}**/.git)`,
+    `Read(${f}**/.git/**)`,
+  ]);
+
 /** No name on a disk is longer, and a long pattern takes long to read. */
 const NAME_MAX = 255;
 

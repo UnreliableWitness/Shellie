@@ -16,8 +16,16 @@ import {
   keeperAcceptedMessage,
   keeperDeclinedMessage,
 } from '../../brain/brainCommits';
-import { SHELLIE_PAGES_REFUSAL, WAYS_REFUSAL } from '../../../shared/brain';
-import { isShellieTarget, isWayTarget } from '../../brain/projectGuard';
+import {
+  PAGE_NAME_REFUSAL,
+  SHELLIE_PAGES_REFUSAL,
+  WAYS_REFUSAL,
+} from '../../../shared/brain';
+import {
+  isInstructionFile,
+  isShellieTarget,
+  isWayTarget,
+} from '../../brain/projectGuard';
 import { commitMade, type BrainWriter } from '../pages';
 import { isWikiPage, KEEPER_LIMITS } from './report';
 
@@ -216,6 +224,7 @@ export function answerProposal(
       throw new Error(SHELLIE_PAGES_REFUSAL);
     if (isWayTarget(p.page, page.now, applied.text))
       throw new Error(WAYS_REFUSAL);
+    if (isInstructionFile(p.page)) throw new Error(PAGE_NAME_REFUSAL);
     p.state = 'accepted';
     p.after = after;
     p.answered = answered;

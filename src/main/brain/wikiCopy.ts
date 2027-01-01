@@ -5,6 +5,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { RefreshResult } from '../../shared/brain';
+import { sameName } from '../../shared/claudeProtected';
 import { plural } from '../../shared/text';
 import { mapLimit } from '../async';
 import type { GitClient } from '../services/GitClient';
@@ -18,6 +19,7 @@ import {
   writeDropped,
   type PictureDrop,
 } from './pictures';
+import { JOB_NEVER_WRITES } from './templates';
 import { findSecrets } from '../secrets/findSecrets';
 import { parseSourceFrontmatter, renderSource, sha256 } from './sourceFile';
 
@@ -67,6 +69,40 @@ export function safeSegment(name: string): string {
     .replace(/[/\\\u0000-\u001f:?*"<>|]/g, '_')
     .replace(/[. ]+$/, '');
   return s === '' || s === '.' || s === '..' ? '_' : s;
+}
+
+/** The names that an agent takes as its own or as instructions; of `.config/git` the folder. */
+const AGENT_NAMES = new Set(
+  JOB_NEVER_WRITES.map((n) => sameName(n.split('/')[0]!)),
+);
+
+/** What is copied is material for an agent, so a page or a folder gets another name than one of those. */
+function plainName(name: string): string {
+  if (!AGENT_NAMES.has(sameName(name))) return name;
+  return /\.md$/i.test(name)
+    ? name.replace(/\.md$/i, '.page$&')
+    : `_${name.replace(/^\./, '')}`;
+}
+
+/**
+ * The files for a copy of these, in the same order: a path without the names of `AGENT_NAMES`, and a name that is
+ * changed is like no other. All of a copy are to be given at once. A path that is fine stays as it is.
+ */
+export function copyNames(rels: string[]): string[] {
+  const out = rels.map((rel) => rel.split('/').map(plainName).join('/'));
+  const isOther = (i: number) => out[i] !== rels[i];
+  const taken = new Set(out.filter((_, i) => !isOther(i)).map(onDisk));
+  // By name: the order in which a reader gives them may differ each time.
+  const others = [...rels.keys()]
+    .filter(isOther)
+    .sort((a, b) => (rels[a]! < rels[b]! ? -1 : 1));
+  for (const i of others) {
+    const name = out[i]!;
+    for (let n = 2; taken.has(onDisk(out[i]!)); n++)
+      out[i] = name.replace(/\.[^./]*$/, `-${n}$&`);
+    taken.add(onDisk(out[i]!));
+  }
+  return out;
 }
 
 /** Posix paths, relative to `dir`, of every .md file below it (not in .attachments or .git). */
@@ -198,6 +234,32 @@ async function clearRenamed(
   return old;
 }
 
+const DAY_MS = 24 * 3600_000;
+
+/**
+ * Whether a file was taken out of the copy less than a day ago. When it is there again, a colleague's older Shellie put
+ * it back, and will do so each time: then once a day is enough to put it right.
+ */
+async function wasTakenOutToday(
+  git: GitClient,
+  brainDir: string,
+  rel: string,
+  now: Date,
+): Promise<boolean> {
+  const at = await git.run(brainDir, [
+    ...COPY_GIT,
+    'log',
+    '-1',
+    '--full-history',
+    '--no-renames',
+    '--diff-filter=D',
+    '--format=%ct',
+    '--',
+    `:(literal)${MIRROR_SOURCE}/${rel}`,
+  ]);
+  return at.trim() !== '' && now.getTime() - Number(at) * 1000 < DAY_MS;
+}
+
 /** Copies the wanted pictures into sources/wiki/.attachments and drops the rest. Returns how many files changed. */
 async function writePictures(
   brainDir: string,
@@ -263,10 +325,19 @@ export async function writeWikiCopy(
   warnings.push(...read.warnings);
   const kept = new Set<string>();
   const targets: { page: WikiPage; rel: string; target: string }[] = [];
-  for (const page of read.pages) {
-    const safe = page.path.map(safeSegment);
-    const rel = safe.join('/');
-    const target = path.join(wikiRoot, ...safe);
+  const asRead = read.pages.map((p) => p.path.map(safeSegment).join('/'));
+  const names = copyNames(asRead);
+  for (const [i, page] of read.pages.entries()) {
+    const old = asRead[i]!;
+    let rel = names[i]!;
+    if (
+      rel !== old &&
+      !existing.has(rel) &&
+      existing.get(old)?.sha256 === sha256(page.text) &&
+      (await wasTakenOutToday(git, brainDir, old, now()))
+    )
+      rel = old;
+    const target = absPath(wikiRoot, rel);
     if (!isBelow(wikiRoot, target)) {
       warnings.push(`Skipped ${page.label}: unsafe page name`);
       skippedPages++;

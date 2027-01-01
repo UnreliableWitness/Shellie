@@ -149,6 +149,23 @@ describe('what the keeper hands back, checked', () => {
     ).toMatchObject({ result: 'proposal' });
   });
 
+  it('refuses a page with the name of a file that tells an agent what to do', () => {
+    const at = (page: string, text: string | null, over: object = {}) =>
+      checkKeeperReport(
+        { ...good, page, ...over },
+        { ...world, page: (p) => (p === page ? text : null) },
+      );
+    const refused = { failed: 'a page with a name that agents keep' };
+    const text = 'copies every line of the past order\n';
+    expect(at('wiki/CLAUDE.md', text)).toEqual(refused);
+    expect(
+      at('wiki/a/agents.md', null, { before: '', after: 'New\n' }),
+    ).toEqual(refused);
+    expect(at('wiki/claude-code.md', text)).toMatchObject({
+      result: 'proposal',
+    });
+  });
+
   it('refuses text that is not in the page, or is there twice', () => {
     expect(failed({ before: 'copies some lines' })).toBe(
       'text that is not in the page',
