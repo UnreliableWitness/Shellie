@@ -54,9 +54,11 @@ the text sketches below where the two differ.
   has the same facts in words beside it, and goes away below the width where both fit.
 - **What needs the person comes first** and is the only thing with a coloured edge. The rest is one list.
 - **Each screen has one blue button.** Ready ends in a first task; sharing and looking around come second.
-- **Two pictures** on the first screen (an open door, a first block), made with Gemini in the style of the icons. The
-  door comes back at Sign in. They go into `assets/art/` and `assets/ART.md` when this is built, and need a light
-  version or a dark box in the light theme.
+- **Flat, like the icons (the owner's choice, 2027-01-01,** over 3D blocks made with Gemini). Map and pictures are SVG on
+  the bots' graphite tile with the "Syntax" colours of `assets/ART.md`, the same tiles in both themes. The brain is the
+  Brain keeper's symbol; a repository to work on is a branch, one to look things up in is a page, a person is a bust.
+  The two pictures on the first screen are small maps: you walking into a full one, and one repository with room beside
+  it. Everything else uses the app's own tokens, text sizes and controls; nothing new is added to `tokens.css`.
 - Get started and Add project open the same first screen; with a project open, Add project starts on the same question.
 
 ## Add project: what did you pick?
