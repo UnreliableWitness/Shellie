@@ -154,6 +154,8 @@ describe('codexLimitsNeeded', () => {
       'src/main/bots/opencodeBot.ts',
       'src/main/test-helpers/codexStandIn.ts',
       'src/main/budget/codexSessions.ts',
+      'src/main/services/codexProfile.ts',
+      'src/main/brain/codexTerminal.ts',
       'src/main/fsRetry.ts',
       'package.json',
       'package-lock.json',

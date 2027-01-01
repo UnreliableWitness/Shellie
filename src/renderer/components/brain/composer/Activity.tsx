@@ -421,8 +421,8 @@ function ActivityLine({
           Capture
         </button>
       )}
-      {/* The session of a job that runs is the job's own. */}
-      {job?.sessionId && job.status !== 'running' && (
+      {/* The session of a job that runs is the job's own, and one on Codex has only Shellie's tools. */}
+      {job?.sessionId && job.status !== 'running' && job.agent !== 'codex' && (
         <button
           type="button"
           className="btn btn-sm"

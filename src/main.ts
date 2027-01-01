@@ -78,6 +78,7 @@ import {
   brainLimitOf,
 } from './shared/brain';
 import { createBrainTerminals } from './main/brain/brainTerminal';
+import { brainCodexTask } from './main/brain/codexTerminal';
 import { capturedSessionIds } from './main/brain/state';
 import { SiteStore } from './main/brain/confluence/SiteStore';
 import { BrainStore } from './main/brain/BrainStore';
@@ -179,7 +180,7 @@ import { testClaudeBot } from './main/bots/claudeBot';
 import { testCodexBot } from './main/bots/codexBot';
 import { codexHere } from './main/bots/codexHere';
 import { testCodexModel } from './main/services/codexTest';
-import type { AgentId } from './shared/agents';
+import { whyNoCodex, type AgentId } from './shared/agents';
 import {
   BUILDS_ON,
   botRunsFor,
@@ -273,9 +274,14 @@ import { ClaudeTranscriptReader } from './main/budget/claudeTranscripts';
 import {
   codexHome,
   CodexSessionReader,
+  isCodexConversation,
   latestCodexSession,
 } from './main/budget/codexSessions';
-import { CodexProfiles, endedTasks } from './main/services/codexProfile';
+import {
+  codexBrainId,
+  CodexProfiles,
+  endedTasks,
+} from './main/services/codexProfile';
 import { OpenCodeReader, openCodeDbPath } from './main/budget/openCode';
 import { OpenCodeRemote, type WorkerLike } from './main/budget/openCodeRemote';
 import { CostSender } from './main/costServer/CostSender';
@@ -1400,7 +1406,8 @@ async function boot(): Promise<void> {
         const t = store.state.tasks.find((x) =>
           x.terminals.some((d) => d.id === terminalId && d.kind === 'codex'),
         );
-        return t && terminals.isRunning(terminalId) ? { taskId: t.id } : null;
+        const taskId = t?.id ?? brainTerminals?.taskOf(terminalId, 'codex');
+        return taskId && terminals.isRunning(terminalId) ? { taskId } : null;
       },
       onInterval: (taskId, iv) => keep(time.addAgent(taskId, 'codex', [iv])),
     });
@@ -2296,6 +2303,10 @@ async function boot(): Promise<void> {
       SHELLIE_ATTENTION_URL: `http://127.0.0.1:${settings.get().receiverPort}/v1/attention`,
       SHELLIE_ATTENTION_TOKEN: attentionToken,
     });
+    const codexProfiles = new CodexProfiles(
+      codexDir,
+      path.join(userData, 'codex-trust.json'),
+    );
     brainTerminals = createBrainTerminals({
       brains,
       terminals,
@@ -2320,6 +2331,15 @@ async function boot(): Promise<void> {
         env: attentionEnv(),
         plugin: opencodePluginReady ? opencodePlugin : null,
       }),
+      codex: {
+        whyNot: async () => whyNoCodex(await codexOfRuns.find()),
+        session: async (brain, since) =>
+          (await latestCodexSession(codexDir, folderPaths(brain.path), since))
+            ?.id ?? null,
+        isConversation: (id) => isCodexConversation(codexDir, id),
+        profile: async (brain) =>
+          codexProfiles.write(codexBrainId(brain.id), brainCodexTask(brain)),
+      },
     });
     protocol.handle(VIEW_SCHEME, (req) => serveView(htmlViews, req.url));
     // Agent tabs that stop right after starting (a missing CLI, an invalid OpenCode config) say why (#109).
@@ -2794,18 +2814,19 @@ async function boot(): Promise<void> {
       );
     /** The tasks as the last `tasks:changed` left them, to tell which repos' tasks changed. */
     const tasksSeen: Parameters<typeof changedTaskRepos>[0] = new Map();
-    const codexProfiles = new CodexProfiles(
-      codexDir,
-      path.join(userData, 'codex-trust.json'),
-    );
-    /** The tasks that may have a settings file for Codex; at launch also those that ended while Shellie closed. */
-    const codexTasks = new Set(store.state.tasks.map((t) => t.id));
+    /** The tasks and brains that may have a settings file for Codex; a brain has it for as long as it is here. */
+    const codexOwners = () => [
+      ...store.state.tasks,
+      ...brains.list().map((b) => ({ id: codexBrainId(b.id), status: 'here' })),
+    ];
+    /** At launch also the tasks that ended while Shellie closed. */
+    const codexFiles = new Set(codexOwners().map((o) => o.id));
     const dropCodexProfiles = () => {
-      for (const id of endedTasks(codexTasks, store.state.tasks))
+      for (const id of endedTasks(codexFiles, codexOwners()))
         codexProfiles
           .remove(id)
           .catch((e: unknown) =>
-            console.error('[codex] could not remove a task’s settings', e),
+            console.error('[codex] could not remove a settings file', e),
           );
     };
     dropCodexProfiles();
@@ -3321,8 +3342,9 @@ async function boot(): Promise<void> {
           // Only the repos of the tasks that changed lose their known material.
           for (const id of changedTaskRepos(tasksSeen, store.state.tasks))
             dreams?.materialChanged(id);
-          dropCodexProfiles();
         }
+        if (event === 'tasks:changed' || event === 'brain:changed')
+          dropCodexProfiles();
         broadcast(event, payload);
       },
     });

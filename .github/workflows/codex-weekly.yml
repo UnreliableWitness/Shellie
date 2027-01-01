@@ -41,7 +41,7 @@ jobs:
         timeout-minutes: 10
         env:
           SHELLIE_CODEX_PROBE: '1'
-        run: npx vitest run src/main/agents/codexLimits.test.ts
+        run: npx vitest run src/main/agents/codexLimits.test.ts src/main/agents/codexTerminalLimits.test.ts
 
   tell:
     needs: limits

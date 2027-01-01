@@ -321,7 +321,10 @@ describe('Activity', () => {
       expect(screen.queryByRole('button', name)).toBeNull();
       cleanup();
       show(row('done'));
-      expect(screen.getByRole('button', name)).toBeVisible();
+      // A job's session on Codex has only Shellie's tools: a person cannot go on in it.
+      expect(screen.queryAllByRole('button', name)).toHaveLength(
+        agent === 'codex' ? 0 : 1,
+      );
     },
   );
 

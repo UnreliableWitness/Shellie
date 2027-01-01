@@ -186,10 +186,13 @@ export function darwinPlatform(
       `echo ${shellQuote(text)} && ${fail ? 'exit 1' : 'sleep 2'}`,
     toolCommand,
     copilotCommand: () => login(['-c', 'exec copilot']),
-    codexCommand: (base, args = []) =>
+    codexCommand: (base, args = [], prompt) =>
       login([
         '-c',
-        [`exec ${base?.trim() || 'codex'}`, ...args.map(shellQuote)].join(' '),
+        [
+          `exec ${base?.trim() || 'codex'}`,
+          ...[...args, ...(prompt ? [prompt] : [])].map(shellQuote),
+        ].join(' '),
       ]),
     opencodeCommand: (base, args = [], prompt) =>
       login([

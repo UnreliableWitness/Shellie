@@ -37,7 +37,7 @@ import type { discoverSecrets } from '../secrets/discover';
 import type { RunHub } from '../secrets/RunHub';
 import { colorFgBg } from '../services/claudeTheme';
 import { packageRules } from '../services/packageFiles';
-import type { CodexTask } from '../services/codexProfile';
+import { codexProfileArgs, type CodexTask } from '../services/codexProfile';
 import type { GitClient } from '../services/GitClient';
 import type { RepoRegistry } from '../services/RepoRegistry';
 import { telemetryEnv } from '../usage/telemetryEnv';
@@ -580,13 +580,7 @@ export function createAgentLaunch(deps: AgentLaunchDeps) {
       return platform.codexCommand(own, [
         ...session,
         ...(session.length > 0 ? [] : modelFlag('-m', def, own)),
-        ...(name
-          ? [
-              '--profile',
-              name,
-              ...(ownLevel ? [] : ['-c', `default_permissions=${name}`]),
-            ]
-          : []),
+        ...(name ? codexProfileArgs(name, ownLevel) : []),
       ]);
     },
   };

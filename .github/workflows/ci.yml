@@ -201,8 +201,9 @@ jobs:
           fi
           test "$TESTS" = success
 
-  # The real Codex tries to get out of the closed run bots get (src/main/agents/codexLimits.test.ts), against a stand-in
-  # for the model: no account, no cost. codex-weekly.yml does the same with the newest Codex.
+  # The real Codex tries to get out of the closed run bots get (src/main/agents/codexLimits.test.ts), and to change what
+  # stays as it is in a brain's terminal (codexTerminalLimits.test.ts beside it), against a stand-in for the model: no
+  # account, no cost. codex-weekly.yml does the same with the newest Codex.
   # No other job needs this one, and outside a pull request its failure shows on the job but does not make the run red:
   # a red run on main stops every merge, and has a release run all tests again.
   codex-limits:
@@ -229,7 +230,7 @@ jobs:
       - name: Codex tries to get out
         env:
           SHELLIE_CODEX_PROBE: '1'
-        run: npx vitest run src/main/agents/codexLimits.test.ts --reporter=default --reporter=github-actions
+        run: npx vitest run src/main/agents/codexLimits.test.ts src/main/agents/codexTerminalLimits.test.ts --reporter=default --reporter=github-actions
 
   windows-installer:
     # Unsigned build for pull requests and non-release branches. Never signs.

@@ -53,7 +53,7 @@ export function BrainTab({
 }: {
   brain: BrainView;
   taskId: string;
-  /** The task has a Claude Code or OpenCode tab an answer can be handed to. */
+  /** The task has an agent tab an answer can be handed to. */
   hasAgentTab: boolean;
   onTerminal: (def: TerminalDef) => void;
 }) {

@@ -28,6 +28,18 @@ let lookups: number[];
 /** What OpenCode's database says about a stored session: null is no database (unknown). */
 let ocExists: boolean | null;
 let ocAsked: string[];
+let waited: number[];
+/** The Codex of this computer. */
+let codex: {
+  why: string | null;
+  found: string | null;
+  /** The sessions a person had in the terminal. */
+  conversations: Set<string>;
+  lookups: number[];
+  profiles: string[];
+  /** Its folder cannot be written in. */
+  broken: boolean;
+};
 
 beforeEach(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), 'brain-terminal-'));
@@ -52,6 +64,15 @@ beforeEach(async () => {
   lookups = [];
   ocExists = null;
   ocAsked = [];
+  waited = [];
+  codex = {
+    why: null,
+    found: null,
+    conversations: new Set(['cx-1']),
+    lookups: [],
+    profiles: [],
+    broken: false,
+  };
 });
 afterEach(async () => {
   await fs.rm(dir, { recursive: true, force: true });
@@ -99,8 +120,21 @@ const make = (
       },
       plugin: '/u/opencode/shellie-attention.js',
     }),
+    codex: {
+      whyNot: async () => codex.why,
+      session: async (_b, since) => {
+        codex.lookups.push(since);
+        return codex.found;
+      },
+      isConversation: async (id) => codex.conversations.has(id),
+      profile: async (b) => {
+        if (codex.broken) throw new Error('EACCES');
+        codex.profiles.push(b.id);
+        return `shellie-brain-${b.id}`;
+      },
+    },
     now: () => 1000,
-    wait: async () => undefined,
+    wait: async (ms) => void waited.push(ms),
   });
 };
 
@@ -449,17 +483,166 @@ describe('createBrainTerminals on OpenCode', () => {
   });
 });
 
-it('refuses on Codex in words, and leaves what runs alone', async () => {
-  const t = make();
-  await t.open('b1');
-  const was = store.get('b1')!;
-  await store.patch('b1', { options: { ...was.options, agent: 'codex' } });
-  await expect(t.open('b1')).rejects.toThrow(
-    "A brain's terminal does not run on Codex yet.",
-  );
-  expect(spawned).toHaveLength(1);
-  expect(killed).toEqual([]);
-  expect(store.get('b1')!.terminal).toEqual(was.terminal);
-  // One on another agent still opens.
-  await t.open('b1', null, undefined, 'claude');
+describe('createBrainTerminals on Codex', () => {
+  const onCodex = (codexModel?: string) =>
+    store.patch('b1', {
+      options: { ...store.get('b1')!.options, agent: 'codex', codexModel },
+    });
+  /** The terminal's process ended. */
+  const ends = () => {
+    running.delete('brain-b1');
+    exited.add('brain-b1');
+  };
+  const profile = (o: SpawnOptions) => line(o).replaceAll("'", '');
+
+  it('starts with the brain’s own settings and its model, and never goes on with what it did not start', async () => {
+    await onCodex('gpt-5.6-luna');
+    const bt = make();
+    const def = await bt.open('b1', null, '- what is open?');
+    expect(def).toEqual({
+      id: 'brain-b1',
+      kind: 'codex',
+      label: 'Acme brain',
+      spawnedAt: 1000,
+    });
+    expect(spawned[0]).toMatchObject({
+      id: 'brain-b1',
+      taskId: 'brain:b1',
+      cwd: '/x/b1',
+      env: { SHELLIE_TEST: 'b1' },
+    });
+    const command = testPlatform().codexCommand(
+      undefined,
+      [
+        '-m',
+        'gpt-5.6-luna',
+        '--profile',
+        'shellie-brain-b1',
+        '-c',
+        'default_permissions=shellie-brain-b1',
+      ],
+      // Codex would take a dash at the start for an option.
+      ' - what is open?',
+    );
+    expect(spawned[0]).toMatchObject({
+      command: command.command,
+      args: command.args,
+    });
+    expect(codex.profiles).toEqual(['b1']);
+    expect(codex.lookups).toEqual([]);
+  });
+
+  it('leaves the model to the person’s own settings when none was chosen, or it is no name', async () => {
+    for (const model of [undefined, 'a" & calc']) {
+      await onCodex(model);
+      await make().open('b1');
+      expect(profile(spawned.at(-1)!)).not.toContain('-m ');
+      running.clear();
+    }
+  });
+
+  it('goes on with the session it made, also after a restart', async () => {
+    await onCodex('gpt-5.6-luna');
+    const bt = make();
+    await bt.open('b1');
+    ends();
+    codex.found = 'cx-1';
+    const def = await bt.open('b1');
+    expect(codex.lookups).toEqual([1000]);
+    expect(def.sessionId).toBe('cx-1');
+    expect(profile(spawned[1]!)).toContain(
+      'resume cx-1 --profile shellie-brain-b1',
+    );
+    // A model picked in the terminal stays.
+    expect(profile(spawned[1]!)).not.toContain('gpt-5.6-luna');
+    expect(await bt.restart('brain-b1')).toBe(true);
+    expect(profile(spawned[2]!)).toContain('resume cx-1');
+    // Written anew at each start: the brain has other pages by then.
+    expect(codex.profiles).toEqual(['b1', 'b1', 'b1']);
+  });
+
+  it('starts a new session when its own is gone', async () => {
+    await onCodex();
+    const bt = make();
+    await bt.open('b1');
+    ends();
+    codex.found = 'cx-1';
+    await bt.open('b1');
+    codex.conversations.delete('cx-1');
+    codex.found = null;
+    expect(await bt.restart('brain-b1')).toBe(true);
+    expect(profile(spawned[2]!)).not.toContain('resume');
+    expect(store.get('b1')!.terminal).not.toHaveProperty('sessionId');
+    ends();
+    await bt.open('b1');
+    expect(profile(spawned[3]!)).not.toContain('resume');
+  });
+
+  it('never goes on with the session of a job or of another agent', async () => {
+    await onCodex();
+    const bt = make();
+    await bt.open('b1', 'a-job');
+    expect(profile(spawned[0]!)).not.toContain('resume');
+    expect(store.get('b1')!.terminal).not.toHaveProperty('sessionId');
+    // Nor does asking for it close what runs.
+    await bt.open('b1', 'a-claude-session');
+    expect(spawned).toHaveLength(1);
+    expect(killed).toEqual([]);
+  });
+
+  it('begins anew when the brain came from another agent, and when it goes back', async () => {
+    const bt = make();
+    const claude = await bt.open('b1');
+    await onCodex();
+    const codexDef = await bt.open('b1');
+    expect(codexDef).not.toHaveProperty('sessionId');
+    expect(line(spawned[1]!)).not.toContain(claude.sessionId);
+    expect(killed).toEqual(['brain-b1']);
+    await store.patch('b1', {
+      options: { ...store.get('b1')!.options, agent: 'claude' },
+    });
+    const back = await bt.open('b1');
+    expect(back.kind).toBe('claude');
+    expect(line(spawned[2]!)).toContain('--session-id');
+  });
+
+  it('sends what is typed in a running one after Codex took it in', async () => {
+    await onCodex();
+    const bt = make();
+    await bt.open('b1');
+    await bt.open('b1', null, 'What did we agree?');
+    expect(written).toEqual([
+      ['brain-b1', 'What did we agree?'],
+      ['brain-b1', '\r'],
+    ]);
+    // Within a moment of a text Codex takes Enter for a new line of it.
+    expect(waited).toEqual([300]);
+  });
+
+  it('says why Codex cannot start, and leaves what runs alone', async () => {
+    const bt = make();
+    await bt.open('b1');
+    const was = store.get('b1')!.terminal;
+    await onCodex();
+    codex.why = 'This needs Codex 0.180.0 or later';
+    await expect(bt.open('b1')).rejects.toThrow(codex.why);
+    codex.why = null;
+    codex.broken = true;
+    await expect(bt.open('b1')).rejects.toThrow(
+      'Shellie could not write the settings of this terminal for Codex, so it did not start.',
+    );
+    expect(spawned).toHaveLength(1);
+    expect(killed).toEqual([]);
+    expect(store.get('b1')!.terminal).toEqual(was);
+  });
+
+  it('says whose hours a terminal’s agent works', async () => {
+    const bt = make();
+    await bt.open('b1');
+    expect(bt.taskOf('brain-b1', 'codex')).toBeNull();
+    await onCodex();
+    await bt.open('b1');
+    expect(bt.taskOf('brain-b1', 'codex')).toBe('brain:b1');
+    expect(bt.taskOf('x', 'codex')).toBeNull();
+  });
 });

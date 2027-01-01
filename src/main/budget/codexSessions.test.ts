@@ -9,6 +9,7 @@ import { priceBook } from '../pricing/priceBook';
 import {
   codexHome,
   CodexSessionReader,
+  isCodexConversation,
   latestCodexSession,
   sessionMeter,
   sessionRequests,
@@ -456,8 +457,35 @@ describe('latestCodexSession', () => {
     await at('rollout-7.jsonl', 6);
     await put('broken', 'rollout-6.jsonl');
     await at('rollout-6.jsonl', 5);
-    expect(await latestCodexSession(home, ['/work'], since)).toBe('b');
+    expect(await latestCodexSession(home, ['/work'], since)).toEqual({
+      id: 'b',
+      updatedAt: Date.UTC(2026, 11, 26, 10, 2),
+    });
     expect(await latestCodexSession(home, ['/none'], since)).toBeNull();
     expect(await latestCodexSession(`${home}/no`, ['/work'], since)).toBeNull();
+  });
+});
+
+describe('isCodexConversation', () => {
+  it('knows a person’s own, also when it is compressed', async () => {
+    const of = (id: string) => meta({ id, session_id: id });
+    await put(of('a-1'), 'rollout-1-a-1.jsonl');
+    await put(
+      zstdCompressSync(Buffer.from(of('b-1'))),
+      'rollout-2-b-1.jsonl.zst',
+    );
+    expect(await isCodexConversation(home, 'a-1')).toBe(true);
+    expect(await isCodexConversation(home, 'b-1')).toBe(true);
+  });
+
+  it('is not a script’s, a helper’s, a broken one, or one that is gone', async () => {
+    await put(
+      meta({ id: 'x-1', session_id: 'x-1', source: 'exec' }),
+      'rollout-1-x-1.jsonl',
+    );
+    await put(meta({ id: 'x-2', session_id: 'a' }), 'rollout-1-x-2.jsonl');
+    await put('broken', 'rollout-1-x-3.jsonl');
+    for (const id of ['x-1', 'x-2', 'x-3', 'x-4', 'ses_opencode'])
+      expect(await isCodexConversation(home, id), id).toBe(false);
   });
 });

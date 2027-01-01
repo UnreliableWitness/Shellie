@@ -10,13 +10,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { parse, stringify } from 'smol-toml';
 
-/** What a task's Codex is told, and the folders and files it gets or is kept from, all with whole paths. */
+/** What the Codex of a task or a brain is told, and the folders and files it gets or is kept from, with whole paths. */
 export type CodexTask = {
   brief: string;
   write: string[];
   read: string[];
   /** Files, folders as `dir/**`, and patterns. */
   deny: string[];
+  /** Folders and files that stay as they are, from the folder Codex runs in, which it may write in. No patterns. */
+  readOnly?: string[];
   /** The person's start command says what Codex may do: only the briefing is written. */
   ownLevel?: boolean;
 };
@@ -38,6 +40,18 @@ const ID = /^[0-9a-zA-Z-]+$/;
 /** The name of a task's file and of its permissions. A project's settings cannot redefine a name with the task's id. */
 const nameOf = (taskId: string) => `shellie-${taskId}`;
 
+/** The id that the file of a brain's terminal goes by. */
+export const codexBrainId = (brainId: string) => `brain-${brainId}`;
+
+/**
+ * Starts Codex with such a file. The permissions are named once more: a project's own Codex settings go over the file.
+ */
+export const codexProfileArgs = (name: string, ownLevel = false): string[] => [
+  '--profile',
+  name,
+  ...(ownLevel ? [] : ['-c', `default_permissions=${name}`]),
+];
+
 /**
  * The level a person gave Codex, which the task's permissions build on. Codex cannot build on full access: that becomes
  * the normal level, since only a level keeps the secret files closed.
@@ -58,7 +72,7 @@ const asPattern = (p: string) => p.replace(/[[\]{}]/g, '?');
 /** Codex takes a pattern only to close files, and does not start with one that opens a folder. */
 const isPlain = (p: string) => !/[[\]{}*?]/.test(p);
 
-/** The settings file each task has in the person's Codex folder, given with `--profile`. No other file is touched. */
+/** The settings file each task and each brain has in the person's Codex folder, given with `--profile`. No other file is touched. */
 export class CodexProfiles {
   constructor(
     private readonly home: string,
@@ -162,6 +176,17 @@ export class CodexProfiles {
                     .map((p) => [p, 'write']),
                   ...t.read.filter(isPlain).map((p) => [p, 'read']),
                   ...t.deny.map((p) => [asPattern(p), 'deny']),
+                  // From the folder itself, so that brackets in its name do no harm.
+                  ...(t.readOnly?.length
+                    ? [
+                        [
+                          ':workspace_roots',
+                          Object.fromEntries(
+                            t.readOnly.filter(isPlain).map((p) => [p, 'read']),
+                          ),
+                        ],
+                      ]
+                    : []),
                 ]),
               },
             },

@@ -403,6 +403,16 @@ describe('windowsPlatform', () => {
         .codexCommand('codex --search', ['-c', 'default_permissions=shellie-1'])
         .args.at(-1),
     ).toBe("& codex --search '-c' 'default_permissions=shellie-1'");
+    const asked = make({ codex: 'C:\\npm\\codex.cmd' }).codexCommand(
+      undefined,
+      ['-m', 'x'],
+      'a & b',
+    );
+    expect(asked.args.at(-1)).toBe(
+      "& codex '-m' 'x' $env:SHELLIE_CLAUDE_FIRST_MESSAGE",
+    );
+    expect(asked.env?.SHELLIE_CLAUDE_FIRST_MESSAGE).toBeTruthy();
+    expect(asked.args.join(' ')).not.toContain('a & b');
   });
 
   it('starts copilot the same way', () => {

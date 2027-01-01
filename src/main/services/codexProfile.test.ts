@@ -33,7 +33,7 @@ type Read = {
     string,
     {
       extends: string;
-      filesystem: Record<string, string>;
+      filesystem: Record<string, string | Record<string, string>>;
       network?: { enabled: boolean };
     }
   >;
@@ -166,6 +166,34 @@ describe('CodexProfiles', () => {
     const fsys = (await read()).permissions[NAME]!.filesystem;
     expect(fsys['/w/web/app/?id?/.env']).toBe('deny');
     expect(fsys['/w/web/?a?/secrets/**']).toBe('deny');
+  });
+
+  it.each([
+    '',
+    'sandbox_mode = "read-only"',
+    'sandbox_mode = "danger-full-access"',
+    'default_permissions = "mine"\n[permissions.mine]\nextends = ":workspace"',
+  ])(
+    'leaves what stays as it is read-only, at any level: %s',
+    async (level) => {
+      await own(level);
+      profiles().write(ID, {
+        ...task,
+        readOnly: ['sources', 'wiki/shellie-project.md'],
+      });
+      const p = (await read()).permissions[NAME]!;
+      expect(p.filesystem[':workspace_roots']).toEqual({
+        sources: 'read',
+        'wiki/shellie-project.md': 'read',
+      });
+    },
+  );
+
+  it('takes a brain’s id', async () => {
+    const id = `brain-${ID}`;
+    expect(profiles().write(id, task)).toBe(`shellie-brain-${ID}`);
+    await profiles().remove(id);
+    await expect(fs.stat(file(id))).rejects.toThrow();
   });
 
   it('denies a path that is also given', async () => {

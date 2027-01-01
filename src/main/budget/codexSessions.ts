@@ -302,12 +302,32 @@ async function headOf(f: Listed): Promise<Record<string, unknown> | null> {
   return d?.type === 'session_meta' && d.payload ? d.payload : null;
 }
 
-/** The session last used in one of `folders` since then, to go on with; a helper's own is not one. Null without. */
+/** The id of a session that a person can go on with: not a helper's own, nor one that a script ran (`codex exec`). */
+function conversationOf(p: Record<string, unknown> | null): string | null {
+  const id = text(p?.id, '');
+  return id && text(p?.session_id, id) === id && p?.source !== 'exec'
+    ? id
+    : null;
+}
+
+/** Whether Codex has this session, and a person can go on with it. */
+export async function isCodexConversation(
+  home: string,
+  id: string,
+): Promise<boolean> {
+  const files = new Map<string, Listed>();
+  await list(path.join(home, 'sessions'), files, id);
+  for (const f of files.values())
+    if (conversationOf(await headOf(f).catch(() => null)) === id) return true;
+  return false;
+}
+
+/** The session last used in one of `folders` since then, to go on with, and when that was. Null without. */
 export async function latestCodexSession(
   home: string,
   folders: readonly string[],
   since: number,
-): Promise<string | null> {
+): Promise<{ id: string; updatedAt: number } | null> {
   const files = new Map<string, Listed>();
   await list(path.join(home, 'sessions'), files);
   const recent = [...files.values()]
@@ -316,11 +336,9 @@ export async function latestCodexSession(
   for (const f of recent) {
     const p = await headOf(f).catch(() => null);
     const cwd = text(p?.cwd, '');
-    const id = text(p?.id, '');
-    // Nor is one that a script ran (`codex exec`).
-    if (!id || !cwd || text(p?.session_id, id) !== id || p?.source === 'exec')
-      continue;
-    if (folders.some((x) => samePath(x, cwd))) return id;
+    const id = conversationOf(p);
+    if (id && cwd && folders.some((x) => samePath(x, cwd)))
+      return { id, updatedAt: f.st.mtimeMs };
   }
   return null;
 }

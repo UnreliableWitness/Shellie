@@ -621,6 +621,39 @@ describe('BrainAnswers', () => {
     });
   });
 
+  it('does not offer to go on with what Codex answered: its session has only Shellie’s tools', () => {
+    const e = exchange({});
+    show([{ ...e, answer: { ...e.answer!, agent: 'codex' } }]);
+    expect(
+      screen.queryByRole('button', { name: 'Continue in the terminal' }),
+    ).toBeNull();
+  });
+
+  it('goes on with an earlier agent’s answer on that agent, when the brain is on Codex', async () => {
+    const def = { id: 'brain-b1', kind: 'claude' as const, label: 'x' };
+    const e = exchange({});
+    const a = show(
+      [{ ...e, answer: { ...e.answer!, agent: 'claude' } }],
+      { 'brain:terminal': () => def },
+      true,
+      {
+        brain: {
+          ...brain,
+          options: { ...brain.options, agent: 'codex' },
+        },
+      },
+    );
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Continue in the terminal' }),
+    );
+    await waitFor(() =>
+      expect(a.calls).toContainEqual({
+        channel: 'brain:terminal',
+        args: ['b1', 's1', undefined, 'claude'],
+      }),
+    );
+  });
+
   it("goes back to the brain's start and keeps the thread", async () => {
     show([exchange({})]);
     await userEvent.click(

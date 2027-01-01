@@ -1,5 +1,5 @@
-// Whether a pull request needs the real Codex to try to get out of a closed run (src/main/agents/codexLimits.test.ts):
-// only when it changes what such a run is made of. On main it always runs; the workflow asks this on pull requests.
+// Whether a pull request needs the real Codex to try to get out of a closed run (src/main/agents/codexLimits.test.ts) or
+// of a brain's terminal (codexTerminalLimits.test.ts beside it): only when it changes what such a run is made of. On main it always runs; the workflow asks this on pull requests.
 //
 //   node tools/ci/codex-limits-needed.mjs <pr number>    prints "true" or "false" (needs gh and GH_TOKEN)
 //
@@ -13,6 +13,9 @@ const CLOSED_RUN = [
   /^src\/main\/(paths|fsRetry|async)\.ts$/,
   // reads the session a run leaves
   /^src\/main\/budget\/codexSessions\.ts$/,
+  // what the terminal of a brain is given
+  /^src\/main\/services\/codexProfile\.ts$/,
+  /^src\/main\/brain\/(codexTerminal|templates)\.ts$/,
   // starts and ends the process of a bot's run
   /^src\/main\/bots\/opencodeBot\.ts$/,
   /^src\/main\/test-helpers\/codexStandIn\.ts$/,
