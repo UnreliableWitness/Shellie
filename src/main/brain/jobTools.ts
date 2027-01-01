@@ -20,16 +20,18 @@ import type { PersonRules } from '../agents/opencodePerson';
 import {
   AGENT,
   DENY_OPENCODE,
-  denyNames,
+  denyFiles,
   onlyTools,
 } from '../agents/opencodeUnattended';
 import { startToolServer, type ToolServer } from '../agents/toolServer';
+import { nameIn } from '../../shared/claudeProtected';
 import { errorMessage } from '../../shared/errors';
 import { toRel } from '../paths';
 import { brainCodexRules } from './codexBrain';
 import { insteadOfCommands } from './skillText';
 import {
   brainOpencodePermission,
+  INSTRUCTION_FILES,
   JOB_CLOSED,
   JOB_NEVER_WRITES,
 } from './templates';
@@ -172,7 +174,8 @@ export async function claudeJobSettings(
 /** What an ordinary job may write on OpenCode. In its rules `*` also stands for `/`, and the last rule that fits wins. */
 const jobEdit = () => ({
   ...brainOpencodePermission().edit,
-  ...denyNames(JOB_NEVER_WRITES.filter((n) => !/^(\.|opencode)/.test(n))),
+  // All of these are files. In another letter case the write guard refuses them.
+  ...denyFiles(JOB_NEVER_WRITES.filter((n) => !/^(\.|opencode)/.test(n))),
   // The other names, whatever their letter case. No page has such a name.
   '.*': 'deny',
   '*/.*': 'deny',
@@ -240,6 +243,8 @@ export async function whyLinked(
     const name = toRel(root, link);
     if (!(await isOpen('read', link)))
       return `This brain has a link that leads outside it: ${name}. Remove it, and the job can run.`;
+    // By a name that is closed itself a job writes nothing: a person's CLAUDE.md can lead to their AGENTS.md.
+    if (nameIn(INSTRUCTION_FILES, [path.basename(link)])) continue;
     // One that lies where a job may not write opens nothing.
     if (
       !(await isOpen('write', link)) &&

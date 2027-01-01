@@ -86,6 +86,18 @@ describe('a link in a brain', () => {
     expect(await whyLinked(brain)).toBeNull();
   });
 
+  it.skipIf(process.platform === 'win32')(
+    'may be a person’s own instructions for an agent',
+    async () => {
+      put('AGENTS.md');
+      fs.symlinkSync('AGENTS.md', path.join(brain, 'CLAUDE.md'));
+      expect(await whyLinked(brain)).toBeNull();
+      // By this name a job could write them.
+      fs.symlinkSync('../AGENTS.md', path.join(brain, 'wiki/a.md'));
+      expect(await whyLinked(brain)).toBe(closed('wiki/a.md'));
+    },
+  );
+
   it.skipIf(process.platform === 'win32')('is a file too', async () => {
     fs.writeFileSync(path.join(root, 'x.md'), 'x');
     fs.symlinkSync(path.join(root, 'x.md'), path.join(brain, 'wiki/x.md'));

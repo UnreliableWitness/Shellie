@@ -315,6 +315,9 @@ describe('dreamEnv', () => {
       '../brain/wiki/x.md',
       '../brain/wiki/decisions/decision-a.md',
       'README.md',
+      // A repository's own are what a dream may propose.
+      'CLAUDE.md',
+      'web/AGENTS.md',
       '../data/report.md',
     ])
       expect(decide(permission, 'edit', p), p).toBe('allow');
@@ -329,6 +332,8 @@ describe('dreamEnv', () => {
       '../brain/wiki/opencode.json',
       '../brain/wiki/.opencode/plugin/x.ts',
       '../brain/wiki/hooks/x',
+      '../brain/wiki/CLAUDE.md',
+      '../brain/wiki/a/AGENTS.md',
       '../brainy/wiki/x.md',
     ])
       expect(decide(permission, 'edit', p), p).toBe('deny');
@@ -384,6 +389,8 @@ describe('dreamEnv', () => {
       'book.json',
       'wiki/opencode.json',
       'wiki/hooks/x',
+      'wiki/CLAUDE.md',
+      'wiki/a/AGENTS.md',
       '../worktree/README.md',
     ])
       expect(decide(permission, 'edit', p), p).toBe('deny');

@@ -11,6 +11,7 @@
  * while that is where many repositories keep their rules: see `STAGED`.
  */
 
+import { INSTRUCTION_FILES } from '../brain/templates';
 import { CLAUDE_UNATTENDED } from '../agents/claudeUnattended';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -105,6 +106,10 @@ export function claudeDreamSettings(
           ]),
           `Edit(${f}/**/${DREAM_PROTECTED_SETTINGS})`,
         ]),
+        // In a repository a dream may propose these.
+        ...wiki.flatMap((f) =>
+          INSTRUCTION_FILES.map((n) => `Edit(${f}/wiki/**/${n})`),
+        ),
         ...denyRules(closed),
       ],
     },

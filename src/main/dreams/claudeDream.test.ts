@@ -87,6 +87,19 @@ describe('the rules of a Claude Code dream', () => {
           expect(deny).toContain(`Edit(${f}/**/${at})`);
   });
 
+  it('closes what an agent takes as instructions in the pages of the brain, and not in the repo', () => {
+    const brainWorktree = path.join(root, 'brain');
+    const closed = (f: DreamFolders) =>
+      claudeDreamSettings(f).permissions.deny.filter((r) =>
+        r.includes('/CLAUDE.md'),
+      );
+    const inWiki = (folder: string) =>
+      rulePaths(folder).map((f) => `Edit(${f}/wiki/**/CLAUDE.md)`);
+    expect(closed(o)).toEqual([]);
+    expect(closed({ ...o, brainWorktree })).toEqual(inWiki(brainWorktree));
+    expect(closed({ ...o, brainPagesOnly: true })).toEqual(inWiki(o.worktree));
+  });
+
   it('gives no shell, no web and no sub-agent, and refuses instead of asking', () => {
     const args = claudeDreamArgs('sonnet', '/s.json', o);
     expect(args[args.indexOf('--tools') + 1]).toBe('Read,Glob,Grep,Write,Edit');

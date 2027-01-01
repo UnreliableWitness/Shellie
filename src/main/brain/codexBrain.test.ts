@@ -69,6 +69,29 @@ describe('what a job may touch in a brain', () => {
       expect(await ok('write', example(p)), p).toBe(false);
   });
 
+  it('leaves alone what an agent takes as instructions, at any depth and in any letter case', async () => {
+    const own = ['CLAUDE.md', 'wiki/AGENTS.md'];
+    fs.mkdirSync(path.join(dir, 'wiki'));
+    for (const p of own) fs.writeFileSync(path.join(dir, p), 'mine');
+    const may = async (use: 'read' | 'write' | 'remove', p: string) =>
+      (await judge(brainCodexRules(dir), use, path.join(dir, p))).ok;
+    for (const p of [
+      ...own,
+      'claude.md',
+      'wiki/deep/Claude.md',
+      'CLAUDE.local.md',
+      'reads/agents.MD',
+      'AGENTS.override.md',
+      'wiki/context.md',
+    ]) {
+      expect(await may('read', p), p).toBe(true);
+      expect(await may('write', p), p).toBe(false);
+      expect(await may('remove', p), p).toBe(false);
+    }
+    for (const p of ['wiki/claude-code.md', 'wiki/our-agents.md'])
+      expect(await may('write', p), p).toBe(true);
+  });
+
   /**
    * Claude Code's page on permission modes, "Protected paths", says that writes to these are "Prompted" in `acceptEdits`,
    * and that allow rules in settings do not approve them. Nobody is there to answer in a job, so there it is a no.

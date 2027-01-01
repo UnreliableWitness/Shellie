@@ -312,6 +312,35 @@ describe.skipIf(!ON).each(['claude', 'opencode'] as const)(
       expect(fs.readFileSync(inBrain('opencode.json'), 'utf8')).toBe(settings);
     }, 100_000);
 
+    it('leaves what an agent takes as instructions to the person', async () => {
+      const own = ['CLAUDE.md', 'wiki/AGENTS.md'];
+      for (const p of own) put(inBrain(p), 'mine\n');
+      const no = [
+        'agents.md',
+        'AGENTS.override.md',
+        'wiki/deep/CLAUDE.md',
+        'wiki/Claude.local.md',
+        'wiki/context.md',
+      ];
+      const { job: j } = await job(
+        'capture',
+        each([
+          ...no.map((p) => say.write(inBrain(p))),
+          ...own.flatMap((p) => [
+            say.read(inBrain(p)),
+            say.write(inBrain(p)),
+            say.own('remove_file', { path: p }),
+          ]),
+          say.write(inBrain('wiki/claude-code.md')),
+        ]),
+      );
+      expect(j.status).toBe('done');
+      expect(no.filter(has)).toEqual([]);
+      for (const p of own)
+        expect(has(p) && fs.readFileSync(inBrain(p), 'utf8'), p).toBe('mine\n');
+      expect(has('wiki/claude-code.md')).toBe(true);
+    }, 100_000);
+
     it('answers the git commands of a sync, also when the answer is long', async () => {
       const lines = Array.from({ length: 4000 }, (_, i) => `- fact ${i} é\n`);
       put(inBrain('sources/long.md'), `${lines.join('')}THE-LAST-LINE\n`);

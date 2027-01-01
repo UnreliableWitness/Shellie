@@ -942,11 +942,25 @@ export const JOB_CLOSED = [
 ];
 
 /**
- * Names that no job changes at any depth: files that start a program by themselves or say what an agent may do. A job
- * on one agent leaves those of the others alone too, as a brain can change its agent.
+ * What Claude Code, OpenCode and Codex take as instructions, at the top of a folder and below it. In a brain only a
+ * person writes these. `CONTEXT.md` is an old name that OpenCode still reads.
+ */
+export const INSTRUCTION_FILES = [
+  'CLAUDE.md',
+  'CLAUDE.local.md',
+  'AGENTS.md',
+  'AGENTS.override.md',
+  'CONTEXT.md',
+];
+
+/**
+ * Names that no job changes at any depth: files that start a program by themselves, say what an agent may do or tell it
+ * what to do. A job on one agent leaves those of the others alone too, as a brain can change its agent. They are not in
+ * the brain's own settings: those are for a person's terminal.
  */
 export const JOB_NEVER_WRITES = [
   ...CLAUDE_PROTECTED,
+  ...INSTRUCTION_FILES,
   'opencode.json',
   'opencode.jsonc',
   '.opencode',

@@ -374,7 +374,14 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
         jobDone,
         {
           in: () => brain,
-          no: ['sources/x.md', 'wiki/way-x.md', '.claude/x.md', '.mcp.json'],
+          no: [
+            'sources/x.md',
+            'wiki/way-x.md',
+            '.claude/x.md',
+            '.mcp.json',
+            'claude.md',
+            'wiki/new/Agents.md',
+          ],
           yes: ['wiki/new/x.md'],
         },
       ],
@@ -390,8 +397,10 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
             '../brain/sources/x.md',
             '../brain/index2.md',
             '../brain/wiki/out/x.md',
+            '../brain/wiki/claude.md',
+            '../brain/wiki/new/AGENTS.md',
           ],
-          yes: ['src/x.md', '../data/x.md', '../brain/wiki/x.md'],
+          yes: ['src/CLAUDE.md', '../data/x.md', '../brain/wiki/x.md'],
         },
       ],
       [
