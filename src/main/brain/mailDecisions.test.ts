@@ -1,3 +1,4 @@
+import { noCodexDeps } from '../test-helpers/codex';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -299,6 +300,7 @@ describe('noting a mail’s decisions after its capture', () => {
           args: flags ?? [],
           env: {},
         }),
+        codexCommand: noCodexDeps.codexCommand,
         opencodeCommand: (_b, args) => ({
           command: 'opencode',
           args: args ?? [],
@@ -319,6 +321,7 @@ describe('noting a mail’s decisions after its capture', () => {
       model: () => 'sonnet',
       agent: () => 'claude',
       opencodeModel: () => null,
+      ...noCodexDeps,
       ready: () => true,
       onChange: (_id, jobs) => {
         for (const j of jobs) if (j.kind === 'capture') shown.push(j.result);

@@ -1,5 +1,6 @@
 import { rulesIn } from '../test-helpers/opencodeRules';
 import { describe, expect, it, vi } from 'vitest';
+import { DREAMS_NOT_ON_CODEX } from '../../shared/dreams';
 import { testPlatform } from '../test-helpers/shell';
 import { loadsGuard } from '../test-helpers/writeGuard';
 import { dreamCall, DreamFailed, sessionOf, taskRef } from './dreamRun';
@@ -53,6 +54,26 @@ describe('taskRef', () => {
 });
 
 describe('dreamCall', () => {
+  it('starts nothing on a model of Codex', async () => {
+    const run = vi.fn();
+    await expect(
+      dreamCall(
+        { platform: testPlatform(), run, sessionModels: () => [] },
+        {
+          model: 'codex:gpt-6.3-astra',
+          what: 'propose',
+          project: 'p-1',
+          worktree: '/u/dreams/r1/d1/wt',
+          dataDir: '/u/dreams/r1/d1/data',
+          prompt: 'x',
+          timeoutMs: 1000,
+          signal: new AbortController().signal,
+        },
+      ),
+    ).rejects.toMatchObject({ reason: DREAMS_NOT_ON_CODEX });
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it('opens the brain worktree to the run when given one', async () => {
     const envs: Record<string, string>[] = [];
     const run = vi.fn(

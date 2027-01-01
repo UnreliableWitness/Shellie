@@ -37,6 +37,7 @@ import {
   pruneDreaming,
   type DreamingAll,
   dreamBriefing,
+  DREAMS_NOT_ON_CODEX,
   isTaken,
   askEndedBadly,
   redoAt,
@@ -1688,6 +1689,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           throw refuse(`Dreaming cannot be switched on yet: ${reason}`);
         const by = d.dreamsWith(project);
         if (by === null) throw refuse('This project has no brain here');
+        if (by.held) throw refuse(DREAMS_NOT_ON_CODEX);
         if (by.model === null)
           throw refuse("Choose a model in the brain's settings first");
         if (acknowledged !== true) throw refuse('Tick the box first');
@@ -1785,7 +1787,9 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
             throw refuse(ASK.notSetUp);
           if (d.store.switchedOff(repo.connectionId))
             throw refuse(ASK.switchedOff);
-          const model = d.dreamsWith(repo.connectionId)?.model ?? null;
+          const by = d.dreamsWith(repo.connectionId);
+          if (by?.held) throw refuse(DREAMS_NOT_ON_CODEX);
+          const model = by?.model ?? null;
           if (model === null) throw refuse(ASK.noModel);
           // Looked through again, whatever was found before: a run is about to work there.
           walked.delete(r.worktreePath);

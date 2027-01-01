@@ -1,4 +1,8 @@
-import { brainAgentOf, brainModelString } from '../../shared/agentModel';
+import {
+  brainAgentOf,
+  brainModelString,
+  isCodexName,
+} from '../../shared/agentModel';
 import { brainModelPatch, isBrainWork } from '../../shared/brainWork';
 import { NO_PRICE } from '../../shared/bots';
 import type { BrainRun } from '../../shared/brainRuns';
@@ -252,9 +256,13 @@ const unscannedWords = (n: number): string =>
 
 const SETTLE_SKILLS = 'Update skills to settle conflicts here';
 
-/** A model from Capture with: a Claude Code one or an OpenCode `provider/model`; anything else never reaches a command line. */
-function checkModel(model: string): string {
+/**
+ * A model from Capture with: a Claude Code one, an OpenCode `provider/model`, or for a brain on Codex one of Codex;
+ * anything else never reaches a command line.
+ */
+function checkModel(b: Brain, model: string): string {
   if (isBrainModel(model) || isOpencodeModel(model)) return model;
+  if (b.options.agent === 'codex' && isCodexName(model)) return model;
   throw new Error(`Unknown model ${model}`);
 }
 
@@ -665,8 +673,8 @@ export function createBrainHandlers(
    * Queues a capture the person asked for (by hand), on the model asked for (Capture with), checked before anything
    * is written; none is the brain's.
    */
-  const captureWith = (model: string | undefined) => {
-    const m = model ? checkModel(model) : null;
+  const captureWith = (b: Brain, model: string | undefined) => {
+    const m = model ? checkModel(b, model) : null;
     return (id: string, source: string) =>
       d.runner.enqueue(id, 'capture', source, {
         ...(m && { model: m }),
@@ -1506,7 +1514,7 @@ export function createBrainHandlers(
     'brain:addFiles': async (id, files, model, opts) => {
       let b = live(id);
       const capture =
-        opts?.capture === false ? () => undefined : captureWith(model);
+        opts?.capture === false ? () => undefined : captureWith(b, model);
       const out: AddSourceResult[] = [];
       const added = async (
         file: string,
@@ -1598,7 +1606,7 @@ export function createBrainHandlers(
     },
     'brain:addText': async (id, text, title, type, note, model, opts) => {
       const b = live(id);
-      const capture = captureWith(model);
+      const capture = captureWith(b, model);
       const t = SourceTypeSchema.parse(type);
       const r = await addSource(d.git, b.path, { text, title, note }, t);
       sourceAdded(t, 'text', Buffer.byteLength(text), r, !!note?.trim());
@@ -1774,8 +1782,15 @@ export function createBrainHandlers(
       if ((kind as string) === 'steps')
         throw new Error('Ask for this on the live view');
       // A retried capture keeps the model it was added with; every other job runs on the brain's.
-      if (kind === 'capture' && source && model)
-        return captureWith(model)(id, source);
+      if (kind === 'capture' && source && model) {
+        // One of Codex means nothing to the agent the brain runs on since.
+        const isGone =
+          b.options.agent !== 'codex' &&
+          d.runner
+            .jobs(id)
+            .some((j) => j.agent === 'codex' && j.model === model);
+        return captureWith(b, isGone ? undefined : model)(id, source);
+      }
       if (kind === 'pictures' && !picturesReady(b))
         throw new Error('Update skills to re-evaluate pictures');
       if (kind === 'tidy' && !tidyReady(b))

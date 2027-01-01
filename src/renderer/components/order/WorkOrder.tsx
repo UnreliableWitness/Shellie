@@ -112,6 +112,7 @@ const UNNAMED: Record<
 > = {
   claude: undefined,
   opencode: { agent: 'OpenCode', model: 'Its own model' },
+  codex: { agent: 'Codex', model: 'Its own model' },
 };
 
 function BrainLane({

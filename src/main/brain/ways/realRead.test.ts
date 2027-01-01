@@ -1,3 +1,4 @@
+import { noCodexDeps } from '../../test-helpers/codex';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -276,6 +277,7 @@ async function read(name: string, how: Seen['how']): Promise<Seen> {
         model: () => (isBrainModel(MODEL) ? MODEL : 'sonnet'),
         agent: () => 'claude',
         opencodeModel: () => null,
+        ...noCodexDeps,
         ready: () => true,
         onChange: () => undefined,
         commit: async (_id, _message, j) =>

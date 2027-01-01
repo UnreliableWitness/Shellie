@@ -1,9 +1,8 @@
+import { BRAIN_AGENT_LABELS } from '../shared/brain';
 import { type BrainJobReason, reasonSentence } from '../shared/brainJobReason';
 import type { Taught } from '../shared/taught';
 import { plural } from './format';
 import type { Screen } from './store';
-
-const NAME = { claude: 'Claude Code', opencode: 'OpenCode' } as const;
 
 const ways = (n: number) => (n === 1 ? '1 way' : `${n} ways`) + ' of working';
 const facts = (n: number) => (n === 1 ? '1 thing' : `${n} things`) + ' to know';
@@ -23,7 +22,7 @@ function holdSentence(t: Extract<Taught, { state: 'stopped' }>): string | null {
     case 'today':
       return "Today's share of the monthly budget is used, so it goes on tomorrow.";
     case 'plan':
-      return `The plan of ${NAME[agent]} is at its limit.`;
+      return `The plan of ${BRAIN_AGENT_LABELS[agent]} is at its limit.`;
     default:
       return null;
   }

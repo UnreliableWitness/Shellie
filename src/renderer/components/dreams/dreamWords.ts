@@ -2,6 +2,7 @@ import { budgetName } from '../cost/unattendedWords';
 import { shareOf, usedOfLimit } from '../cost/limitWords';
 import {
   failedOnLinks,
+  DREAMS_NOT_ON_CODEX,
   isTaken,
   type DreamJournalEntry,
   type DreamProposal,
@@ -74,6 +75,8 @@ export function waitLine(wait: DreamWait, by: DreamView['with']): string {
       return 'Dreams are off';
     case 'no-brain':
       return 'Waiting for a brain: this project has none here';
+    case 'codex':
+      return DREAMS_NOT_ON_CODEX;
     case 'model-missing':
       return by?.model
         ? `${by.model} is not available in OpenCode`

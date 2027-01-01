@@ -62,13 +62,14 @@ const args = <T extends unknown[]>(...a: T): T => {
 
 const nameOnly = (name: string) => name.replace(/\.[^.]+$/, '');
 
-/** The model kind telemetry may see: a Claude Code model's name, or just `opencode`. */
+/** The model kind telemetry may see: a Claude Code model's name, or just `opencode` or `codex`. */
 function modelKind(brain: BrainView, model: string | null) {
   const { agent } = brain.options;
   switch (agent) {
     case 'claude':
       return (model ?? claudeWorkModel(brain.options, 'reading')) as BrainModel;
     case 'opencode':
+    case 'codex':
       return agent;
   }
 }

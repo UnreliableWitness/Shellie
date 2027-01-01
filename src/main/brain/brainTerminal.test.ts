@@ -448,3 +448,18 @@ describe('createBrainTerminals on OpenCode', () => {
     expect(store.get('b1')?.terminal?.sessionId).toBeUndefined();
   });
 });
+
+it('refuses on Codex in words, and leaves what runs alone', async () => {
+  const t = make();
+  await t.open('b1');
+  const was = store.get('b1')!;
+  await store.patch('b1', { options: { ...was.options, agent: 'codex' } });
+  await expect(t.open('b1')).rejects.toThrow(
+    "A brain's terminal does not run on Codex yet.",
+  );
+  expect(spawned).toHaveLength(1);
+  expect(killed).toEqual([]);
+  expect(store.get('b1')!.terminal).toEqual(was.terminal);
+  // One on another agent still opens.
+  await t.open('b1', null, undefined, 'claude');
+});

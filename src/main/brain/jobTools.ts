@@ -6,7 +6,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { BrainAgent } from '../../shared/brain';
 import { TOOLS_TOKEN } from '../agents/closedCodex';
-import { fileTools, type Tool } from '../agents/fileTools';
+import { fileTools } from '../agents/fileTools';
 import {
   closedOf,
   judge,
@@ -27,6 +27,7 @@ import { startToolServer, type ToolServer } from '../agents/toolServer';
 import { errorMessage } from '../../shared/errors';
 import { toRel } from '../paths';
 import { brainCodexRules } from './codexBrain';
+import { historyWatch, type HistorySeen } from './historyWatch';
 import { insteadOfCommands } from './skillText';
 import {
   brainOpencodePermission,
@@ -34,20 +35,23 @@ import {
   JOB_NEVER_WRITES,
 } from './templates';
 
+/** The agents with tools of their own. Codex has only Shellie's (`codexBrain.ts`). */
+type OwnToolsAgent = Exclude<BrainAgent, 'codex'>;
+
 /** What each agent calls the server. OpenCode has those of the person beside it, so there no person can have one like it. */
-const SERVER: Record<BrainAgent, string> = {
+const SERVER: Record<OwnToolsAgent, string> = {
   claude: 'shellie',
   opencode: AGENT,
 };
 const OWN_TOOLS = ['git_read', 'remove_file'];
 /** The name that each agent gives a tool of the server. */
-const nameOn: Record<BrainAgent, (tool: string) => string> = {
+const nameOn: Record<OwnToolsAgent, (tool: string) => string> = {
   claude: (tool) => `mcp__${SERVER.claude}__${tool}`,
   opencode: (tool) => `${SERVER.opencode}_${tool}`,
 };
 
 /** What an agent is told about them. */
-export const jobNote = (agent: BrainAgent): string =>
+export const jobNote = (agent: OwnToolsAgent): string =>
   insteadOfCommands({
     git: nameOn[agent]('git_read'),
     remove: nameOn[agent]('remove_file'),
@@ -56,12 +60,8 @@ export const jobNote = (agent: BrainAgent): string =>
 export type JobTools = Pick<
   ToolServer,
   'url' | 'token' | 'wasFound' | 'close'
-> & {
-  /** Whether git told what changed. */
-  toldChanges: () => boolean;
-  /** Why git refused the last call; null when it did not, was not asked, or told what changed before. */
-  whyNothing: () => string | null;
-};
+> &
+  HistorySeen;
 
 /** Starts the tools of one job. It throws when that fails: a job never runs without them. */
 export async function startJobTools(
@@ -70,8 +70,7 @@ export async function startJobTools(
   /** What is closed to the agent's own tools by its own rules, so these keep to it too. */
   own: Pick<FolderRules, 'closed' | 'isClosed'> = {},
 ): Promise<JobTools> {
-  let isTold = false;
-  let why: string | null = null;
+  const { on, ...seen } = historyWatch();
   try {
     const brains = brainCodexRules(dir);
     const rules: FolderRules = {
@@ -79,35 +78,15 @@ export async function startJobTools(
       ...own,
       closed: [...(brains.closed ?? []), ...(own.closed ?? [])],
     };
-    const git = gitTool(rules);
-    const gitRead: Tool = {
-      ...git,
-      call: async (args, s) => {
-        const said = await git.call(args, s);
-        if ('text' in said && said.isError) why = said.text;
-        else {
-          why = null;
-          const words = (args as { args: string[] }).args;
-          isTold ||=
-            ['diff', 'show'].includes(words[0]!) ||
-            words.some((w) => w.includes('..'));
-        }
-        return said;
-      },
-    };
     const server = await startToolServer({
       name: SERVER.claude,
       tools: [
-        gitRead,
+        on(gitTool(rules)),
         ...fileTools(rules).filter((t) => t.name === 'remove_file'),
       ],
       signal,
     });
-    return {
-      ...server,
-      toldChanges: () => isTold,
-      whyNothing: () => (isTold ? null : why),
-    };
+    return { ...server, ...seen };
   } catch (e) {
     throw new Error(
       `Shellie could not start its tools for this job (${errorMessage(e)})`,

@@ -35,6 +35,7 @@ import { useBrainNav } from './useBrainNav';
 /** The brain's agent and model, as the tab says them. */
 const RUNS_ON: Record<BrainAgent, (o: BrainView['options']) => string> = {
   claude: (o) => `Claude Code, ${o.model}`,
+  codex: (o) => `Codex${o.codexModel ? `, ${o.codexModel}` : ''}`,
   opencode: (o) => `OpenCode${o.opencodeModel ? `, ${o.opencodeModel}` : ''}`,
 };
 

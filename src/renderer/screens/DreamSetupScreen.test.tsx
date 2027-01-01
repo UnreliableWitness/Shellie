@@ -121,6 +121,10 @@ describe('DreamSetupScreen: switching on', () => {
   it.each([
     [{ with: null }, /has no brain here/],
     [{ with: { ...BY, model: null } }, /Choose a model in the brain/],
+    [
+      { with: { ...BY, model: null, held: 'codex' } },
+      /Dreams cannot run on Codex yet\. Give this brain a second model/,
+    ],
     [{ settings: ready({ repos: {} }) }, /Tick a repo/],
   ] as const)('is disabled and says why: %j', async (patch, reason) => {
     open(viewOf(ready(), patch as Partial<DreamView>));

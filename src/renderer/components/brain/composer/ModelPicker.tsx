@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { BrainAgent, BrainView } from '../../../../shared/brain';
 import {
   claudeWorkModel,
+  codexWorkModel,
   opencodeWorkModel,
 } from '../../../../shared/brainWork';
 import { api } from '../../../api';
@@ -40,6 +41,12 @@ const OPTIONS: Record<
           : 'OpenCode default (brain default)',
       },
       ...listed.filter((m) => m !== own).map((m) => ({ id: m, label: m })),
+    ];
+  },
+  codex: (brain) => {
+    const own = codexWorkModel(brain.options, 'reading');
+    return [
+      { id: DEFAULT, label: `${own ?? 'Codex default'} (brain default)` },
     ];
   },
 };

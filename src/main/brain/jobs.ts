@@ -1,4 +1,9 @@
-import { brainAgentOf, claudeModelOf } from '../../shared/agentModel';
+import {
+  brainAgentOf,
+  claudeModelOf,
+  CODEX_BOT,
+  codexModelOf,
+} from '../../shared/agentModel';
 import type { BudgetStop } from '../../shared/unattended';
 import { OWN_WORK_SHARE } from '../../shared/brain';
 import { WORK_OF, type BrainWork } from '../../shared/brainWork';
@@ -42,6 +47,7 @@ import type { AskProgress, AskStep } from '../../shared/askProgress';
 import {
   claudeEvent,
   claudeStreamResult,
+  codexStep,
   isClaudeResultLine,
   opencodeStep,
   progressLog,
@@ -57,7 +63,10 @@ import { AS_AGENT, rulesOf, unattendedEnv } from '../agents/opencodeUnattended';
 import { closedIn, SettingsRefusal } from '../agents/opencodePerson';
 import { PluginRefusal, prepareOpencodeRun } from '../agents/opencodeRun';
 import { UnguardedRun } from '../agents/opencodeWriteGuard';
+import type { CodexHere } from '../bots/codexHere';
 import { jobSubject } from './brainCommits';
+import { brainCodexCall } from './codexBrain';
+import { historyWatch, type HistorySeen } from './historyWatch';
 import { brainJobReason } from './jobReason';
 import {
   claudeJobSettings,
@@ -381,8 +390,12 @@ export async function claudeSkillInput(
 export type JobPrompt = string | { skip: string } | undefined;
 
 export type BrainJobDeps = {
-  platform: Pick<Platform, 'claudeCommand' | 'opencodeCommand'>;
+  platform: Pick<
+    Platform,
+    'claudeCommand' | 'opencodeCommand' | 'codexCommand'
+  >;
   run: typeof runWithInput;
+  codex: CodexHere;
   /** The full environment of the spawned process. */
   env: (brainId: string) => Record<string, string>;
   usedToday: (brainId: string) => number;
@@ -396,6 +409,8 @@ export type BrainJobDeps = {
   agent: (brainId: string) => BrainAgent;
   /** The OpenCode model (`provider/model`); null is OpenCode's own default. */
   opencodeModel: (brainId: string, work: BrainWork) => string | null;
+  /** The Codex model, by Codex's own name; null is the first that Codex lists. */
+  codexModel: (brainId: string, work: BrainWork) => string | null;
   /** False while the brain's skills are too old for its agent: its jobs wait (no run, no timer) until release. */
   ready: (brainId: string) => boolean;
   /** Whether the monthly budget the brain's agent is paid from stops work: what no person asked for waits in the queue. */
@@ -507,7 +522,12 @@ type JobRun = {
   line: (line: string) => void;
   step: (step: AskStep | null | undefined) => void;
 };
-type JobAnswer = { result: string; sessionId: string | null };
+type JobAnswer = {
+  result: string;
+  sessionId: string | null;
+  /** What came of its look at the history, when Shellie's tools are not started through `start`. */
+  history?: HistorySeen;
+};
 
 async function onOpencode(d: BrainJobDeps, r: JobRun): Promise<JobAnswer> {
   const { brainId, dir, job, input, rights, env, timeoutMs, signal, start } = r;
@@ -615,11 +635,39 @@ async function onClaude(d: BrainJobDeps, r: JobRun): Promise<JobAnswer> {
     : claudeStreamResult(stdout);
 }
 
+async function onCodex(d: BrainJobDeps, r: JobRun): Promise<JobAnswer> {
+  const { brainId, dir, job, input, rights, timeoutMs, signal } = r;
+  // A job can have waited since the brain ran on another agent, with a model of that one.
+  const own = job.model && !isBrainModel(job.model) ? job.model : '';
+  const model =
+    codexModelOf(job.instead?.by ?? `${CODEX_BOT}${own}`) ??
+    d.codexModel(brainId, WORK_OF[job.kind]);
+  if (model) job.ranOn = model;
+  const { on, ...history } = historyWatch();
+  const { ranOn, ...answer } = await brainCodexCall(d, {
+    dir,
+    kind: job.kind,
+    model,
+    repositories: rights?.repositories,
+    input,
+    timeoutMs,
+    watch: on,
+    signal,
+    onLine: (line) => r.step(codexStep(line, dir)),
+    // A run that fails has a cost too.
+    onSession: (id) => {
+      job.sessionId = id;
+    },
+  });
+  job.ranOn = ranOn;
+  return { ...answer, history };
+}
+
 /** How each agent does a job. Each says on the job which model it runs on. */
 const ON_AGENT: Record<
   BrainAgent,
   (d: BrainJobDeps, r: JobRun) => Promise<JobAnswer>
-> = { claude: onClaude, opencode: onOpencode };
+> = { claude: onClaude, opencode: onOpencode, codex: onCodex };
 
 /** Runs the brain's skills headless, one job at a time per brain (brains in parallel). */
 export class BrainJobRunner {
@@ -1252,8 +1300,7 @@ export class BrainJobRunner {
     const syncedTo = async () =>
       (await readState(dir)).state?.lastSyncCommit ?? null;
     const before = await syncedTo();
-    let result: string;
-    let sessionId: string | null;
+    let answer: JobAnswer;
     // The steps only: what the agent writes as it thinks is not shown.
     const env = ownRights
       ? d.env(brainId)
@@ -1262,7 +1309,7 @@ export class BrainJobRunner {
       everyMs: 1000,
     });
     try {
-      ({ result, sessionId } = await ON_AGENT[job.agent](d, {
+      answer = await ON_AGENT[job.agent](d, {
         brainId,
         dir,
         job,
@@ -1276,7 +1323,7 @@ export class BrainJobRunner {
         step: (step) => {
           if (step) log.step(step);
         },
-      }));
+      });
     } catch (e) {
       throw without.signal.aborted ? new NotKept(NOT_FOUND) : e;
     } finally {
@@ -1284,10 +1331,12 @@ export class BrainJobRunner {
     }
     // Stopped as the run ended: nothing of it is kept.
     if (stop.aborted) throw new Error('stopped');
-    if (tools && needsHistory(job, input)) {
-      const why = tools.whyNothing();
+    const { result, sessionId } = answer;
+    const history = answer.history ?? tools;
+    if (history && needsHistory(job, input)) {
+      const why = history.whyNothing();
       if (why) throw new NotKept(why);
-      if (!tools.toldChanges() && (await syncedTo()) !== before)
+      if (!history.toldChanges() && (await syncedTo()) !== before)
         throw new NotKept(NOT_ASKED);
     }
     keeping();

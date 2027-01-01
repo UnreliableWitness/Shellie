@@ -21,6 +21,7 @@ import type { BrainRunOutcome } from '../../shared/brainRuns';
 import {
   claudeEvent,
   claudeStreamResult,
+  codexStep,
   isClaudeResultLine,
   opencodeStep,
   progressLog,
@@ -41,6 +42,7 @@ import {
   withSettingsFile,
   type BrainJobDeps,
 } from './jobs';
+import { brainCodexCall } from './codexBrain';
 import { opencodeResultWithSession } from './opencodeResult';
 import { recordRun, type RunRecorder } from './runRecorder';
 
@@ -121,6 +123,8 @@ export type BrainRunDeps = Pick<
   | 'model'
   | 'agent'
   | 'opencodeModel'
+  | 'codex'
+  | 'codexModel'
   | 'ready'
 >;
 
@@ -155,6 +159,8 @@ type AskRun = {
   step: (step: AskStep | null | undefined) => void;
   text: (text: string) => void;
   resetText: () => void;
+  /** The session, for an agent that names it before its answer. */
+  session: (id: string) => void;
 };
 type AskFound = { result: string; sessionId: string | null };
 
@@ -241,11 +247,33 @@ async function onOpencode(d: BrainAsksDeps, r: AskRun): Promise<AskFound> {
   return opencodeResultWithSession(stdout);
 }
 
+async function onCodex(d: BrainAsksDeps, r: AskRun): Promise<AskFound> {
+  const { brainId, cwd, asked, resume, signal } = r;
+  return brainCodexCall(
+    {
+      ...d,
+      run: (cmd, o) =>
+        d.run(cmd, { ...o, agent: { tool: 'codex', asked: true } }),
+    },
+    {
+      dir: cwd,
+      kind: 'ask',
+      model: d.codexModel(brainId, 'questions'),
+      input: askPrompt('codex', asked),
+      timeoutMs: ASK_TIMEOUT_MS,
+      resume,
+      signal,
+      onLine: (line) => r.step(codexStep(line, cwd)),
+      onSession: r.session,
+    },
+  );
+}
+
 /** How each agent answers. */
 const ON_AGENT: Record<
   BrainAgent,
   (d: BrainAsksDeps, r: AskRun) => Promise<AskFound>
-> = { claude: onClaude, opencode: onOpencode };
+> = { claude: onClaude, opencode: onOpencode, codex: onCodex };
 
 /**
  * Questions asked from a task's Brain tab: a headless, read-only run of the brain's agent in the brain's folder.
@@ -300,8 +328,12 @@ export class BrainAsks {
     }
     const agent = d.agent(brainId);
     // A session is the agent's own: after the brain changed agents the follow-up is a new conversation.
-    const restarted = resume !== null && !!resumeAgent && resumeAgent !== agent;
+    // One whose agent is not known is never Codex's: that is kept with every answer of it.
+    const restarted =
+      resume !== null &&
+      (resumeAgent ? resumeAgent !== agent : agent === 'codex');
     if (restarted) resume = null;
+    let session = resume;
     let quiet = () => undefined as void;
     try {
       const cwd = d.brainDir(brainId);
@@ -334,6 +366,9 @@ export class BrainAsks {
         }),
         text: unlessStopped((t) => log.text(t)),
         resetText: unlessStopped(() => log.resetText()),
+        session: (id) => {
+          session = id;
+        },
       });
       log.flush();
       const { steps } = log.snapshot();
@@ -363,8 +398,8 @@ export class BrainAsks {
         },
       };
     } catch (e) {
-      // The session it continued, if any: what the failed run cost is on it.
-      logRun(stop.signal.aborted ? 'stopped' : 'failed', resume);
+      // The session it continued or began, if known: what the failed run cost is on it.
+      logRun(stop.signal.aborted ? 'stopped' : 'failed', session);
       if (stop.signal.aborted)
         return {
           ok: false,

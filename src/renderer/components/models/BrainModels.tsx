@@ -15,8 +15,8 @@ import {
   BRAIN_WORK,
   BRAIN_WORK_LABELS,
   chosenWorkModel,
+  paidWorkModel,
   standardWorkModel,
-  workModel,
   type BrainWork,
 } from '../../../shared/brainWork';
 import { errorMessage } from '../../../shared/errors';
@@ -31,6 +31,7 @@ const NO_MODEL: Record<BrainAgent, { runsOn: string; name: string }> = {
     runsOn: 'OpenCode, its default model',
     name: 'OpenCode’s default',
   },
+  codex: { runsOn: 'Codex, its default model', name: 'Codex’s default' },
 };
 
 /** What a brain runs on, as a person reads it. */
@@ -81,7 +82,12 @@ function WorkRow({
   const standardName = standard
     ? botModelName(standard)
     : NO_MODEL[o.agent].name;
-  const list = o.agent === 'claude' ? CLAUDE_BOT_MODELS : (listed ?? []);
+  const LIST: Record<BrainAgent, string[]> = {
+    claude: CLAUDE_BOT_MODELS,
+    opencode: listed ?? [],
+    codex: [],
+  };
+  const list = LIST[o.agent];
   const value = testing ?? chosen ?? '';
   const models = value && !list.includes(value) ? [value, ...list] : list;
   const pick = async (model: string | null) => {
@@ -148,7 +154,7 @@ export function BrainWorkModels({
           listed={listed}
         />
       ))}
-      {botAgentOf(workModel(o, 'pictures')) === 'opencode' && (
+      {botAgentOf(paidWorkModel(o, 'pictures')) === 'opencode' && (
         <p className="muted small">
           Pictures are read only by models that can see images.
         </p>

@@ -715,7 +715,7 @@ it.each([
 ])(
   'does not offer to put a second model it cannot run first, for %s',
   async (_of, options) => {
-    show({ brain: { ...options, secondModel: 'codex:gpt-6.3-astra' } });
+    show({ brain: { ...options, secondModel: 'codex:no model' } });
     const l = await lane('Brain Shop');
     await userEvent.click(inLane(l, /^Brain Shop, 2/));
     expect(

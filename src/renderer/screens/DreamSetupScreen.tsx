@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import {
   canSwitchOn,
   confirmSentence,
+  DREAMS_NOT_ON_CODEX,
   type DreamingSettings,
   type DreamView,
   widenings,
@@ -132,11 +133,13 @@ function Setup({ view, project }: { view: DreamView; project: string }) {
   const missing =
     by === null
       ? 'This project has no brain here: make one first.'
-      : by.model === null
-        ? "Choose a model in the brain's settings."
-        : canSwitchOn(shown) !== null
-          ? 'Tick a repo that has a folder a dream may change.'
-          : null;
+      : by.held
+        ? DREAMS_NOT_ON_CODEX
+        : by.model === null
+          ? "Choose a model in the brain's settings."
+          : canSwitchOn(shown) !== null
+            ? 'Tick a repo that has a folder a dream may change.'
+            : null;
   const brainNames = [
     ...new Set(
       view.repos

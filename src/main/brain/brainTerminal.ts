@@ -23,9 +23,16 @@ function brainTerminalDef(
   return { id: `brain-${brain.id}`, kind: agent, label: `${brain.name} brain` };
 }
 
+/** Why the terminal of a brain on Codex does not open. */
+export const NO_CODEX_TERMINAL =
+  "A brain's terminal does not run on Codex yet.";
+
 /** A brain's terminal has an agent; any other kind in an old file opens Claude Code. */
-const agentOf = (def: TerminalDef): BrainAgent =>
-  BrainAgentSchema.safeParse(def.kind).data ?? 'claude';
+function agentOf(def: TerminalDef): Exclude<BrainAgent, 'codex'> {
+  const agent = BrainAgentSchema.safeParse(def.kind).data ?? 'claude';
+  if (agent === 'codex') throw new Error(NO_CODEX_TERMINAL);
+  return agent;
+}
 
 /** Resumes the stored session when it exists, else the latest one in the folder; a new terminal gets its session id. */
 export function brainClaudeArgs(
@@ -135,7 +142,7 @@ export function createBrainTerminals(d: BrainTerminalDeps) {
    * brain's own rules as its inline config, as a job does (a developer's own cannot loosen them), with the attention
    * plugin, so the brain terminal says when it waits or is done like a task tab.
    */
-  const START: Record<BrainAgent, Start> = {
+  const START: Record<ReturnType<typeof agentOf>, Start> = {
     claude: (brain, def, resume, prompt) => ({
       command: d.platform.claudeCommand(
         null,
@@ -195,6 +202,8 @@ export function createBrainTerminals(d: BrainTerminalDeps) {
     if (!brain) throw new Error(`Unknown brain ${brainId}`);
     // Continue names its session: nothing to look up.
     const wanted = brainTerminalDef(brain, agent);
+    // Said before anything is looked up, kept or closed.
+    const on = agentOf(wanted);
     const stored = resumeSession
       ? wanted
       : await withOpencodeSession(brain, wanted);
@@ -216,7 +225,7 @@ export function createBrainTerminals(d: BrainTerminalDeps) {
     }
     const resume = Boolean(resumeSession || stored.sessionId);
     const sessionId = resumeSession || stored.sessionId;
-    const withSession: Record<BrainAgent, () => TerminalDef> = {
+    const withSession: Record<ReturnType<typeof agentOf>, () => TerminalDef> = {
       claude: () => ({ ...stored, sessionId: sessionId || randomUUID() }),
       // A new session: its id is looked up after this spawn time on a later open.
       opencode: () =>
@@ -224,7 +233,7 @@ export function createBrainTerminals(d: BrainTerminalDeps) {
           ? unlessGone({ ...stored, sessionId })
           : { ...stored, spawnedAt: now() },
     };
-    const def = withSession[agentOf(stored)]();
+    const def = withSession[on]();
     await d.brains.patch(brainId, { terminal: def });
     // An exited process stays in the manager until it is killed; a running one on another session is replaced.
     if (d.terminals.has(def.id)) await d.terminals.kill(def.id);

@@ -56,6 +56,7 @@ const TOGGLES: {
     | 'agent'
     | 'newerAgent'
     | 'opencodeModel'
+    | 'codexModel'
     | 'workModels'
   >;
   label: string;

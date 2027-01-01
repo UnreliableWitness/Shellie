@@ -20,9 +20,14 @@ it('gives the second model while it has room and the skills fit its agent', () =
   expect(secondOf({ ...b, templatesVersion: 1 }, 'checking', room)).toBeNull();
   expect(secondOf(of({}), 'checking', room)).toBeNull();
   expect(secondOf(of({ secondModel: 'x y' }), 'checking', room)).toBeNull();
-  // A brain does not run on Codex yet.
-  const codex = of({ secondModel: 'codex:gpt-6.3-astra' });
-  expect(secondOf(codex, 'checking', room)).toBeNull();
+  // Codex is given the skills as text, so any will do.
+  const codex = of({ secondModel: 'codex:gpt-6.3-astra' }, 1);
+  expect(secondOf(codex, 'checking', room)).toEqual({
+    of: 'claude-code:sonnet',
+    by: 'codex:gpt-6.3-astra',
+  });
+  const bad = of({ secondModel: 'codex:x y' });
+  expect(secondOf(bad, 'checking', room)).toBeNull();
   // A limit in euros cannot count one without a price.
   const eur = of({ secondModel: 'openai/gpt', dailyEurCap: 2 });
   expect(secondOf(eur, 'checking', room, () => false)).toBeNull();

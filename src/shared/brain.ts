@@ -20,15 +20,16 @@ export type BrainModel = z.infer<typeof BrainModelSchema>;
 export const isBrainModel = (model: string): model is BrainModel =>
   BrainModelSchema.safeParse(model).success;
 
-export const BrainAgentSchema = z.enum(['claude', 'opencode']);
+export const BrainAgentSchema = z.enum(['claude', 'opencode', 'codex']);
 export type BrainAgent = z.infer<typeof BrainAgentSchema>;
 export const BRAIN_AGENT_LABELS: Record<BrainAgent, string> = {
   claude: 'Claude Code',
   opencode: 'OpenCode',
+  codex: 'Codex',
 };
 
-/** The agents a brain can run on. Codex is not one of them yet. */
-export const BRAIN_AGENTS: readonly BrainAgent[] = BrainAgentSchema.options;
+/** The agents a person is offered for a brain. Codex is not one of them yet. */
+export const BRAIN_AGENTS: readonly BrainAgent[] = ['claude', 'opencode'];
 
 /**
  * An agent this Shellie does not know must not make the whole file count as damaged: it is set aside in `newerAgent`,
@@ -74,6 +75,8 @@ const BrainOptionsShape = z.object({
   newerAgent: z.string().optional(),
   /** OpenCode's `provider/model` for the brain's jobs; null uses OpenCode's own default. */
   opencodeModel: z.string().nullable().default(null),
+  /** Codex's own name of the model for the brain's jobs; without one, the first that Codex lists. */
+  codexModel: z.string().optional(),
   /** A model of its own for a kind of work (`BrainWork`), as agent and model in one string (`shared/brainWork.ts`). */
   workModels: z.record(z.string(), z.string()).optional(),
   /** Agent and model in one string, for the work it starts by itself while a budget holds the first; absent: that waits. */
@@ -315,10 +318,15 @@ export const opencodeReady = from(OPENCODE_TEMPLATES);
 const SKILLS_FIT: Record<
   BrainAgent,
   (brain: Pick<Brain, 'templatesVersion'>) => boolean
-> = { claude: () => true, opencode: opencodeReady };
+> = {
+  claude: () => true,
+  opencode: opencodeReady,
+  // It is given the skills as text, as Claude Code is.
+  codex: () => true,
+};
 /**
- * Whether the brain's jobs can run on its agent: not on one only a newer Shellie knows; Claude Code always, OpenCode
- * from templates v7.
+ * Whether the brain's jobs can run on its agent: not on one only a newer Shellie knows; Claude Code and Codex
+ * always, OpenCode from templates v7.
  */
 export const agentReady = (
   brain: Pick<Brain, 'options' | 'templatesVersion'>,
@@ -328,7 +336,7 @@ export const NEWER_AGENT_WORDS =
   'This brain runs on an agent that this Shellie does not know. Update Shellie, or choose another model.';
 /** What a brain with `newerAgent` is said to run on. */
 export const UNKNOWN_AGENT = 'an unknown agent';
-/** The brain's own model for its agent: OpenCode's `provider/model` (null: OpenCode's default), else the Claude model. */
+/** The brain's own model for its agent, by the agent's own name for it; null: the agent's default. */
 export function brainModel({
   options: o,
 }: Pick<Brain, 'options'>): string | null {
@@ -337,6 +345,8 @@ export function brainModel({
       return o.model;
     case 'opencode':
       return o.opencodeModel;
+    case 'codex':
+      return o.codexModel ?? null;
   }
 }
 
@@ -429,10 +439,11 @@ export const isBookJob = (j: Pick<BrainJob, 'kind' | 'background'>) =>
 /** OpenCode session titles of the brain's headless jobs start with this, so the terminal never takes one for its own. */
 export const BRAIN_JOB_TITLE = 'Shellie brain job';
 
-/** A question for the brain's read-only ask skill: the `/ask` command on Claude Code, plain text on OpenCode (a `/` message is not reliably run there). */
+/** A question for the brain's read-only ask skill: the `/ask` command on Claude Code and Codex (Shellie hands the skill over as text), plain text on OpenCode (a `/` message is not reliably run there). */
 export function askPrompt(agent: BrainAgent, q: string): string {
   switch (agent) {
     case 'claude':
+    case 'codex':
       return `/ask ${q}`;
     case 'opencode':
       return `Load the ask skill and answer from this brain, reading only: ${q}`;

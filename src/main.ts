@@ -4,8 +4,9 @@ import { buildOfRecords, practisedRecords } from './main/budget/buildSessions';
 import {
   brainModels,
   claudeWorkModel,
+  codexWorkModel,
   opencodeWorkModel,
-  workModel,
+  paidWorkModel,
 } from './shared/brainWork';
 import { limitRows } from './main/budget/limits';
 import { usedOf } from './shared/dayLimit';
@@ -193,7 +194,6 @@ import { createBotHandlers } from './main/bots/botHandlers';
 import { memberCache } from './main/bots/fix/team';
 import { createDraftStore } from './main/bots/ask/draftStore';
 import { botLimit, botModelPriced } from './main/bots/limit';
-import { brainModelString } from './shared/agentModel';
 import { secondOf } from './main/brain/second';
 import {
   botAgentOf,
@@ -215,7 +215,7 @@ import { createDreamHandlers } from './main/dreams/dreamHandlers';
 import type { DreamCallDeps } from './main/dreams/dreamRun';
 import { limitChecks } from './main/dreams/limit';
 import { pinnedWays } from './main/dreams/ruleWays';
-import type { DreamsWith } from './shared/dreams';
+import { dreamModelOf, type DreamsWith } from './shared/dreams';
 import { opencodeModelList } from './main/dreams/models';
 import { commitJobOutput, discardJobOutput } from './main/brain/jobOutput';
 import { OUTSIDE_EDIT_MESSAGE } from './main/brain/brainCommits';
@@ -1695,7 +1695,7 @@ async function boot(): Promise<void> {
         b && {
           brainId: b.id,
           brainName: b.name,
-          model: brainModelString(b.options),
+          ...dreamModelOf(b.options),
           limit: brainLimitOf(b.options),
         }
       );
@@ -2057,6 +2057,12 @@ async function boot(): Promise<void> {
         connections.find(brains.get(id)?.connectionId ?? null)?.user ??
         'Shellie',
     });
+    /** Codex as runs without a person use it: bots, and the jobs and questions of a brain. */
+    const codexOfRuns = codexHere({
+      home: codexDir,
+      probe: () => probeAgent(platform, runProbe, 'codex'),
+      now: Date.now,
+    });
     // What a job and a question from a task share: how the brain's agent is run, and when it may not be.
     const brainRunDeps = {
       platform,
@@ -2074,6 +2080,11 @@ async function boot(): Promise<void> {
       opencodeModel: (id, work) => {
         const b = brains.get(id);
         return b ? opencodeWorkModel(b.options, work) : null;
+      },
+      codex: codexOfRuns,
+      codexModel: (id, work) => {
+        const b = brains.get(id);
+        return b ? codexWorkModel(b.options, work) : null;
       },
       // A brain that is gone is ready: its job fails on the folder, as before. Skills newer than this Shellie (a
       // colleague's update, or an older Shellie installed again) stop the jobs.
@@ -2124,7 +2135,7 @@ async function boot(): Promise<void> {
       asleep: (id) => brains.get(id)?.archived ?? true,
       budgetStops: (id, work) => {
         const b = brains.get(id);
-        return b ? budgetStops(workModel(b.options, work)) : null;
+        return b ? budgetStops(paidWorkModel(b.options, work)) : null;
       },
       outOfUsage: () => budget.passNow(),
       second: (id, work) => {
@@ -2472,11 +2483,6 @@ async function boot(): Promise<void> {
       now: Date.now,
     });
     const botUsage = botUse.usage;
-    const codexOfBots = codexHere({
-      home: codexDir,
-      probe: () => probeAgent(platform, runProbe, 'codex'),
-      now: Date.now,
-    });
     /** One real call of an agent's model, for a bot's or a brain's choice. */
     const testAgentModel = (model: string, project: string) => {
       const folder = path.join(botsDirOf(userData), project, 'test');
@@ -2491,7 +2497,7 @@ async function boot(): Promise<void> {
           );
         case 'codex':
           return testCodexBot(
-            { platform, run, codex: codexOfBots },
+            { platform, run, codex: codexOfRuns },
             codexModelOf(model)!,
             folder,
           );
@@ -3662,7 +3668,7 @@ async function boot(): Promise<void> {
         git,
         platform,
         run: agents.run,
-        codex: codexOfBots,
+        codex: codexOfRuns,
         reader: openCodeLater,
         trackers: botTrackers,
         teamMembers: botTeamMembers,

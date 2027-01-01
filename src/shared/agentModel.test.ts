@@ -26,8 +26,8 @@ describe('a Codex model of a bot', () => {
     expect(codexModelOf('openai/gpt-6')).toBeNull();
     expect(codexModelOf(null)).toBeNull();
   });
-  it('is not one a brain can take yet', () => {
-    expect(brainAgentOf(model)).toBeNull();
+  it('is one a brain can take', () => {
+    expect(brainAgentOf(model)).toBe('codex');
     expect(brainAgentOf('claude-code:opus')).toBe('claude');
     expect(brainAgentOf('zai/glm-5')).toBe('opencode');
     expect(brainAgentOf('claude-code:nope')).toBeNull();
@@ -50,6 +50,22 @@ describe('brainModelString', () => {
         opencodeModel: 'zai/glm-5',
       }),
     ).toBe('zai/glm-5');
+  });
+
+  it('names Codex and its model, and is null without one', () => {
+    const on = (codexModel?: string) =>
+      brainModelString({
+        agent: 'codex',
+        model: 'opus',
+        opencodeModel: 'zai/glm-5',
+        codexModel,
+      });
+    expect(on('gpt-6.3-astra')).toBe('codex:gpt-6.3-astra');
+    expect(on()).toBeNull();
+    // What is no name never reaches a command line.
+    expect(on('x y')).toBeNull();
+    expect(brainAgentOf('codex:gpt-6.3-astra')).toBe('codex');
+    expect(brainAgentOf('codex:x y')).toBeNull();
   });
 
   it('is null while the brain is on an agent only a newer Shellie knows', () => {

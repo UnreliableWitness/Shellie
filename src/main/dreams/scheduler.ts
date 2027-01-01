@@ -288,6 +288,7 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
     const base: ReadyInput = {
       settings: s,
       model,
+      held: d.dreamsWith(project)?.held,
       models: listedNow ?? (model === null ? null : [model]),
       idleSeconds: d.idleSeconds(),
       onBattery: d.onBattery(),
@@ -820,6 +821,7 @@ export function startDreamScheduler(d: DreamSchedulerDeps) {
       const pick = nextDream({
         settings: s,
         model,
+        held: d.dreamsWith(project)?.held,
         models: model === null ? [] : [model],
         idleSeconds: Infinity,
         onBattery: false,

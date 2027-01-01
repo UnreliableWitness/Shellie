@@ -181,6 +181,10 @@ describe('nowLine and waitLine', () => {
     ['limit', "Waiting: the brain has too little of today's limit left"],
     ['model-missing', `${MODEL} is not available in OpenCode`],
     ['nothing-ready', 'Nothing new to dream about'],
+    [
+      'codex',
+      'Dreams cannot run on Codex yet. Give this brain a second model on Claude Code or OpenCode, and they go on.',
+    ],
     ['running-elsewhere', 'Another project is dreaming'],
   ] as const)('%s', (waiting, line) => {
     expect(nowLine(viewOf({ waiting }), NOW)).toBe(line);

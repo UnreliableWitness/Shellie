@@ -7,6 +7,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { botAgentOf, claudeModelOf } from '../../shared/agentModel';
+import { DREAMS_NOT_ON_CODEX } from '../../shared/dreams';
 import {
   claudeLineOf,
   claudeRunOf,
@@ -146,8 +147,20 @@ async function dreamProcess(
  * Throws `DreamStopped` when `signal` aborted (after giving the process `RUN_GRACE_MS` to end), `DreamFailed` with a
  * fixed phrase for any other failure of the run.
  */
-export const dreamCall = (d: DreamCallDeps, o: DreamCall): Promise<string[]> =>
-  botAgentOf(o.model) === 'claude' ? claudeCall(d, o) : opencodeCall(d, o);
+export async function dreamCall(
+  d: DreamCallDeps,
+  o: DreamCall,
+): Promise<string[]> {
+  const agent = botAgentOf(o.model);
+  switch (agent) {
+    case 'claude':
+      return claudeCall(d, o);
+    case 'opencode':
+      return opencodeCall(d, o);
+    case 'codex':
+      throw new DreamFailed(DREAMS_NOT_ON_CODEX);
+  }
+}
 
 /** On OpenCode: its environment is applied last, as spawning spreads process.env, then the env given, then the command's own. */
 async function opencodeCall(d: DreamCallDeps, o: DreamCall): Promise<string[]> {

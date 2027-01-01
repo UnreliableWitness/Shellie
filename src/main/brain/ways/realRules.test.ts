@@ -1,3 +1,4 @@
+import { noCodexDeps } from '../../test-helpers/codex';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -252,6 +253,7 @@ async function look(name: string): Promise<Seen> {
         model: () => (isBrainModel(MODEL) ? MODEL : 'sonnet'),
         agent: () => 'claude',
         opencodeModel: () => null,
+        ...noCodexDeps,
         ready: () => true,
         onChange: () => undefined,
         commit: (_id, _message, j) => hooks.commit(j),

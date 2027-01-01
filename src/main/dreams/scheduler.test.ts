@@ -426,6 +426,24 @@ describe('the dream scheduler', () => {
     expect(ask).not.toHaveBeenCalled();
   });
 
+  it('starts nothing for a brain on Codex, and says so, until a second model is there', async () => {
+    let held = true;
+    start({
+      dreamsWith: () =>
+        held
+          ? { ...dreamsWith(null), held: 'codex' as const }
+          : dreamsWith('claude-code:opus'),
+    });
+    await tick();
+    expect(scheduler!.status(P).wait).toBe('codex');
+    expect(await scheduler!.dreamNow(REPO.id)).toEqual({ wait: 'codex' });
+    expect(ask).not.toHaveBeenCalled();
+    expect(fake.calls).toEqual([]);
+    held = false;
+    await tick();
+    expect(fake.calls).toMatchObject([{ model: 'claude-code:opus' }]);
+  });
+
   it('says the model is missing before it says the owner is active, for a list it already knows', async () => {
     const list = listOf(async () => ['other/model']);
     await list.get();

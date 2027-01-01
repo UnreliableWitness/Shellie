@@ -1,3 +1,4 @@
+import { noCodexDeps } from '../test-helpers/codex';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -324,6 +325,7 @@ describe.skipIf(!BIN)('the OpenCode of this computer', () => {
         model: () => 'sonnet',
         agent: () => 'opencode',
         opencodeModel: () => 'lab/gpt-5',
+        ...noCodexDeps,
         ready: () => true,
         onChange: () => undefined,
         commit: async () => undefined,

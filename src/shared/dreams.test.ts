@@ -23,7 +23,9 @@ import {
   type DreamingSettings,
   type DreamsWith,
   isTaken,
+  dreamModelOf,
 } from './dreams';
+import { BrainOptionsSchema } from './brain';
 import { AppSettingsSchema } from './usage';
 
 const ready = (over: Partial<DreamingSettings> = {}): DreamingSettings => ({
@@ -652,5 +654,28 @@ describe('linkNotes', () => {
       'b is a link to c. Allow c instead.',
       'Links it changed were put back: a.md. A dream changes the file a link leads to, never the link.',
     ]);
+  });
+});
+
+describe('what a brain dreams with', () => {
+  const on = (o: object) => dreamModelOf(BrainOptionsSchema.parse(o));
+  const CODEX = { agent: 'codex', codexModel: 'gpt-6.3-astra' };
+  it('is its own model on Claude Code and OpenCode, whatever the second is', () => {
+    const secondModel = 'codex:gpt-5.6-luna';
+    expect(on({ secondModel })).toEqual({ model: 'claude-code:sonnet' });
+    expect(on({ agent: 'opencode', opencodeModel: 'zai/glm-5' })).toEqual({
+      model: 'zai/glm-5',
+    });
+    expect(on({ agent: 'opencode' })).toEqual({ model: null });
+    expect(on({ agent: 'codex-next' })).toEqual({ model: null });
+  });
+  it('is the second model for a brain on Codex, when that is another agent’s', () => {
+    for (const secondModel of ['claude-code:opus', 'zai/glm-5'])
+      expect(on({ ...CODEX, secondModel })).toEqual({ model: secondModel });
+    for (const secondModel of [undefined, 'codex:gpt-5.6-luna', 'x y'])
+      expect(on({ ...CODEX, secondModel })).toEqual({
+        model: null,
+        held: 'codex',
+      });
   });
 });

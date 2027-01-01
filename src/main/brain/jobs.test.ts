@@ -1,3 +1,4 @@
+import { noCodexDeps } from '../test-helpers/codex';
 import { rulesIn } from '../test-helpers/opencodeRules';
 import { CLAUDE_UNATTENDED } from '../agents/claudeUnattended';
 import { existsSync } from 'node:fs';
@@ -80,6 +81,7 @@ function runner(over: Partial<BrainJobDeps> = {}) {
         contexts.push(context);
         return { command: 'claude', args: flags ?? [], env: {} };
       },
+      codexCommand: noCodexDeps.codexCommand,
       opencodeCommand: (_b, args) => ({
         command: 'opencode',
         args: args ?? [],
@@ -97,6 +99,7 @@ function runner(over: Partial<BrainJobDeps> = {}) {
     model: () => 'sonnet',
     agent: () => 'claude',
     opencodeModel: () => null,
+    ...noCodexDeps,
     ready: () => true,
     onChange: () => undefined,
     commit: async (id, message) => {
