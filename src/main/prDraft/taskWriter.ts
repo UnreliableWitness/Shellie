@@ -14,8 +14,7 @@ import type { Command, Platform } from '../platform/Platform';
 import { denyRulesFor } from '../secrets/deny';
 import type { LeakMatcher } from '../secrets/LeakMatcher';
 import type { GitClient } from '../services/GitClient';
-import { personRules } from '../agents/opencodePerson';
-import { unattendedEnv } from '../agents/opencodeUnattended';
+import { prepareOpencodeRun } from '../agents/opencodeRun';
 import {
   prOpencodeArgs,
   prOpencodeEnv,
@@ -35,7 +34,6 @@ import type { Turn } from '../sessions/sessionDigest';
 import { prHeading } from '../tasks/taskPulls';
 import type { SettingsStore } from '../usage/SettingsStore';
 import { telemetryEnv } from '../usage/telemetryEnv';
-import { pluginRefusal } from '../bots/implement/opencodePlugins';
 import { denyRulesIn } from '../agents/claudeUnattended';
 import { withSettingsFile } from '../brain/jobs';
 import { askTab } from './askTab';
@@ -184,17 +182,13 @@ export function createTaskWriter(d: TaskWriterDeps) {
       return { error: 'Skipped', reason: 'skipped', agent: null };
     try {
       // Only when Claude Code was not found.
-      const refusal = await pluginRefusal(
-        w.worktreePath,
-        'install Claude Code, or write the text yourself',
-      );
-      if (refusal) throw new Error(refusal);
-      const person = await personRules(
+      const { person } = await prepareOpencodeRun(
         { platform: d.platform, run: d.runAgent },
         {
           cwd: w.worktreePath,
-          env: unattendedEnv(w.worktreePath),
           signal,
+          pluginHint: 'install Claude Code, or write the text yourself',
+          guarded: false,
         },
       );
       const out = await d.runAgent(

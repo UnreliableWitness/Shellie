@@ -57,9 +57,9 @@ import { samePath } from '../paths';
 import { configFlags, type GitClient } from '../services/GitClient';
 import { GIT_TOUCHED, isOwnWorktree } from '../services/gitFiles';
 import { changedLinks, removeLinks } from '../services/links';
-import { personRules, SettingsRefusal } from '../agents/opencodePerson';
-import { unattendedEnv } from '../agents/opencodeUnattended';
-import { guardedRun, UnguardedRun } from '../agents/opencodeWriteGuard';
+import { SettingsRefusal } from '../agents/opencodePerson';
+import { prepareOpencodeRun } from '../agents/opencodeRun';
+import { UnguardedRun } from '../agents/opencodeWriteGuard';
 import { programMissing, timedOut, type runWithInput } from '../agents/run';
 import type { DreamStore } from './DreamStore';
 import { DREAM_READ_TIMEOUT_MS, proposalDiff, proposalFile } from './dreamDiff';
@@ -1442,9 +1442,12 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
       let stdout: string;
       try {
         const base = cmd.env ?? {};
-        const person = await personRules(d, {
+        // The folder is new: no plugin can be in it.
+        const { person, run } = await prepareOpencodeRun(d, {
           cwd,
-          env: unattendedEnv(cwd, base),
+          baseEnv: base,
+          guarded: true,
+          skipPlugins: true,
         });
         const env = dreamEnv(base, {
           person,
@@ -1452,7 +1455,7 @@ export function createDreamHandlers(d: DreamHandlerDeps): DreamApi {
           worktree: cwd,
           dataDir,
         });
-        stdout = await guardedRun(d.run)(
+        stdout = await run(
           { ...cmd, env },
           {
             cwd,

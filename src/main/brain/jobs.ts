@@ -54,14 +54,10 @@ import {
   PERSON_SETTINGS,
 } from '../agents/claudeUnattended';
 import type { FolderRules } from '../agents/folderRules';
-import { pluginRefusal } from '../bots/implement/opencodePlugins';
 import { AS_AGENT, rulesOf, unattendedEnv } from '../agents/opencodeUnattended';
-import {
-  closedIn,
-  personRules,
-  SettingsRefusal,
-} from '../agents/opencodePerson';
-import { guardedRun, UnguardedRun } from '../agents/opencodeWriteGuard';
+import { closedIn, SettingsRefusal } from '../agents/opencodePerson';
+import { PluginRefusal, prepareOpencodeRun } from '../agents/opencodeRun';
+import { UnguardedRun } from '../agents/opencodeWriteGuard';
 import { jobSubject } from './brainCommits';
 import { brainJobReason } from './jobReason';
 import {
@@ -180,7 +176,12 @@ export function opencodeTerminalEnv(
  * error (an ExitError's), so `brainJobReason` can read OpenCode's later error events too.
  */
 export function opencodeFailure(e: unknown): Error {
-  if (e instanceof UnguardedRun || e instanceof SettingsRefusal) return e;
+  if (
+    e instanceof UnguardedRun ||
+    e instanceof SettingsRefusal ||
+    e instanceof PluginRefusal
+  )
+    return e;
   const code = (e as NodeJS.ErrnoException).code;
   const exit = e instanceof ExitError ? e : null;
   const failure = (message: string) =>
@@ -1145,15 +1146,16 @@ export class BrainJobRunner {
           opencodeModelArg(job.instead?.by ?? job.model) ??
           d.opencodeModel(brainId, work);
         if (model) job.ranOn = model;
-        const refusal = await pluginRefusal(dir);
-        if (refusal) throw new Error(refusal);
-        // Rights of its own are to read only.
-        const run = ownRights ? d.run : guardedRun(d.run);
-        const jobEnv = unattendedEnv(dir, env);
-        const person = await personRules(d, {
-          cwd: dir,
+        const {
           env: jobEnv,
+          person,
+          run,
+        } = await prepareOpencodeRun(d, {
+          cwd: dir,
+          baseEnv: env,
           signal,
+          // Rights of its own are to read only.
+          guarded: !ownRights,
         }).catch((e: unknown) => {
           throw opencodeFailure(e);
         });

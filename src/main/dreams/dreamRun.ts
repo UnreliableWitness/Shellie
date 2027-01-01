@@ -15,9 +15,8 @@ import {
 } from '../agents/claudeOutput';
 import { opencodeResultWithSession } from '../brain/opencodeResult';
 import type { Platform } from '../platform/Platform';
-import { personRules, SettingsRefusal } from '../agents/opencodePerson';
-import { unattendedEnv } from '../agents/opencodeUnattended';
-import { guardedRun } from '../agents/opencodeWriteGuard';
+import { SettingsRefusal } from '../agents/opencodePerson';
+import { PluginRefusal, prepareOpencodeRun } from '../agents/opencodeRun';
 import { programMissing, type runWithInput } from '../agents/run';
 import {
   CLAUDE_DREAM_ENV,
@@ -29,7 +28,6 @@ import {
 } from './claudeDream';
 import type { TaskSessions } from './material';
 import { dreamArgs, dreamEnv, otherModels } from './opencodeDream';
-import { pluginRefusal } from '../bots/implement/opencodePlugins';
 import {
   abortable,
   RUN_GRACE_MS,
@@ -152,20 +150,22 @@ export const dreamCall = (d: DreamCallDeps, o: DreamCall): Promise<string[]> =>
 
 /** On OpenCode: its environment is applied last, as spawning spreads process.env, then the env given, then the command's own. */
 async function opencodeCall(d: DreamCallDeps, o: DreamCall): Promise<string[]> {
-  const refusal = await pluginRefusal(o.worktree);
-  if (refusal) throw new DreamFailed(refusal);
   const cmd = d.platform.opencodeCommand(
     undefined,
     dreamArgs(o.model, o.what, o.project),
   );
   let env: Record<string, string>;
+  let run: typeof runWithInput;
   try {
     const base = cmd.env ?? {};
-    const person = await personRules(d, {
+    const prepared = await prepareOpencodeRun(d, {
       cwd: o.worktree,
-      env: unattendedEnv(o.worktree, base),
+      baseEnv: base,
       signal: o.signal,
+      guarded: true,
     });
+    const { person } = prepared;
+    run = prepared.run;
     env = dreamEnv(base, {
       person,
       model: o.model,
@@ -178,18 +178,14 @@ async function opencodeCall(d: DreamCallDeps, o: DreamCall): Promise<string[]> {
       ...(o.brainPagesOnly ? { brainPagesOnly: true } : {}),
     });
   } catch (e) {
+    // Said as it is, also when stopped.
+    if (e instanceof PluginRefusal) throw new DreamFailed(e.message);
     if (o.signal.aborted) throw new DreamStopped();
     if (e instanceof SettingsRefusal || programMissing(e))
       throw new DreamFailed(runReason(e, o.timeoutMs, 'OpenCode'));
     throw e;
   }
-  const stdout = await dreamProcess(
-    { ...d, run: guardedRun(d.run) },
-    cmd,
-    env,
-    'OpenCode',
-    o,
-  );
+  const stdout = await dreamProcess({ ...d, run }, cmd, env, 'OpenCode', o);
   const session = sessionOf(stdout);
   return otherModels(session ? await d.sessionModels(session) : [], o.model);
 }
