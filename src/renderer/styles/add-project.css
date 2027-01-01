@@ -372,6 +372,16 @@
 .set-up-step > .grow {
   flex: 1 1 220px;
 }
+.set-up-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+/* Three buttons: a line of their own, under the words (past the badge and its gap). */
+.set-up-acts-under {
+  flex-basis: 100%;
+  padding-left: 32px;
+}
 .set-up-step progress {
   width: 120px;
   height: 4px;

@@ -126,6 +126,7 @@ The values at the top of these pages have a fixed form. You can write freely in 
 | A part says **Needs fixing** | Someone edited its page by hand and it no longer fits the form. The part says what is wrong. Open its page and correct it. |
 | Saving is refused because the page changed | A colleague saved at the same time. Load it again: your changes are put on top. |
 | "This brain's skills are older than this view needs." | Press **Update skills**. |
+| A download failed because nobody made a commit yet | Press **Make the first commit**. Shellie adds a `README.md` with the project's name and downloads the part. |
 | A download failed | Press **Try again**, or leave the part out on this computer. |
 | "… needs …" with a file name | The file is not in git. Ask a colleague for it in a safe way, then choose it here. |
 

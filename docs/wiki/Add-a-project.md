@@ -123,6 +123,7 @@ Azure DevOps projects take a different path, in separate steps.
 | An organization's repositories are missing | The organization may have to approve Shellie, or it wants your company sign-in. See [Connections and sign-in](Connections-and-sign-in#when-your-organization-blocks-shellie). |
 | A warning that your account may only read | You can add the repository, but you cannot push to it. Ask its owner for write access. |
 | A note that issues are off | The repository has no issues on GitHub. Start tasks with your own text, or turn issues on in the repository's settings on GitHub. |
+| **… is still empty** | The repository has no commit yet. Press **Make the first commit**: Shellie adds a `README.md` with the project's name, sends it with your sign-in and goes on. If the server refuses it, Shellie says how to do it in the browser. Then press **Try again**. |
 | A download fails | Press **Try again**. If you have a clone, choose **Use a folder I have**. |
 | The check for your team's project takes long | Press **Add it without looking**. |
 

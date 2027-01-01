@@ -75,6 +75,7 @@ function setup(
   ownRepositories?: ProjectHandlerDeps['ownRepositories'],
 ) {
   const asked: { connectionId: string; items: FetchItem[] }[] = [];
+  const first: { connectionId: string; item: FetchItem }[] = [];
   const cancelled: string[][] = [];
   const kept: { connectionId: string; item: FetchItem; repoId: string }[] = [];
   const reported: [string, boolean | undefined][] = [];
@@ -86,6 +87,9 @@ function setup(
     queue: {
       fetch: async (connectionId, items) => {
         asked.push({ connectionId, items });
+      },
+      firstCommit: async (connectionId, item) => {
+        first.push({ connectionId, item });
       },
       keep: async (connectionId, item, repoId) => {
         kept.push({ connectionId, item, repoId });
@@ -120,12 +124,42 @@ function setup(
   return {
     handlers,
     asked,
+    first,
     cancelled,
     kept,
     reported,
     keep: (r: ProjectReport | null) => (keptNow = r),
   };
 }
+
+describe('project:firstCommit', () => {
+  const ADDRESS = 'https://github.com/acme/api.git';
+  const IDENTITY = 'github.com/acme/api';
+
+  it('takes the address and the branch from the page', async () => {
+    const t = setup(brain({ 'shellie-repo-api.md': page(ADDRESS, 'develop') }));
+    await t.handlers['project:firstCommit']('a', IDENTITY);
+    expect(t.first).toEqual([
+      {
+        connectionId: 'a',
+        item: {
+          identity: IDENTITY,
+          address: ADDRESS,
+          defaultBranch: 'develop',
+        },
+      },
+    ]);
+    expect(t.asked).toEqual([]);
+  });
+
+  it('refuses a repository no page names', async () => {
+    const t = setup(brain({}));
+    await expect(
+      t.handlers['project:firstCommit']('a', IDENTITY),
+    ).rejects.toThrow('no page');
+    expect(t.first).toEqual([]);
+  });
+});
 
 describe('project:chooseLocalFile', () => {
   function choosing(o: { copy?: string[]; pick?: string | null } = {}) {

@@ -39,7 +39,7 @@ export type FetchProgress = {
   megabytes?: number;
 };
 
-type FetchFailure =
+export type FetchFailure =
   | 'cancelled'
   | 'unauthorized'
   | 'not-found'
@@ -92,7 +92,7 @@ function progressOf(line: string): FetchProgress | null {
 }
 
 /** Git's text without anything that could be a secret: an address's user and password, and every token the secret scan knows. */
-function withoutSecrets(text: string): string {
+export function withoutSecrets(text: string): string {
   const out = text.replace(
     /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@'"]+@/gi,
     (_m, scheme: string) => scheme,
@@ -119,17 +119,8 @@ const fail = (reason: FetchFailure, message: string): FetchResult => ({
   message,
 });
 
-const emptyOf = (address: string): FetchResult => {
-  const name = address
-    .replace(/[\\/]+$/, '')
-    .split(/[\\/:]/)
-    .pop()!
-    .replace(/\.git$/i, '');
-  return fail(
-    'empty',
-    `${name} is empty. Push a first commit, then try again.`,
-  );
-};
+/** A clone without a commit. What can be done about it is the window's to say (`canMakeFirstCommit`). */
+const EMPTY = fail('empty', 'Nobody has made a commit in it yet.');
 
 /** Git said the branch asked for is not in the repository. */
 const isMissingBranch = (e: unknown): boolean =>
@@ -163,7 +154,7 @@ async function currentBranch(
 }
 
 /** Why the clone failed, in words for the person. */
-function failureOf(
+export function failureOf(
   e: unknown,
   o: {
     address: string;
@@ -242,7 +233,7 @@ function failureOf(
 }
 
 /** A new temporary folder's name for `folder`: `<folder>.fetching-<8 hex>`. */
-const tempFor = (folder: string): string =>
+export const tempFor = (folder: string): string =>
   `${folder}${FETCHING}${randomBytes(4).toString('hex')}`;
 
 /**
@@ -266,7 +257,7 @@ async function removeLeftovers(
 }
 
 /** Whether `folder` has the shape `repositoryFolder` gives: `…/workspaces/<project>/repos/<name>`. */
-const inProjectFolder = (folder: string): boolean => {
+export const inProjectFolder = (folder: string): boolean => {
   const repos = path.dirname(path.resolve(folder));
   return (
     path.basename(repos) === 'repos' &&
@@ -408,13 +399,13 @@ export async function fetchRepository(
       await removeTree(temp);
       temp = tempFor(o.folder);
       await clone('', temp);
-      if (await isEmpty(d.git, temp)) return emptyOf(o.address);
+      if (await isEmpty(d.git, temp)) return EMPTY;
       const used = await currentBranch(d.git, temp);
       if (!used) throw e;
       note = `The page names the branch ${o.defaultBranch}, which this repository does not have. Shellie used ${used}.`;
     }
     clearTimeout(stallTimer);
-    if (await isEmpty(d.git, temp)) return emptyOf(o.address);
+    if (await isEmpty(d.git, temp)) return EMPTY;
     if (o.signal.aborted) throw new GitAbortedError('cancelled');
     await renameWithRetry(temp, o.folder);
     temp = null;

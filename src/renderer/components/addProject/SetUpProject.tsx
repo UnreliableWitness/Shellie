@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { errorMessage } from '../../../shared/errors';
-import { isUnderWay } from '../../../shared/projectFetch';
+import {
+  FIRST_COMMIT_OFFER,
+  isStillEmpty,
+  isUnderWay,
+} from '../../../shared/projectFetch';
 import type { Connection } from '../../../shared/types';
 import { api } from '../../api';
 import { AGENT_LABELS } from '../../../shared/agents';
@@ -98,22 +102,29 @@ function Download({ connection, r }: { connection: Connection; r: Mine }) {
       everyone: false,
     });
   };
+  const making =
+    r.fetch?.state === 'fetching' && r.fetch.step === 'first-commit';
   if (!r.known) return <StepRow state="run" title={r.name} />;
   if (downloading(r))
     return (
       <StepRow
         state={r.fetch?.state === 'fetching' ? 'run' : 'wait'}
-        title={`Downloading ${r.name}`}
+        title={
+          making
+            ? `Making the first commit in ${r.name}`
+            : `Downloading ${r.name}`
+        }
         detail={
           <>
-            {r.fetch?.state === 'fetching' && (
+            {r.fetch?.state === 'fetching' && !making && (
               <progress
                 aria-label={`Downloading ${r.name}`}
                 max={100}
                 value={r.fetch.percent ?? 0}
               />
             )}
-            {error ?? progress(r)}
+            {error ??
+              (making ? 'Shellie downloads it after that.' : progress(r))}
           </>
         }
       >
@@ -132,35 +143,60 @@ function Download({ connection, r }: { connection: Connection; r: Mine }) {
         </button>
       </StepRow>
     );
+  const stillEmpty = isStillEmpty(r.fetch);
+  /** Shellie can try it; else the server did not take it, and the person does something first. */
+  const offered = r.fetch?.state === 'failed' && r.fetch.reason === 'empty';
   const why =
     error ??
     (r.fetch?.state === 'failed'
-      ? `${r.fetch.message.replace(/[.\s]*$/, '.')}${cutOff(r.fetch.reason) ? ' Trying again starts from the beginning.' : ''}`
+      ? `${r.fetch.message.replace(/[.\s]*$/, '.')}${cutOff(r.fetch.reason) ? ' Trying again starts from the beginning.' : ''}${offered ? ` ${FIRST_COMMIT_OFFER}` : ''}`
       : r.fetch?.state === 'cancelled'
         ? 'You stopped the download.'
         : 'It was not downloaded to this computer yet.');
   return (
-    <StepRow state="ask" title={`${r.name} is not here`} detail={why}>
-      <button
-        type="button"
-        className="btn"
-        disabled={busy}
-        onClick={() =>
-          void run(() =>
-            api().invoke('project:fetch', connection.id, [r.identity]),
-          )
-        }
+    <StepRow
+      state="ask"
+      title={stillEmpty ? `${r.name} is still empty` : `${r.name} is not here`}
+      detail={why}
+    >
+      <span
+        className={stillEmpty ? 'set-up-acts set-up-acts-under' : 'set-up-acts'}
       >
-        Try again
-      </button>
-      <button
-        type="button"
-        className="btn"
-        disabled={busy}
-        onClick={() => void run(useFolder)}
-      >
-        Use a folder I have
-      </button>
+        {stillEmpty && (
+          <button
+            type="button"
+            className={offered ? 'btn btn-primary' : 'btn'}
+            disabled={busy}
+            onClick={() =>
+              void run(() =>
+                api().invoke('project:firstCommit', connection.id, r.identity),
+              )
+            }
+          >
+            Make the first commit
+          </button>
+        )}
+        <button
+          type="button"
+          className={stillEmpty && !offered ? 'btn btn-primary' : 'btn'}
+          disabled={busy}
+          onClick={() =>
+            void run(() =>
+              api().invoke('project:fetch', connection.id, [r.identity]),
+            )
+          }
+        >
+          Try again
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={busy}
+          onClick={() => void run(useFolder)}
+        >
+          Use a folder I have
+        </button>
+      </span>
     </StepRow>
   );
 }
@@ -230,7 +266,7 @@ export function SetUpProject({ connection }: { connection: Connection }) {
       ? 'One thing needs you.'
       : lost.length > 0
         ? canStart
-          ? `${lost.length > 1 ? 'Some repositories are not here' : lost[0].fetch ? 'One download stopped' : 'One repository is not here'}. You can start with the ${arrived.length === 1 ? 'other' : 'others'}.`
+          ? `${lost.length > 1 ? 'Some repositories are not here' : isStillEmpty(lost[0].fetch) ? 'One repository is still empty' : lost[0].fetch ? 'One download stopped' : 'One repository is not here'}. You can start with the ${arrived.length === 1 ? 'other' : 'others'}.`
           : 'One thing needs you.'
         : canStart
           ? busy.length > 0

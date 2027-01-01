@@ -13,6 +13,7 @@ import path from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import type { FetchItem } from '../../shared/projectFetch';
 import type { FetchProgress, FetchResult } from './fetchRepository';
+import type { FirstCommitResult } from './firstCommit';
 import { FetchQueue, type FetchQueueDeps } from './FetchQueue';
 import { RemoteCache } from './remotes';
 
@@ -79,6 +80,10 @@ function setup(over: Partial<FetchQueueDeps> = {}, root = tempDir()) {
           }),
         );
       }),
+    // Tests that make a first commit pass their own.
+    firstCommit: async () => {
+      throw new Error('This test makes no first commit.');
+    },
     // Tests that keep pass their own.
     switchToManaged: async () => {
       throw new Error('This test does not keep.');
@@ -146,6 +151,83 @@ const pendingIn = (root: string) => {
     return null;
   }
 };
+
+describe('FetchQueue: the first commit', () => {
+  type Ask = Parameters<FetchQueueDeps['firstCommit']>[1];
+  const making = (result: FirstCommitResult, asked: Ask[] = []) =>
+    setup({
+      firstCommit: async (_id, o) => {
+        asked.push(o);
+        return result;
+      },
+    });
+
+  it('makes it, then downloads the branch it made and registers it', async () => {
+    const asked: Ask[] = [];
+    const t = making({ ok: true, branch: 'main' }, asked);
+    await t.queue.start();
+    await t.queue.firstCommit('a', { ...item('one'), defaultBranch: '' });
+    await until(() => expect(t.calls).toHaveLength(1));
+    expect(asked[0]).toMatchObject({
+      address: 'https://github.com/acme/one.git',
+      project: 'Project a',
+      branch: '',
+      folder: t.calls[0].folder,
+    });
+    expect(t.calls[0].defaultBranch).toBe('main');
+    t.calls[0].finish({ ok: true });
+    await until(() =>
+      expect(t.queue.states('a')).toEqual({
+        'github.com/acme/one': { state: 'done', repoId: 'repo-1' },
+      }),
+    );
+    expect(t.events.map(([n, p]) => [n, p.outcome])).toEqual([
+      ['project.firstCommit', 'made'],
+      ['project.fetch', 'ok'],
+    ]);
+  });
+
+  it('downloads what somebody else pushed meanwhile', async () => {
+    const t = making({ ok: true, branch: null });
+    await t.queue.start();
+    await t.queue.firstCommit('a', item('one'));
+    await until(() => expect(t.calls).toHaveLength(1));
+    expect(t.calls[0].defaultBranch).toBe('main');
+    expect(t.events[0][1].outcome).toBe('not-empty');
+  });
+
+  it('a refusal is what the row says, and nothing is downloaded', async () => {
+    const t = making({ ok: false, reason: 'no-first-commit', message: 'No.' });
+    await t.queue.start();
+    await t.queue.firstCommit('a', item('one'));
+    await until(() =>
+      expect(t.queue.states('a')['github.com/acme/one']).toEqual({
+        state: 'failed',
+        reason: 'no-first-commit',
+        message: 'No.',
+      }),
+    );
+    expect(t.calls).toEqual([]);
+  });
+
+  it('says that it makes it, and a restart only downloads', async () => {
+    const t = setup({ firstCommit: () => new Promise(() => undefined) });
+    await t.queue.start();
+    await t.queue.firstCommit('a', item('one'));
+    await until(() =>
+      expect(t.queue.states('a')['github.com/acme/one']).toMatchObject({
+        state: 'fetching',
+        step: 'first-commit',
+      }),
+    );
+    await until(() =>
+      expect(pendingIn(t.root)).toEqual(['github.com/acme/one']),
+    );
+    const next = setup({}, t.root);
+    await next.queue.start();
+    await until(() => expect(next.calls).toHaveLength(1));
+  });
+});
 
 describe('FetchQueue', () => {
   it('projectFolder is the project folder repos/ uses, made on disk', async () => {

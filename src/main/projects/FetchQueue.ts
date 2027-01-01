@@ -30,6 +30,7 @@ import {
 import { pathExists, removeTree, writeJsonAtomic } from '../fsRetry';
 import { samePath } from '../paths';
 import type { FetchProgress, FetchResult } from './fetchRepository';
+import type { FirstCommitResult } from './firstCommit';
 import {
   isInsideWorkspaces,
   projectSlug,
@@ -55,6 +56,17 @@ export type FetchQueueDeps = {
       onProgress: (p: FetchProgress) => void;
     },
   ) => Promise<FetchResult>;
+  /** `makeFirstCommit` with the sign-in of connection `connectionId`. */
+  firstCommit: (
+    connectionId: string,
+    o: {
+      address: string;
+      folder: string;
+      project: string;
+      branch: string;
+      signal: AbortSignal;
+    },
+  ) => Promise<FirstCommitResult>;
   /** `RepoRegistry.addManaged`. */
   addManaged: (
     folder: string,
@@ -110,6 +122,8 @@ type QueueFile = z.infer<typeof FileSchema>;
 
 type Entry = Pending & {
   state: FetchState;
+  /** It gets its first commit before it is fetched. Not kept in the file: only a click makes one. */
+  firstCommit?: boolean;
   stop?: AbortController;
   /** Its connection was forgotten: it is never registered. */
   forgotten?: boolean;
@@ -206,6 +220,18 @@ export class FetchQueue {
   fetch(connectionId: string, items: FetchItem[]): Promise<void> {
     return this.locked(async () => {
       await this.add(connectionId, items);
+      this.save();
+      this.pump();
+    });
+  }
+
+  /**
+   * "Make the first commit": the repository gets one when it is still empty (`makeFirstCommit`), then is fetched as
+   * usual.
+   */
+  firstCommit(connectionId: string, it: FetchItem): Promise<void> {
+    return this.locked(async () => {
+      await this.add(connectionId, [{ ...it, firstCommit: true }]);
       this.save();
       this.pump();
     });
@@ -437,7 +463,11 @@ export class FetchQueue {
 
   private async add(
     connectionId: string,
-    items: (FetchItem & { folder?: string; keeps?: string })[],
+    items: (FetchItem & {
+      folder?: string;
+      keeps?: string;
+      firstCommit?: boolean;
+    })[],
   ): Promise<void> {
     const here = await this.here(connectionId);
     const project = await this.projectOf(connectionId);
@@ -453,6 +483,7 @@ export class FetchQueue {
         folder: '',
         ...(it.keeps && { keeps: it.keeps }),
         ...(it.asksFirst && { asksFirst: true }),
+        ...(it.firstCommit && { firstCommit: true }),
         state: { state: 'waiting' },
       };
       // A keep fetches a copy of a repository that is here, on purpose; one whose record already uses the copy (the
@@ -560,7 +591,11 @@ export class FetchQueue {
   private begin(e: Entry): void {
     const stop = new AbortController();
     e.stop = stop;
-    e.state = { state: 'fetching', step: 'connecting', percent: null };
+    e.state = {
+      state: 'fetching',
+      step: e.firstCommit ? 'first-commit' : 'connecting',
+      percent: null,
+    };
     this.d.changed(e.connectionId);
     const run = this.run(e, stop.signal)
       .catch((err: unknown) => {
@@ -613,11 +648,40 @@ export class FetchQueue {
         return;
       }
     }
+    let branch = e.defaultBranch;
+    if (e.firstCommit) {
+      const made = await this.d
+        .firstCommit(e.connectionId, {
+          address: e.address,
+          folder: e.folder,
+          project: this.d.projectName(e.connectionId) ?? '',
+          branch,
+          signal,
+        })
+        .catch((err: unknown): FirstCommitResult => ({
+          ok: false,
+          reason: 'failed',
+          message: errorMessage(err),
+        }));
+      if (this.stopping) return;
+      this.d.event('project.firstCommit', {
+        outcome: !made.ok ? made.reason : made.branch ? 'made' : 'not-empty',
+      });
+      if (!made.ok) {
+        e.state =
+          made.reason === 'cancelled'
+            ? { state: 'cancelled' }
+            : failed(made.message, made.reason);
+        return;
+      }
+      // By its name: the server's own default branch may be another one.
+      if (made.branch) branch = made.branch;
+    }
     const result = await this.d
       .fetch(e.connectionId, {
         address: e.address,
         folder: e.folder,
-        defaultBranch: e.defaultBranch,
+        defaultBranch: branch,
         signal,
         onProgress: (p) => this.progress(e, p),
       })

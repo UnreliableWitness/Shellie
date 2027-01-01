@@ -86,7 +86,8 @@ shows it, as after a join. When all is done the page goes to Home by itself.
 - **Something fails:** the line says what and offers "Try again". What was done stays. A project without its brain gets
   the offer that Home has; a failed download has Try again on Home as well.
 - **An empty repository** has nothing to work on yet. The download has to notice that itself (git reports success). The
-  project is added all the same and the line says "kwito is empty. Push a first commit, then try again."
+  project is added all the same, and the line says "kwito is still empty" with "Make the first commit": Shellie then makes
+  one with a README and goes on (since 2027-01-01, see `2027-01-01-first-commit-design.md`).
 
 **The commands wait for a yes.** The repository was never on this computer, so nobody has seen what it runs. When the
 download is in, the page (and the Needs you list, for who has left) says it:
