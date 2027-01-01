@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { agentSetupReason, jobReasonWords } from './brainJobReason';
+import {
+  agentSetupReason,
+  jobReasonWords,
+  reasonSentence,
+  type BrainJobReason,
+} from './brainJobReason';
 import type { SetupReport } from './setup';
 
 describe('jobReasonWords', () => {
@@ -45,6 +50,33 @@ describe('jobReasonWords', () => {
       fixes: [],
       details: true,
     });
+  });
+
+  it('has words for Codex, and keeps the sentence that names the version it needs', () => {
+    const said = (reason: BrainJobReason, c = {}) =>
+      reasonSentence(reason, 'codex', c);
+    expect(said('not-signed-in')).toBe(
+      'Codex is not signed in on this computer.',
+    );
+    expect(said('not-installed')).toBe(
+      'Codex is not installed on this computer.',
+    );
+    expect(said('out-of-usage')).toBe(
+      'Codex has reached its usage limit. Try again later.',
+    );
+    expect(said('model-not-offered', { model: 'gpt-5.4' })).toBe(
+      'Codex on this computer does not offer gpt-5.4, which this job runs on.',
+    );
+    const error =
+      'This needs Codex 0.180.0 or later, and this computer has 0.170.0.';
+    expect(said('not-installed', { error })).toBe(error);
+    // That sentence is about this computer only.
+    expect(said('not-installed', { error, elsewhere: true })).toBe(
+      'Codex was not installed on the computer that ran it.',
+    );
+    expect(
+      jobReasonWords({ reason: 'not-installed', agent: 'claude', error }).text,
+    ).toBe(error);
   });
 
   it('a model that is not offered is named, with where another is chosen', () => {

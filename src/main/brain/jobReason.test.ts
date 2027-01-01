@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { whyNoCodex } from '../../shared/agents';
 import { ExitError } from '../agents/run';
+import { BotCallFailed, BotWentQuiet } from '../bots/opencodeBot';
 import { brainJobReason } from './jobReason';
 import { opencodeFailure } from './jobs';
 
@@ -57,6 +59,14 @@ const result = (over: Record<string, unknown>) =>
     is_error: true,
     ...over,
   });
+
+/** How Codex 0.180.0 says that a plan or its credits are used up, beside its usage limit (its `protocol/src/error.rs`). */
+const USED_UP = [
+  'exceeded retry limit, last status: 429 Too Many Requests, request id: abc',
+  'Your workspace is out of credits. Add credits to continue.',
+  'You hit your spend cap set in your workspace. Increase your spend cap to continue.',
+  'Quota exceeded. Check your plan and billing details.',
+];
 
 describe('brainJobReason', () => {
   it('reads Claude Code not signed in from its result line', () => {
@@ -182,6 +192,43 @@ describe('brainJobReason', () => {
   it('reads a run that ran out of time', () => {
     expect(brainJobReason(new Error('timed out after 600 s'))).toBe(
       'timed-out',
+    );
+  });
+
+  it('reads why Codex could not do it', () => {
+    const of = (said: string) => brainJobReason(new BotCallFailed(said));
+    expect(of('Codex is not signed in on this computer')).toBe('not-signed-in');
+    for (const probe of [
+      { found: false, version: null, path: null },
+      { found: true, version: '0.170.0', path: '/bin/codex' },
+      { found: true, version: null, path: '/bin/codex' },
+    ])
+      expect(of(whyNoCodex(probe)!)).toBe('not-installed');
+    expect(of('Codex was not found')).toBe('not-installed');
+    expect(
+      of(
+        'Codex stopped: You’ve hit your usage limit. Upgrade to Pro or try again at 9:53 AM.',
+      ),
+    ).toBe('out-of-usage');
+    for (const said of USED_UP)
+      expect(of(`Codex stopped: ${said}`), said).toBe('out-of-usage');
+    // Only Shellie's own sentence says it: Codex can quote a 401 of something else.
+    expect(of('Codex stopped: unexpected status 403: req 401 abc')).toBe(
+      'other',
+    );
+    // Its words name the usage too, and nobody knows that it was that.
+    expect(brainJobReason(new BotWentQuiet('Codex'))).toBe('timed-out');
+    expect(of('timed out after 10 min')).toBe('timed-out');
+    for (const said of [
+      "Codex stopped: The 'gpt-5.4' model is not supported when using Codex with a ChatGPT account.",
+      'Codex stopped: The model `gpt-5-codex` does not exist or you do not have access to it.',
+      'Not a Codex model',
+    ])
+      expect(of(said)).toBe('model-not-offered');
+    expect(of('Codex could not reach OpenAI')).toBe('other');
+    // Another agent's words of the same kind stay what they were.
+    expect(brainJobReason(new Error(`OpenCode stopped (${USED_UP[3]})`))).toBe(
+      'other',
     );
   });
 

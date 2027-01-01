@@ -7,9 +7,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OUT_OF_USAGE } from '../brain/jobReason';
 import { BotCallFailed, BotWentQuiet } from '../bots/opencodeBot';
 import { CodexSessionReader } from '../budget/codexSessions';
-import { closedCodex, closedCodexArgs, TOOLS_TOKEN } from './closedCodex';
+import {
+  closedCodex,
+  closedCodexArgs,
+  namedSkills,
+  TOOLS_TOKEN,
+} from './closedCodex';
 import { setupReason } from '../bots/run/driver';
 import type { Tool } from './fileTools';
+import { judge, type FolderRules } from './folderRules';
 import { ExitError, type runWithInput } from './run';
 
 const url = 'http://127.0.0.1:5/mcp';
@@ -18,7 +24,66 @@ const SESSION = '01a2cb16-3ac8-7312-8596-c5f83793d95c';
 const pairs = (args: string[], flag: string) =>
   args.flatMap((a, i) => (args[i - 1] === flag ? [a] : []));
 
+describe('the skills that a prompt names', () => {
+  it('are switched off, each once, as Codex reads their names', () => {
+    expect(
+      namedSkills(
+        'Use $a-b, $a-b and ($my_plug:do), pay $5. $ x, $é, $$c, x$d',
+      ),
+    ).toEqual({
+      prompt: 'Use $a-b, $a-b and ($my_plug:do), pay $5. $ x, $é, $$c, x$d',
+      names: ['a-b', 'my_plug:do', '5', 'c', 'd'],
+    });
+    expect(namedSkills('None.')).toEqual({ prompt: 'None.', names: [] });
+  });
+
+  it('get a space when they are a link: Codex goes by its path, whatever the name', () => {
+    expect(
+      namedSkills('[$a](/x/SKILL.md) [$b] \n(skill://c) [$d] and [e](f)'),
+    ).toEqual({
+      prompt: '[$ a](/x/SKILL.md) [$ b] \n(skill://c) [$d] and [e](f)',
+      names: ['d'],
+    });
+  });
+
+  it('get a space when there are too many for a command line on Windows', () => {
+    const many = Array.from({ length: 400 }, (_, i) => `$skill-${i}`);
+    const { prompt, names } = namedSkills(many.join(' '));
+    expect(names.length).toBeGreaterThan(50);
+    expect(prompt).toBe(
+      many
+        .map((m, i) => (i < names.length ? m : m.replace('$', '$ ')))
+        .join(' '),
+    );
+    const a = closedCodexArgs({ model: 'gpt-6.3-astra', url, skills: names });
+    expect(a.join(' ').length).toBeLessThan(6000);
+    // The start of a name that stays is not that name.
+    expect(namedSkills(`$${'x'.repeat(9000)} $y`)).toEqual({
+      prompt: `$ ${'x'.repeat(9000)} $y`,
+      names: ['y'],
+    });
+  });
+});
+
 describe('closedCodexArgs', () => {
+  it('switches off the skills it is given, also when a session goes on', () => {
+    for (const resume of [null, SESSION]) {
+      const a = closedCodexArgs({
+        model: 'gpt-6.3-astra',
+        url,
+        resume,
+        skills: ['a', 'p:b'],
+      });
+      expect(pairs(a, '-c')).toContain(
+        "skills.config=[{name='a',enabled=false},{name='p:b',enabled=false}]",
+      );
+      expect(a.at(-1)).toBe('-');
+    }
+    expect(
+      closedCodexArgs({ model: 'gpt-6.3-astra', url }).join(),
+    ).not.toContain('skills.config');
+  });
+
   const OFF = [
     'shell_tool',
     'unified_exec',
@@ -292,7 +357,10 @@ describe('closedCodex', () => {
         said = await ask(s, { name: 'git_read', arguments: {} });
         return say(s, recorded('good'));
       },
-      { rules: { base: work, read: [work], write: [] }, extraTools: [git] },
+      {
+        rules: { base: work, read: [work], write: [] },
+        extraTools: () => [git],
+      },
     );
     expect(JSON.stringify(said)).toContain('GIT');
     expect(seen!.o.input).toContain(
@@ -322,6 +390,76 @@ describe('closedCodex', () => {
     },
   );
 
+  const config = (rules: string) =>
+    fs.writeFileSync(
+      path.join(home, 'config.toml'),
+      `default_permissions = 'm'\n[permissions.m.filesystem]\n${rules}\n`,
+    );
+  const claude = (dir: string, rule: string) => {
+    fs.mkdirSync(path.join(dir, '.claude'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, '.claude', 'settings.json'),
+      JSON.stringify({ permissions: { deny: [rule] } }),
+    );
+  };
+
+  it('keeps to what the person and the folders close, in the extra tools too', async () => {
+    config(`'${path.join(work, 'codex.txt')}' = 'deny'`);
+    claude(work, 'Read(claude.txt)');
+    const repo = path.join(work, 'repos', 'api');
+    claude(repo, 'Read(./own.txt)');
+    const files = ['a.txt', 'codex.txt', 'claude.txt', 'repos/api/own.txt'];
+    for (const f of files) fs.writeFileSync(path.join(work, f), `TEXT ${f}`);
+    let given: FolderRules | null = null;
+    const said: string[] = [];
+    await call(
+      async (s) => {
+        for (const f of files)
+          said.push(
+            JSON.stringify(
+              await ask(s, { name: 'read_file', arguments: { path: f } }),
+            ),
+          );
+        return say(s, recorded('good'));
+      },
+      {
+        rules: { base: work, read: [work], write: [] },
+        copies: [repo],
+        extraTools: (rules) => {
+          given = rules;
+          return [];
+        },
+      },
+    );
+    expect(said.map((x) => x.includes('TEXT'))).toEqual([
+      true,
+      false,
+      false,
+      false,
+    ]);
+    for (const f of files.slice(1))
+      expect((await judge(given!, 'read', f)).ok, f).toBe(false);
+  });
+
+  it('does not start when the rules of the person cannot be read', async () => {
+    fs.writeFileSync(path.join(home, 'config.toml'), 'x = "');
+    const e = await why(call(async () => ''));
+    expect(e.reason).toContain(path.join(home, 'config.toml'));
+    expect(seen).toBeNull();
+  });
+
+  it('does not start in a folder that they close', async () => {
+    config(`'${work}' = 'deny'`);
+    const closes =
+      'Settings for Codex or Claude Code on this computer close the folder this works in';
+    expect((await why(call(async () => ''))).reason).toBe(closes);
+    fs.rmSync(path.join(home, 'config.toml'));
+    claude(work, 'Edit');
+    const rules = { base: work, read: [work], write: [work] };
+    expect((await why(call(async () => '', { rules }))).reason).toBe(closes);
+    expect(seen).toBeNull();
+  });
+
   it('starts nothing when a rule is not written well, and says so', async () => {
     const closed = [{ folder: work, read: ['/keys'] }];
     const rules = { base: work, read: [work], write: [], closed };
@@ -335,7 +473,7 @@ describe('closedCodex', () => {
     type O = Parameters<typeof closedCodex>[1];
     const base = {} as Omit<O, 'rules' | 'extraTools'>;
     // @ts-expect-error A run without rules has no tools at all.
-    const both: O = { ...base, rules: null, extraTools: [] };
+    const both: O = { ...base, rules: null, extraTools: () => [] };
     expect(both.rules).toBeNull();
   });
 

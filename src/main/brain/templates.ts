@@ -979,7 +979,7 @@ const named = (kind: string, skill: string) =>
   skill.replace(/^---\n/, `---\nname: ${kind}\n`);
 
 /** The skills, in the order they are written: both `.claude/skills/<kind>/SKILL.md` and `.opencode/command/<kind>.md` come from this list. */
-const SKILLS: { kind: string; content: string }[] = [
+export const SKILLS: { kind: string; content: string }[] = [
   { kind: 'capture', content: CAPTURE },
   { kind: 'sync', content: SYNC },
   { kind: 'lint', content: LINT },

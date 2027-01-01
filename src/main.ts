@@ -447,6 +447,7 @@ import { HtmlViews, serveView, VIEW_SCHEME } from './main/htmlView';
 import { applyProjectScopeMigration } from './main/migrate/projectScope';
 import { migrateOnboarding } from './main/onboardingMigration';
 import { createWhatsNew, seenAtBoot } from './main/releaseNotes';
+import { noteDataFolder } from './main/agents/closedPlaces';
 import { folderPaths, samePath, userDataOverride } from './main/paths';
 
 /** Process start to here (ms): Electron has started and the main bundle is loaded and evaluated. For `app.started`. */
@@ -947,6 +948,7 @@ function revealMain(win: BrowserWindow): void {
 async function boot(): Promise<void> {
   const bootStart = performance.now();
   const userData = app.getPath('userData');
+  noteDataFolder(userData);
   // First on purpose: before settings load and before any window, copy MIAC's data folder.
   const migrationStart = performance.now();
   // A SHELLIE_USER_DATA profile stays fresh: no copy of MIAC's data into it.

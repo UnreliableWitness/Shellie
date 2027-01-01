@@ -27,6 +27,7 @@ import { startToolServer, type ToolServer } from '../agents/toolServer';
 import { errorMessage } from '../../shared/errors';
 import { toRel } from '../paths';
 import { brainCodexRules } from './codexBrain';
+import { insteadOfCommands } from './skillText';
 import {
   brainOpencodePermission,
   JOB_CLOSED,
@@ -45,16 +46,12 @@ const nameOn: Record<BrainAgent, (tool: string) => string> = {
   opencode: (tool) => `${SERVER.opencode}_${tool}`,
 };
 
-/** What an agent is told about them. A brain's own copy of a skill may still name git's commands. */
-export const jobNote = (agent: BrainAgent): string => {
-  const [git, remove] = OWN_TOOLS.map(nameOn[agent]);
-  return [
-    'You cannot run commands in this work.',
-    // As a command of npm on Windows, Claude Code gets this without double quotes and percent signs.
-    `Where the skill names a git command, call ${git} instead. Its args are the words after git, each on its own and without shell quotes: for \`git diff --stat HEAD~1 HEAD\` they are diff, --stat, HEAD~1 and HEAD.`,
-    `To delete a file, call ${remove}.`,
-  ].join(' ');
-};
+/** What an agent is told about them. */
+export const jobNote = (agent: BrainAgent): string =>
+  insteadOfCommands({
+    git: nameOn[agent]('git_read'),
+    remove: nameOn[agent]('remove_file'),
+  });
 
 export type JobTools = Pick<
   ToolServer,
@@ -148,6 +145,8 @@ export const claudeServers = (tools: Pick<JobTools, 'url'>) => ({
 export async function claudeJobSettings(
   dir: string,
   own?: { permissions: { deny: string[] } },
+  /** That of the run. */
+  env?: Record<string, string>,
 ): Promise<object> {
   return {
     // No job runs a command, one that a skill holds included.
@@ -162,7 +161,7 @@ export async function claudeJobSettings(
             ...JOB_CLOSED,
             ...JOB_NEVER_WRITES.flatMap((n) => [`**/${n}`, `**/${n}/**`]),
           ].map((p) => `Edit(${p})`),
-          ...(await denyRulesIn(dir)),
+          ...(await denyRulesIn(dir, env)),
           ...(own?.permissions.deny ?? []),
         ]),
       ],

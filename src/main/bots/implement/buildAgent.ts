@@ -232,6 +232,7 @@ export function buildAgent(d: BuildAgentDeps) {
       ),
       { goesOn: true },
     );
+    if (start.note) d.logs.add(project, id, o.mask(start.note));
     let error: string | undefined;
     try {
       const end = await converse(

@@ -8,6 +8,7 @@ import type { BrainJob } from '../../../shared/brain';
 import { slashes } from '../../attention/opencodePlugin';
 import { rulePaths } from '../../agents/claudeOutput';
 import { askOpencodePermission } from '../ask';
+import { SECRET_PATHS } from './secretPaths';
 
 /** A repository the pass is told about: its identity, its folder on this computer (null: not here), its role now. */
 const InputSchema = z
@@ -49,31 +50,6 @@ const folders = (input: RelateInput) =>
 
 /** The only tools a relate run has on Claude Code: it reads and nothing else. Shellie writes its file. */
 export const RELATE_TOOLS = 'Read,Glob,Grep';
-
-/**
- * Files in a repository the pass never reads: settings that hold secrets, keys, and git's own folder (a remote URL may
- * carry a token). As gitignore-style patterns under the folder.
- */
-export const SECRET_PATHS = [
-  '.git/**',
-  '**/.git/**',
-  '**/.env',
-  '**/.env.*',
-  '**/*.pem',
-  '**/*.key',
-  '**/*.pfx',
-  '**/*.p12',
-  '**/id_rsa*',
-  '**/id_ed25519*',
-  '**/.npmrc',
-  '**/.netrc',
-  '**/.pypirc',
-  '**/.git-credentials',
-  '**/*credentials*',
-  '**/*secret*',
-  '**/appsettings.*.json',
-  '**/local.settings.json',
-];
 
 /** Claude Code's flags for the folders: each one added as a working folder (`--add-dir`) to read. */
 export function relateClaudeFlags(input: RelateInput): string[] {

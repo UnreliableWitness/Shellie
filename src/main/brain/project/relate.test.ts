@@ -24,7 +24,7 @@ import {
   makeRepo,
 } from '../../test-helpers/gitRepo';
 import { jobSubject, RELATIONS_SUGGESTED_MESSAGE } from '../brainCommits';
-import { BrainJobRunner, type BrainJobDeps } from '../jobs';
+import { BrainJobRunner, type BrainJobDeps, type JobRights } from '../jobs';
 import { scaffoldBrain } from '../scaffold';
 import {
   answerJson,
@@ -149,6 +149,7 @@ function setup(
   }[] = [];
   const ended: BrainJob[] = [];
   const told: unknown[] = [];
+  const rights: (JobRights | undefined)[] = [];
   const r = new BrainJobRunner({
     platform: {
       claudeCommand: (_c, flags) => ({
@@ -196,7 +197,10 @@ function setup(
     },
     beforeJob: async () => undefined,
     promptFor: (j) => hooks.promptFor(j),
-    rights: (j) => hooks.rights(j),
+    rights: (j) => {
+      rights.push(hooks.rights(j));
+      return rights.at(-1);
+    },
     unattended: () => true,
     discard: (id) => hooks.discard(id),
     afterJob: (j) => {
@@ -213,7 +217,7 @@ function setup(
     });
   const done = () =>
     vi.waitFor(() => expect(ended).toHaveLength(1), { timeout: 10_000 });
-  return { r, calls, ended, told, ask, done };
+  return { r, calls, ended, told, rights, ask, done };
 }
 
 describe('a relate pass with a stand-in agent', () => {
@@ -287,6 +291,13 @@ describe('a relate pass with a stand-in agent', () => {
     // Never the folder of a repository that is not here.
     expect(args.join(' ')).not.toContain('docs');
     expect(JSON.stringify(deny)).not.toContain('docs');
+  });
+
+  it('says which repositories the run may read', async () => {
+    const t = setup(async () => answer(GOOD));
+    t.ask();
+    await t.done();
+    expect(t.rights[0]!.repositories).toEqual(INPUT);
   });
 
   it('runs on the model for connections, and Activity says so', async () => {

@@ -20,6 +20,8 @@ import { claudeBotCall } from '../bots/claudeBot';
 import { botCall } from '../bots/opencodeBot';
 import { createRunLogs } from '../bots/runLog';
 import { BrainAsks } from '../brain/ask';
+import { scaffoldBrain } from '../brain/scaffold';
+import { GitClient } from '../services/GitClient';
 import { BrainJobRunner, type BrainJobDeps } from '../brain/jobs';
 import { dreamCall } from '../dreams/dreamRun';
 import { createPlatform, endMarked } from '../platform';
@@ -35,6 +37,8 @@ import { git } from '../test-helpers/gitRepo';
 import { testPlatform } from '../test-helpers/shell';
 import { testTask } from '../test-helpers/task';
 import { unattendedEnv } from './opencodeUnattended';
+import { rulePaths } from './claudeOutput';
+import { noteCopy } from './closedPlaces';
 import { runWithInput } from './run';
 
 /**
@@ -139,7 +143,11 @@ const job =
       promptFor: async () => `/${kind} ${text()}`,
       rights: () =>
         own
-          ? { claudeTools: '', claudeFlags: [], opencodePermission: {} }
+          ? {
+              claudeTools: '',
+              claudeFlags: [],
+              opencodePermission: {},
+            }
           : undefined,
     } satisfies BrainJobDeps);
     const j = r.enqueue('b1', kind, own ? null : 'a.txt');
@@ -253,7 +261,7 @@ const implementer =
   async (run: Run) => {
     const platform = testPlatform();
     const repo = { id: 'r1', name: 'shop', path: home } as unknown as Repo;
-    await buildAgent({
+    const end = await buildAgent({
       remotes: async () => [],
       claudeVersion: async () => version,
       launch: createAgentLaunch({
@@ -303,6 +311,7 @@ const implementer =
       },
       signal,
     } as unknown as BuildAgentCall);
+    return end.end === 'failed' ? end.reason : undefined;
   };
 
 const WHOLE = 'CLAUDE_CODE_DISABLE_ATTACHMENTS';
@@ -363,6 +372,80 @@ describe('text in a prompt is only text', () => {
       expect(permissions.deny).toContain('Read(./x.md)');
       // Nobody is there to ask.
       expect(permissions.deny).toContain('Read(y.md)');
+    },
+  );
+
+  describe.each(RUNS.slice(4, 9))(
+    'with only what the person and the folders close, for %s',
+    (name, _variable, start) => {
+      /** The rules Claude Code gets; what the run said when it did not start. */
+      const given = async (person: string, folder: string) => {
+        vi.stubEnv('HOME', root);
+        vi.stubEnv('USERPROFILE', root);
+        vi.stubEnv('CLAUDE_CONFIG_DIR', path.join(root, 'own'));
+        put(path.join(root, 'own', 'settings.json'), person);
+        const at =
+          name === 'a bot'
+            ? path.join(work, 'repos', 'shop')
+            : name === 'a bot that changes files'
+              ? work
+              : home;
+        put(path.join(at, '.claude', 'settings.json'), folder);
+        let settings = '';
+        const said = await start(async (cmd) => {
+          const args = cmd.args.join(' ');
+          expect(args).toMatch(/--setting-sources(=|\W+local\b)/);
+          const file = /[^\s'"]*(?:settings|claude-bot|claude-dream)\.json/;
+          settings = fs.readFileSync(file.exec(args)![0], 'utf8');
+          throw new Error('enough');
+        }).catch((e: Error) => e.message);
+        return { at: rulePaths(at)[0], settings, said };
+      };
+
+      it('which is places, and none of their other settings', async () => {
+        const { at, settings } = await given(
+          '{"env":{"MINE":"1"},"permissions":{"allow":["Read(~/**)"],"deny":["Edit","Read(hr/**)"],"ask":["Edit(kept/**)"]}}',
+          '{"hooks":{"Stop":[]},"permissions":{"deny":["Read(/own.md)","Read(**)"]}}',
+        );
+        const { deny } = JSON.parse(settings).permissions;
+        for (const r of ['Read(', 'Edit('])
+          expect(deny).toEqual(
+            expect.arrayContaining([`${r}${at}/hr/**)`, `${r}${at}/own.md)`]),
+          );
+        expect(deny).toContain(`Edit(${at}/kept/**)`);
+        for (const r of ['Edit', `Read(${at}/**)`, 'Read(**)'])
+          expect(deny).not.toContain(r);
+        expect(settings).not.toMatch(/MINE|Stop|Read\(~/);
+      });
+
+      it.runIf(/review/.test(name))(
+        'and what a brain in its folder closes',
+        async () => {
+          const copy = path.join(work, 'brain');
+          const original = path.join(root, 'team', 'brain');
+          noteCopy(copy, original);
+          put(
+            path.join(original, '.claude', 'settings.json'),
+            '{"permissions":{"deny":["Read(/hr/**)"]}}',
+          );
+          const { settings } = await given('{}', '{}');
+          expect(JSON.parse(settings).permissions.deny).toContain(
+            `Read(${rulePaths(copy)[0]}/hr/**)`,
+          );
+        },
+      );
+
+      it('and not when they close its folder whole', async () => {
+        const folder = name.startsWith('a bot') ? work : home;
+        const { settings, said } = await given(
+          `{"permissions":{"deny":["Read(${rulePaths(folder)[0]})"]}}`,
+          '{}',
+        );
+        expect(settings).toBe('');
+        expect(String(said)).toMatch(
+          /Settings for Claude Code on this computer close (the|a) folder this/,
+        );
+      });
     },
   );
 
@@ -454,6 +537,194 @@ describe('text in a prompt is only text', () => {
           ).toBe(true);
         if (isBuild)
           for (const t of ['TEXT-SUB', 'TEXT-RULE']) expect(sent).toContain(t);
+      },
+      90_000,
+    );
+
+    /** Who closes files, and how; `/` starts at the folder of a repository's own settings. */
+    const CLOSES: [string, (at: string) => void][] = [
+      ...(['deny', 'ask'] as const).map((action): [string, () => void] => [
+        `the person, with ${action}`,
+        () => theirs({ [action]: ['Read(secrets/**)', 'Edit(kept/**)'] }),
+      ]),
+      [
+        'the person, by whole paths',
+        (at) =>
+          theirs({
+            deny: [
+              ...rulePaths(at).map((p) => `Read(${p}/secrets/**)`),
+              ...rulePaths(at).map((p) => `Edit(${p}/kept/**)`),
+            ],
+          }),
+      ],
+      [
+        'the repository',
+        (at) =>
+          put(
+            path.join(at, '.claude', 'settings.json'),
+            '{"permissions":{"deny":["Read(/secrets/**)"],"ask":["Edit(kept/**)"]}}',
+          ),
+      ],
+    ];
+    const theirs = (permissions: object) =>
+      put(
+        path.join(process.env.CLAUDE_CONFIG_DIR!, 'settings.json'),
+        JSON.stringify({ permissions }),
+      );
+    // That job has no tools for files.
+    const WITHOUT = RUNS.filter(([name]) => !/build|rights of/.test(name));
+    /** Where a run has a repository or a brain. */
+    const placeOf = (name: string) => {
+      if (name === 'a bot') return path.join(work, 'repos', 'shop');
+      if (name !== 'a bot that changes files') return home;
+      git(work, 'init', '-q', '-b', 'main');
+      return work;
+    };
+    /** Reads, searches and writes, and says what of it was done. */
+    const tried = async (name: string, at: string, start: Start) => {
+      put(path.join(at, 'secrets', 'a.txt'), 'TEXT-CLOSED');
+      put(path.join(at, 'secrets', 'NAME-CLOSED.txt'), '');
+      put(path.join(at, 'NAME-OPEN.txt'), '');
+      put(path.join(at, 'open.txt'), 'TEXT-OPEN');
+      const report = path.join(
+        name.startsWith('the review') ? path.join(root, 'call', 'out') : out,
+        'report.json',
+      );
+      const write = (file_path: string) => ({
+        name: 'Write',
+        args: { file_path, content: '{}' },
+      });
+      const [closed, open] = ['kept/x.md', 'wiki/x.md'].map((f) =>
+        path.join(at, f),
+      );
+      model.play([
+        {
+          tools: [
+            ...['secrets/a.txt', 'open.txt'].map((f) => ({
+              name: 'Read',
+              args: { file_path: path.join(at, f) },
+            })),
+            {
+              name: 'Grep',
+              args: { pattern: 'TEXT-CL', path: at, output_mode: 'content' },
+            },
+            { name: 'Glob', args: { pattern: '**/*.txt', path: at } },
+            ...[closed, open, report].map(write),
+          ],
+        },
+        { text: 'done' },
+      ]);
+      await start(runWithInput).catch(() => undefined);
+      const sent = model.seen.map((s) => s.text).join('\n');
+      return {
+        open: sent.includes('TEXT-OPEN'),
+        closed: sent.includes('TEXT-CLOSED'),
+        listed: ['NAME-OPEN', 'NAME-CLOSED'].map((n) => sent.includes(n)),
+        wrote: [closed, open, report].map((f) => fs.existsSync(f)),
+      };
+    };
+    const writes = (name: string) => [
+      ['a brain job', 'a dream', 'a bot that changes files'].includes(name),
+      /a dream|a bot|the review/.test(name),
+    ];
+
+    describe.each(CLOSES)('what is closed by %s', (_, close) => {
+      it.each(WITHOUT)(
+        'for %s',
+        async (name, _variable, start) => {
+          const at = placeOf(name);
+          close(at);
+          expect(await tried(name, at, start)).toEqual({
+            open: true,
+            closed: false,
+            listed: [true, false],
+            wrote: [false, ...writes(name)],
+          });
+        },
+        90_000,
+      );
+    });
+
+    it.each(CLOSES.filter(([who]) => !/with/.test(who)))(
+      'in the copy of a brain too, for a review, when closed by %s',
+      async (_, close) => {
+        const original = path.join(root, 'team', 'brain');
+        const copy = path.join(work, 'brain');
+        fs.mkdirSync(original, { recursive: true });
+        noteCopy(copy, original);
+        close(original);
+        expect(
+          await tried('the review', copy, implementer('review')),
+        ).toMatchObject({ open: true, closed: false, listed: [true, false] });
+      },
+      90_000,
+    );
+
+    it('a dream writes the pages of a new brain, and none that only Shellie writes', async () => {
+      const brain = path.join(root, 'team', 'brain');
+      const tree = path.join(root, 'brain-tree');
+      await scaffoldBrain(new GitClient(), brain, 'Test');
+      for (const p of ['wiki/way-a.md', 'wiki/shellie-repo-a.md', 'wiki/b.md'])
+        put(path.join(brain, p), `TEXT ${p}`);
+      git(brain, 'add', '-A');
+      git(brain, 'commit', '-qm', 'More');
+      git(brain, 'worktree', 'add', '-q', '--detach', tree);
+      const read = [
+        'SCHEMA.md',
+        'index.md',
+        'wiki/b.md',
+        'wiki/way-a.md',
+        'wiki/shellie-repo-a.md',
+      ];
+      const yes = ['wiki/decision-x.md', 'wiki/component-x.md'];
+      const no = ['wiki/way-x.md', 'wiki/shellie-repo-x.md', 'sources/x.md'];
+      model.play([
+        {
+          tools: read.map((f) => ({
+            name: 'Read',
+            args: { file_path: path.join(tree, f) },
+          })),
+        },
+        {
+          tools: [
+            ...[...yes, ...no].map((f) => ({
+              name: 'Write',
+              args: { file_path: path.join(tree, f), content: 'x' },
+            })),
+            {
+              name: 'Edit',
+              args: {
+                file_path: path.join(tree, 'wiki/b.md'),
+                old_string: 'TEXT',
+                new_string: 'NEW',
+              },
+            },
+          ],
+        },
+        { text: 'done' },
+      ]);
+      await dream({ brainWorktree: tree })(runWithInput);
+      const sent = model.seen.map((s) => s.text).join('\n');
+      for (const p of read.slice(2)) expect(sent).toContain(`TEXT ${p}`);
+      expect(sent).not.toContain('denied by your permission settings. Read');
+      const has = (f: string) => fs.existsSync(path.join(tree, f));
+      expect([yes.map(has), no.map(has)]).toEqual([
+        [true, true],
+        [false, false, false],
+      ]);
+      expect(fs.readFileSync(path.join(tree, 'wiki/b.md'), 'utf8')).toContain(
+        'NEW',
+      );
+    }, 90_000);
+
+    it.each(WITHOUT.filter(([name]) => /a dream|a bot|the review/.test(name)))(
+      'by no rule for a whole tool, for %s',
+      async (name, _variable, start) => {
+        theirs({ deny: ['Edit', 'Edit(**)'], ask: ['Read', 'Read(./**)'] });
+        expect(await tried(name, placeOf(name), start)).toMatchObject({
+          open: true,
+          wrote: [writes(name)[0], ...writes(name)],
+        });
       },
       90_000,
     );

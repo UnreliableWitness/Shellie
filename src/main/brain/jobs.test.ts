@@ -2393,7 +2393,11 @@ describe('what a job has', () => {
     const r = runner({
       rights: (j) =>
         j.kind === 'relate'
-          ? { claudeTools: 'Read', claudeFlags: [], opencodePermission: {} }
+          ? {
+              claudeTools: 'Read',
+              claudeFlags: [],
+              opencodePermission: {},
+            }
           : undefined,
     });
     r.enqueue('b1', 'digest');

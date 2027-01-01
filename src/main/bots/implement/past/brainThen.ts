@@ -3,6 +3,7 @@ import path from 'node:path';
 import { isWayPath, WAY_USES_DIR, WAYS_DIR } from '../../../../shared/ways';
 import { readWays } from '../../../brain/ways/store';
 import type { GitClient } from '../../../services/GitClient';
+import { noteCopy } from '../../../agents/closedPlaces';
 import { cfg } from '../../prepare';
 
 type Git = Pick<GitClient, 'run'>;
@@ -29,6 +30,7 @@ export async function brainThen(
     config: string[];
   },
 ): Promise<void> {
+  noteCopy(o.dest, o.brainDir);
   await fs.rm(o.dest, { recursive: true, force: true, maxRetries: 5 });
   await fs.mkdir(path.dirname(o.dest), { recursive: true });
   const commit = (

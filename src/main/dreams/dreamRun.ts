@@ -23,6 +23,7 @@ import {
   claudeDreamArgs,
   claudeDreamSettings,
   clearStaged,
+  closedInDream,
   placeStaged,
   stagedNote,
 } from './claudeDream';
@@ -197,7 +198,15 @@ async function claudeCall(d: DreamCallDeps, o: DreamCall): Promise<string[]> {
   // Beside the data folder, where the run itself cannot write.
   const settingsFile = path.join(path.dirname(o.dataDir), 'claude-dream.json');
   await clearStaged(o.dataDir);
-  await fs.writeFile(settingsFile, JSON.stringify(claudeDreamSettings(o)));
+  const closed = await closedInDream(o);
+  if (!closed)
+    throw new DreamFailed(
+      'Settings for Claude Code on this computer close the folder this works in',
+    );
+  await fs.writeFile(
+    settingsFile,
+    JSON.stringify(claudeDreamSettings(o, closed)),
+  );
   const cmd = d.platform.claudeCommand(
     null,
     claudeDreamArgs(model, settingsFile, o),
@@ -234,7 +243,7 @@ async function claudeCall(d: DreamCallDeps, o: DreamCall): Promise<string[]> {
   d.onUsed?.(o.project, usedOf(r.requests, r.byModel), true);
   // Never the program's own words: they can hold the sessions'.
   if (r.failed) throw new DreamFailed('Claude Code stopped');
-  await placeStaged(o);
+  await placeStaged(o, closed);
   // A model's full name carries its family: `claude-sonnet-5-5` is the chosen `sonnet`.
   return Object.keys(r.byModel).filter((m) => !m.includes(model));
 }

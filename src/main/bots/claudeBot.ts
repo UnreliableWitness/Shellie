@@ -1,3 +1,10 @@
+import {
+  claudePlaces,
+  copiesIn,
+  denyRules,
+  isShut,
+  shutNote,
+} from '../agents/closedPlaces';
 import { CLAUDE_UNATTENDED } from '../agents/claudeUnattended';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -25,6 +32,8 @@ export function claudeBotSettings(
   out: string,
   /** The run may change the files in `work` too (a fix in a worktree): all but git's own and Claude Code's. */
   edit = false,
+  /** What others close in `work`. */
+  closed: string[] = [],
 ): {
   env: Record<string, string>;
   permissions: { allow: string[]; deny?: string[] };
@@ -40,14 +49,17 @@ export function claudeBotSettings(
         ...outs.map((p) => `Edit(${p}/**)`),
         ...(edit ? works.map((p) => `Edit(${p}/**)`) : []),
       ],
-      ...(edit
+      ...(edit || closed.length > 0
         ? {
-            // A worktree's `.git` says where its repository is, and `.claude` what Claude Code may do.
-            deny: works.flatMap((p) =>
-              ['.git', '.git/**', '**/.git', '**/.git/**', '.claude/**'].map(
-                (f) => `Edit(${p}/${f})`,
+            deny: [
+              // A worktree's `.git` says where its repository is, and `.claude` what Claude Code may do.
+              ...(edit ? works : []).flatMap((p) =>
+                ['.git', '.git/**', '**/.git', '**/.git/**', '.claude/**'].map(
+                  (f) => `Edit(${p}/${f})`,
+                ),
               ),
-            ),
+              ...closed,
+            ],
           }
         : {}),
     },
@@ -76,9 +88,9 @@ export function claudeBotFlags(
     edit ? 'Read,Glob,Grep,Write,Edit' : 'Read,Glob,Grep,Write',
     '--strict-mcp-config',
     '--disable-slash-commands',
-    // None of the person's own settings, hooks or allow rules, and not the project's: only `.claude/settings.local.json`
-    // of the run's own folder, which `claudeBotCall` makes sure is not there. (An empty value would say "none", but
-    // an empty argument does not survive every Windows shell.)
+    // None of the person's own settings, hooks or allow rules, and not the project's: what they close is in Shellie's
+    // file. Only `.claude/settings.local.json` of the run's own folder, which `claudeBotCall` makes sure is not there.
+    // (An empty value would say "none", but an empty argument does not survive every Windows shell.)
     '--setting-sources',
     'local',
     '--add-dir',
@@ -139,10 +151,23 @@ export async function claudeBotCall(
     )
   )
     throw new BotCallFailed('The run folder holds Claude Code settings');
+  const copies = await copiesIn(o.work, o.edit);
+  const closed = await claudePlaces([o.work, ...copies]);
+  if (isShut(closed, o.work, o.edit ? 'write' : 'read'))
+    throw new BotCallFailed(
+      `Settings for ${NAME} on this computer close the folder this works in`,
+    );
+  const note = shutNote(
+    o.work,
+    copies.filter((f) => isShut(closed, f, 'read')),
+  );
+  if (note) o.onLine?.(note);
   const settingsFile = path.join(path.dirname(o.out), 'claude-bot.json');
   await fs.promises.writeFile(
     settingsFile,
-    JSON.stringify(claudeBotSettings(o.work, o.out, o.edit === true)),
+    JSON.stringify(
+      claudeBotSettings(o.work, o.out, o.edit === true, denyRules(closed)),
+    ),
   );
   const cmd = d.platform.claudeCommand(
     null,

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { rulePaths } from '../agents/claudeOutput';
 import { ExitError, runWithInput } from '../agents/run';
 import { testPlatform } from '../test-helpers/shell';
 import { claudeBotCall, claudeBotFlags, claudeBotSettings } from './claudeBot';
@@ -161,6 +162,24 @@ describe('a Claude Code bot call', () => {
     expect(made.args).toEqual(claudeBotFlags('haiku', out, settingsFile));
     expect(JSON.parse(fs.readFileSync(settingsFile, 'utf8'))).toEqual(
       claudeBotSettings(work, out),
+    );
+  });
+
+  it('says in its log which copy is closed to it', async () => {
+    const shop = path.join(work, 'repos', 'shop');
+    fs.mkdirSync(path.join(shop, '.claude'), { recursive: true });
+    fs.writeFileSync(
+      path.join(shop, '.claude', 'settings.json'),
+      JSON.stringify({
+        permissions: { deny: [`Read(${rulePaths(shop)[0]})`] },
+      }),
+    );
+    const said: string[] = [];
+    await call(fake(lines(init, result())), {
+      onLine: (l: string) => said.push(l),
+    });
+    expect(said[0]).toBe(
+      'Closed to this run by settings on this computer: repos/shop',
     );
   });
 

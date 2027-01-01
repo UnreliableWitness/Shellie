@@ -1,9 +1,11 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { AskProgress, AskStep } from '../../shared/askProgress';
 import {
   claudeEvent,
   claudeStreamResult,
+  codexStep,
   isClaudeResultLine,
   opencodeStep,
   progressLog,
@@ -31,6 +33,74 @@ const claudeText = (text: string) =>
       delta: { type: 'text_delta', text },
     },
   });
+
+describe('codexStep', () => {
+  const recorded = (name: string) =>
+    fs
+      .readFileSync(
+        path.join(__dirname, '../agents/__fixtures__/codex', `${name}.jsonl`),
+        'utf8',
+      )
+      .trim()
+      .split('\n');
+  /** The recorded line of a tool that is done, with another tool in it. */
+  const cx = (tool: string, args: object, over: object = {}) => {
+    const line = JSON.parse(
+      recorded('good').find(
+        (l) => l.includes('mcp_tool_call') && l.includes('item.completed'),
+      )!,
+    );
+    Object.assign(line.item, { tool, arguments: args }, over);
+    return JSON.stringify(line);
+  };
+  const label = (tool: string, args: object) =>
+    codexStep(cx(tool, args), cwd)?.label;
+
+  it('is one step for a tool that is done, of a whole recorded run', () => {
+    expect(
+      recorded('good')
+        .map((l) => codexStep(l, cwd))
+        .filter(Boolean),
+    ).toEqual([{ kind: 'read', label: 'Read a.txt' }]);
+  });
+
+  it('names what was searched, written and asked of git', () => {
+    expect(label('search_files', { text: 'carrier', folder: 'wiki' })).toBe(
+      'Searched for “carrier”',
+    );
+    expect(label('search_files', { text: 'carrier', pattern: '**/*.md' })).toBe(
+      'Searched for “carrier”',
+    );
+    expect(label('list_files', { pattern: 'wiki/*.md' })).toBe(
+      'Looked for wiki/*.md',
+    );
+    expect(label('write_file', { path: 'wiki/a.md', content: 'x' })).toBe(
+      'Wrote wiki/a.md',
+    );
+    expect(label('edit_file', { path: inCwd('wiki/a.md') })).toBe(
+      'Edited wiki/a.md',
+    );
+    expect(label('remove_file', { path: 'wiki/a.md' })).toBe(
+      'Removed wiki/a.md',
+    );
+    expect(label('git_read', { args: ['log'] })).toBe('Read the history');
+    expect(label('read_file', { path: '../x.md' })).toBe(
+      'Read a file outside the folder',
+    );
+  });
+
+  it('is no step for what failed, for another server, or for a line that was cut', () => {
+    expect(
+      codexStep(cx('read_file', { path: 'a' }, { status: 'failed' }), cwd),
+    ).toBeNull();
+    for (const l of recorded('other-server'))
+      expect(codexStep(l, cwd)).toBeNull();
+    const long = cx('write_file', { path: 'a.md', content: 'x'.repeat(7e4) });
+    expect(codexStep(long.slice(0, 65_536), cwd)).toBeNull();
+    for (const l of ['', 'null', '{}', '{"item":null}', '{"item":{}}'])
+      expect(codexStep(l, cwd)).toBeNull();
+  });
+});
 
 describe('opencodeStep', () => {
   it('names a read, an edit and a write by the path in the folder', () => {

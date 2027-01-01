@@ -7,7 +7,6 @@ import { randomUUID } from 'node:crypto';
 import {
   mkdtemp,
   readdir,
-  readFile,
   realpath,
   rm,
   stat,
@@ -73,6 +72,8 @@ import {
 } from './jobTools';
 import { opencodeResultWithSession } from './opencodeResult';
 import { acquireLock, readState, releaseLock, writeState } from './state';
+import type { RelateInput } from './project/relateAgent';
+import { argumentOf, skillText } from './skillText';
 import { brainOpencodePermission, opencodeAsk } from './templates';
 
 const MAX_JOBS = 50;
@@ -245,15 +246,8 @@ function claudeFailure(e: unknown, resultLine: string | null): unknown {
 }
 
 /** What OpenCode gets on stdin: which skill to follow, with the prompt without its leading `/<kind>` as the argument. */
-function opencodeInput(kind: string, input: string): string {
-  const argument =
-    input === `/${kind}`
-      ? ''
-      : input.startsWith(`/${kind} `)
-        ? input.slice(kind.length + 2)
-        : input;
-  return opencodeAsk(kind, argument);
-}
+const opencodeInput = (kind: string, input: string): string =>
+  opencodeAsk(kind, argumentOf(kind, input));
 
 /** Whether a job is about what changed since an earlier commit, so it is of no use without git's history. */
 const needsHistory = (job: BrainJob, input: string): boolean =>
@@ -302,6 +296,8 @@ export type JobRights = {
    */
   claudeSettings?: { permissions: { deny: string[] } };
   opencodePermission: object;
+  /** The repositories a relate job reads beside the brain, for Codex: all else there follows from the kind. */
+  repositories?: RelateInput;
 };
 
 const SETTINGS_PREFIX = 'shellie-job-';
@@ -372,19 +368,13 @@ export async function claudeSkillInput(
   dir: string,
   input: string,
 ): Promise<string> {
-  const [, kind, argument] = /^\/([a-z]+)(?: ([^]*))?$/.exec(input) ?? [];
+  const [, kind, argument = ''] = /^\/([a-z]+)(?: ([^]*))?$/.exec(input) ?? [];
   if (!kind) return input;
-  const file = path.join(dir, '.claude', 'skills', kind, 'SKILL.md');
-  const skill = await readFile(file, 'utf8').catch(() => null);
+  const skill = await skillText(dir, kind, argument);
   // Jobs wait while a brain's skills are not there: Claude Code says it when one is gone all the same.
   if (skill === null) return input;
-  const text = skill.replace(/^---\r?\n[^]*?\r?\n---\r?\n/, '').trim();
-  const filled = text.replaceAll('$ARGUMENTS', () => argument ?? '');
-  const after =
-    argument && !text.includes('$ARGUMENTS')
-      ? `\n\nARGUMENTS: ${argument}`
-      : '';
-  return `Follow the \`${kind}\` skill of this brain exactly. Base directory for this skill: ${path.dirname(file)}\n\n${filled}${after}`;
+  const after = argument && !skill.isFilled ? `\n\nARGUMENTS: ${argument}` : '';
+  return `Follow the \`${kind}\` skill of this brain exactly. Base directory for this skill: ${skill.folder}\n\n${skill.text}${after}`;
 }
 
 /** What a hook's `promptFor` answers: the default prompt (undefined), its own, or a text for a job with nothing to do. */
@@ -1213,6 +1203,7 @@ export class BrainJobRunner {
             '--settings': await claudeJobSettings(
               dir,
               ownRights?.claudeSettings,
+              env,
             ),
             ...(servers && { '--mcp-config': claudeServers(servers) }),
           },

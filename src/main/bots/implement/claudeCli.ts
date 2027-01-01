@@ -31,6 +31,13 @@ import {
   claudeUnattendedBuild,
 } from '../../agents/claudeUnattended';
 import { mainCheckout } from '../../agents/checkout';
+import {
+  claudePlaces,
+  copiesIn,
+  denyRules,
+  isShut,
+  shutNote,
+} from '../../agents/closedPlaces';
 import { obj, saidIn } from '../report';
 import {
   lastReport,
@@ -50,7 +57,7 @@ import {
 /**
  * The builder and the reviewer as Claude Code. The builder is an agent of the task as one in a tab is, with the person's
  * own settings and hooks, but nobody answers it: it is asked nothing and may do everything its deny rules do not name.
- * The reviewer gets nothing of the person or the repository: it stands in a folder of its own, where Claude Code finds no
+ * The reviewer gets nothing of the person or the repository but the files they close: it stands in a folder of its own, where Claude Code finds no
  * settings, reads the worktrees from there, and writes only its report.
  */
 
@@ -337,6 +344,17 @@ export function claudeCli(d: {
       label: 'Implementer',
     });
     const { read, deny, env } = d.launch.readOnly(o.task, prepared);
+    const worktrees = activeWorkspaces(o.task).map((w) => w.worktreePath);
+    // The others are the person's own: the brain.
+    const copies = await copiesIn(o.work);
+    const closed = await claudePlaces(
+      [...worktrees, o.work, ...copies],
+      read.filter((f) => !worktrees.includes(f)),
+    );
+    if ([...worktrees, o.work].some((f) => isShut(closed, f, 'read')))
+      throw new Error(
+        'Settings for Claude Code on this computer close a folder this reads',
+      );
     const file = path.join(path.dirname(o.out), 'review-settings.json');
     await fs.writeFile(
       file,
@@ -344,8 +362,8 @@ export function claudeCli(d: {
         reviewSettings({
           read: [...read, o.work],
           out: o.out,
-          worktrees: activeWorkspaces(o.task).map((w) => w.worktreePath),
-          deny,
+          worktrees,
+          deny: [...deny, ...denyRules(closed)],
           look: o.look !== undefined,
         }),
       ),
@@ -374,7 +392,12 @@ export function claudeCli(d: {
       '--settings',
       file,
     ]);
+    const note = shutNote(
+      o.work,
+      copies.filter((f) => isShut(closed, f, 'read')),
+    );
     return {
+      ...(note ? { note } : {}),
       command: cmd.command,
       args: cmd.args,
       cwd: o.work,

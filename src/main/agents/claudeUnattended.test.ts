@@ -38,6 +38,19 @@ describe('the rules of a folder', () => {
     expect(await denyRulesIn(root)).toEqual(['Read(b)', 'Read(./c)', 'Write']);
   });
 
+  it('are also the files that the person wants to be asked about', async () => {
+    const own = path.join(root, 'own');
+    fs.mkdirSync(own);
+    fs.writeFileSync(
+      path.join(own, 'settings.json'),
+      '{"permissions":{"ask":["Read(hr/**)","Edit(/x)","Edit","Bash(ls)"],"deny":["Read(d)"]}}',
+    );
+    expect(await denyRulesIn(root, { CLAUDE_CONFIG_DIR: own })).toEqual([
+      'Read(hr/**)',
+      ...rulePaths(own).map((r) => `Edit(${r}/x)`),
+    ]);
+  });
+
   it('are also the local ones at the top of its repository', async () => {
     const at = path.join(root, 'notes', 'brain');
     fs.mkdirSync(at, { recursive: true });

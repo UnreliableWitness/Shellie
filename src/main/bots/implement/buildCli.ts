@@ -70,6 +70,8 @@ export type Started = {
   args: string[];
   cwd: string;
   env: Record<string, string>;
+  /** A line for its log before it starts. */
+  note?: string;
   /** A text in its command that nothing else under Shellie has (`watchGroups`). */
   named: string;
   /** Values that may be in nothing that is logged or told. */

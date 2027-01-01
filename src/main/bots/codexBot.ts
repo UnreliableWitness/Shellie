@@ -6,7 +6,8 @@ import { BOT_AGENT_LABELS } from '../../shared/bots';
 import type { Used } from '../../shared/dayLimit';
 import { usedOf } from '../agents/claudeOutput';
 import { CLAUDE_PROTECTED } from '../../shared/claudeProtected';
-import { closedCodex } from '../agents/closedCodex';
+import { copiesIn } from '../agents/closedPlaces';
+import { closedCodex, otherModels } from '../agents/closedCodex';
 import type { FolderRules } from '../agents/folderRules';
 import type { runWithInput } from '../agents/run';
 import type { Platform } from '../platform/Platform';
@@ -70,6 +71,7 @@ async function call(d: Deps, o: Options) {
       {
         model: o.model,
         rules: codexBotRules(o.work, o.out, o.edit === true),
+        copies: await copiesIn(o.work, o.edit),
         cwd: o.work,
         prompt: o.prompt,
         timeoutMs: o.timeoutMs,
@@ -84,16 +86,10 @@ async function call(d: Deps, o: Options) {
         },
       },
     );
-    // Nobody can say then who answered or what it cost: not a run to post.
-    if (r.requests.length === 0)
-      throw new BotCallFailed(`${NAME} did not say which model answered`);
-    // The cheaper lane has prices of its own and is the same model.
-    const isAsked = (m: string) => m === o.model || m === `${o.model}-flex`;
-    const others = r.requests.map((q) => q.model).filter((m) => !isAsked(m));
     return {
       sessionId: r.sessionId,
       text: r.text,
-      others: [...new Set(others)],
+      others: otherModels(r.requests, o.model),
     };
   } finally {
     d.onUsed?.(used);

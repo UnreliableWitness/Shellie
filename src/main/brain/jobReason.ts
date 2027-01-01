@@ -10,7 +10,7 @@ import { programMissing, timedOut } from '../agents/run';
 /**
  * Claude Code not signed in: "Not logged in · Please run /login" (2.1.352, 2026-12-21, with an empty config folder),
  * "Invalid API key · Please run /login", an expired OAuth token, an API 401. OpenCode: a provider without its key.
- * Codex: a 401, or "Your access token could not be refreshed. Please log out and sign in again." (0.180.0).
+ * Codex has a sentence of Shellie's own (`codexListener`): it can quote a 401 of something else.
  */
 export const NOT_SIGNED_IN =
   /not logged in|sign in again|please run \/login|invalid api key|oauth token (has )?expired|authentication_error|authentication_failed|\b401\b|unauthori[sz]ed|api key is missing|LoadAPIKeyError|ProviderAuthError/i;
@@ -21,9 +21,20 @@ export const NOT_SIGNED_IN =
  */
 export const OUT_OF_USAGE =
   /usage limit|rate limit|rate_limit|(session|weekly|5-hour|daily|opus|sonnet) limit reached|hit your ((?!context)[\w'-]+ ){0,3}limit|out of (extra )?usage|"api_error_status":\s*429/i;
-/** Shellie's own sentence for an agent program that is not there (`runWithInput`, `opencodeFailure`). */
+/**
+ * How Codex begins when a plan, its credits or its spend cap are used up, beside its usage limit (0.180.0,
+ * `codex-rs/protocol/src/error.rs`). Another model may still have room, so it is a limit as well.
+ */
+export const CODEX_USED_UP =
+  /^(exceeded retry limit, last status: 429\b|your workspace is out of credits|you hit your spend cap|quota exceeded\b)/i;
+/**
+ * Shellie's own sentence for an agent program that is not there (`runWithInput`, `opencodeFailure`), or for a Codex
+ * that cannot work without a person (`whyNoCodex`).
+ */
 const OWN_NOT_FOUND =
-  /(Claude Code \(claude\)|OpenCode \(opencode\)) was not found/;
+  /(Claude Code \(claude\)|OpenCode \(opencode\)) was not found|^Codex (was not found|is not on this computer)|^This needs Codex \d/;
+/** `BotWentQuiet`: it only guesses at the usage, so it is no limit. */
+const WENT_QUIET = /^Codex went quiet:/;
 
 /** The program is not there: its spawn failed (a file the run needed being gone is not that), or the shell said so. */
 function missing(e: unknown): boolean {
@@ -33,9 +44,12 @@ function missing(e: unknown): boolean {
   return programMissing(e) || OWN_NOT_FOUND.test(errorMessage(e));
 }
 
-/** OpenCode's "Model not found: <provider/model>." (1.19.3); Claude Code's "issue with the selected model". */
+/**
+ * OpenCode's "Model not found: <provider/model>." (1.19.3); Claude Code's "issue with the selected model"; Codex's
+ * "The '<model>' model is not supported when using Codex with a ChatGPT account.", and a name that cannot be one.
+ */
 const MODEL_NOT_OFFERED =
-  /model not found|ProviderModelNotFound|issue with the selected model|model .{0,80}(does not exist|is not available)/i;
+  /model not found|ProviderModelNotFound|issue with the selected model|model is not supported when using Codex|^Not a Codex model|model .{0,80}(does not exist|is not available)/i;
 
 /** The lines of a run's output the program wrote about itself: error results and error events, never the agent's text. */
 function ownLines(stdout: string): string[] {
@@ -70,14 +84,20 @@ function ownLines(stdout: string): string[] {
 /** Why a brain job's run failed. `e` is what the runner caught; an ExitError's output is read for the program's own lines. */
 export function brainJobReason(e: unknown): BrainJobReason {
   if (missing(e)) return 'not-installed';
-  if (timedOut(e)) return 'timed-out';
+  if (timedOut(e) || WENT_QUIET.test(errorMessage(e))) return 'timed-out';
   const stdout = (e as { stdout?: unknown } | null)?.stdout;
   const text = [
     errorMessage(e),
     ...(typeof stdout === 'string' ? ownLines(stdout) : []),
   ].join('\n');
   if (MODEL_NOT_OFFERED.test(text)) return 'model-not-offered';
-  if (NOT_SIGNED_IN.test(text)) return 'not-signed-in';
-  if (OUT_OF_USAGE.test(text)) return 'out-of-usage';
+  const codex = /^Codex (?:stopped: )?([^]*)/.exec(text)?.[1];
+  const isSignedOut =
+    codex === undefined
+      ? NOT_SIGNED_IN.test(text)
+      : codex.startsWith('is not signed in on this computer');
+  if (isSignedOut) return 'not-signed-in';
+  if (OUT_OF_USAGE.test(text) || CODEX_USED_UP.test(codex ?? ''))
+    return 'out-of-usage';
   return 'other';
 }

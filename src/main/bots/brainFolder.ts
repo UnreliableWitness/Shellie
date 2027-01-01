@@ -6,6 +6,7 @@ import {
   SOURCES_RULE,
   SOURCES_STAY,
 } from '../../shared/brainSources';
+import { noteCopy } from '../agents/closedPlaces';
 import { mapAtOnce } from '../brain/fileCache';
 import { indexWithSources } from '../brain/indexPage';
 import { ontologyFiles } from '../brain/ontology/modules';
@@ -144,6 +145,7 @@ export async function placeBrain(o: {
   builds?: boolean;
   without?: string[];
 }): Promise<BrainFiles & { given: GivenWay[] }> {
+  noteCopy(o.dest, o.brainDir);
   await fsp.mkdir(o.dest, { recursive: true });
   await fsp
     .readFile(path.join(o.brainDir, 'index.md'), 'utf8')
