@@ -354,13 +354,10 @@ it('a check that failed says so, and holds nothing back', async () => {
 it('leaving Set up counts as having seen the agents', async () => {
   const { sent } = open(report());
   await press('Look around first');
-  await waitFor(() =>
-    expect(
-      (
-        sent('settings:save').at(-1)?.[0] as {
-          onboarding: { agentsCheckedAt: string | null };
-        }
-      ).onboarding.agentsCheckedAt,
-    ).not.toBeNull(),
-  );
+  await waitFor(() => {
+    const [saved] = (sent('settings:save').at(-1) ?? []) as {
+      onboarding: { agentsCheckedAt: string | null };
+    }[];
+    expect(saved?.onboarding.agentsCheckedAt).toEqual(expect.any(String));
+  });
 });
