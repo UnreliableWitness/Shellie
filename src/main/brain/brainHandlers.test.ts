@@ -4524,7 +4524,11 @@ describe('brain handlers', () => {
     let forgot = 0;
     const signedIn = createBrainHandlers({
       ...deps,
-      githubConnect: { token: () => 'gho_secret', forget: () => forgot++ },
+      githubConnect: {
+        token: () => 'gho_secret',
+        login: () => 'anna',
+        forget: () => forgot++,
+      },
     });
     // With a sign-in the join goes on (and fails on the link here); made or not, the join lets go of its token.
     await expect(

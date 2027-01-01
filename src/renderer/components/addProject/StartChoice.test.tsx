@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it } from 'vitest';
 import { useStore } from '../../store';
+import { project } from '../../test-helpers/addProjectFixture';
 import { installFakeApi } from '../../test-helpers/fakeApi';
 import { StartChoice } from './StartChoice';
 
@@ -34,6 +35,20 @@ it('has nothing blue until a link is there, and then it is Join', async () => {
     'A project of acme on GitHub.',
   );
   expect(primaries()).toEqual(['Join']);
+  await userEvent.click(button('Join'));
+  // One sign-in opens the brain and makes the project.
+  expect(useStore.getState().screen).toEqual({
+    kind: 'add-project',
+    step: 'join',
+    link,
+  });
+});
+
+it('goes straight to the join when a project of that owner is signed in already', async () => {
+  open();
+  useStore.setState({ connections: [project()] });
+  const link = 'shellie://join?url=https%3A%2F%2Fgithub.com%2FAnna%2Fx-brain';
+  await paste(link);
   await userEvent.click(button('Join'));
   expect(useStore.getState().screen).toEqual({ kind: 'brain-join', link });
 });

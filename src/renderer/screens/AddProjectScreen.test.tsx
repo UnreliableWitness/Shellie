@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { FetchState } from '../../shared/projectFetch';
@@ -59,6 +59,50 @@ function open(
 }
 const press = async (name: string) =>
   userEvent.click(await screen.findByRole('button', { name }));
+
+const LINK = 'shellie://join?url=https%3A%2F%2Fgithub.com%2Facme%2Fx-brain';
+
+it('signs in once for a pasted link, then opens the join', async () => {
+  const { emit } = open({}, { step: 'join', link: LINK }, []);
+  expect(
+    screen.getByRole('heading', { name: 'Sign in to open the project' }),
+  ).toBeVisible();
+  expect(screen.getByText(/The link leads to a project of/)).toHaveTextContent(
+    'The link leads to a project of acme on GitHub.',
+  );
+  expect(screen.getByText('Shellie gets everything')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Azure DevOps' })).toBeNull();
+  act(() =>
+    emit('github:connect:state', {
+      state: 'signed-in',
+      login: 'anna',
+      message: null,
+    }),
+  );
+  expect(useStore.getState().screen).toEqual({
+    kind: 'brain-join',
+    link: LINK,
+  });
+});
+
+it('leaves a token for a pasted link to the join, which asks for it', async () => {
+  open({}, { step: 'join', link: LINK }, []);
+  await press('Can’t sign in this way? Use a token, with steps');
+  expect(useStore.getState().screen).toMatchObject({ kind: 'brain-join' });
+});
+
+it('keeps the sign-in just made when it goes on to a join, and drops it anywhere else', async () => {
+  const { calls } = open();
+  await screen.findByText('kwito');
+  act(() => useStore.setState({ screen: { kind: 'brain-join', link: 'x' } }));
+  cleanup();
+  expect(count(calls, 'github:connect:cancel')).toBe(0);
+  const other = open();
+  act(() => useStore.setState({ screen: { kind: 'home' } }));
+  cleanup();
+  expect(count(other.calls, 'github:connect:cancel')).toBe(1);
+});
+
 const count = (calls: { channel: string }[], channel: string) =>
   calls.filter((c) => c.channel === channel).length;
 

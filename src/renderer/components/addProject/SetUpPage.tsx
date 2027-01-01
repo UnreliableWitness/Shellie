@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 
 export const NEW_STEPS = ['Choose', 'Set up', 'Ready'];
+export const JOIN_STEPS = ['Sign in', 'Set up', 'Ready'];
 
 /** A page of setting up a project: its steps at the top, what is asked on the left and the project drawn on the right. */
 export function SetUpPage({

@@ -270,7 +270,7 @@ export type Screen =
    */
   | {
       kind: 'add-project';
-      step?: 'tour' | 'choose' | 'find' | 'set-up' | 'ready';
+      step?: 'tour' | 'choose' | 'find' | 'join' | 'set-up' | 'ready';
       /** The project (its connection's id) that `set-up` and `ready` are about. */
       project?: string;
       link?: string;

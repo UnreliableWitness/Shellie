@@ -18,6 +18,8 @@ type Props = {
   about?: ReactNode;
   /** Shown under the step, but not while the code is there: that view has its own Cancel. */
   footer?: ReactNode;
+  /** In place of typing a token here. */
+  onTokenWay?: () => void;
   /** The code is there, or gone again: the page around it can say what to do. */
   onCode?: (shown: boolean) => void;
 };
@@ -43,6 +45,7 @@ export function GithubSignInStep({
   beside,
   about,
   footer,
+  onTokenWay,
   onCode,
 }: Props) {
   const [code, setCode] = useState<Code | null>(null);
@@ -222,7 +225,7 @@ export function GithubSignInStep({
           type="button"
           className="link"
           style={{ alignSelf: 'flex-start' }}
-          onClick={() => setTyping(true)}
+          onClick={onTokenWay ?? (() => setTyping(true))}
         >
           Can’t sign in this way? Use a token, with steps
         </button>

@@ -697,6 +697,19 @@ describe('connectionForProject on GitHub', () => {
     });
   });
 
+  it('makes it with the sign-in just made in Shellie, which never goes to Azure DevOps', async () => {
+    const gh = fakeGithub(OWNERS, boardsAnswer([BOARD_3]));
+    const held = { ...deps(gh.fetch), heldGithub: () => 'held-token' };
+    expect(
+      await connectionForProject(held, azure('contoso', 'Shop'), null),
+    ).toMatchObject({ state: 'needs-sign-in' });
+    expect(checked).toEqual([]);
+    expect(
+      await connectionForProject(held, github('acme', 3), null, { dry: true }),
+    ).toMatchObject({ state: 'would-be-made' });
+    expect(checked).toEqual(['held-token']);
+  });
+
   it("reuses the token of another of the owner's boards", async () => {
     await seedGithub(5);
     const gh = fakeGithub(OWNERS, boardsAnswer([BOARD_3]));

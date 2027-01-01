@@ -13,6 +13,8 @@ export function SignInPage({
   owner,
   steps,
   map,
+  about,
+  onToken,
   onSignedIn,
   onBack,
 }: {
@@ -22,6 +24,10 @@ export function SignInPage({
   owner?: string;
   steps?: string[];
   map: ReactNode;
+  /** In place of what signing in asks: the page is then only for GitHub. */
+  about?: ReactNode;
+  /** Takes the person to where a token is typed; absent: typed here. */
+  onToken?: () => void;
   onSignedIn: (auth: GithubAuth) => void;
   onBack: () => void;
 }) {
@@ -50,49 +56,58 @@ export function SignInPage({
         owner={owner}
         onSignedIn={onSignedIn}
         onCode={setCode}
+        onTokenWay={onToken}
         beside={
-          <button
-            type="button"
-            className="btn"
-            onClick={() =>
-              go({
-                kind: 'connect',
-                from: from ?? 'settings',
-                provider: 'azure-devops',
-              })
-            }
-          >
-            Azure DevOps
-          </button>
+          about ? undefined : (
+            <button
+              type="button"
+              className="btn"
+              onClick={() =>
+                go({
+                  kind: 'connect',
+                  from: from ?? 'settings',
+                  provider: 'azure-devops',
+                })
+              }
+            >
+              Azure DevOps
+            </button>
+          )
         }
         about={
-          <section className="card set-up-box">
-            <ul>
-              <li>
-                <strong>Signing in downloads nothing.</strong>{' '}
-                <span className="muted">You choose the repositories next.</span>
-              </li>
-              <li>
-                <strong>
-                  GitHub will ask for access to your repositories and boards.
-                </strong>{' '}
-                <span className="muted">
-                  Shellie changes something there only for what you start or
-                  turn on.
-                </span>
-              </li>
-              <li>
-                <strong>Your sign-in stays on this computer,</strong>{' '}
-                <span className="muted">encrypted.</span>
-              </li>
-            </ul>
-          </section>
+          about ?? (
+            <section className="card set-up-box">
+              <ul>
+                <li>
+                  <strong>Signing in downloads nothing.</strong>{' '}
+                  <span className="muted">
+                    You choose the repositories next.
+                  </span>
+                </li>
+                <li>
+                  <strong>
+                    GitHub will ask for access to your repositories and boards.
+                  </strong>{' '}
+                  <span className="muted">
+                    Shellie changes something there only for what you start or
+                    turn on.
+                  </span>
+                </li>
+                <li>
+                  <strong>Your sign-in stays on this computer,</strong>{' '}
+                  <span className="muted">encrypted.</span>
+                </li>
+              </ul>
+            </section>
+          )
         }
         footer={
-          <p className="muted">
-            Code somewhere else? Shellie works with GitHub and Azure DevOps
-            only.
-          </p>
+          about ? undefined : (
+            <p className="muted">
+              Code somewhere else? Shellie works with GitHub and Azure DevOps
+              only.
+            </p>
+          )
         }
       />
     </SetUpPage>

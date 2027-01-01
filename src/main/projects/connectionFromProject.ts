@@ -32,6 +32,8 @@ export type ConnectionForProjectDeps = {
     input: ConnectionInput,
     way?: 'sign-in' | 'token',
   ) => Promise<Connection>;
+  /** The token of a GitHub sign-in just made in Shellie, used when no other reaches the owner. */
+  heldGithub?: () => string | null;
   githubFetch?: typeof fetch;
 };
 
@@ -231,7 +233,12 @@ async function gitHub(
     organizationUrl: `https://github.com/${tracker.owner}`,
     provider: 'github',
   });
-  const token = key ? await tokenFor(d, key, signIn) : null;
+  const held = d.heldGithub?.();
+  const token =
+    (key ? await tokenFor(d, key, signIn) : null) ??
+    (held
+      ? { pat: held, organizationUrl: null, given: true, way: 'sign-in' }
+      : null);
   if (!token)
     return {
       state: 'needs-sign-in',

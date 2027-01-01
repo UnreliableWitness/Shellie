@@ -3,6 +3,7 @@ import { api } from '../api';
 import { ChooseRepositories } from '../components/addProject/ChooseRepositories';
 import { FindTeam } from '../components/addProject/FindTeam';
 import { HowATaskGoes } from '../components/addProject/HowATaskGoes';
+import { JoinSignIn } from '../components/addProject/JoinSignIn';
 import { ProjectMade } from '../components/addProject/ProjectMade';
 import { SetUpPage } from '../components/addProject/SetUpPage';
 import { SetUpProject } from '../components/addProject/SetUpProject';
@@ -26,12 +27,15 @@ export function AddProjectScreen() {
     return s.connections.find((c) => c.id === id && c.github);
   });
 
-  // Leaving drops a sign-in under way, or one no project was made with; main ignores it when there is none.
+  // Leaving drops a sign-in under way, or one no project was made with; main ignores it when there is none. A join
+  // goes on with it, and drops it itself.
   useEffect(
-    () => () =>
+    () => () => {
+      if (useStore.getState().screen.kind === 'brain-join') return;
       void api()
         .invoke('github:connect:cancel')
-        .catch(() => undefined),
+        .catch(() => undefined);
+    },
     [],
   );
 
@@ -77,6 +81,8 @@ export function AddProjectScreen() {
       />
     );
   if (step === 'find') return <FindTeam onBack={() => go(start)} />;
+  if (step === 'join' && link)
+    return <JoinSignIn link={link} onBack={() => go(start)} />;
   if (step === 'tour') return <HowATaskGoes onStart={() => go(start)} />;
   return (
     <SetUpPage

@@ -15,6 +15,7 @@ import { project } from '../../test-helpers/addProjectFixture';
 import { brainView } from '../../test-helpers/brainFixture';
 import { installFakeApi, type FakeHandlers } from '../../test-helpers/fakeApi';
 import { SetUpProject } from './SetUpProject';
+import { GIT_LOOK_MS } from './useComputer';
 
 vi.mock('../TerminalView', () => ({
   TerminalView: () => <div>its output</div>,
@@ -178,6 +179,27 @@ it('without Git nothing starts; once it is there all of it starts by itself', as
   await waitFor(() => expect(sent('brain:create')).toHaveLength(1));
   expect(sent('project:fetch')).toEqual([['new', [API]]]);
   expect(screen.queryByText('Installing Git')).toBeNull();
+});
+
+it('looks for Git by itself while its installer is open in a window of its own', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  try {
+    const { runs, sent, becomes } = open(report({ git: 'missing' }), [
+      install('git'),
+    ]);
+    await press('Install Git');
+    await runs('git', null);
+    await runs('git', 'handed-off');
+    const before = sent('setup:check').length;
+    await act(async () => vi.advanceTimersByTime(GIT_LOOK_MS));
+    expect(sent('setup:check')).toHaveLength(before + 1);
+    await becomes(report());
+    const after = sent('setup:check').length;
+    await act(async () => vi.advanceTimersByTime(3 * GIT_LOOK_MS));
+    expect(sent('setup:check')).toHaveLength(after);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('when Git cannot be installed there is a message for IT, and Check again', async () => {

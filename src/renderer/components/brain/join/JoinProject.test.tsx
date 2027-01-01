@@ -1,4 +1,11 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type {
@@ -814,6 +821,16 @@ describe('leaving, coming back and looking again', () => {
     unmount();
     expect(calls(a, 'github:connect:cancel').length).toBeGreaterThan(before);
   });
+});
+
+it('a sign-in brought along is let go when the join is left', async () => {
+  const { a } = open({
+    'brain:previewJoin': () => preview(null),
+    'github:connect:cancel': () => undefined,
+  });
+  await screen.findByText('Add the Webshop project in Shellie first.');
+  cleanup();
+  expect(calls(a, 'github:connect:cancel')).toHaveLength(1);
 });
 
 describe('joining a brain without a project page', () => {

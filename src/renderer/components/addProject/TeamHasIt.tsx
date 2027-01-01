@@ -6,7 +6,10 @@ import { roleNote } from './choice';
 import { SetUpPage } from './SetUpPage';
 
 /** The join of a team's project, from this page. */
-export const joinOf = (joinLink: string, from?: 'get-started'): Screen => ({
+export const joinOf = (
+  joinLink: string,
+  from?: 'get-started',
+): Extract<Screen, { kind: 'brain-join' }> => ({
   kind: 'brain-join',
   link: joinLink,
   via: 'card',

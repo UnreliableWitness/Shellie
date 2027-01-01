@@ -3,6 +3,7 @@ import { track } from '../../telemetry';
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { parseProjectLink } from '../../../shared/addProject';
 import { parseJoinLink, parseRepoJoin } from '../../../shared/brainShare';
+import { sameName } from '../../../shared/text';
 import { useStore, type Screen } from '../../store';
 import { JoinPicture, NewPicture } from '../projectMap/ProjectMap';
 
@@ -14,7 +15,12 @@ const organizationOf = (url: string): string =>
   /^https:\/\/([^.]+)\.visualstudio\.com/i.exec(url)?.[1] ??
   url.replace(/\/+$/, '').split('/').pop()!;
 
-function leadOf(text: string, here: AddScreen): Lead | null {
+/** `signedIn`: the GitHub owners a project here is of, whose sign-in the join uses. */
+function leadOf(
+  text: string,
+  here: AddScreen,
+  signedIn: string[],
+): Lead | null {
   const link = text.trim();
   const from = here.from && { from: here.from };
   if (/^shellie:/i.test(link)) {
@@ -28,7 +34,11 @@ function leadOf(text: string, here: AddScreen): Lead | null {
       ? {
           said: `A project of ${where}.`,
           verb: 'Join',
-          to: { kind: 'brain-join', link, ...from },
+          to:
+            repo?.host === 'github.com' &&
+            !signedIn.some((o) => sameName(o, repo.owner))
+              ? { ...here, step: 'join', link }
+              : { kind: 'brain-join', link, ...from },
         }
       : null;
   }
@@ -93,7 +103,12 @@ export function StartChoice({ from }: { from?: 'get-started' }) {
       track('project.addOpened', { from: 'home' });
     go(to);
   };
-  const found = leadOf(text, here);
+  const connections = useStore((s) => s.connections);
+  const found = leadOf(
+    text,
+    here,
+    connections.flatMap((c) => c.github?.owner ?? []),
+  );
   const wrong = text.trim() !== '' && !found;
   const open = (e: FormEvent) => {
     e.preventDefault();

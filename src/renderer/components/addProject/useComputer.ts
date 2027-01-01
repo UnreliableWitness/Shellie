@@ -15,6 +15,9 @@ import { chooseAgent } from '../../agentsPretick';
 import { useSetup } from '../setup/useSetup';
 import { useSetupFix } from '../setup/useSetupFix';
 
+/** How often Git is looked for while its installer is open in a window of its own. */
+export const GIT_LOOK_MS = 15_000;
+
 /** Where one thing this computer lacks is: asked of the person, on its way, or ended badly. */
 export type Lack =
   | 'looking'
@@ -111,6 +114,12 @@ export function useComputer() {
     window.addEventListener('focus', again);
     return () => window.removeEventListener('focus', again);
   }, [elsewhere, again]);
+  // Who watches Apple's installer beside this window never leaves it.
+  useEffect(() => {
+    if (git !== 'handed-off') return;
+    const every = setInterval(again, GIT_LOOK_MS);
+    return () => clearInterval(every);
+  }, [git, again]);
 
   const fixOf = (id: SetupCheckId): SetupFix | undefined =>
     fixes.find((f) => f.checkId === id);

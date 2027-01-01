@@ -11,14 +11,13 @@ import { JoinPicture } from '../projectMap/ProjectMap';
 import { AccountTrouble } from './AccountTrouble';
 import { ChoiceSkeleton } from './ChoiceList';
 import { groupsOf } from './choice';
-import { SetUpPage } from './SetUpPage';
+import { JOIN_STEPS, SetUpPage } from './SetUpPage';
 import { SignInPage } from './SignInPage';
 import { joinOf } from './TeamHasIt';
 import { useAccounts } from './useAccounts';
 import { useSlow } from './useSlow';
 import { useTeamProjects, type Owner } from './useTeamProjects';
 
-export const JOIN_STEPS = ['Sign in', 'Set up', 'Ready'];
 const ASK =
   'Can you send me the Shellie link of our project? You find it in Shellie, in the settings of the project’s brain.';
 

@@ -56,7 +56,9 @@ import {
   askWithContext,
 } from '../../shared/brainAsk';
 import type { Events, Handlers } from '../../shared/ipc';
+import type { ConnectSignIn } from '../github/connectSignIn';
 import type { GithubSignIn } from './share/githubSignIn';
+import { heldSignIn } from './share/heldSignIn';
 import type { SignInForProject } from '../../shared/projectConnection';
 import { dayKey } from '../../shared/time';
 import { azureOnly, type TrackerProvider } from '../../shared/trackers';
@@ -544,7 +546,7 @@ export type BrainHandlerDeps = {
    * The connect screens' GitHub sign-in (`github:connect:*`): the join screen signs in for a GitHub tracker with it,
    * and its token, which never leaves main, makes the page's connection. Absent in tests.
    */
-  githubConnect?: { token(): string | null; forget(): void };
+  githubConnect?: Pick<ConnectSignIn, 'token' | 'login' | 'forget'>;
 };
 
 /** What `brain:openSource` hands to the system: a source's original or a picture, never a script or a program. */
@@ -727,6 +729,11 @@ export function createBrainHandlers(
       .catch((e: unknown) =>
         console.warn('[brain] waiting clones not swept', errorMessage(e)),
       );
+  /** The GitHub sign-in a join may use, the one just made among them. */
+  const held =
+    d.github && d.githubConnect
+      ? heldSignIn(d.github.store, d.githubConnect)
+      : null;
   const joinDeps: JoinDeps = {
     brains: d.brains,
     git: d.git,
@@ -745,12 +752,16 @@ export function createBrainHandlers(
         },
         c,
       ),
-    signIn: d.signIn,
-    github: d.github,
+    signIn: d.signIn && { ...d.signIn, ...(held && { github: held }) },
+    github: d.github && { api: d.github.api, store: held ?? d.github.store },
     now: d.now,
     ...(d.projectJoin && {
       project: {
         ...d.projectJoin,
+        connection: {
+          ...d.projectJoin.connection,
+          heldGithub: () => d.githubConnect?.token() ?? null,
+        },
         waiting,
         repos: d.repos,
         remoteUrl: remoteUrl,
@@ -2244,12 +2255,21 @@ export function createBrainHandlers(
             signInForTracker: trackerSignIn(choice.signInForTracker, true),
           },
         });
+        await held
+          ?.keepFor(b)
+          .catch((e: unknown) =>
+            console.warn(
+              '[brain] the GitHub sign-in was not kept',
+              errorMessage(e),
+            ),
+          );
+        d.githubConnect?.forget();
       } catch (e) {
         d.event('brain.join', { via: from, outcome: joinOutcome(e) });
         throw e;
       } finally {
         if (mine) runningJoins.delete(runKey);
-        // Made or not, the join is over: the sign-in lets go of its token, as the connect screens' save does.
+        // Given for this join: made or not, its token is let go, as the connect screens' save does.
         if (githubSignIn) d.githubConnect?.forget();
       }
       d.event('brain.join', { via: from, outcome: 'joined' });
