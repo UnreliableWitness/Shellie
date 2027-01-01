@@ -35,6 +35,8 @@ export type FetchDeps = {
 export type FetchProgress = {
   step: FetchStep;
   percent: number | null;
+  /** What came in so far, once git says. */
+  megabytes?: number;
 };
 
 type FetchFailure =
@@ -60,6 +62,14 @@ const FETCHING = '.fetching-';
 /** Receiving the objects is most of the work: resolving the deltas after it fills the last part of `receiving`. */
 const RECEIVING_SHARE = 0.8;
 
+/** `34.26 MiB` in a progress line, in whole megabytes and at least one; undefined when the line says none. */
+function megabytesOf(line: string): number | undefined {
+  const m = /, (\d+(?:\.\d+)?) (bytes|KiB|MiB|GiB)\b/.exec(line);
+  if (!m) return undefined;
+  const mib = { bytes: 1 / 1024 ** 2, KiB: 1 / 1024, MiB: 1, GiB: 1024 };
+  return Math.max(1, Math.round(Number(m[1]) * mib[m[2] as keyof typeof mib]));
+}
+
 /** What one line of git's progress says, or null for any other line. */
 function progressOf(line: string): FetchProgress | null {
   const m =
@@ -69,7 +79,9 @@ function progressOf(line: string): FetchProgress | null {
   if (!m) return null;
   const n = Math.min(100, Number(m[2]));
   if (m[1] === 'Updating files') return { step: 'checking-out', percent: n };
+  const megabytes = megabytesOf(line);
   return {
+    ...(megabytes !== undefined && { megabytes }),
     step: 'receiving',
     percent:
       m[1] === 'Receiving objects'
@@ -375,8 +387,13 @@ export async function fetchRepository(
                   (p.percent ?? 0) <= (last.percent ?? 0))
               )
                 continue;
-              last = p;
-              o.onProgress(p);
+              last = {
+                ...(last.megabytes !== undefined && {
+                  megabytes: last.megabytes,
+                }),
+                ...p,
+              };
+              o.onProgress(last);
             }
           },
         },
@@ -402,7 +419,7 @@ export async function fetchRepository(
     temp = null;
     // Git may not print its last line (a small checkout, a loaded machine): a fetch that worked ends at 100.
     if (last.step !== 'checking-out' || last.percent !== 100)
-      o.onProgress({ step: 'checking-out', percent: 100 });
+      o.onProgress({ ...last, step: 'checking-out', percent: 100 });
     return note ? { ok: true, note } : { ok: true };
   } catch (e) {
     return failureOf(e, {

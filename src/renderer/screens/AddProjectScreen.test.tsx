@@ -2,7 +2,6 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { FetchState } from '../../shared/projectFetch';
-import type { Repo } from '../../shared/types';
 import { useStore, type Screen } from '../store';
 import { answer, project, repository } from '../test-helpers/addProjectFixture';
 import { brainView } from '../test-helpers/brainFixture';
@@ -10,7 +9,16 @@ import { installFakeApi, type FakeHandlers } from '../test-helpers/fakeApi';
 import { AddProjectScreen } from './AddProjectScreen';
 
 const KWITO = 'github.com/acme/kwito';
-const saved = project({ id: 'new', project: 'kwito' });
+const saved = project({
+  id: 'new',
+  project: 'kwito',
+  github: {
+    owner: 'acme',
+    ownerKind: 'organization',
+    board: null,
+    repository: 'kwito',
+  },
+});
 
 function open(
   over: FakeHandlers = {},
@@ -104,170 +112,31 @@ describe('where to start', () => {
 });
 
 describe('adding', () => {
-  it('goes from a tick to the project', async () => {
-    const { calls, emit } = open();
+  it('goes from a tick to setting up, and on to the first task', async () => {
+    const { calls, emit } = open({ 'workItems:search': () => [] });
     await add();
-    expect(await screen.findByText('Project added')).toBeVisible();
-    expect(await screen.findByText('Brain made')).toBeVisible();
+    expect(
+      await screen.findByRole('heading', { name: 'Setting up kwito' }),
+    ).toBeVisible();
+    expect(await screen.findByText('Project and brain made')).toBeVisible();
     expect(count(calls, 'addProject:add')).toBe(1);
     expect(count(calls, 'brain:create')).toBe(1);
     await goes(emit, { state: 'fetching', step: 'receiving', percent: 40 });
-    expect(screen.getByText('Downloading kwito… 40%')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Open project' })).toBeEnabled();
-    expect(useStore.getState().screen.kind).toBe('add-project');
+    expect(screen.getByText('40%', { selector: '.muted' })).toBeVisible();
     await goes(emit, { state: 'done', repoId: 'r9' });
-    await waitFor(() =>
-      expect(useStore.getState()).toMatchObject({
-        connectionId: 'new',
-        screen: { kind: 'project' },
-      }),
-    );
-  });
-
-  it('asks about the brain of the team before it makes one', async () => {
-    const { calls } = open({
-      'brain:discover': () => [
-        { name: 'Kwito brain', joinLink: 'shellie://join/x' } as never,
-      ],
-    });
-    await add();
+    await press('Go to your first task');
     expect(
-      await screen.findByText('Your team has a brain for kwito.'),
+      await screen.findByRole('heading', { name: 'kwito is ready' }),
     ).toBeVisible();
-    expect(count(calls, 'brain:create')).toBe(0);
-    expect(screen.getByRole('button', { name: 'Join' })).toBeVisible();
-    await userEvent.click(
-      screen.getByRole('button', { name: 'Make a new one' }),
-    );
-    expect(await screen.findByText('Brain made')).toBeVisible();
-  });
-
-  it('a brain that failed can be tried again, and the project opened', async () => {
-    let n = 0;
-    open({
-      'brain:create': () => {
-        if (n++ === 0) throw new Error('The disk is full.');
-        return brainView({ id: 'b1', connectionId: 'new' });
-      },
+    await press('Go to the project’s Home');
+    expect(useStore.getState()).toMatchObject({
+      connectionId: 'new',
+      screen: { kind: 'project' },
     });
-    await add();
-    expect(await screen.findByText('The disk is full.')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Open project' })).toBeEnabled();
-    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(await screen.findByText('Brain made')).toBeVisible();
   });
 
-  it('a download that failed can be tried again', async () => {
-    const { emit, calls } = open();
-    await add();
-    await screen.findByText('Brain made');
-    await goes(emit, {
-      state: 'failed',
-      reason: 'empty',
-      message: 'kwito is empty. Push a first commit, then try again.',
-    });
-    expect(
-      screen.getByText('kwito is empty. Push a first commit, then try again.'),
-    ).toBeVisible();
-    expect(useStore.getState().screen.kind).toBe('add-project');
-    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(calls.find((c) => c.channel === 'project:fetch')?.args).toEqual([
-      'new',
-      [KWITO],
-    ]);
-  });
-});
-
-describe('the commands of a new repository', () => {
-  const waiting: FakeHandlers = {
-    'project:commands': () => ({
-      name: 'kwito',
-      state: 'never',
-      old: null,
-      next: { setup: ['npm ci'], run: null, apm: null },
-    }),
-    'repos:inspect': (folder) => ({
-      folder,
-      remote: null,
-      baseBranch: 'main',
-      facts: {
-        lockfile: 'npm',
-        dotnet: [],
-        devScript: null,
-        apm: false,
-        envFiles: [],
-        existing: null,
-      },
-      proposal: 'base: "main"\nsetup:\n  - npm ci\n',
-    }),
-    'brain:project:get': () =>
-      ({
-        repositories: [{ repoId: 'r9', state: 'page', name: 'kwito' }],
-        notProposed: [],
-      }) as never,
-    'project:saveSettings': () => ({ ok: true }) as never,
-  };
-  const downloaded = async (over: FakeHandlers = {}) => {
-    const fake = open({ ...waiting, ...over });
-    await add();
-    await screen.findByText('Brain made');
-    act(() =>
-      useStore.setState({
-        repos: [
-          { id: 'r9', name: 'kwito', path: '/k', connectionId: 'new' } as Repo,
-        ],
-      }),
-    );
-    await goes(fake.emit, { state: 'done', repoId: 'r9' });
-    return fake;
-  };
-
-  it('waits for a yes, then accepts and writes them to the brain', async () => {
-    const { calls } = await downloaded();
-    expect(
-      await screen.findByText('Each task in kwito starts with:'),
-    ).toBeVisible();
-    expect(screen.getByText('npm ci')).toBeVisible();
-    expect(
-      screen.getByText('because there is a package-lock.json'),
-    ).toBeVisible();
-    expect(useStore.getState().screen.kind).toBe('add-project');
-    await userEvent.click(screen.getByRole('button', { name: 'Use this' }));
-    await waitFor(() =>
-      expect(useStore.getState().screen.kind).toBe('project'),
-    );
-    expect(
-      calls.find((c) => c.channel === 'project:acceptCommands')?.args,
-    ).toEqual(['r9', { setup: ['npm ci'], run: null, apm: null }, undefined]);
-    expect(
-      calls.find((c) => c.channel === 'project:saveSettings')?.args[3],
-    ).toMatchObject({ setupCommands: ['npm ci'] });
-  });
-
-  it('writes nothing when the yes is refused', async () => {
-    const { calls } = await downloaded({
-      'project:acceptCommands': () => ({
-        ok: false,
-        reason: "The project's commands changed again. Look again.",
-      }),
-    });
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'Use this' }),
-    );
-    expect(await screen.findByText(/changed again/)).toBeVisible();
-    expect(count(calls, 'project:saveSettings')).toBe(0);
-    expect(useStore.getState().screen.kind).toBe('add-project');
-  });
-
-  it('Change… opens the settings of the repository', async () => {
-    await downloaded();
-    await userEvent.click(
-      await screen.findByRole('button', { name: 'Change…' }),
-    );
-    expect(useStore.getState().screen).toMatchObject({
-      kind: 'settings',
-      scope: 'repo',
-      repoId: 'r9',
-    });
+  it('a project that is gone asks where to start', async () => {
+    open({}, { step: 'set-up', project: 'gone' });
+    expect(await screen.findByText('Add a project')).toBeVisible();
   });
 });

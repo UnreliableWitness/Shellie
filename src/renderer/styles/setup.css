@@ -351,3 +351,57 @@
   gap: 16px;
   padding-top: 12px;
 }
+
+/* What Shellie does, a line each. */
+.set-up-list .grow {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+.set-up-list strong {
+  font-weight: 600;
+}
+.set-up-step {
+  flex-wrap: wrap;
+}
+.set-up-step > .grow {
+  flex: 1 1 220px;
+}
+.set-up-step progress {
+  width: 120px;
+  height: 8px;
+  margin-right: 8px;
+  accent-color: var(--accent);
+}
+[data-state='run'] > .set-up-badge,
+[data-state='wait'] > .set-up-badge {
+  box-sizing: border-box;
+  background: none;
+  border: 2px solid var(--line-strong);
+}
+[data-state='run'] > .set-up-badge {
+  border-color: var(--accent);
+  border-right-color: transparent;
+  animation: set-up-turn 1s linear infinite;
+}
+@keyframes set-up-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-state='run'] > .set-up-badge {
+    animation: none;
+  }
+}
+.commands-list > div {
+  display: grid;
+  grid-template-columns: minmax(96px, max-content) 1fr auto;
+  align-items: start;
+  gap: 4px 16px;
+}
+.commands-list .repo-commands {
+  padding: 0;
+  gap: 4px;
+}

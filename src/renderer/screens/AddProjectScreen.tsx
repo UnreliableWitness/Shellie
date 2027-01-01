@@ -1,13 +1,11 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
-import { AddSteps } from '../components/addProject/AddSteps';
-import {
-  ChooseRepositories,
-  type Added,
-} from '../components/addProject/ChooseRepositories';
+import { ChooseRepositories } from '../components/addProject/ChooseRepositories';
 import { FindTeam } from '../components/addProject/FindTeam';
 import { HowATaskGoes } from '../components/addProject/HowATaskGoes';
+import { ProjectMade } from '../components/addProject/ProjectMade';
 import { SetUpPage } from '../components/addProject/SetUpPage';
+import { SetUpProject } from '../components/addProject/SetUpProject';
 import { StartChoice } from '../components/addProject/StartChoice';
 import { useStore, type Screen } from '../store';
 
@@ -19,7 +17,10 @@ export function AddProjectScreen() {
   const go = useStore((s) => s.go);
   const screen = useStore((s) => s.screen);
   const none = useStore((s) => s.connections.length === 0);
-  const [added, setAdded] = useState<Added | null>(null);
+  const made = useStore((s) => {
+    const id = s.screen.kind === 'add-project' ? s.screen.project : undefined;
+    return s.connections.find((c) => c.id === id);
+  });
   const [tour, setTour] = useState(false);
 
   // Leaving drops a sign-in under way, or one no project was made with; main ignores it when there is none.
@@ -32,7 +33,7 @@ export function AddProjectScreen() {
   );
 
   if (screen.kind !== 'add-project') return null;
-  const { step, link, into: _into, ...rest } = screen;
+  const { step, link, into: _into, project: _project, ...rest } = screen;
   const start: Screen =
     screen.from === 'get-started' ? { kind: 'get-started' } : rest;
   const cancel = () =>
@@ -43,24 +44,17 @@ export function AddProjectScreen() {
           : { kind: 'settings', scope: 'user', section: 'ado' }),
     );
 
-  if (added)
-    return (
-      <SetUpPage title={`Setting up ${added.connection.project}`} at={1}>
-        <AddSteps
-          connection={added.connection}
-          choice={added.repositories[0]}
-          onOpen={() => {
-            useStore.getState().setConnectionId(added.connection.id);
-            go({ kind: 'project' });
-          }}
-        />
-      </SetUpPage>
-    );
+  if (made && step === 'set-up')
+    return <SetUpProject key={made.id} connection={made} />;
+  if (made && step === 'ready')
+    return <ProjectMade key={made.id} connection={made} />;
   if (step === 'choose')
     return (
       <ChooseRepositories
         link={link}
-        onAdded={setAdded}
+        onAdded={({ connection }) =>
+          go({ kind: 'add-project', step: 'set-up', project: connection.id })
+        }
         onBack={() => go(start)}
       />
     );

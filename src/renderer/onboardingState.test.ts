@@ -119,6 +119,15 @@ describe('the brain step', () => {
 });
 
 describe('firstScreen', () => {
+  it('opens on a project that was being set up, while it is there', () => {
+    const settings = onboarding({ settingUp: 'c1' });
+    const connections = [{ id: 'c1' }];
+    for (const repos of [[], [repo]])
+      expect(firstScreen({ settings, repos, connections })).toBe('set-up');
+    expect(firstScreen({ settings, repos: [repo], connections: [] })).toBe(
+      'home',
+    );
+  });
   it('opens Get started without a repository until it is dismissed', () => {
     expect(firstScreen({ settings: onboarding(), repos: [] })).toBe(
       'get-started',

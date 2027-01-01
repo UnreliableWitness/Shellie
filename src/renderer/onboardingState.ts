@@ -66,11 +66,19 @@ export function onboardingSteps({
   return { ...steps, brainNeedsProject, current };
 }
 
-/** The page the app opens on: Get started until there is a repository or it was skipped. */
+/**
+ * The page the app opens on: the project whose Set up was not finished, else Get started until there is a repository or
+ * it was skipped.
+ */
 export function firstScreen({
   settings,
   repos,
-}: Pick<Inputs, 'settings' | 'repos'>): 'get-started' | 'home' {
+  connections = [],
+}: Pick<Inputs, 'settings' | 'repos'> & {
+  connections?: readonly { id: string }[];
+}): 'set-up' | 'get-started' | 'home' {
+  const { settingUp } = settings.onboarding;
+  if (settingUp && connections.some((c) => c.id === settingUp)) return 'set-up';
   return repos.length === 0 && settings.onboarding.dismissedAt === null
     ? 'get-started'
     : 'home';

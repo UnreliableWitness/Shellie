@@ -270,7 +270,9 @@ export type Screen =
    */
   | {
       kind: 'add-project';
-      step?: 'choose' | 'find';
+      step?: 'choose' | 'find' | 'set-up' | 'ready';
+      /** The project (its connection's id) that `set-up` and `ready` are about. */
+      project?: string;
       link?: string;
       into?: string;
       from?: 'get-started';
@@ -835,11 +837,18 @@ export const useStore = create<Store>((set, get) => ({
     get().setConnections(connections);
     set({ settings });
     // The first page is decided once, here; a page opened meanwhile stays.
-    if (
-      get().screen.kind === 'home' &&
-      firstScreen({ settings, repos }) === 'get-started'
-    )
-      set({ screen: { kind: 'get-started' } });
+    const first = firstScreen({ settings, repos, connections });
+    if (get().screen.kind === 'home' && first !== 'home')
+      set({
+        screen:
+          first === 'set-up'
+            ? {
+                kind: 'add-project',
+                step: 'set-up',
+                project: settings.onboarding.settingUp,
+              }
+            : { kind: 'get-started' },
+      });
     trackScreen(get().screen.kind);
   },
 }));
