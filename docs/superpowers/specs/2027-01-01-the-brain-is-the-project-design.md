@@ -46,14 +46,14 @@ The owner, 2027-01-01: "I need the onboarding for new and existing projects/brai
 and UX optimized paths." The screens are on the canvas https://claude.ai/artifact/MgZgiXicgRVoTN8MRS6SYA and go before
 the text sketches below where the two differ.
 
-- **One question to start:** "Does your team already use Shellie for this project?" Yes (or a link) or new. A wrong
-  answer does no harm: the recognition below brings the person to the team's project all the same.
+- **One question to start:** "Is your team already using Shellie?" Yes, or not yet. After a wrong answer the
+  recognition below still names the team's project where GitHub lets Shellie see it. The page does not promise more.
 - **Three steps each way:** new is Choose, Set up, Ready; joining is Sign in, Set up, Ready. The steps stand at the top.
 - **The map of the project** is beside every step: the brain in the middle, the repositories around it, all equal. It is
   drawn by the app from what is really there: a repository is grey with a dotted line until it is on this computer. It
   has the same facts in words beside it, and goes away below the width where both fit.
 - **What needs the person comes first** and is the only thing with a coloured edge. The rest is one list.
-- **Each screen has one blue button.** Ready ends in a first task; sharing and looking around come second.
+- **Each screen has at most one blue button;** the first screen has none until a link is pasted, as neither answer is better. Ready ends in a first task; sharing and looking around come second.
 - **Flat, like the icons (the owner's choice, 2027-01-01,** over 3D blocks made with Gemini). Map and pictures are SVG on
   the bots' graphite tile with the "Syntax" colours of `assets/ART.md`, the same tiles in both themes. The brain is the
   Brain keeper's symbol; a repository to work on is a branch, one to look things up in is a page, a person is a bust.
@@ -84,6 +84,49 @@ project". The button in Settings stays.
 What blocks a step is said at that step: without Git nothing can be downloaded, so that line comes before the downloads.
 "Skip for now" stays, and My work then keeps the question. Who is half way in the steps of before keeps them. The join
 page itself changes in release B.
+
+## Every moment
+
+The owner, 2027-01-01: "I need these flows to be super polished and detailed. This is the first point at which we will
+lose users if its not perfect." Each moment below is drawn on the canvas. They come from the code, and from a walk through
+the first drawings as three people: curious without an agent, told to "just join", and at a strict company on a slow line.
+
+**Rules for all of them**
+
+- A wait says what it waits for. After ten seconds it also says what else the person can do.
+- A failure says what happened, what is still fine, and has one way on. Nothing the person chose is lost.
+- What needs the person is listed at once, not one after the other, as far as it is known.
+- A screen promises only what the next one does. What costs money, asks for rights or changes something on GitHub is said
+  before the press.
+- Whoever has to ask somebody else gets the message ready to copy.
+- Closing the app loses nothing: until Ready was reached, it opens on the project's Set up again, as things stand then.
+- On a Mac nothing speaks of Windows, and the other way round.
+
+| Moment | What the person gets |
+| --- | --- |
+| Wants to look first | "See how a task goes": one page with three pictures. Skip stays |
+| A link is pasted | It says whose project it is before Join turns blue. A wrong one says what does work |
+| Signing in | Before: what GitHub will ask and why, and that nothing is downloaded. The code is copied with one press; when no browser opened, the address is there. A code that ran out is replaced with one press |
+| Code is somewhere else | GitHub and Azure DevOps only, said on that page |
+| The list is slow, or a repository is not in it | Paste its link; the organization may have to approve Shellie; another account |
+| The organization blocks Shellie | How to ask its owners, in GitHub's own words, Check again, or start with a repository of your own |
+| The organization wants its company sign-in | One button to that page |
+| The team check did not work | Said above the list, Try again, and going on is allowed |
+| Choosing | Each repository says what it is for: "We change this code", "Only to read", "Example to copy from". Above the button: how many are downloaded, that GitHub stays as it is, and that only you see the project. Another owner's rows say why they are off |
+| Git is missing | Comes first; the brain and the downloads wait for it, as both need it |
+| Git may not be installed | A message for the IT department, Check again, install it yourself |
+| No agent | Four to choose from, none chosen beforehand unless one was found; that its maker may charge; Decide later. Then installing, signing in, and what to do when either fails |
+| Git has no name and email | Filled in from the GitHub account, and the work email is suggested for a company |
+| Downloading | Percentage, megabytes, Stop. A failed one says that trying again starts from the beginning, or use a folder that is there |
+| The commands | One question, with Change and Not now |
+| One repository is here and its questions are answered | "Go to your first task" turns blue. Before that: "Look around first" |
+| Ready | Three small open issues with Start, and what Start does, also to the issue. Without issues: a task of your own, in a repository you choose, and no issue is made |
+| Looking for the team's project and not finding it | The message to ask for the link, and a box to paste it. Starting anew is a link there, not the button |
+| The link works, the account does not | The message to ask for access, with the account and the brain in it |
+| Something is missing for one repository after a join | Ready says which one can't start yet; the map too |
+
+**Left for release B, with Invite:** a colleague's link opened on a computer without Shellie. Nothing can open it there, so
+Invite needs a web page or a download line beside the link. The join screens on the canvas are built in that release too.
 
 ## Add project: what did you pick?
 

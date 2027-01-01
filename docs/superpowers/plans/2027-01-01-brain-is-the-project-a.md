@@ -19,12 +19,14 @@
 - "`github.repository` stays in the files as the repository the project began with, and new projects write it too."
 - Every new stored field is optional and absent on older records. No token goes to the window, a log or telemetry.
 - Words follow `docs/words.md` ("repository", never "repo", on screen). Comments short. Telemetry has no names.
-- Only tokens of `tokens.css` and the "Syntax" colours of `assets/ART.md`; 960 × 600 and up, light and dark. Each screen has one primary button.
+- Every row of the design's table "Every moment" that is not of release B is built with the words on the canvas, and has a test. A screen has at most one primary button.
+- Only tokens of `tokens.css` and the "Syntax" colours of `assets/ART.md`; 960 × 600 and up, light and dark.
 
 ## Choices made in this plan
 
 - The brain's id is in `origin.json` and the brain's record, **not** also in the project page: whoever reads that page has `origin.json` beside it, and one place cannot disagree with itself.
 - A shared brain from before keeps having no id. Nobody's computer writes one by itself.
+- "See how a task goes" is one page of three pictures, drawn with the tiles of Task 7; no sample project.
 - The one commands card is built here for Add project. After a join it comes with release B, which rebuilds that page.
 
 ## Review Focus
@@ -158,10 +160,13 @@ expect(matchProject({ ...o, repository: 'api' }, { ...c, github: made('web'), re
 
 ### Task 8: Start, choose, and "your team has it"
 
-**Files:** Create `SetUpPage.tsx` (steps at the top, content left, map right; the map goes below 860 px of room), `StartChoice.tsx`, `ChooseRepositories.tsx`, `TeamHasIt.tsx` with tests. Modify `AddProjectScreen.tsx`, `RepositoryList.tsx`, `useAccounts.ts`, `src/renderer/store.ts` (`{ kind: 'add-project'; step?: 'choose' | 'find'; into?: string; from?: 'get-started'; returnTo? }`), `screens.css`.
+**Files:** Create `SetUpPage.tsx` (steps at the top, content left, map right; the map goes below 860 px of room), `StartChoice.tsx`, `ChooseRepositories.tsx`, `TeamHasIt.tsx`, `FindTeam.tsx`, `Blocked.tsx`, `HowATaskGoes.tsx` with tests. Modify `src/main/github/connectProbe.ts` (it tells `appRestricted` and `sso` apart, with the check of `githubSignIn.ts`), `GithubSignInStep.tsx`. Modify `AddProjectScreen.tsx`, `RepositoryList.tsx`, `useAccounts.ts`, `src/renderer/store.ts` (`{ kind: 'add-project'; step?: 'choose' | 'find'; into?: string; from?: 'get-started'; returnTo? }`), `screens.css`.
 
 **Consumes:** `addProject:brains`, `:add`, `:into`, `:state`; `ProjectMap`. **Produces:** `<StartChoice from? />`, used by Get started in Task 10.
 
+- [ ] **Test** the moments of Choose: no primary button before a link is pasted, and Join is it after; the list says GitHub is slow after ten seconds and keeps what was typed; an account whose organization restricts apps (`appRestricted`) and one that needs single sign-on each get their own page with Check again, which reads the list anew; the team check's failure stands above the list; the line above Add project counts what will be downloaded (none for a folder that is there).
+- [ ] **Test** `GithubSignInStep.test.tsx`: waiting shows only after the press; the page's address is there; a code that ran out offers a new one on the same page.
+- [ ] **Test** `FindTeam.test.tsx`: the projects found, one of them primary when it is the only one; none found shows the message, Copy, and a link box that joins.
 - [ ] **Test** `StartChoice.test.tsx`: a `shellie://join` link opens the join; a repository's address opens Choose with it looked up; anything else says "Paste the link a colleague sent you, or a repository's address."; "Sign in to find your team's projects" lists only brains, by project name.
 - [ ] **Test** `ChooseRepositories.test.tsx`: one click and Add project make a project (the two presses of v1.254.0); ticking a second adds it to the map and the name stays; after one is ticked, other owners' rows are off with "A project's repositories are of one owner"; an off row in a project here says which, with Open; "Is this part of a project you have?" shows only projects of that owner and calls `into`; board, folder and on-start stay under More choices.
 - [ ] **Test** recognition: a brain's row and a brain's link go to the join; `web` shows "In Webshop" and See, and ticking or pasting it shows `TeamHasIt` with Join first; two brains are both named; "Start a separate project anyway" goes on and is not asked again; one that only looks it up is named under the form and stops nothing; `unread > 0` says "Shellie could not look for a brain your team has" with Try again, and Add project still works; the answer coming after Add project was pressed adds nothing twice.
@@ -175,17 +180,22 @@ expect(matchProject({ ...o, repository: 'api' }, { ...c, github: made('web'), re
 
 - [ ] **Test** `CommandsCard.test.tsx`: two repositories, two lines, one "Yes, use these" that accepts exactly what was shown for each; one whose commands changed meanwhile is refused and shown anew while the other is accepted; a repository that arrives later adds its line and was **not** accepted by an earlier press; packages and run commands are shown as before; Change opens that repository's settings.
 - [ ] **Test** `SetUpProject.test.tsx`: a line per download with its percentage and Try again; Open project works as soon as the brain is there or failed; the commands card comes first; the team's brain is not offered after "anyway"; leaving and coming back finds the real state.
-- [ ] **Test** `ProjectMade.test.tsx`: the primary button goes to the first task; "Share with your team" opens the Share guide and nothing is shared before it; reference-only projects do not offer a task.
+- [ ] **Test** "Go to your first task" is there, and primary, once one repository is here and its questions are answered or put off with Not now; before that the page has Look around first. `fetchRepository.test.ts`: git's progress line gives the megabytes received (`FetchState` gets `megabytes?: number`).
+- [ ] **Test** reopening the app before Ready opens Set up with the real state (`settings.onboarding.settingUp?: string`, the connection's id, gone at Ready or Look around first).
+- [ ] **Test** `ProjectMade.test.tsx`: three open issues, the first one primary, those with a size or a "good first issue" label first; the sentence says what Start does and names the agent and the board move only when they apply; no issues gives the own task with the repository chosen there; issues that could not be read say so with Try again, and the own task is there too; "Share with your team" opens the Share guide and nothing is shared before it; reference-only projects do not offer a task.
 - [ ] Run: fail. Implement. Run, typecheck, commit.
 
 ### Task 10: A new install begins with the question
 
-**Files:** Modify `GetStartedScreen.tsx`, `src/renderer/onboardingState.ts`, `SetUpProject.tsx`, `ComputerScreen.tsx` (its `agentsCheckedPatch` save moves to a shared helper); create `src/renderer/components/addProject/ComputerLines.tsx`; tests beside each.
+**Files:** Modify `GetStartedScreen.tsx`, `src/renderer/onboardingState.ts`, `SetUpProject.tsx`, `ComputerScreen.tsx` (its `agentsCheckedPatch` save moves to a shared helper); create `src/renderer/components/addProject/ComputerLines.tsx`, `AgentLines.tsx`; modify `setup/IdentityForm.tsx`; tests beside each.
 
 **Produces:** `<ComputerLines onBlocked={(git: boolean) => void} />`: only what `summarize(report)` says must be fixed, with the existing fix button of each (`SetupList`'s rows); nothing when all is there, and one calm line while it still checks.
 
 - [ ] **Test** `GetStartedScreen.test.tsx`: with nothing connected the page shows the welcome line and `StartChoice`, and no "This computer" card; the setup check starts when the page opens; "No, it's new" opens Choose with `from: 'get-started'`; someone half way in today's steps (a connection, a repository or a brain) still sees them; Skip for now stays.
 - [ ] **Test** `ComputerLines.test.tsx`: nothing missing shows no row; missing Git is the first row and holds the downloads back with its reason; a missing agent does not hold them back; after a fix the row goes and the downloads start without another press; a check that failed says so with Check again.
+- [ ] **Test** `AgentLines.test.tsx`: none chosen unless one is found, and Install is off until then; installing, sign-in, failed and done each show; Decide later leaves the row; an install refused by the system shows the message for IT with Check again.
+- [ ] **Test** `IdentityForm.test.tsx`: name and email are filled in from the GitHub account (`<id>+<login>@users.noreply.github.com` when it shows no email), nothing is overwritten once typed, and an account that cannot be read leaves them empty.
+- [ ] **Test** without Git no brain is made and no download starts; both start by themselves when Git is there.
 - [ ] **Test** `onboardingState.test.ts`: the step "agents" counts as done once Set up was left, and the default tabs are ticked as the Computer page does; after Ready the next step is the first task; Azure DevOps from Choose goes to today's steps.
 - [ ] Run: fail. Implement; the picture box that loads `get-started.jpg` goes. Run, typecheck, commit.
 
@@ -218,7 +228,7 @@ expect(matchProject({ ...o, repository: 'api' }, { ...c, github: made('web'), re
 
 - [ ] Whole suite, typecheck, lint.
 - [ ] Two copies of the app with their own data folders on the GitHub test account, with new private test repositories: one makes a project of two and shares it, the other starts from the **second** repository and ends in the same project. A brain's link pasted. A project made by v1.254.0 opened, shared and joined. An own project with a task, hours and cost joins, keeps them, and its old brain is restored after the other is archived. One download broken on purpose.
-- [ ] A fresh data folder from the first start to the first task, with the clicks counted; once more with Git hidden from the PATH.
+- [ ] A fresh data folder from the first start to the first task, with the clicks counted; once more with Git hidden from the PATH, once without an agent, and once on a slowed line. A fresh reader then walks the real app as the three people of the design.
 - [ ] Every screen at 960 × 600 and 1440 × 900, light and dark, beside the canvas.
 - [ ] The change note: what it does, what was verified, known gaps (not run on Windows by hand; release B and C).
 - [ ] Commit. Whole-branch review by a fresh reviewer, one fix pass, pull request, merge when CI is green, confirm the release.
