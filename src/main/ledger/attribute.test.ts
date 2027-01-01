@@ -670,6 +670,30 @@ describe('dream records', () => {
       ),
     ).toEqual({ level: 'dream', repo: '' });
   });
+  it.each([0, 1])(
+    'a folder that two brains reach is of the one that was given it, in either order: %i',
+    (turn) => {
+      const base = realpathSync.native(
+        mkdtempSync(path.join(tmpdir(), 'attribute-')),
+      );
+      const real = path.join(base, 'brain');
+      mkdirSync(real);
+      const link = path.join(base, 'link');
+      symlinkSync(real, link, 'junction');
+      const at = { organization: 'o', project: 'p' };
+      const brains = [
+        { ...at, id: 'linked', path: link },
+        { ...at, id: 'given', path: real },
+      ];
+      if (turn) brains.reverse();
+      const c = attributionContext([], [], connections, () => [], brains);
+      expect(attribute(rec({ cwd: real }), c)).toMatchObject({
+        level: 'brain',
+        brainId: 'given',
+      });
+      rmSync(base, { recursive: true, force: true });
+    },
+  );
   it('a dream under a symlinked user data folder is a dream: OpenCode stores the real path', () => {
     const base = realpathSync(mkdtempSync(path.join(tmpdir(), 'ledger-')));
     try {

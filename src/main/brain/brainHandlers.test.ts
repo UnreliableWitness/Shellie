@@ -595,6 +595,18 @@ describe('brain handlers', () => {
         'sources/a.md',
         { byHand: true },
       ]);
+      // It was queued with that model, and ran after the brain went to the other agent.
+      pending = [{ ...pending[0]!, agent: 'claude' }];
+      await h['brain:run'](id, 'capture', 'sources/a.md', 'gpt-5.6-luna');
+      expect(enqueued.at(-1)).toEqual([
+        id,
+        'capture',
+        'sources/a.md',
+        { byHand: true },
+      ]);
+      await expect(
+        h['brain:run'](id, 'capture', 'sources/a.md', 'gpt 5; rm'),
+      ).rejects.toThrow('Unknown model gpt 5; rm');
     });
 
     it('keeps a second model of any agent that answers, and drops it again', async () => {

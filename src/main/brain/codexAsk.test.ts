@@ -13,6 +13,7 @@ import {
   noCodex,
   type CodexRun,
 } from '../test-helpers/codex';
+import { agentClock, type AgentRun } from '../time/AgentRuns';
 import { BrainAsks, type BrainAsksDeps } from './ask';
 import type { RunInput } from './runRecorder';
 
@@ -24,6 +25,9 @@ let home: string;
 let dir: string;
 let runs: CodexRun[];
 let logged: RunInput[];
+/** What the clock of this computer wrote down. */
+let hours: AgentRun[];
+let tick: number;
 let act: (r: CodexRun) => Promise<void>;
 
 const good = async (r: CodexRun) => {
@@ -45,7 +49,11 @@ function asks(over: Partial<BrainAsksDeps> = {}) {
       opencodeCommand: no,
       codexCommand: codex.codexCommand,
     },
-    run: codex.run,
+    run: agentClock({
+      run: codex.run,
+      add: (r) => hours.push(r),
+      now: () => (tick += 1000),
+    }).run,
     codex: {
       home,
       find: async () => ({ found: true, version: '0.180.0', path: '/x' }),
@@ -86,11 +94,22 @@ beforeEach(() => {
   fs.writeFileSync(path.join(dir, 'wiki/a.md'), 'PAGE');
   runs = [];
   logged = [];
+  hours = [];
+  tick = 0;
   act = good;
 });
 afterEach(() =>
   fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 }),
 );
+
+/** One stretch of work that a person waited for, in the session of the run. */
+const ASKED = {
+  id: expect.any(String),
+  tool: 'codex',
+  session: CODEX_SESSION,
+  at: [[expect.any(Number), expect.any(Number)]],
+  asked: true,
+};
 
 describe('a question on Codex', () => {
   it('is answered from the brain, with its session, and nothing can be written', async () => {
@@ -138,7 +157,7 @@ describe('a question on Codex', () => {
     expect(fs.readdirSync(path.join(dir, 'wiki'))).toEqual(['a.md']);
     expect(runs[0]!.o.cwd).toBe(dir);
     expect(runs[0]!.o.input).toContain('The argument is: Why?');
-    expect(runs[0]!.o.agent).toEqual({ tool: 'codex', asked: true });
+    expect(hours).toEqual([ASKED]);
     expect(runs[0]!.args).toContain(MODEL);
     expect(said.at(-1)?.steps).toHaveLength(1);
     expect(logged).toEqual([
@@ -203,6 +222,7 @@ describe('a question on Codex', () => {
     expect(logged).toEqual([
       expect.objectContaining({ outcome: 'stopped', sessionId: CODEX_SESSION }),
     ]);
+    expect(hours).toEqual([ASKED]);
   });
 
   it('says why it cannot answer', async () => {
@@ -212,6 +232,7 @@ describe('a question on Codex', () => {
       ok: false,
       message: expect.stringContaining('Codex'),
     });
+    expect(hours).toEqual([]);
     act = async (r) => {
       r.say(codexBegin);
       r.say({
@@ -224,5 +245,6 @@ describe('a question on Codex', () => {
       ok: false,
       message: expect.stringContaining('usage limit'),
     });
+    expect(hours).toEqual([ASKED]);
   });
 });

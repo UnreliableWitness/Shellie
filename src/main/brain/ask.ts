@@ -253,7 +253,7 @@ async function onCodex(d: BrainAsksDeps, r: AskRun): Promise<AskFound> {
     {
       ...d,
       run: (cmd, o) =>
-        d.run(cmd, { ...o, agent: { tool: 'codex', asked: true } }),
+        d.run(cmd, { ...o, agent: { ...o.agent!, asked: true } }),
     },
     {
       dir: cwd,

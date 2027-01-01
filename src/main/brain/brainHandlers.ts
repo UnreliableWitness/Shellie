@@ -1783,12 +1783,10 @@ export function createBrainHandlers(
         throw new Error('Ask for this on the live view');
       // A retried capture keeps the model it was added with; every other job runs on the brain's.
       if (kind === 'capture' && source && model) {
-        // One of Codex means nothing to the agent the brain runs on since.
-        const isGone =
-          b.options.agent !== 'codex' &&
-          d.runner
-            .jobs(id)
-            .some((j) => j.agent === 'codex' && j.model === model);
+        // Codex's own name for a model means nothing to another agent.
+        const isOfCodex =
+          !isBrainModel(model) && !isOpencodeModel(model) && isCodexName(model);
+        const isGone = isOfCodex && b.options.agent !== 'codex';
         return captureWith(b, isGone ? undefined : model)(id, source);
       }
       if (kind === 'pictures' && !picturesReady(b))

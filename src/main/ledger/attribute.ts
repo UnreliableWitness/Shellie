@@ -282,11 +282,19 @@ function factsOf(cwd: string, ctx: AttributionContext): FolderFacts {
   if (!known) folderFacts.set(ctx, (known = new Map()));
   const kept = known.get(cwd);
   if (kept) return kept;
-  let brain: { b: BrainCtx; len: number } | null = null;
+  let brain: { b: BrainCtx; len: number; given: boolean } | null = null;
   for (const b of ctx.brains.values())
-    for (const p of [b.path, b.realPath])
-      if (p && isInside(p, cwd) && (!brain || p.length > brain.len))
-        brain = { b, len: p.length };
+    for (const p of [b.path, b.realPath]) {
+      if (!p || !isInside(p, cwd)) continue;
+      const given = p === b.path;
+      if (
+        !brain ||
+        p.length > brain.len ||
+        // Two brains can reach one folder: it is of the one that was given it.
+        (p.length === brain.len && given && !brain.given)
+      )
+        brain = { b, len: p.length, given };
+    }
   let repo: { r: RepoCtx; len: number } | null = null;
   for (const x of ctx.repos)
     for (const p of x.paths)

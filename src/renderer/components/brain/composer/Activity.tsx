@@ -421,7 +421,8 @@ function ActivityLine({
           Capture
         </button>
       )}
-      {job?.sessionId && (
+      {/* The session of a job that runs is the job's own. */}
+      {job?.sessionId && job.status !== 'running' && (
         <button
           type="button"
           className="btn btn-sm"
