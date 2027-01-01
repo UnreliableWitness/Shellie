@@ -729,6 +729,16 @@ const GithubConnectionSchema = z.object({
   board: GithubBoardSchema.nullable(),
   /** The name of the repository the project was made from; absent for a project of an owner or a board. */
   repository: z.string().min(1).optional(),
+  /** All it started with, `repository` among them; absent before 2027. Its brain's pages say what it has now. */
+  startsWith: z
+    .array(
+      z.object({
+        name: z.string().min(1),
+        role: z.enum(['work', 'reference', 'sample']),
+      }),
+    )
+    .optional()
+    .catch(undefined),
 });
 export type GithubConnection = z.infer<typeof GithubConnectionSchema>;
 

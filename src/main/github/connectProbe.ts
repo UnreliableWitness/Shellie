@@ -3,8 +3,15 @@
  * which scopes it lacks, and the open boards of an owner.
  */
 import type { GithubBoard } from '../../shared/types';
-import type { RepositoryChoice } from '../../shared/addProject';
+import type {
+  BlockedOwner,
+  RepositoryChoice,
+  TeamBrains,
+} from '../../shared/addProject';
 import type { GithubOwner } from '../../shared/ipc';
+import { mapLimit } from '../async';
+import { readBrain } from '../trackers/github/brainPages';
+import { BRAIN_TOPIC, brainRepos } from '../trackers/github/brainRepo';
 import { GitHubClient } from '../trackers/github/GitHubClient';
 import { TrackerError } from '../trackers/TrackerError';
 
@@ -37,6 +44,8 @@ fragment boards on ProjectV2Connection { nodes { number id title closed fields(f
 type ConnectProbe = {
   /** A client for the token, to check it before a save. */
   client: GitHubClient;
+  /** The name and email of the account, to put on commits. */
+  person(): Promise<{ name: string; email: string }>;
   owners(): Promise<{
     login: string;
     owners: GithubOwner[];
@@ -47,10 +56,33 @@ type ConnectProbe = {
   ): Promise<{ boards: GithubBoard[]; note: string | null }>;
   /** The repositories the token reaches, last pushed first, without archived ones; `more`: there are others. */
   repositories(): Promise<{ repositories: RepositoryChoice[]; more: boolean }>;
+  /** Which of these organizations hide their repositories from the token; one that does not answer is left out. */
+  blocked(organizations: readonly string[]): Promise<BlockedOwner[]>;
   /** One repository, as GitHub names it now: a renamed or moved one answers with its present owner and name. */
   repository(owner: string, name: string): Promise<RepositoryChoice>;
+  /** The brains shared under an owner. Throws when the owner's repositories cannot be listed. */
+  brains(
+    owner: string,
+    ownerKind: RepositoryChoice['ownerKind'],
+  ): Promise<TeamBrains>;
 };
 
+/** Why an owner hides its repositories, read from GitHub's refusal; null for any other failure. */
+export function blockedBy(e: unknown, owner: string): BlockedOwner | null {
+  if (!(e instanceof TrackerError)) return null;
+  if (e.hint === 'sso')
+    return {
+      owner,
+      why: 'sign-in',
+      url: /https:\/\/github\.com\/\S+/.exec(e.message)?.[0] ?? null,
+    };
+  return e.status === 403 && /OAuth App access restrictions/i.test(e.message)
+    ? { owner, why: 'approval', url: null }
+    : null;
+}
+
+/** More organizations than this are not asked one by one. */
+const MAX_ORGANIZATIONS = 30;
 const MAX_REPOSITORIES = 1000;
 
 type ApiRepository = {
@@ -63,6 +95,7 @@ type ApiRepository = {
   archived?: boolean;
   pushed_at: string | null;
   permissions?: { push?: boolean };
+  topics?: string[];
 };
 
 const choiceOf = (r: ApiRepository): RepositoryChoice => ({
@@ -75,6 +108,7 @@ const choiceOf = (r: ApiRepository): RepositoryChoice => ({
   issues: r.has_issues !== false,
   mayPush: r.permissions?.push === true,
   pushedAt: r.pushed_at,
+  brain: r.topics?.includes(BRAIN_TOPIC) === true,
 });
 
 /** Throws a TrackerError for a fine-grained token before anything is asked. */
@@ -87,6 +121,19 @@ export function connectProbe(
   const client = new GitHubClient(() => Promise.resolve(token), fetchImpl);
   return {
     client,
+    async person() {
+      const me = await client.rest<{
+        id: number;
+        login: string;
+        name?: string | null;
+        email?: string | null;
+      }>('GET', '/user');
+      return {
+        name: me.name?.trim() || me.login,
+        // Who hides their address gets the one GitHub gives them, which it knows a commit by.
+        email: me.email || `${me.id}+${me.login}@users.noreply.github.com`,
+      };
+    },
     async owners() {
       const me = await client.rest<{ login: string }>('GET', '/user');
       const owners: GithubOwner[] = [{ login: me.login, kind: 'user' }];
@@ -179,6 +226,31 @@ export function connectProbe(
           .map(choiceOf),
         more: all.length > MAX_REPOSITORIES,
       };
+    },
+    async blocked(organizations) {
+      const found = await mapLimit(
+        organizations.slice(0, MAX_ORGANIZATIONS),
+        5,
+        (o) =>
+          client
+            .rest('GET', `/orgs/${encodeURIComponent(o)}/repos?per_page=1`)
+            .then(
+              () => null,
+              (e: unknown) => blockedBy(e, o),
+            ),
+      );
+      return found.filter((b) => b !== null);
+    },
+    async brains(owner, ownerKind) {
+      const repos = await brainRepos(client, { owner, ownerKind });
+      let unread = 0;
+      const found = await mapLimit(repos, 3, (r) =>
+        readBrain(client, owner, r.name).catch(() => {
+          unread++;
+          return null;
+        }),
+      );
+      return { brains: found.filter((b) => b !== null), unread };
     },
     async repository(owner, name) {
       try {

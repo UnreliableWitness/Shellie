@@ -1,0 +1,40 @@
+/* The map of a project and the two pictures of where to start. The tiles keep the icons' own colours on both themes. */
+.project-map {
+  display: block;
+  width: 100%;
+  max-width: 360px;
+  height: auto;
+}
+.project-picture {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.project-map text {
+  text-anchor: middle;
+  /* A line to the brain passes behind the words. */
+  paint-order: stroke;
+  stroke: var(--bg-chrome);
+  stroke-width: 6px;
+  stroke-linejoin: round;
+}
+.project-map .map-name {
+  font-size: 14px;
+  font-weight: 600;
+  fill: var(--text);
+}
+.project-map .map-note {
+  font-size: 12px;
+  fill: var(--muted);
+}
+.map-room {
+  fill: var(--bg-chrome);
+}
+.project-map-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: center;
+}

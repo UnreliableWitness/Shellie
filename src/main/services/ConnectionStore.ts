@@ -256,6 +256,18 @@ export class ConnectionStore {
     return this.get(id);
   }
 
+  /** Names a project made from a repository; any other project's name is its tracker's. */
+  async rename(id: string, project: string): Promise<Connection> {
+    const name = project.trim();
+    if (!name || !this.stored(id).github?.repository)
+      throw new Error("This project's name cannot be changed");
+    await this.update((f) => {
+      const c = f.connections.find((x) => x.id === id);
+      if (c) c.project = name;
+    });
+    return this.get(id);
+  }
+
   async remove(id: string): Promise<void> {
     this.stored(id);
     await this.update((f) => {
@@ -311,9 +323,14 @@ export class ConnectionStore {
   /** The GitHub part to save: a project keeps the repository it was made from. */
   private githubOf(input: ConnectionInput): GithubConnection | undefined {
     if (input.provider !== 'github' || !input.github) return undefined;
-    const repository =
-      input.github.repository ?? this.existing(input.id)?.github?.repository;
-    return { ...input.github, ...(repository && { repository }) };
+    const was = this.existing(input.id)?.github;
+    const repository = input.github.repository ?? was?.repository;
+    const startsWith = input.github.startsWith ?? was?.startsWith;
+    return {
+      ...input.github,
+      ...(repository && { repository }),
+      ...(startsWith && { startsWith }),
+    };
   }
 
   private stored(id: string): Stored {

@@ -130,7 +130,7 @@ export function todosOf(
       case 'commands':
         add({
           id: l.id,
-          title: `${l.repository}'s commands changed`,
+          title: l.text.replace(/\.$/, ''),
           why: 'Shellie runs them only after you say yes.',
           lines: [l],
         });

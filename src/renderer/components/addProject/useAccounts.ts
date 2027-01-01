@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { RepositoryChoice } from '../../../shared/addProject';
+import type {
+  BlockedOwner,
+  RepositoryChoice,
+} from '../../../shared/addProject';
 import { errorMessage } from '../../../shared/errors';
 import type { GithubAuth } from '../../../shared/ipc';
+import { sameName } from '../../../shared/text';
 import { api } from '../../api';
 
 /** A GitHub sign-in and the repositories it reaches, as far as they are known. */
@@ -14,6 +18,8 @@ export type Account = {
   state: 'reading' | 'ready' | 'failed';
   repositories: RepositoryChoice[];
   more: boolean;
+  /** Its organizations that hide their repositories from Shellie. */
+  blocked: BlockedOwner[];
   error: string | null;
 };
 
@@ -33,6 +39,7 @@ const account = (
   state: 'reading',
   repositories: [],
   more: false,
+  blocked: [],
   error: null,
 });
 
@@ -44,6 +51,7 @@ export function useAccounts() {
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const live = useRef(true);
 
+  /** Reads one again; what it says about its organizations, or null when it failed. */
   const read = useCallback(async (a: Account) => {
     const put = (over: Partial<Account>) => {
       if (!live.current) return;
@@ -69,16 +77,25 @@ export function useAccounts() {
         login: r.login,
         repositories: r.repositories,
         more: r.more,
+        blocked: r.blocked,
       });
+      return r.blocked;
     } catch (e) {
       put({ state: 'failed', error: errorMessage(e) });
+      return null;
     }
   }, []);
 
   const load = useCallback(async () => {
-    const sources = await api()
-      .invoke('addProject:sources')
-      .catch(() => []);
+    const [sources, held] = await Promise.all([
+      api()
+        .invoke('addProject:sources')
+        .catch(() => []),
+      // Signed in a page ago, and no project made with it yet.
+      api()
+        .invoke('github:connect:held')
+        .catch(() => null),
+    ]);
     if (!live.current) return;
     const all = sources.map((s) =>
       account(
@@ -88,11 +105,16 @@ export function useAccounts() {
         s.login,
       ),
     );
-    setAccounts((now) => [
-      ...(now ?? []).filter((a) => a.key === HERE),
-      ...all,
-    ]);
-    for (const a of all) void read(a);
+    const known = sources.some(
+      (s) => held && s.login && sameName(s.login, held),
+    );
+    const again =
+      held && !known ? account(HERE, null, { signIn: true }, held) : null;
+    setAccounts((now) => {
+      const here = (now ?? []).filter((a) => a.key === HERE);
+      return [...(here.length || !again ? here : [again]), ...all];
+    });
+    for (const a of again ? [again, ...all] : all) void read(a);
   }, [read]);
 
   useEffect(() => {

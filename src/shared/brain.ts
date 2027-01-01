@@ -224,6 +224,8 @@ export const BrainSchema = z.object({
   name: z.string().min(1),
   connectionId: z.string().min(1),
   project: z.string().min(1),
+  /** The project's own id, the same for everybody who has this brain; one made or joined before 2027 may have none. */
+  projectId: z.string().min(1).optional().catch(undefined),
   path: z.string().min(1),
   wiki: BrainWikiSchema.nullable().default(null),
   /**

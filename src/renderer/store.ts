@@ -20,7 +20,7 @@ import type { TrackerProvider } from '../shared/trackers';
 import { TEXT_MAX } from '../shared/telemetry';
 import { taskConnectionId } from '../shared/workspaces';
 import { api, onSettingsSaved } from './api';
-import { firstScreen } from './onboardingState';
+import { firstScreen, unfinishedSetUp } from './onboardingState';
 import type { ReadingNudge } from './readingFeed';
 import {
   restoreDraft,
@@ -229,6 +229,8 @@ export type Screen =
       way?: 'teams' | 'git';
       via?: 'card';
       from?: 'get-started';
+      /** The list the person chose it from, where Back leads. */
+      back?: Screen;
     }
   | { kind: 'task' }
   | {
@@ -264,8 +266,20 @@ export type Screen =
       /** The guide that asked for a project: adding one and Back go to it. */
       returnTo?: Screen;
     }
-  /** Add project: from a repository's list or link to the project with its brain. Back goes to `returnTo`. */
-  | { kind: 'add-project'; returnTo?: Screen }
+  /**
+   * Add project: where to start, then `choose` its repositories (`link`: one to look up first; `into`: for a project
+   * that is there) or `find` the team's project. Cancel goes to `returnTo`.
+   */
+  | {
+      kind: 'add-project';
+      step?: 'tour' | 'choose' | 'find' | 'join' | 'set-up' | 'ready';
+      /** The project (its connection's id) that `set-up` and `ready` are about. */
+      project?: string;
+      link?: string;
+      into?: string;
+      from?: 'get-started';
+      returnTo?: Screen;
+    }
   /**
    * `section` is the id of a settings category (or row) to scroll to on open; `repoId` opens the
    * Repository scope on that repo; `scope` picks the tab when neither decides it.
@@ -825,11 +839,18 @@ export const useStore = create<Store>((set, get) => ({
     get().setConnections(connections);
     set({ settings });
     // The first page is decided once, here; a page opened meanwhile stays.
-    if (
-      get().screen.kind === 'home' &&
-      firstScreen({ settings, repos }) === 'get-started'
-    )
-      set({ screen: { kind: 'get-started' } });
+    const first = firstScreen({ settings, repos, connections });
+    if (get().screen.kind === 'home' && first !== 'home')
+      set({
+        screen:
+          first === 'set-up'
+            ? {
+                kind: 'add-project',
+                step: 'set-up',
+                project: unfinishedSetUp(settings, connections) ?? undefined,
+              }
+            : { kind: 'get-started' },
+      });
     trackScreen(get().screen.kind);
   },
 }));

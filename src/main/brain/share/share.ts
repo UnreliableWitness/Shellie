@@ -2,6 +2,7 @@
  * Share and stop sharing (the shared-brains spec, "Share"): a local brain becomes a repo in the chosen home, pushed
  * as one fresh commit of its tree, so sources removed or scrubbed earlier, and old blobs, never reach the server.
  */
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import {
   SERVICE_PAGE_PREFIX,
@@ -372,6 +373,7 @@ export async function shareBrain(
   const nothingShared = own
     ? 'Nothing was shared.'
     : `Nothing was shared; the empty repo ${repoName} can be deleted ${github ? 'on GitHub' : 'in Azure DevOps'}.`;
+  const projectId = b.projectId ?? randomUUID();
   const sharing: BrainSharing = {
     home: i.home,
     remoteUrl: repo.remoteUrl,
@@ -409,6 +411,7 @@ export async function shareBrain(
               ...(connection.github?.repository && {
                 repository: connection.github.repository,
               }),
+              projectId,
             },
             { scanned, now },
           );
@@ -418,7 +421,7 @@ export async function shareBrain(
           // for the company home. The brain lock keeps BrainSync's pulls out meanwhile.
           if (opened?.signIn?.kind === 'token' && i.repoToken)
             await d.signIn?.tokens.set(b.id, i.repoToken.trim());
-          await d.brains.patch(b.id, { sharing });
+          await d.brains.patch(b.id, { sharing, projectId });
           recorded = true;
           step('uploading');
           let sent = -1;

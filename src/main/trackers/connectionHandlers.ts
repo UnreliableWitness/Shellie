@@ -473,6 +473,7 @@ export function createConnectionHandlers(d: ConnectionDeps) {
       return d.githubConnect.start();
     },
     'github:connect:cancel': async () => d.githubConnect?.cancel(),
+    'github:connect:held': async () => d.githubConnect?.login() ?? null,
     'github:connect:openPage': async () => d.githubConnect?.openPage(),
     'github:connect:probe': async (auth) =>
       (await githubProbe(auth)).probe.owners(),

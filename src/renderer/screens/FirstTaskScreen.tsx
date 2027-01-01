@@ -1,9 +1,12 @@
+import { addRepositoryScreen } from '../addRepository';
 import { useEffect, useRef, useState } from 'react';
 import { sizeOf } from '../../shared/botTags';
+import { hasSprints } from '../../shared/trackers';
 import type { HomeItem } from '../../shared/home';
 import type { Connection } from '../../shared/types';
 import { PageHeader, StepStrip, WorkItemTypeIcon } from '../components/ui';
 import { Failed, Loading } from '../components/ui/LoadState';
+import { ProjectMade } from '../components/addProject/ProjectMade';
 import { firstTasks } from '../home/firstTask';
 import { useUpNext } from '../home/useUpNext';
 import { useHome } from '../hooks/useHome';
@@ -118,11 +121,14 @@ function Suggestions({
               type="button"
               className="btn"
               onClick={() =>
-                go({
-                  kind: 'add-repo',
-                  from: 'get-started',
-                  connectionId: connection.id,
-                })
+                go(
+                  addRepositoryScreen([connection], connection.id, {
+                    from: 'get-started',
+                    ...(connection.github && {
+                      returnTo: useStore.getState().screen,
+                    }),
+                  }),
+                )
               }
             >
               Add a repository
@@ -168,6 +174,9 @@ export function FirstTaskScreen({ connectionId }: { connectionId?: string }) {
       s.connections.find((c) => c.id === connectionId) ?? activeConnection(s),
   );
   const { steps, fetching } = useOnboardingSteps(connection?.id);
+  // No sprint to pick from: its open issues instead.
+  if (connection?.github && !hasSprints(connection))
+    return <ProjectMade connection={connection} joined />;
   return (
     <div className="page">
       <StepStrip current="first-task" steps={steps} />

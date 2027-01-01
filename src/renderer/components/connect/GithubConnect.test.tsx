@@ -94,11 +94,13 @@ describe('GithubConnect', () => {
       screen.getByRole('button', { name: 'Sign in with GitHub' }),
     );
     expect(await screen.findByText('WDJB-MJHT')).toBeTruthy();
-    expect(screen.getByText('Waiting for GitHub…')).toBeTruthy();
     await userEvent.click(
       screen.getByRole('button', { name: 'Copy code and open GitHub' }),
     );
     expect(writeText).toHaveBeenCalledWith('WDJB-MJHT');
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Waiting for GitHub…',
+    );
     await waitFor(() =>
       expect(callsOf(calls, 'github:connect:openPage')).toHaveLength(1),
     );
@@ -206,7 +208,7 @@ describe('GithubConnect', () => {
     const { calls } = fake();
     render(<GithubConnect mode={{ kind: 'new' }} onSaved={() => undefined} />);
     await userEvent.click(
-      screen.getByRole('button', { name: 'or use a token' }),
+      screen.getByRole('button', { name: /Use a token, with steps/ }),
     );
     await userEvent.type(
       screen.getByLabelText('Personal access token'),
@@ -234,7 +236,7 @@ describe('GithubConnect', () => {
     });
     render(<GithubConnect mode={{ kind: 'new' }} onSaved={() => undefined} />);
     await userEvent.click(
-      screen.getByRole('button', { name: 'or use a token' }),
+      screen.getByRole('button', { name: /Use a token, with steps/ }),
     );
     expect(document.body.textContent).toContain('read:org');
     await userEvent.type(
@@ -257,7 +259,7 @@ describe('GithubConnect', () => {
     });
     render(<GithubConnect mode={{ kind: 'new' }} onSaved={() => undefined} />);
     await userEvent.click(
-      screen.getByRole('button', { name: 'or use a token' }),
+      screen.getByRole('button', { name: /Use a token, with steps/ }),
     );
     await userEvent.type(
       screen.getByLabelText('Personal access token'),
@@ -305,7 +307,7 @@ describe('GithubConnect', () => {
       />,
     );
     await userEvent.click(
-      screen.getByRole('button', { name: 'or use a token' }),
+      screen.getByRole('button', { name: /Use a token, with steps/ }),
     );
     await userEvent.type(
       screen.getByLabelText('Personal access token'),

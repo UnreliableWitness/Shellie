@@ -348,26 +348,62 @@ describe('Home page', () => {
     expect(calls.filter((c) => c.channel === 'home:refresh')).toHaveLength(0);
   });
 
-  it('without connections it shows the Get started band with Connect your project', async () => {
+  const QUESTION = 'Is your team already using Shellie?';
+  it('without a project it asks the first question, with the tasks under it', async () => {
     useStore.setState({ connections: [], settings: defaultSettings() });
-    installFakeApi();
+    const { tracked } = installFakeApi();
     render(<Shell />);
-    const band = await screen.findByRole('region', { name: 'Get started' });
-    expect(
-      within(band).getByRole('region', { name: 'Connect your project' }),
-    ).toBeTruthy();
-    expect(
-      screen.queryByRole('button', { name: 'Add an Azure DevOps connection' }),
-    ).toBeNull();
+    expect(await screen.findByRole('heading', { name: QUESTION })).toBeTruthy();
+    await act(async () => {});
+    expect(screen.queryByRole('region', { name: 'Get started' })).toBeNull();
     expect(screen.getByRole('region', { name: 'My tasks' })).toBeTruthy();
     expect(screen.getByRole('region', { name: 'AI cost' })).toBeTruthy();
-    // The stats moved to the Cost page.
-    expect(screen.queryByRole('region', { name: 'Stats' })).toBeNull();
-    expect(screen.queryByRole('region', { name: 'My sprints' })).toBeNull();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Find my team’s project' }),
+    );
+    expect(useStore.getState().screen).toEqual({
+      kind: 'add-project',
+      step: 'find',
+      returnTo: { kind: 'home' },
+    });
+    expect(tracked).toContainEqual({
+      type: 'event',
+      name: 'project.addOpened',
+      props: { from: 'home' },
+    });
+  });
+
+  it('still asks it after the setup was skipped', async () => {
+    const s = defaultSettings();
+    useStore.setState({
+      connections: [],
+      settings: { ...s, onboarding: { ...s.onboarding, dismissedAt: 'x' } },
+    });
+    installFakeApi();
+    render(<Shell />);
+    expect(await screen.findByRole('heading', { name: QUESTION })).toBeTruthy();
+  });
+
+  it('does not ask who works without a project, or has one', async () => {
+    const s = defaultSettings();
+    useStore.setState({
+      connections: [],
+      settings: { ...s, onboarding: { ...s.onboarding, tracker: 'none' } },
+    });
+    installFakeApi();
+    render(<Shell />);
+    await screen.findByRole('region', { name: 'My tasks' });
+    expect(screen.queryByRole('heading', { name: QUESTION })).toBeNull();
+    act(() => useStore.setState({ connections: [connection], settings: s }));
+    expect(screen.queryByRole('heading', { name: QUESTION })).toBeNull();
   });
 
   it('the band lists the brain step while it is todo', async () => {
-    useStore.setState({ connections: [], settings: defaultSettings() });
+    useStore.setState({
+      connections: [],
+      repos: [{ id: 'r1', name: 'webshop' } as never],
+      settings: defaultSettings(),
+    });
     installFakeApi();
     render(<Shell />);
     const band = await screen.findByRole('region', { name: 'Get started' });
@@ -408,6 +444,7 @@ describe('Home page', () => {
     const s = defaultSettings();
     useStore.setState({
       connections: [],
+      repos: [{ id: 'r1', name: 'webshop' } as never],
       settings: { ...s, onboarding: { ...s.onboarding, agentsCheckedAt: 'x' } },
     });
     const { tracked } = installFakeApi({
@@ -426,7 +463,7 @@ describe('Home page', () => {
     expect(tracked).toContainEqual({
       type: 'event',
       name: 'onboarding.dismissed',
-      props: { repos: 0, connections: 0 },
+      props: { repos: 1, connections: 0 },
     });
   });
 

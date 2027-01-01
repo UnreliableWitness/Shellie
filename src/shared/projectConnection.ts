@@ -18,7 +18,8 @@ export type ConnectionForProject =
   /** `note`: what the connection lacks that the page names, e.g. the board is gone. */
   | { state: 'made'; connectionId: string; note: string | null }
   /** Only with `dry`: what a run without it would make. */
-  | { state: 'would-be-made'; note: string | null }
+  /** `as`: the GitHub account it would be made with. */
+  | { state: 'would-be-made'; note: string | null; as?: string }
   /** `where`: the organization or owner, in words. */
   | { state: 'needs-sign-in'; for: 'azure-devops' | 'github'; where: string }
   | { state: 'refused'; message: string };

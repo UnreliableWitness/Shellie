@@ -113,4 +113,77 @@ describe('matchProject', () => {
       expect(matchProject(o, github('acme'))).toBe('maybe');
     });
   });
+
+  describe("by the brain's own id and repositories", () => {
+    const API = 'github.com/acme/api';
+    const WEB = 'github.com/acme/web';
+    const o = { organizationUrl: 'https://github.com/Acme', project: 'Shop' };
+    const c = (repository: string, project = 'Shop') => ({
+      organizationUrl: 'https://github.com/acme',
+      project,
+      github: {
+        owner: 'acme',
+        ownerKind: 'organization' as const,
+        board: null,
+        repository,
+      },
+    });
+
+    it('the same id is the same project, whatever the names; another id is another', () => {
+      expect(
+        matchProject(
+          { ...o, projectId: 'a' },
+          { ...c('web', 'Other'), projectId: 'a' },
+        ),
+      ).toBe('same');
+      expect(
+        matchProject(
+          { ...o, projectId: 'a' },
+          { ...c('web'), projectId: 'b' },
+          [WEB],
+        ),
+      ).toBe('no');
+    });
+
+    it('without an id on one side, a repository both work on decides, whatever the project began with', () => {
+      const mine = { ...c('web'), repositories: [WEB] };
+      const team = { ...o, repository: 'api' };
+      expect(matchProject(team, mine, [API, WEB])).toBe('same');
+      expect(matchProject(team, mine, [API])).toBe('no');
+      expect(matchProject({ ...team, repository: 'web' }, mine, [API])).toBe(
+        'no',
+      );
+    });
+
+    it('falls back on what it began with when the brain lists none or was not read', () => {
+      const mine = { ...c('web'), repositories: [WEB] };
+      for (const works of [[], null, undefined])
+        expect(matchProject({ ...o, repository: 'web' }, mine, works)).toBe(
+          'same',
+        );
+    });
+
+    it('leaves a project of a board or a whole owner as it was', () => {
+      const mine = { ...github('Roadmap', 3), repositories: [WEB] };
+      expect(matchProject(origin('Roadmap', 4), mine, [WEB])).toBe('no');
+      expect(matchProject(origin('Roadmap', 3), mine, [API])).toBe('same');
+    });
+
+    it('never makes another owner the same project', () => {
+      expect(
+        matchProject(
+          { ...o, organizationUrl: 'https://github.com/other', projectId: 'a' },
+          { ...c('web'), projectId: 'a' },
+          [WEB],
+        ),
+      ).toBe('no');
+    });
+
+    it('leaves Azure DevOps to its organization and project', () => {
+      const az = { organizationUrl: AZURE, project: 'Webshop' };
+      expect(
+        matchProject({ ...az, projectId: 'a' }, { ...az, projectId: 'b' }),
+      ).toBe('same');
+    });
+  });
 });

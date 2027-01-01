@@ -8,7 +8,13 @@ export type FetchStep = 'connecting' | 'receiving' | 'checking-out';
 
 export type FetchState =
   | { state: 'waiting' }
-  | { state: 'fetching'; step: FetchStep; percent: number | null }
+  /** `megabytes`: what came in so far, once git says. */
+  | {
+      state: 'fetching';
+      step: FetchStep;
+      percent: number | null;
+      megabytes?: number;
+    }
   /** `note`: what the fetch said about how it went (a branch fallback), when it said something. */
   | { state: 'done'; repoId: string; note?: string }
   | { state: 'failed'; reason: string; message: string }

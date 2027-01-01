@@ -39,6 +39,32 @@ export class BrainStore {
     });
   }
 
+  /**
+   * Adds a brain, in one write with what it changes: `archives`, the brain whose place it takes, and with `renames`
+   * every brain of its connection goes under its project. Returns what puts it all back.
+   */
+  async join(
+    b: Brain,
+    o: { archives?: string; renames?: boolean } = {},
+  ): Promise<() => Promise<void>> {
+    const was = new Map<string, Pick<Brain, 'archived' | 'project'>>();
+    await this.store.update((v) => {
+      for (const x of v.brains) {
+        if (x.connectionId !== b.connectionId) continue;
+        was.set(x.id, { archived: x.archived, project: x.project });
+        if (x.id === o.archives) x.archived = true;
+        if (o.renames) x.project = b.project;
+      }
+      v.brains.push(b);
+    });
+    return async () => {
+      await this.store.update((v) => {
+        v.brains = v.brains.filter((x) => x.id !== b.id);
+        for (const x of v.brains) Object.assign(x, was.get(x.id));
+      });
+    };
+  }
+
   async patch(id: string, patch: Partial<Brain>): Promise<Brain> {
     let updated: Brain | undefined;
     await this.store.update((v) => {

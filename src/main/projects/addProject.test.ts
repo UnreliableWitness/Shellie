@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import type { GithubAuth } from '../../shared/ipc';
-import type { RepositoryChoice } from '../../shared/addProject';
+import type { GithubAuth, GithubOwner } from '../../shared/ipc';
+import type {
+  BlockedOwner,
+  RepositoryChoice,
+  TeamBrain,
+} from '../../shared/addProject';
 import type { FetchItem } from '../../shared/projectFetch';
 import type { Connection, ConnectionInput, Repo } from '../../shared/types';
+import { TrackerError } from '../trackers/TrackerError';
 import {
   createAddProjectHandlers,
-  ownRepositoryItem,
+  ownRepositoryItems,
   type AddProjectDeps,
 } from './addProject';
 
@@ -36,6 +41,15 @@ const KWITO: RepositoryChoice = {
   issues: true,
   mayPush: true,
   pushedAt: null,
+  brain: false,
+};
+
+const TEAM: TeamBrain = {
+  repository: 'webshop-brain',
+  name: 'Webshop brain',
+  project: 'Webshop',
+  joinLink: 'shellie://join?repo=x',
+  repositories: [],
 };
 
 const repo = (over: Partial<Repo>): Repo =>
@@ -53,6 +67,18 @@ function setup(
     repos?: Repo[];
     remotes?: Record<string, string>;
     addFails?: string;
+    brains?: () => Promise<{ brains: TeamBrain[]; unread: number }>;
+    now?: () => number;
+    owners?: GithubOwner[];
+    blocked?: BlockedOwner[];
+    findFails?: Error;
+    /** The project's brain, and what adding pages to it does. */
+    brain?: 'none' | 'ready' | 'old' | 'newer' | 'undescribed';
+    pagesFail?: string;
+    /** What each project works on, as its brain says. */
+    listed?: Record<string, string[]>;
+    /** GitHub's repositories by the name asked for; KWITO for any other. */
+    github?: Record<string, Partial<RepositoryChoice>>;
   } = {},
 ) {
   const connections = [...(o.connections ?? [])];
@@ -64,7 +90,12 @@ function setup(
   const linked: [string, string | null][] = [];
   const added: { folder: string; connectionId?: string | null }[] = [];
   const events: [string, unknown][] = [];
+  const looked: string[] = [];
+  const askedBlocked: string[] = [];
+  const removed: string[] = [];
+  const order: string[] = [];
   let forgotten = 0;
+  let queuedAtForget = 0;
   const d: AddProjectDeps = {
     connections: { list: () => connections },
     probe: async (auth) => {
@@ -74,11 +105,23 @@ function setup(
         probe: {
           owners: async () => ({
             login: 'anna-x',
-            owners: [],
+            owners: o.owners ?? [],
             missingScopes: ['project'],
           }),
+          person: async () => ({ name: 'Anna', email: 'a@b.be' }),
+          blocked: async (owners) => {
+            askedBlocked.push(...owners);
+            return o.blocked ?? [];
+          },
           repositories: async () => ({ repositories: [KWITO], more: false }),
-          repository: async () => KWITO,
+          repository: async (_owner, name) => {
+            if (o.findFails) throw o.findFails;
+            return { ...KWITO, ...o.github?.[name] };
+          },
+          brains: async (owner) => {
+            looked.push(owner);
+            return o.brains?.() ?? { brains: [], unread: 0 };
+          },
         },
       };
     },
@@ -99,19 +142,31 @@ function setup(
         return repos.find((r) => r.id === id) ?? repo({ id });
       },
       add: async (folder, options) => {
-        if (o.addFails) throw new Error(o.addFails);
+        if (o.addFails && !folder.includes('fine')) throw new Error(o.addFails);
         added.push({ folder, connectionId: options?.connectionId });
         return repo({ path: folder });
       },
+      remove: async (id) => void removed.push(id),
     },
     remoteUrl: async (folder) => remotes[folder] ?? null,
+    listed: async (c) => o.listed?.[c.id] ?? [],
     folderExists: async () => true,
+    brainOf: async () => o.brain ?? 'none',
+    addPages: async (_c, repositories) => {
+      if (o.pagesFail) throw new Error(o.pagesFail);
+      order.push(`pages ${repositories.map((r) => `${r.name}:${r.role}`)}`);
+    },
     fetch: async (connectionId, items) => {
+      order.push('fetch');
       queued.push({ connectionId, items });
     },
     reposChanged: () => undefined,
-    forgetSignIn: () => void forgotten++,
+    forgetSignIn: () => {
+      forgotten++;
+      queuedAtForget = queued.length;
+    },
     event: (name, props) => events.push([name, props]),
+    now: o.now,
   };
   const add = (over: object = {}) => createAdd(h, over);
   const h = createAddProjectHandlers(d);
@@ -119,14 +174,24 @@ function setup(
     h,
     add,
     asked,
+    looked,
+    askedBlocked,
     saved,
     queued,
     linked,
     added,
+    removed,
+    order,
     events,
     forgotten: () => forgotten,
+    queuedAtForget: () => queuedAtForget,
   };
 }
+const pick = (
+  name: string,
+  role: 'work' | 'reference' | 'sample' = 'work',
+  folder: string | null = null,
+) => ({ name, role, folder });
 const createAdd = (
   h: ReturnType<typeof createAddProjectHandlers>,
   over: object,
@@ -134,14 +199,16 @@ const createAdd = (
   h['addProject:add']({
     auth: { connectionId: 'c1' },
     owner: 'acme',
-    name: 'kwito',
     title: 'Kwito',
+    repositories: [pick('kwito')],
     board: null,
-    folder: null,
     workItemOnStart: START,
     ...over,
   });
 
+const MINE = (folder: string) => ({
+  repositories: [pick('kwito', 'work', folder)],
+});
 const ITEM: FetchItem = {
   identity: 'github.com/acme/kwito',
   address: 'https://github.com/acme/kwito.git',
@@ -170,6 +237,25 @@ describe('addProject:sources', () => {
   });
 });
 
+describe('addProject:person', () => {
+  it('asks only the sign-in of a GitHub project', async () => {
+    const t = setup({
+      connections: [
+        connection({
+          id: 'g',
+          provider: 'github',
+          github: { owner: 'acme', ownerKind: 'organization', board: null },
+        }),
+      ],
+    });
+    expect(await t.h['addProject:person']('g')).toEqual({
+      name: 'Anna',
+      email: 'a@b.be',
+    });
+    expect(await t.h['addProject:person']('gone')).toBeNull();
+  });
+});
+
 describe('addProject:repositories', () => {
   it('lists what the sign-in reaches and what its token lacks, never the token', async () => {
     const t = setup();
@@ -179,8 +265,75 @@ describe('addProject:repositories', () => {
       missingScopes: ['project'],
       repositories: [KWITO],
       more: false,
+      blocked: [],
     });
     expect(JSON.stringify(r)).not.toContain('gho_secret');
+  });
+
+  it('asks only the organizations nothing was found of why', async () => {
+    const t = setup({
+      owners: [
+        { login: 'anna-x', kind: 'user' },
+        { login: 'Acme', kind: 'organization' },
+        { login: 'corp', kind: 'organization' },
+      ],
+      blocked: [{ owner: 'corp', why: 'approval', url: null }],
+    });
+    const r = await t.h['addProject:repositories']({ signIn: true });
+    expect(t.askedBlocked).toEqual(['corp']);
+    expect(r.blocked).toEqual([{ owner: 'corp', why: 'approval', url: null }]);
+  });
+
+  it('a link into an organization that keeps Shellie out says so', async () => {
+    const t = setup({
+      findFails: new TrackerError(
+        'http',
+        'the organization has enabled OAuth App access restrictions',
+        403,
+      ),
+    });
+    expect(
+      await t.h['addProject:find']({ signIn: true }, 'acme', 'kwito'),
+    ).toEqual({ owner: 'acme', why: 'approval', url: null });
+  });
+});
+
+describe('addProject:brains', () => {
+  const ask = (t: ReturnType<typeof setup>, owner = 'acme', fresh?: boolean) =>
+    t.h['addProject:brains']({ signIn: true }, owner, 'organization', fresh);
+
+  it('keeps what it found for five minutes, per owner, and looks again when asked', async () => {
+    let at = 0;
+    const t = setup({
+      brains: async () => ({ brains: [TEAM], unread: 0 }),
+      now: () => at,
+    });
+    const both = await Promise.all([ask(t), ask(t, 'Acme')]);
+    expect(both[0]).toEqual({ brains: [TEAM], unread: 0 });
+    expect(both[1]).toEqual(both[0]);
+    expect(t.looked).toEqual(['acme']);
+    await ask(t, 'other');
+    expect(t.looked).toEqual(['acme', 'other']);
+    await ask(t, 'acme', true);
+    expect(t.looked).toHaveLength(3);
+    at = 5 * 60_000;
+    await ask(t);
+    expect(t.looked).toHaveLength(4);
+  });
+
+  it('does not keep an answer that misses a brain, nor a failure', async () => {
+    let n = 0;
+    const t = setup({
+      brains: async () => {
+        if (++n === 1) throw new Error('no answer');
+        return { brains: [TEAM], unread: n === 2 ? 1 : 0 };
+      },
+    });
+    await expect(ask(t)).rejects.toThrow('no answer');
+    expect((await ask(t)).unread).toBe(1);
+    expect((await ask(t)).unread).toBe(0);
+    await ask(t);
+    expect(t.looked).toHaveLength(3);
   });
 });
 
@@ -212,6 +365,34 @@ describe('addProject:state', () => {
   });
 });
 
+describe('a repository only a brain names', () => {
+  const shop = () =>
+    connection({
+      id: 'shop',
+      project: 'Shop',
+      github: {
+        owner: 'acme',
+        ownerKind: 'organization',
+        board: null,
+        repository: 'api',
+      },
+    });
+  const listed = { shop: ['github.com/acme/api', 'github.com/acme/kwito'] };
+
+  it('is of that project', async () => {
+    const t = setup({ connections: [shop()], listed });
+    expect((await t.h['addProject:state']('Acme', 'Kwito')).projectId).toBe(
+      'shop',
+    );
+  });
+
+  it('starts no other project', async () => {
+    const t = setup({ connections: [shop()], listed });
+    await expect(t.add()).rejects.toThrow('is already in the project Shop.');
+    expect(t.saved).toEqual([]);
+  });
+});
+
 describe('addProject:add', () => {
   it('saves the project under its title with its repository and queues one download that asks first', async () => {
     const t = setup();
@@ -229,15 +410,20 @@ describe('addProject:add', () => {
             ownerKind: 'organization',
             board: null,
             repository: 'kwito',
+            startsWith: [{ name: 'kwito', role: 'work' }],
           },
           workItemOnStart: START,
         },
       },
     ]);
     expect(t.queued).toEqual([{ connectionId: 'new1', items: [ITEM] }]);
-    expect(r.repository).toBe('downloading');
+    expect(r.repositories).toEqual([
+      { identity: ITEM.identity, name: 'kwito', state: 'downloading' },
+    ]);
     expect(r.connection.id).toBe('new1');
     expect(t.forgotten()).toBe(1);
+    // The page keeps its account until all is under way.
+    expect(t.queuedAtForget()).toBe(1);
   });
 
   it('names the project after the repository when the title is empty', async () => {
@@ -251,7 +437,7 @@ describe('addProject:add', () => {
     const r = await Promise.allSettled([t.add(), t.add()]);
     expect(r.map((x) => x.status)).toEqual(['fulfilled', 'rejected']);
     expect((r[1] as PromiseRejectedResult).reason.message).toBe(
-      'This project is already connected.',
+      'kwito is already in the project Kwito.',
     );
     expect(t.saved).toHaveLength(1);
     expect(t.queued).toHaveLength(1);
@@ -270,7 +456,7 @@ describe('addProject:add', () => {
       repos: [repo({})],
       remotes: { '/code/kwito': 'https://github.com/Acme/kwito' },
     });
-    expect((await t.add()).repository).toBe('here');
+    expect((await t.add()).repositories[0].state).toBe('here');
     expect(t.linked).toEqual([['r1', 'new1']]);
     expect(t.queued).toEqual([]);
   });
@@ -291,7 +477,7 @@ describe('addProject:add', () => {
     const t = setup({
       remotes: { '/mine/k': 'git@github.com:acme/kwito.git' },
     });
-    expect((await t.add({ folder: '/mine/k' })).repository).toBe('here');
+    expect((await t.add(MINE('/mine/k'))).repositories[0].state).toBe('here');
     expect(t.added).toEqual([{ folder: '/mine/k', connectionId: undefined }]);
     expect(t.linked).toEqual([['r1', 'new1']]);
     expect(t.queued).toEqual([]);
@@ -302,9 +488,7 @@ describe('addProject:add', () => {
       remotes: { '/mine/k': 'git@github.com:acme/kwito.git' },
       addFails: 'k: .shellie.yml is not valid YAML',
     });
-    await expect(t.add({ folder: '/mine/k' })).rejects.toThrow(
-      'not valid YAML',
-    );
+    await expect(t.add(MINE('/mine/k'))).rejects.toThrow('not valid YAML');
     expect(t.saved).toEqual([]);
   });
 
@@ -312,10 +496,10 @@ describe('addProject:add', () => {
     const t = setup({
       remotes: { '/mine/k': 'https://anna:pw@github.com/acme/other.git' },
     });
-    await expect(t.add({ folder: '/mine/k' })).rejects.toThrow(
+    await expect(t.add(MINE('/mine/k'))).rejects.toThrow(
       'That folder is github.com/acme/other, not github.com/acme/kwito.',
     );
-    await expect(t.add({ folder: '/mine/none' })).rejects.toThrow(
+    await expect(t.add(MINE('/mine/none'))).rejects.toThrow(
       'This folder has no git address.',
     );
     expect(t.saved).toEqual([]);
@@ -329,20 +513,316 @@ describe('addProject:add', () => {
   });
 });
 
-describe('ownRepositoryItem', () => {
-  it('is the project’s own repository on the branch GitHub has, or null', () => {
-    expect(ownRepositoryItem(connection({}))).toBeNull();
-    expect(
-      ownRepositoryItem(
+const SHOP = {
+  github: {
+    web: { name: 'web', address: 'https://github.com/acme/web.git' },
+    docs: { name: 'docs', address: 'https://github.com/acme/docs.git' },
+    old: { name: 'api', address: 'https://github.com/acme/api.git' },
+    hers: {
+      owner: 'anna',
+      name: 'hers',
+      address: 'https://github.com/anna/hers.git',
+    },
+    brain: {
+      name: 'shop-brain',
+      address: 'https://github.com/acme/shop-brain.git',
+      brain: true,
+    },
+  },
+};
+
+describe('addProject:add with several repositories', () => {
+  const three = {
+    title: 'Shop',
+    repositories: [pick('kwito'), pick('old'), pick('docs', 'reference')],
+  };
+
+  it('makes one project of them and queues every download at once, each asking first', async () => {
+    const t = setup(SHOP);
+    const r = await t.add(three);
+    expect(t.saved).toHaveLength(1);
+    expect(t.saved[0].input.github).toMatchObject({
+      repository: 'kwito',
+      // A renamed one goes by its present name.
+      startsWith: [
+        { name: 'kwito', role: 'work' },
+        { name: 'api', role: 'work' },
+        { name: 'docs', role: 'reference' },
+      ],
+    });
+    expect(t.queued).toHaveLength(1);
+    expect(t.queued[0].items.map((i) => [i.identity, i.asksFirst])).toEqual([
+      ['github.com/acme/kwito', true],
+      ['github.com/acme/api', true],
+      ['github.com/acme/docs', true],
+    ]);
+    expect(r.repositories.map((x) => [x.name, x.state])).toEqual([
+      ['kwito', 'downloading'],
+      ['api', 'downloading'],
+      ['docs', 'downloading'],
+    ]);
+  });
+
+  it('begins with one that is worked on', async () => {
+    const t = setup(SHOP);
+    await t.add({ repositories: [pick('docs', 'reference'), pick('web')] });
+    expect(t.saved[0].input.github?.repository).toBe('web');
+  });
+
+  it('uses the folders that are there and downloads the rest', async () => {
+    const t = setup({
+      ...SHOP,
+      repos: [repo({})],
+      remotes: {
+        '/code/kwito': 'https://github.com/acme/kwito',
+        '/mine/web': 'git@github.com:acme/web.git',
+      },
+    });
+    const r = await t.add({
+      repositories: [
+        pick('kwito'),
+        pick('web', 'work', '/mine/web'),
+        pick('docs'),
+      ],
+    });
+    expect(r.repositories.map((x) => x.state)).toEqual([
+      'here',
+      'here',
+      'downloading',
+    ]);
+    expect(t.linked).toHaveLength(2);
+    expect(t.queued[0].items).toHaveLength(1);
+  });
+
+  it.each([
+    ['none', [], 'Choose a repository first.'],
+    [
+      'only ones to read',
+      [pick('web', 'reference')],
+      'Choose at least one repository whose code you change.',
+    ],
+    ['the same twice', [pick('web'), pick('web')], 'web is in the list twice.'],
+    [
+      'a second owner',
+      [pick('kwito'), pick('hers')],
+      'hers is of anna. All repositories of a project are of one owner.',
+    ],
+    [
+      'a brain',
+      [pick('kwito'), pick('brain')],
+      'shop-brain holds a brain, not code.',
+    ],
+    [
+      'one of another project',
+      [pick('kwito'), pick('web')],
+      'web is already in the project Webshop.',
+    ],
+    [
+      'one another project began with',
+      [pick('kwito'), pick('docs', 'reference')],
+      'docs is already in the project Webshop.',
+    ],
+    [
+      'the folder of another repository',
+      [pick('kwito'), pick('old', 'work', '/code/web')],
+      'That folder is github.com/acme/web, not github.com/acme/api.',
+    ],
+  ])('refuses %s, and saves nothing', async (what, repositories, why) => {
+    const t = setup({
+      ...SHOP,
+      connections: [
+        connection({
+          id: 'shop',
+          project: 'Webshop',
+          github: {
+            owner: 'acme',
+            ownerKind: 'organization',
+            board: null,
+            repository: 'first',
+            startsWith: [
+              { name: 'first', role: 'work' },
+              { name: 'Docs', role: 'reference' },
+            ],
+          },
+        }),
+      ],
+      repos:
+        what === 'one of another project'
+          ? [
+              repo({
+                id: 'w',
+                name: 'web',
+                path: '/code/web',
+                connectionId: 'shop',
+              }),
+            ]
+          : [],
+      remotes: { '/code/web': 'https://github.com/acme/web' },
+    });
+    await expect(t.add({ repositories })).rejects.toThrow(why);
+    expect([t.saved, t.queued, t.linked, t.added]).toEqual([[], [], [], []]);
+  });
+
+  it('takes back the folders it took in when a later one cannot be', async () => {
+    const t = setup({
+      ...SHOP,
+      addFails: 'not valid YAML',
+      remotes: {
+        '/mine/fine': 'https://github.com/acme/kwito',
+        '/mine/web': 'https://github.com/acme/web',
+      },
+    });
+    await expect(
+      t.add({
+        repositories: [
+          pick('kwito', 'work', '/mine/fine'),
+          pick('web', 'work', '/mine/web'),
+        ],
+      }),
+    ).rejects.toThrow('not valid YAML');
+    expect(t.saved).toEqual([]);
+    expect(t.removed).toEqual(['r1']);
+  });
+});
+
+describe('addProject:into', () => {
+  const shop = connection({
+    id: 'shop',
+    project: 'Shop',
+    github: {
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: null,
+      repository: 'kwito',
+    },
+  });
+  const into = (
+    t: ReturnType<typeof setup>,
+    repositories = [pick('web'), pick('docs', 'reference')],
+    everyone = true,
+  ) =>
+    t.h['addProject:into']({
+      connectionId: 'shop',
+      auth: { connectionId: 'shop' },
+      repositories,
+      everyone,
+    });
+
+  it('puts them in the brain for everyone first, then downloads them', async () => {
+    const t = setup({ ...SHOP, connections: [shop], brain: 'ready' });
+    const r = await into(t);
+    expect(t.order).toEqual(['pages web:work,docs:reference', 'fetch']);
+    expect(t.queued[0].items.map((i) => [i.identity, i.asksFirst])).toEqual([
+      ['github.com/acme/web', true],
+      ['github.com/acme/docs', true],
+    ]);
+    expect(r.note).toBeNull();
+    expect(t.saved).toEqual([]);
+  });
+
+  it.each([
+    ['ready', false, 'Only on this computer.'],
+    ['none', true, 'Only on this computer: the project has no brain yet.'],
+    [
+      'old',
+      true,
+      'Only on this computer: update the skills of the project’s brain first, then add it there.',
+    ],
+    [
+      'newer',
+      true,
+      'Only on this computer: update Shellie first, then add it to the project’s brain.',
+    ],
+    [
+      'undescribed',
+      true,
+      'Only on this computer: the brain does not list the project’s repositories yet. Add them on the Project page.',
+    ],
+  ] as const)(
+    'with a brain that is %s (everyone: %s) says it is here only',
+    async (brain, everyone, note) => {
+      const t = setup({ ...SHOP, connections: [shop], brain });
+      expect((await into(t, [pick('web')], everyone)).note).toBe(note);
+      expect(t.order).toEqual(['fetch']);
+    },
+  );
+
+  it('uses one that is in the project already where it is', async () => {
+    const t = setup({
+      connections: [shop],
+      repos: [repo({ connectionId: 'shop' })],
+      remotes: { '/code/kwito': 'https://github.com/acme/kwito' },
+      brain: 'ready',
+    });
+    const r = await into(t, [pick('kwito')]);
+    expect(r.repositories[0].state).toBe('here');
+    expect(t.queued).toEqual([]);
+  });
+
+  it('refuses another owner’s, and one of another project by its name', async () => {
+    const t = setup({
+      ...SHOP,
+      brain: 'ready',
+      connections: [
+        shop,
+        connection({
+          id: 'site',
+          project: 'Site',
+          github: { ...shop.github!, repository: 'web' },
+        }),
+      ],
+    });
+    await expect(into(t, [pick('hers')])).rejects.toThrow(
+      'hers is of anna. All repositories of a project are of one owner.',
+    );
+    await expect(into(t, [pick('web')])).rejects.toThrow(
+      'web is already in the project Site.',
+    );
+    expect(t.order).toEqual([]);
+  });
+
+  it('downloads nothing and takes no folder in when the brain could not be changed', async () => {
+    const t = setup({
+      ...SHOP,
+      connections: [shop],
+      brain: 'ready',
+      pagesFail: 'A page has a change that is not committed.',
+      remotes: { '/mine/web': 'https://github.com/acme/web' },
+    });
+    await expect(
+      into(t, [pick('web', 'work', '/mine/web'), pick('docs')]),
+    ).rejects.toThrow('not committed');
+    expect(t.removed).toEqual(['r1']);
+    expect([t.queued, t.linked]).toEqual([[], []]);
+  });
+});
+
+describe('ownRepositoryItems', () => {
+  it('is what the project started with, on the branch GitHub has', () => {
+    const own = (github: Partial<Connection['github']>) =>
+      ownRepositoryItems(
         connection({
           github: {
             owner: 'acme',
             ownerKind: 'user',
             board: null,
-            repository: 'kwito',
+            ...github,
           },
         }),
-      ),
-    ).toEqual({ ...ITEM, defaultBranch: '' });
+      );
+    expect(own({})).toEqual([]);
+    // Made before a project could start with several.
+    expect(own({ repository: 'kwito' })).toEqual([
+      { ...ITEM, defaultBranch: '' },
+    ]);
+    expect(
+      own({
+        repository: 'kwito',
+        startsWith: [
+          { name: 'kwito', role: 'work' },
+          { name: 'web', role: 'reference' },
+        ],
+      }).map((i) => i.identity),
+    ).toEqual(['github.com/acme/kwito', 'github.com/acme/web']);
   });
 });

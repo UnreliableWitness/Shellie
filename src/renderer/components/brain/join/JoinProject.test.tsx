@@ -1,4 +1,11 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type {
@@ -77,6 +84,8 @@ const page = (over: Partial<JoinProject> = {}): JoinProject => ({
   repositories: [API, DOCS, WEB, OLD],
   bots: 2,
   differs: null,
+  ownBrain: null,
+  alsoHere: [],
   seen: 'seen-1',
   ...over,
 });
@@ -808,10 +817,29 @@ describe('leaving, coming back and looking again', () => {
     );
     await setUp();
     const before = calls(a, 'github:connect:cancel').length;
-    await userEvent.click(screen.getByRole('button', { name: 'Not now' }));
+    act(() => useStore.setState({ screen: { kind: 'settings' } }));
     unmount();
     expect(calls(a, 'github:connect:cancel').length).toBeGreaterThan(before);
   });
+});
+
+it('a sign-in brought along is let go when the join is left', async () => {
+  const { a } = open({
+    'brain:previewJoin': () => preview(null),
+    'github:connect:cancel': () => undefined,
+  });
+  await screen.findByText('Add the Webshop project in Shellie first.');
+  act(() => useStore.setState({ screen: { kind: 'settings' } }));
+  cleanup();
+  expect(calls(a, 'github:connect:cancel')).toHaveLength(1);
+});
+
+it('a step back keeps the sign-in: My work asks the first question again', async () => {
+  const { a } = open({ 'brain:previewJoin': () => preview(null) });
+  await screen.findByText('Add the Webshop project in Shellie first.');
+  act(() => useStore.setState({ screen: { kind: 'home' } }));
+  cleanup();
+  expect(calls(a, 'github:connect:cancel')).toHaveLength(0);
 });
 
 describe('joining a brain without a project page', () => {

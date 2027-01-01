@@ -1,3 +1,4 @@
+import { openAddProject } from '../../openAddProject';
 import { ChevronLeft16Regular } from '@fluentui/react-icons';
 import type { ReactNode } from 'react';
 import { NEW_BOT } from '../../../shared/bots';
@@ -43,12 +44,7 @@ export function BotsLoading(p: {
               <button
                 type="button"
                 className="btn"
-                onClick={() =>
-                  useStore.getState().go({
-                    kind: 'add-project',
-                    returnTo: useStore.getState().screen,
-                  })
-                }
+                onClick={() => openAddProject('bots')}
               >
                 Add a project
               </button>

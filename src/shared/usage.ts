@@ -101,6 +101,10 @@ const OnboardingSchema = z.object({
   migrated: z.boolean().default(false),
   /** Home's setup line dismissed, one key per set of failing needed checks (their ids sorted and joined). */
   setupDismissed: z.array(z.string()).default([]),
+  /** The project (its connection's id) whose Set up was not finished: the app opens on it again. */
+  settingUp: z.string().optional(),
+  /** The projects whose Set up was left half way: their Home and My work lead back to it. */
+  setUpLeft: z.array(z.string()).optional(),
 });
 
 export const AppSettingsSchema = z.object({

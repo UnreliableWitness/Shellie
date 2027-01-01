@@ -552,14 +552,38 @@ describe('GitHub connections', () => {
     expect(again.get(kwito.id).github?.repository).toBe('kwito');
   });
 
+  it('renames a project made from a repository, and no other', async () => {
+    const f = file();
+    const store = new ConnectionStore(f, fakeCrypto());
+    await store.load();
+    const whole = await store.save(input('Acme', null));
+    const made = await store.save(ofRepository('kwito'));
+    expect((await store.rename(made.id, ' Shop ')).project).toBe('Shop');
+    await expect(store.rename(made.id, ' ')).rejects.toThrow();
+    await expect(store.rename(whole.id, 'Shop')).rejects.toThrow();
+    const again = new ConnectionStore(f, fakeCrypto());
+    await again.load();
+    expect(again.list().map((c) => c.project)).toEqual([whole.project, 'Shop']);
+  });
+
   it('keeps the repository and the name when only the token or board is saved', async () => {
     const store = new ConnectionStore(file(), fakeCrypto());
     await store.load();
-    const c = await store.save({ ...ofRepository('kwito'), project: 'Shop' });
+    const made = ofRepository('kwito');
+    const startsWith = [
+      { name: 'kwito', role: 'work' as const },
+      { name: 'docs', role: 'reference' as const },
+    ];
+    const c = await store.save({
+      ...made,
+      project: 'Shop',
+      github: { ...made.github, startsWith },
+    });
     const next = await store.save(input('Acme', board(3), { id: c.id }));
     expect(next.project).toBe('Shop');
     expect(next.github).toMatchObject({
       repository: 'kwito',
+      startsWith,
       board: { number: 3 },
     });
   });

@@ -42,3 +42,36 @@ describe('IdentityForm', () => {
     expect(useStore.getState().notices).toEqual([]);
   });
 });
+
+describe('filled in from GitHub', () => {
+  const open = (person: () => { name: string; email: string } | null) => {
+    installFakeApi({ 'addProject:person': person });
+    render(<IdentityForm connectionId="c1" />);
+  };
+  it('has the name and email of the account', async () => {
+    open(() => ({ name: 'Anna', email: 'anna@example.com' }));
+    expect(await screen.findByDisplayValue('Anna')).toBeTruthy();
+    expect(screen.getByDisplayValue('anna@example.com')).toBeTruthy();
+  });
+  it('never writes over what was typed', async () => {
+    let answer: (p: { name: string; email: string }) => void = () => undefined;
+    open(
+      () =>
+        new Promise((r) => {
+          answer = r;
+        }) as never,
+    );
+    await userEvent.type(screen.getByLabelText('Name'), 'Me');
+    answer({ name: 'Anna', email: 'anna@example.com' });
+    expect(await screen.findByDisplayValue('anna@example.com')).toBeTruthy();
+    expect(screen.getByLabelText('Name')).toHaveValue('Me');
+  });
+  it('an account that cannot be read leaves them empty', async () => {
+    open(() => {
+      throw new Error('offline');
+    });
+    await Promise.resolve();
+    expect(screen.getByLabelText('Name')).toHaveValue('');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
