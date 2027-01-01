@@ -1649,14 +1649,23 @@ describe('a brain of a GitHub project', () => {
         },
       };
       /** An older brain, whose folder has these pages. */
-      const older = (pages: Record<string, string | Error>) => {
+      const older = (
+        pages: Record<string, string | Error>,
+        origin: Partial<Origin> = { board: undefined, project: 'acme' },
+      ) => {
         const client = {
           rest: async (_method: string, at: string) => {
+            if (at.endsWith('/git/trees/HEAD:wiki'))
+              return {
+                truncated: false,
+                tree: Object.keys(pages).map((p) => ({
+                  path: p.replace('wiki/', ''),
+                  type: 'blob',
+                })),
+              };
             const file = decodeURIComponent(at.split('/contents/')[1]);
             const found =
-              file === 'brain/origin.json'
-                ? text({ board: undefined, project: 'acme' })
-                : pages[file];
+              file === 'brain/origin.json' ? text(origin) : pages[file];
             if (found instanceof Error) throw found;
             if (!found) throw new TrackerError('not-found', 'Not Found', 404);
             return { content: Buffer.from(found).toString('base64') };
@@ -1676,8 +1685,8 @@ describe('a brain of a GitHub project', () => {
           scope: { owner: 'acme', ownerKind: 'organization' as const },
         });
       };
-      const page = (address: string) =>
-        `---\ntitle: k\nsummary: s\ntype: shellieRepository\naddress: ${address}\nrole: work\ndefaultBranch: main\nneeds: []\nsources: []\n---\n\nB\n`;
+      const page = (address: string, role = 'work') =>
+        `---\ntitle: k\nsummary: s\ntype: shellieRepository\naddress: ${address}\nrole: ${role}\ndefaultBranch: main\nneeds: []\nsources: []\n---\n\nB\n`;
       const PAGE = 'wiki/shellie-repo-acme-kwito.md';
 
       it('offers an older brain only when it has a page for that repository', async () => {
@@ -1694,6 +1703,40 @@ describe('a brain of a GitHub project', () => {
             kwito,
           ),
         ).toEqual([]);
+      });
+
+      it('offers the brain of a project that began with another repository and works on this one', async () => {
+        const origin = { board: undefined, project: 'Shop', repository: 'api' };
+        const api = page('https://github.com/acme/api');
+        const with_ = (role: string) => ({
+          'wiki/shellie-repo-acme-api.md': api,
+          [PAGE]: page('https://github.com/acme/kwito', role),
+        });
+        expect(await find(older(with_('work'), origin), kwito)).toHaveLength(1);
+        // One that only looks it up is another project.
+        expect(await find(older(with_('reference'), origin), kwito)).toEqual(
+          [],
+        );
+      });
+
+      it('offers it for any repository the project here works on', async () => {
+        const github = older(
+          { 'wiki/shellie-repo-acme-api.md': page('github.com:acme/api') },
+          { board: undefined, project: 'Shop', repository: 'api' },
+        );
+        const ask = (repositoriesOf?: JoinDeps['repositoriesOf']) =>
+          discoverCustomerBrains(
+            on([kwito], git, { githubProject: github, repositoriesOf }),
+            kwito.id,
+            { cache: new Map() },
+          );
+        expect(await ask()).toEqual([]);
+        expect(
+          await ask(async () => [
+            'github.com/acme/kwito',
+            'github.com/acme/api',
+          ]),
+        ).toHaveLength(1);
       });
 
       it('offers none whose page cannot be read', async () => {

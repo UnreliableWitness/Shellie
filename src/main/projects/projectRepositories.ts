@@ -8,7 +8,7 @@ import { remotesOf, type RemoteUrl } from './remotes';
 export type ProjectRepositoriesDeps = {
   /** The pages of the connection's live brain; null when it has none. */
   pages: (connectionId: string) => Promise<ShelliePages | null>;
-  repos: () => Repo[];
+  repos: () => Pick<Repo, 'path' | 'connectionId'>[];
   remoteUrl: RemoteUrl;
 };
 

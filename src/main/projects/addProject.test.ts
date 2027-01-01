@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { GithubAuth } from '../../shared/ipc';
-import type { RepositoryChoice } from '../../shared/addProject';
+import type { RepositoryChoice, TeamBrain } from '../../shared/addProject';
 import type { FetchItem } from '../../shared/projectFetch';
 import type { Connection, ConnectionInput, Repo } from '../../shared/types';
 import {
@@ -36,6 +36,15 @@ const KWITO: RepositoryChoice = {
   issues: true,
   mayPush: true,
   pushedAt: null,
+  brain: false,
+};
+
+const TEAM: TeamBrain = {
+  repository: 'webshop-brain',
+  name: 'Webshop brain',
+  project: 'Webshop',
+  joinLink: 'shellie://join?repo=x',
+  repositories: [],
 };
 
 const repo = (over: Partial<Repo>): Repo =>
@@ -53,6 +62,8 @@ function setup(
     repos?: Repo[];
     remotes?: Record<string, string>;
     addFails?: string;
+    brains?: () => Promise<{ brains: TeamBrain[]; unread: number }>;
+    now?: () => number;
   } = {},
 ) {
   const connections = [...(o.connections ?? [])];
@@ -64,6 +75,7 @@ function setup(
   const linked: [string, string | null][] = [];
   const added: { folder: string; connectionId?: string | null }[] = [];
   const events: [string, unknown][] = [];
+  const looked: string[] = [];
   let forgotten = 0;
   const d: AddProjectDeps = {
     connections: { list: () => connections },
@@ -79,6 +91,10 @@ function setup(
           }),
           repositories: async () => ({ repositories: [KWITO], more: false }),
           repository: async () => KWITO,
+          brains: async (owner) => {
+            looked.push(owner);
+            return o.brains?.() ?? { brains: [], unread: 0 };
+          },
         },
       };
     },
@@ -112,6 +128,7 @@ function setup(
     reposChanged: () => undefined,
     forgetSignIn: () => void forgotten++,
     event: (name, props) => events.push([name, props]),
+    now: o.now,
   };
   const add = (over: object = {}) => createAdd(h, over);
   const h = createAddProjectHandlers(d);
@@ -119,6 +136,7 @@ function setup(
     h,
     add,
     asked,
+    looked,
     saved,
     queued,
     linked,
@@ -181,6 +199,45 @@ describe('addProject:repositories', () => {
       more: false,
     });
     expect(JSON.stringify(r)).not.toContain('gho_secret');
+  });
+});
+
+describe('addProject:brains', () => {
+  const ask = (t: ReturnType<typeof setup>, owner = 'acme', fresh?: boolean) =>
+    t.h['addProject:brains']({ signIn: true }, owner, 'organization', fresh);
+
+  it('keeps what it found for five minutes, per owner, and looks again when asked', async () => {
+    let at = 0;
+    const t = setup({
+      brains: async () => ({ brains: [TEAM], unread: 0 }),
+      now: () => at,
+    });
+    const both = await Promise.all([ask(t), ask(t, 'Acme')]);
+    expect(both[0]).toEqual({ brains: [TEAM], unread: 0 });
+    expect(both[1]).toEqual(both[0]);
+    expect(t.looked).toEqual(['acme']);
+    await ask(t, 'other');
+    expect(t.looked).toEqual(['acme', 'other']);
+    await ask(t, 'acme', true);
+    expect(t.looked).toHaveLength(3);
+    at = 5 * 60_000;
+    await ask(t);
+    expect(t.looked).toHaveLength(4);
+  });
+
+  it('does not keep an answer that misses a brain, nor a failure', async () => {
+    let n = 0;
+    const t = setup({
+      brains: async () => {
+        if (++n === 1) throw new Error('no answer');
+        return { brains: [TEAM], unread: n === 2 ? 1 : 0 };
+      },
+    });
+    await expect(ask(t)).rejects.toThrow('no answer');
+    expect((await ask(t)).unread).toBe(1);
+    expect((await ask(t)).unread).toBe(0);
+    await ask(t);
+    expect(t.looked).toHaveLength(3);
   });
 });
 

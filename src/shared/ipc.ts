@@ -35,7 +35,7 @@ import type {
   SourceType,
 } from './brain';
 import type { BrainUse } from './brainUse';
-import type { RepositoryChoice } from './addProject';
+import type { RepositoryChoice, TeamBrains } from './addProject';
 import type { FetchState } from './projectFetch';
 import type { KeptEntry, ProjectReport } from './projectReport';
 import type { KeepCheck, RemovalCheck } from './workAtRisk';
@@ -519,6 +519,16 @@ export type Channels = {
   'addProject:find': {
     args: [auth: GithubAuth, owner: string, name: string];
     result: RepositoryChoice;
+  };
+  /** The brains a team shared under an owner; kept for some minutes unless `fresh`. */
+  'addProject:brains': {
+    args: [
+      auth: GithubAuth,
+      owner: string,
+      ownerKind: 'organization' | 'user',
+      fresh?: boolean,
+    ];
+    result: TeamBrains;
   };
   /** The project a repository has here already, and its folder on this computer. */
   'addProject:state': {

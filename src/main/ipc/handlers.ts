@@ -910,6 +910,7 @@ export function createHandlers(s: Services): Handlers {
                 withConnection(auth.connectionId, () => p.probe.owners()),
               repositories: () => p.probe.repositories(),
               repository: (owner, name) => p.probe.repository(owner, name),
+              brains: (owner, kind) => p.probe.brains(owner, kind),
             },
           }
         : p;

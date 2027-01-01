@@ -3,8 +3,11 @@
  * which scopes it lacks, and the open boards of an owner.
  */
 import type { GithubBoard } from '../../shared/types';
-import type { RepositoryChoice } from '../../shared/addProject';
+import type { RepositoryChoice, TeamBrains } from '../../shared/addProject';
 import type { GithubOwner } from '../../shared/ipc';
+import { mapLimit } from '../async';
+import { readBrain } from '../trackers/github/brainPages';
+import { BRAIN_TOPIC, brainRepos } from '../trackers/github/brainRepo';
 import { GitHubClient } from '../trackers/github/GitHubClient';
 import { TrackerError } from '../trackers/TrackerError';
 
@@ -49,6 +52,11 @@ type ConnectProbe = {
   repositories(): Promise<{ repositories: RepositoryChoice[]; more: boolean }>;
   /** One repository, as GitHub names it now: a renamed or moved one answers with its present owner and name. */
   repository(owner: string, name: string): Promise<RepositoryChoice>;
+  /** The brains shared under an owner. Throws when the owner's repositories cannot be listed. */
+  brains(
+    owner: string,
+    ownerKind: RepositoryChoice['ownerKind'],
+  ): Promise<TeamBrains>;
 };
 
 const MAX_REPOSITORIES = 1000;
@@ -63,6 +71,7 @@ type ApiRepository = {
   archived?: boolean;
   pushed_at: string | null;
   permissions?: { push?: boolean };
+  topics?: string[];
 };
 
 const choiceOf = (r: ApiRepository): RepositoryChoice => ({
@@ -75,6 +84,7 @@ const choiceOf = (r: ApiRepository): RepositoryChoice => ({
   issues: r.has_issues !== false,
   mayPush: r.permissions?.push === true,
   pushedAt: r.pushed_at,
+  brain: r.topics?.includes(BRAIN_TOPIC) === true,
 });
 
 /** Throws a TrackerError for a fine-grained token before anything is asked. */
@@ -179,6 +189,17 @@ export function connectProbe(
           .map(choiceOf),
         more: all.length > MAX_REPOSITORIES,
       };
+    },
+    async brains(owner, ownerKind) {
+      const repos = await brainRepos(client, { owner, ownerKind });
+      let unread = 0;
+      const found = await mapLimit(repos, 3, (r) =>
+        readBrain(client, owner, r.name).catch(() => {
+          unread++;
+          return null;
+        }),
+      );
+      return { brains: found.filter((b) => b !== null), unread };
     },
     async repository(owner, name) {
       try {

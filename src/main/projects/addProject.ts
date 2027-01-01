@@ -3,7 +3,8 @@
  * the making of a project from one of them. A sign-in is copied from project to project here; it never goes to the
  * window.
  */
-import type { RepositoryChoice } from '../../shared/addProject';
+import { createHash } from 'node:crypto';
+import type { RepositoryChoice, TeamBrains } from '../../shared/addProject';
 import type { GithubAuth, Handlers } from '../../shared/ipc';
 import type { FetchItem } from '../../shared/projectFetch';
 import { remoteIdentity } from '../../shared/remoteIdentity';
@@ -24,7 +25,7 @@ export type AddProjectDeps = {
     token: string;
     probe: Pick<
       ReturnType<typeof connectProbe>,
-      'owners' | 'repositories' | 'repository'
+      'owners' | 'repositories' | 'repository' | 'brains'
     >;
   }>;
   /** Checks the sign-in and saves the project. */
@@ -41,7 +42,11 @@ export type AddProjectDeps = {
   /** The connect sign-in lets go of its token: the project has it. */
   forgetSignIn: () => void;
   event: (name: string, props: Record<string, string | boolean>) => void;
+  now?: () => number;
 };
+
+/** What was found under an owner is good for this long. */
+const BRAINS_KEPT_MS = 5 * 60_000;
 
 const itemOf = (address: string, defaultBranch: string): FetchItem | null => {
   const identity = remoteIdentity(address);
@@ -75,6 +80,9 @@ export function createAddProjectHandlers(
           c.github &&
           sameGithubProject(c.github, { owner, repository, board: null }),
       );
+  /** What each account found per owner, by a digest of its token. */
+  const looks = new Map<string, { at: number; look: Promise<TeamBrains> }>();
+  const now = d.now ?? Date.now;
   /** The registered repository whose folder is there and has this identity; one in a project first. */
   const hereOf = async (identity: string): Promise<Repo | null> => {
     const all = await remotesOf(
@@ -115,6 +123,21 @@ export function createAddProjectHandlers(
     },
     'addProject:find': async (auth, owner, name) =>
       (await d.probe(auth)).probe.repository(owner, name),
+    'addProject:brains': async (auth, owner, ownerKind, fresh) => {
+      const { token, probe } = await d.probe(auth);
+      const key = `${createHash('sha256').update(token).digest('hex')} ${owner.toLowerCase()}`;
+      const kept = looks.get(key);
+      if (kept && !fresh && now() - kept.at < BRAINS_KEPT_MS) return kept.look;
+      const look = probe.brains(owner, ownerKind);
+      looks.set(key, { at: now(), look });
+      const drop = () => {
+        if (looks.get(key)?.look === look) looks.delete(key);
+      };
+      look.then((r) => {
+        if (r.unread > 0) drop();
+      }, drop);
+      return look;
+    },
     'addProject:state': async (owner, name) => {
       const identity = remoteIdentity(`https://github.com/${owner}/${name}`);
       const here = identity ? await hereOf(identity) : null;

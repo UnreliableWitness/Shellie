@@ -37,7 +37,6 @@ import {
   addressName,
   readProjectPage,
   readRepositoryPage,
-  repositoryPageName,
   repositoryPageStem,
   type FormProblem,
 } from '../../../shared/projectPages';
@@ -50,6 +49,7 @@ import {
   organizationOf,
   parseAzureReposRemote,
 } from '../../services/azureRepos';
+import { repositoriesIn, worksOn } from '../../trackers/github/brainPages';
 import {
   brainRepos,
   repoText,
@@ -120,6 +120,8 @@ export type JoinDeps = {
     client: Pick<GitHubClient, 'rest' | 'restAll'>;
     scope: GitHubOwner;
   };
+  /** The identities a GitHub project works on (`repositoriesOf`); absent: the one it was made from. */
+  repositoriesOf?: (c: JoinConnection) => Promise<string[]>;
   /** The GitHub CLI's accounts and the typed tokens, for a repo home; absent: only git as it is on the machine. */
   signIn?: RepoSignInDeps;
   /** Shellie's own GitHub sign-in, for what a preview says of a github.com repo; absent: not offered. */
@@ -1235,7 +1237,7 @@ async function clone(
 
 type DiscoverDeps = Pick<
   JoinDeps,
-  'brains' | 'connections' | 'ado' | 'githubProject' | 'now'
+  'brains' | 'connections' | 'ado' | 'githubProject' | 'repositoriesOf' | 'now'
 >;
 
 /** The repo an address names, however it is written: https or ssh, any casing, with or without `.git`. */
@@ -1313,25 +1315,6 @@ const passes = (e: unknown): boolean =>
   (e instanceof TrackerError &&
     (e.kind === 'unreachable' || (e.status ?? 0) >= 500));
 
-/** Whether the brain in `repo` has a page for the project's repository `name`; false when it cannot be read. */
-async function knowsRepository(
-  client: Parameters<typeof repoText>[0],
-  owner: string,
-  repo: string,
-  name: string,
-): Promise<boolean> {
-  const identity = remoteIdentity(`https://github.com/${owner}/${name}`);
-  if (!identity) return false;
-  const text = await repoText(
-    client,
-    owner,
-    repo,
-    repositoryPageName(identity, new Map()),
-  ).catch(() => null);
-  const page = text === null ? null : readRepositoryPage(text);
-  return !!page?.ok && remoteIdentity(page.facts.address) === identity;
-}
-
 /** In a GitHub project: the brains of the project itself first, then those that may be of it. */
 async function discoverOnGithub(
   d: DiscoverDeps,
@@ -1358,17 +1341,33 @@ async function discoverOnGithub(
       }),
     })),
   );
+  const began = c.github?.repository
+    ? remoteIdentity(`https://github.com/${scope.owner}/${c.github.repository}`)
+    : null;
+  const repositories = began
+    ? await (d.repositoriesOf?.(c) ?? Promise.resolve([began]))
+    : undefined;
+  const side = { ...c, repositories };
   for (const { text, name, remoteUrl } of read) {
     const origin = text === null ? null : parseOrigin(text);
-    const match = origin ? matchProject(origin, c) : 'no';
-    if (!origin || match === 'no') continue;
-    // An older brain names no repository: it is offered only when it knows this project's.
+    if (!origin) continue;
+    let match = matchProject(origin, side);
+    // A project of repositories is told by what the brain works on, so its pages are looked at.
     if (
-      c.github?.repository &&
-      match === 'maybe' &&
-      !(await knowsRepository(client, scope.owner, name, c.github.repository))
-    )
-      continue;
+      began &&
+      match !== 'same' &&
+      sameOrg(origin.organizationUrl, c.organizationUrl)
+    ) {
+      const works = await repositoriesIn(client, scope.owner, name).then(
+        worksOn,
+        (e: unknown) => {
+          if (passes(e)) unread();
+          return null;
+        },
+      );
+      match = works?.length ? matchProject(origin, side, works) : 'no';
+    }
+    if (match === 'no') continue;
     const brain = {
       repositoryId: '',
       name: origin.name,

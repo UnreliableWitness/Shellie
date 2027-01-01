@@ -253,6 +253,7 @@ describe('repositories', () => {
       [LIST]: {
         body: [
           repo('kwito'),
+          repo('shop-brain', { topics: ['shellie-brain'] }),
           repo('old', { archived: true }),
           repo('new', {
             has_issues: false,
@@ -277,7 +278,9 @@ describe('repositories', () => {
           issues: true,
           mayPush: false,
           pushedAt: '2026-12-30T10:00:00Z',
+          brain: false,
         },
+        expect.objectContaining({ name: 'shop-brain', brain: true }),
         expect.objectContaining({
           owner: 'anna-x',
           ownerKind: 'user',
@@ -287,6 +290,40 @@ describe('repositories', () => {
         }),
       ],
     });
+  });
+
+  it('gives the brains of an owner, and how many it could not read', async () => {
+    const gh = fakeGithub({
+      'GET /orgs/acme/repos?type=all&per_page=100': {
+        body: [
+          repo('kwito'),
+          repo('shop-brain', { topics: ['shellie-brain'] }),
+          repo('shut-brain', { topics: ['shellie-brain'] }),
+          repo('empty', { topics: ['shellie-brain'] }),
+        ],
+      },
+      'GET /repos/acme/shop-brain/contents/brain/origin.json': {
+        body: {
+          content: Buffer.from(
+            JSON.stringify({
+              format: 1,
+              organizationUrl: 'https://github.com/acme',
+              project: 'Shop',
+              name: 'Shop brain',
+              keeper: { installId: 'i', name: 'Ann' },
+              sharedAt: '2027-01-01T09:00:00.000Z',
+            }),
+          ).toString('base64'),
+        },
+      },
+      'GET /repos/acme/shut-brain/contents/brain/origin.json': { status: 502 },
+    });
+    const r = await connectProbe('ghp_x', gh.fetch).brains(
+      'acme',
+      'organization',
+    );
+    expect(r.unread).toBe(1);
+    expect(r.brains.map((b) => b.name)).toEqual(['Shop brain']);
   });
 
   it('says when there are more than it shows', async () => {

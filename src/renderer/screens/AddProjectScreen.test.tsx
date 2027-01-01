@@ -46,6 +46,7 @@ const repository = (
   issues: true,
   mayPush: true,
   pushedAt: null,
+  brain: false,
   ...over,
 });
 const answer = (repositories: RepositoryChoice[], more = false) => ({

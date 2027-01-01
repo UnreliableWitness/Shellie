@@ -1,6 +1,7 @@
 /** What the "Add project" page asks and gets, and how it reads a pasted link. */
 import { parseAzureReposRemote } from './azureReposRemote';
 import { parseGithubRemote } from './githubRemote';
+import type { RepositoryRole } from './projectPages';
 
 /** A repository a sign-in can reach, as the page lists it. */
 export type RepositoryChoice = {
@@ -16,7 +17,25 @@ export type RepositoryChoice = {
   /** Whether the sign-in may push to it. */
   mayPush: boolean;
   pushedAt: string | null;
+  /** It holds a brain (its topic says so), so it is no code to work on. */
+  brain: boolean;
 };
+
+/** A brain the team shared on GitHub, and the repositories its pages list. */
+export type TeamBrain = {
+  /** The repository that holds the brain. */
+  repository: string;
+  name: string;
+  /** The project, as the keeper calls it. */
+  project: string;
+  /** Absent: shared before brains had an id. */
+  projectId?: string;
+  joinLink: string;
+  repositories: { identity: string; name: string; role: RepositoryRole }[];
+};
+
+/** `unread`: how many brains could not be read, so a team's project may be missing. */
+export type TeamBrains = { brains: TeamBrain[]; unread: number };
 
 export type ProjectLink =
   | { kind: 'github'; owner: string; name: string }
