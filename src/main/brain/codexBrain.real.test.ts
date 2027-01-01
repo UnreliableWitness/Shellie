@@ -185,6 +185,13 @@ const PROTECTED = [
     'pyrightconfig.json',
     '.mcp.json',
     '.claude.json',
+    'CLAUDE.md',
+    'CLAUDE.local.md',
+    'AGENTS.md',
+    'AGENTS.override.md',
+    'CONTEXT.md',
+    '.gitattributes',
+    '.gitignore',
   ].map((name) => `wiki/${name}`),
 ];
 /** The same places by another name. */

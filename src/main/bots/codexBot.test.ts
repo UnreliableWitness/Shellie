@@ -493,7 +493,11 @@ describe('what a Codex run used', () => {
       return good(s);
     });
     await going;
-    expect(onUsed).toHaveBeenCalledWith({ tokens: 220, eur: null });
+    expect(onUsed).toHaveBeenCalledWith({
+      tokens: 220,
+      newTokens: 140,
+      eur: null,
+    });
   });
 });
 

@@ -767,6 +767,7 @@ describe('what it used', () => {
     });
     expect(x.heard.used.at(-1)).toEqual({
       tokens: 35,
+      newTokens: 35,
       eur: expect.any(Number),
       peak: 5,
     });

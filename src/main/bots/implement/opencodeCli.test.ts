@@ -81,7 +81,11 @@ describe('what OpenCode says as it goes', () => {
       { ...used, message: 'm1', model: 'opencode/big-pickle' },
       { ...used, message: 'm2', model: 'opencode/big-pickle' },
     );
-    expect(l.used()).toEqual({ tokens: 2 * 156, eur: null });
+    expect(l.used()).toEqual({
+      tokens: 2 * 156,
+      newTokens: 302,
+      eur: null,
+    });
   });
 
   it('tells the largest context of its own session, not of a helper', () => {

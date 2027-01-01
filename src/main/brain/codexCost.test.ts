@@ -121,7 +121,7 @@ describe('what a brain uses on Codex', () => {
         },
         env: () => ({}),
         usedToday: used,
-        cap: () => 200,
+        cap: () => 130,
         brainDir: () => dir,
         model: () => 'sonnet' as const,
         agent: () => 'codex' as const,
@@ -162,7 +162,8 @@ describe('what a brain uses on Codex', () => {
           attribution: { level: 'brain', brainId: 'b1' },
           billable: false,
         });
-      expect(used()).toBe(220);
+      // Without the cached text, which is 80 of the 220.
+      expect(used()).toBe(140);
       expect(await job()).toBe('paused');
       expect(started).toBe(2);
       runner.stop();

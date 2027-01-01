@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { withTokens } from './runTokens';
-import { ledgerToday } from './health';
+import { tokensOf } from '../../shared/budget';
 import type { CostRecord } from '../../shared/ledger';
 import type { BrainRun } from '../../shared/brainRuns';
 
@@ -254,18 +254,17 @@ describe('withTokens', () => {
       records,
       noSession,
     );
-    const total = ledgerToday(records, 'b1', new Date(T0)).tokens;
+    const total = records.reduce((n, r) => n + tokensOf(r), 0);
     const held = out.reduce((n, r) => n + r.tokens, 0);
     expect(total).toBe(3 * PER);
     expect(held).toBe(2 * PER);
     expect(total - held).toBe(PER);
   });
 
-  it('uses the same token sum as ledgerToday', () => {
+  it('counts every token of a record, cached text too', () => {
     const r = rec('a', T0);
     const out = withTokens([run('r1', { sessionId: 's1' })], [r], () => 's1');
-    const day = new Date(r.at);
-    expect(out[0].tokens).toBe(ledgerToday([r], 'b1', day).tokens);
+    expect(out[0].tokens).toBe(tokensOf(r));
   });
 
   it('gives a shared session to one run: the latest start at or before the record', () => {

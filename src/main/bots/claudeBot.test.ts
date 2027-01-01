@@ -223,8 +223,11 @@ describe('a Claude Code bot call', () => {
       call(fake(lines(init, half)), {}, onUsed),
     ).rejects.toBeInstanceOf(BotCallFailed);
     expect(used).toEqual([
-      { tokens: 16_204, eur: expect.any(Number) as number },
-      { tokens: 15, eur: expect.any(Number) as number },
+      expect.objectContaining({
+        tokens: 16_204,
+        eur: expect.any(Number) as number,
+      }),
+      { tokens: 15, newTokens: 15, eur: expect.any(Number) as number },
     ]);
   });
 
