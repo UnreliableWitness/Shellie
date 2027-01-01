@@ -1,4 +1,6 @@
-import type { BotCreature } from '../../../shared/bots';
+import { BOT_KINDS, type BotCreature } from '../../../shared/bots';
+import { STARTABLE, type StartableBot } from '../../../shared/botStart';
+import { ThingTile } from '../ui';
 
 // The bots' faces: a symbol of the job per kind of bot, on its own tile (`assets/ART.md`).
 const ART = import.meta.glob<string>('../../../../assets/bots/*.svg', {
@@ -9,13 +11,13 @@ const ART = import.meta.glob<string>('../../../../assets/bots/*.svg', {
 const urlOf = (creature: BotCreature): string | undefined =>
   Object.entries(ART).find(([p]) => p.endsWith(`/${creature}.svg`))?.[1];
 
-/** A bot's face by itself, as small as an icon. `label` says what the bot does, as nothing beside it does. */
+/** A bot's face, as small as an icon. `label` says what the bot does where nothing beside it does. */
 export function BotFace({
   creature,
-  label,
+  label = '',
 }: {
   creature: BotCreature;
-  label: string;
+  label?: string;
 }) {
   return (
     <img
@@ -25,6 +27,27 @@ export function BotFace({
       width={16}
       height={16}
     />
+  );
+}
+
+/**
+ * The face of a bot a person starts on an item, beside its name. A row only knows the bot's id: its kind is in the
+ * project's bots, and else in the id, which starts with it.
+ */
+export function StartedBotFace({
+  botId,
+  bots = [],
+}: {
+  botId: string;
+  bots?: readonly StartableBot[];
+}) {
+  const kind =
+    bots.find((b) => b.botId === botId)?.kind ??
+    STARTABLE.find((k) => botId.startsWith(k));
+  return kind ? (
+    <BotFace creature={BOT_KINDS[kind].creature} />
+  ) : (
+    <ThingTile thing="bots" size={16} />
   );
 }
 

@@ -1,4 +1,4 @@
-import { Bot16Regular, ChevronDown12Regular } from '@fluentui/react-icons';
+import { ChevronDown12Regular } from '@fluentui/react-icons';
 import { type ReactNode, useEffect, useState } from 'react';
 import { AGENT_IDS, AGENT_LABELS, type AgentId } from '../../shared/agents';
 import { startName, type StartableBot } from '../../shared/botStart';
@@ -14,6 +14,7 @@ import {
 } from '../../shared/roomToday';
 import { api } from '../api';
 import { eur } from '../format';
+import { StartedBotFace } from './bots/BotAvatar';
 import { PopupMenu, usePopup } from './ui';
 
 /**
@@ -221,7 +222,7 @@ export function StartAgentMenu({
                 }}
               >
                 <span className="menu-title menu-bot">
-                  <Bot16Regular aria-hidden="true" />
+                  <StartedBotFace botId={bot.botId} bots={[bot]} />
                   {startName(bot)}
                 </span>
                 {bot.why && <span className="menu-desc">{bot.why}</span>}
