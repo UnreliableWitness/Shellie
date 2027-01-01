@@ -1,5 +1,6 @@
-# The newest Codex against the limits of a closed run (src/main/agents/codexLimits.test.ts). CI tries a pinned version,
-# but Codex updates itself on people's computers. No account and no cost: a stand-in plays the model.
+# The newest Codex against the limits of a closed run (src/main/agents/codexLimits.test.ts), of a brain's terminal
+# (codexTerminalLimits.test.ts beside it) and of a brain's work (src/main/brain/codexBrain.real.test.ts). CI tries a
+# pinned version, but Codex updates itself on people's computers. No account and no cost: a stand-in plays the model.
 #   limits   installs and runs the newest Codex, code nobody here has read, so it can only read this public repository
 #   tell     opens one issue when it got out; it has the right to do so and runs nothing of Codex
 name: Codex · weekly
@@ -41,7 +42,7 @@ jobs:
         timeout-minutes: 10
         env:
           SHELLIE_CODEX_PROBE: '1'
-        run: npx vitest run src/main/agents/codexLimits.test.ts src/main/agents/codexTerminalLimits.test.ts
+        run: npx vitest run src/main/agents/codexLimits.test.ts src/main/agents/codexTerminalLimits.test.ts src/main/brain/codexBrain.real.test.ts
 
   tell:
     needs: limits
