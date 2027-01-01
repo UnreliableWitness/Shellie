@@ -51,6 +51,10 @@ const guides = new Set<{ key: string; joined: (brain: Brain) => void }>();
 type Follower = { stop: () => void; restart: () => void; project?: Project };
 const followers = new Map<string, Follower>();
 
+/** Whether a join is at work. */
+export const joinsRun = (): boolean =>
+  [...runs.values()].some((r) => r.error === null);
+
 export const joinKey = (p: JoinPlace) =>
   p.way === 'teams' ? `teams:${pathTextKey(p.folder)}` : `git:${p.link.trim()}`;
 

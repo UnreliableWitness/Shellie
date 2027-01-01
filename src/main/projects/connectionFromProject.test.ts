@@ -409,6 +409,7 @@ describe('connectionForProject on GitHub', () => {
     ).toEqual({
       state: 'would-be-made',
       note: 'GitHub has no open board 3 for Acme, so the project is connected without a board.',
+      as: 'anna-x',
     });
     expect(store.list()).toEqual([]);
   });
@@ -695,6 +696,34 @@ describe('connectionForProject on GitHub', () => {
       for: 'github',
       where: 'acme on GitHub',
     });
+  });
+
+  it('takes the sign-in just made before a stored one, when it reaches the owner', async () => {
+    await seedGithub(5);
+    checked = [];
+    const gh = fakeGithub(OWNERS, boardsAnswer([BOARD_3]));
+    const held = { ...deps(gh.fetch), heldGithub: () => 'held-token' };
+    expect(
+      await connectionForProject(held, github('acme', 3), null, { dry: true }),
+    ).toEqual({ state: 'would-be-made', note: null, as: 'anna-x' });
+    expect(checked).toEqual(['held-token']);
+    // One that does not reach the owner gives way to the stored one.
+    const out = fakeGithub({ ...OWNERS, 'GET /user/orgs': { body: [] } });
+    const byToken = ((url: string, init?: RequestInit) =>
+      (new Headers(init?.headers).get('authorization')?.endsWith('held-token')
+        ? out
+        : gh
+      ).fetch(url, init)) as typeof fetch;
+    checked = [];
+    expect(
+      await connectionForProject(
+        { ...deps(byToken), heldGithub: () => 'held-token' },
+        github('acme', 3),
+        null,
+        { dry: true },
+      ),
+    ).toMatchObject({ state: 'would-be-made' });
+    expect(checked).not.toContain('held-token');
   });
 
   it('makes it with the sign-in just made in Shellie, which never goes to Azure DevOps', async () => {

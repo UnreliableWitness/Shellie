@@ -27,7 +27,7 @@ import { LinkedText } from '../connect/LinkedText';
 import { useGithubForm } from '../connect/useGithubForm';
 import { EmptyMap, ProjectMap } from '../projectMap/ProjectMap';
 import { AccountTrouble } from './AccountTrouble';
-import { Blocked } from './Blocked';
+import { Blocked, BlockedLines } from './Blocked';
 import { ChoiceList, ChoiceSkeleton, type RowState } from './ChoiceList';
 import {
   groupsOf,
@@ -112,6 +112,8 @@ export function ChooseRepositories({
   const [alone, setAlone] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Add project was pressed before it was known whether the team has one of them. */
+  const [waits, setWaits] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** From the press on, before React draws the button off: a second press adds nothing. */
   const pressed = useRef(false);
@@ -400,11 +402,16 @@ export function ChooseRepositories({
     picks.every((p) => p.here !== null) &&
     !nothingToChange &&
     !busy &&
+    !waits &&
     way !== undefined &&
     (home !== undefined || name.trim() !== '');
 
-  const add = async () => {
+  const add = async (looked = false) => {
     if (pressed.current || !way) return;
+    // The team's project comes before a second one: its answer is waited for.
+    if (!home && !looked && team.waits(picks[0].choice.owner))
+      return setWaits(true);
+    setWaits(false);
     const theirs = home
       ? undefined
       : picks.find((p) => !p.alone && teamsOf(p).work.length > 0);
@@ -457,6 +464,16 @@ export function ChooseRepositories({
       if (live.current) setBusy(false);
     }
   };
+
+  const addNow = useRef(add);
+  addNow.current = add;
+  const answered = waits && (!chosenOwner || home || !team.waits(chosenOwner));
+  useEffect(() => {
+    if (!answered) return;
+    setWaits(false);
+    if (chosenOwner && !home) void addNow.current();
+  }, [answered, chosenOwner, home]);
+  const longWait = useSlow(waits);
 
   const map = to ? (
     <IntoMap to={to} picks={picks} />
@@ -549,9 +566,11 @@ export function ChooseRepositories({
       />
     );
   }
-  if (signing || (accounts !== null && accounts.length === 0))
+  // While it is being added main lets go of the sign-in: that is no reason to ask for one.
+  if (signing || (accounts !== null && accounts.length === 0 && !busy))
     return (
       <SignInPage
+        error={error}
         map={map}
         onSignedIn={signIn}
         onBack={signing && accounts?.length ? toList : onBack}
@@ -628,6 +647,15 @@ export function ChooseRepositories({
           >
             {home ? `Add to ${home.project}` : 'Add project'}
           </button>
+          {waits && longWait && (
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void add(true)}
+            >
+              Add it without looking
+            </button>
+          )}
           <button
             type="button"
             className="btn"
@@ -636,6 +664,11 @@ export function ChooseRepositories({
           >
             Back
           </button>
+          {waits && (
+            <span role="status" className="muted">
+              Looking if your team has this already…
+            </span>
+          )}
         </>
       }
     >
@@ -741,19 +774,10 @@ export function ChooseRepositories({
         onTeams={(r) => setView({ kind: 'team', r })}
         onJoin={(r) => join(r.choice)}
       />
-      {blockedOwners.map((b) => (
-        <p key={b.owner} className="muted">
-          <button
-            type="button"
-            className="link"
-            onClick={() => setView({ kind: 'blocked', blocked: b })}
-          >
-            {b.why === 'approval'
-              ? `${b.owner} has not approved Shellie. See how to ask`
-              : `${b.owner} wants your company sign-in. Go on`}
-          </button>
-        </p>
-      ))}
+      <BlockedLines
+        blocked={blockedOwners}
+        onOpen={(b) => setView({ kind: 'blocked', blocked: b })}
+      />
       {empty && (
         <section className="card set-up-box">
           <div>

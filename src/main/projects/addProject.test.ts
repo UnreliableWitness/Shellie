@@ -95,6 +95,7 @@ function setup(
   const removed: string[] = [];
   const order: string[] = [];
   let forgotten = 0;
+  let queuedAtForget = 0;
   const d: AddProjectDeps = {
     connections: { list: () => connections },
     probe: async (auth) => {
@@ -160,7 +161,10 @@ function setup(
       queued.push({ connectionId, items });
     },
     reposChanged: () => undefined,
-    forgetSignIn: () => void forgotten++,
+    forgetSignIn: () => {
+      forgotten++;
+      queuedAtForget = queued.length;
+    },
     event: (name, props) => events.push([name, props]),
     now: o.now,
   };
@@ -180,6 +184,7 @@ function setup(
     order,
     events,
     forgotten: () => forgotten,
+    queuedAtForget: () => queuedAtForget,
   };
 }
 const pick = (
@@ -417,6 +422,8 @@ describe('addProject:add', () => {
     ]);
     expect(r.connection.id).toBe('new1');
     expect(t.forgotten()).toBe(1);
+    // The page keeps its account until all is under way.
+    expect(t.queuedAtForget()).toBe(1);
   });
 
   it('names the project after the repository when the title is empty', async () => {

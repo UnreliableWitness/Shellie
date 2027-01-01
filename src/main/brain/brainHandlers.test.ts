@@ -4537,6 +4537,33 @@ describe('brain handlers', () => {
     expect(forgot).toBe(1);
   });
 
+  it('another account and an invitation work with a sign-in that was only just made', async () => {
+    const accepted: unknown[] = [];
+    let held: string | null = 'gho_held';
+    const own = createBrainHandlers({
+      ...deps,
+      github: {
+        store: {
+          user: () => null,
+          token: async () => null,
+          clear: async () => undefined,
+          set: async () => undefined,
+        },
+        api: { accept: async (...a: unknown[]) => void accepted.push(a) },
+        signOut: async () => undefined,
+      } as never,
+      githubConnect: {
+        token: () => held,
+        login: () => held && 'anna',
+        forget: () => (held = null),
+      },
+    });
+    await own['brain:githubSignIn:acceptInvitation'](7);
+    expect(accepted).toEqual([['gho_held', 7]]);
+    await own['brain:githubSignIn:signOut']();
+    expect(held).toBeNull();
+  });
+
   it('says whether a join of a link runs in main, and that it sets up a project page', async () => {
     expect(await h['brain:joinRunning']('not a link')).toBeNull();
     const join = h['brain:join']('not a link ', undefined, 'link', {

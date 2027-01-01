@@ -180,3 +180,19 @@ it('goes on with the sign-in made a page ago, and comes back here from the join'
     back: { kind: 'add-project', step: 'find' },
   });
 });
+
+it('says that an organization hides its projects, and how to ask', async () => {
+  open(() => ({ brains: [], unread: 0 }), {
+    'addProject:repositories': () => ({
+      ...answer([repository('notes', { owner: 'anna', ownerKind: 'user' })]),
+      blocked: [{ owner: 'acme', why: 'approval', url: null }],
+    }),
+  });
+  await screen.findByText('Shellie did not find your team’s project');
+  expect(screen.queryByText(/without being shared with you/)).toBeNull();
+  await press('acme has not approved Shellie. See how to ask');
+  await press('Back');
+  expect(
+    await screen.findByText('Shellie did not find your team’s project'),
+  ).toBeVisible();
+});

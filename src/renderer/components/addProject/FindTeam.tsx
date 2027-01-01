@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from 'react';
-import type { TeamBrain } from '../../../shared/addProject';
+import type { BlockedOwner, TeamBrain } from '../../../shared/addProject';
 import { isJoinLink, parseRepoJoin } from '../../../shared/brainShare';
 import { andList } from '../../../shared/text';
 import { useBrains } from '../../hooks/useBrains';
@@ -8,6 +8,7 @@ import { useStore } from '../../store';
 import { useGithubForm } from '../connect/useGithubForm';
 import { JoinPicture } from '../projectMap/ProjectMap';
 import { AccountTrouble } from './AccountTrouble';
+import { Blocked, BlockedLines } from './Blocked';
 import { ChoiceSkeleton } from './ChoiceList';
 import { groupsOf, identityOf, joinedAs } from './choice';
 import { JOIN_STEPS, SetUpPage } from './SetUpPage';
@@ -32,6 +33,7 @@ export function FindTeam({ onBack }: { onBack: () => void }) {
   );
   const { accounts, read, reload, signedIn } = useAccounts();
   const [signing, setSigning] = useGithubForm('find-team');
+  const [blocked, setBlocked] = useState<BlockedOwner | null>(null);
   const local = useBrains();
   const groups = useMemo(() => groupsOf(accounts ?? [], []), [accounts]);
   const cut = accounts?.some((a) => a.more) ?? false;
@@ -78,9 +80,26 @@ export function FindTeam({ onBack }: { onBack: () => void }) {
       />
     );
 
+  const hidden = (accounts ?? []).flatMap((a) => a.blocked);
+  if (blocked)
+    return (
+      <Blocked
+        blocked={blocked}
+        onCheck={async () => {
+          const answers = await Promise.all((accounts ?? []).map(read));
+          const solved =
+            answers.some((a) => a !== null) &&
+            !answers.some((a) => a?.some((b) => b.owner === blocked.owner));
+          if (solved) setBlocked(null);
+          return solved;
+        }}
+        onBack={() => setBlocked(null)}
+      />
+    );
   const failed = (accounts ?? []).filter((a) => a.state === 'failed');
   const trouble = (
     <>
+      <BlockedLines blocked={hidden} onOpen={setBlocked} />
       {failed.map((a) => (
         <AccountTrouble
           key={a.key}
@@ -140,12 +159,13 @@ export function FindTeam({ onBack }: { onBack: () => void }) {
     return (
       <SetUpPage
         title="Shellie did not find your team’s project"
-        sub={`${names.length ? `It looked in ${andList(names.length > 5 ? [...names.slice(0, 4), `${names.length - 4} more`] : names)}. ` : ''}It may be there without being shared with you.`}
+        sub={`${names.length ? `It looked in ${andList(names.length > 5 ? [...names.slice(0, 4), `${names.length - 4} more`] : names)}. ` : ''}${hidden.length ? 'Not everything is shown to Shellie.' : 'It may be there without being shared with you.'}`}
         at={0}
         steps={JOIN_STEPS}
         map={<JoinPicture />}
         actions={back}
       >
+        <BlockedLines blocked={hidden} onOpen={setBlocked} />
         <AskForLink from={from} main />
         <p className="muted">Is it of another account? {another}</p>
         {start}

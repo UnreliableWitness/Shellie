@@ -2234,9 +2234,17 @@ export function createBrainHandlers(
     'brain:githubSignIn:start': () => github().start(),
     'brain:githubSignIn:cancel': async () => d.github?.cancel(),
     'brain:githubSignIn:openPage': async () => d.github?.openPage(),
-    'brain:githubSignIn:signOut': async () => d.github?.signOut(),
-    'brain:githubSignIn:acceptInvitation': (id) =>
-      github().acceptInvitation(id),
+    'brain:githubSignIn:signOut': async () => {
+      await d.github?.signOut();
+      // The one just made while adding a project is what a join used: another account means not that one.
+      d.githubConnect?.forget();
+    },
+    'brain:githubSignIn:acceptInvitation': async (id) => {
+      const stored = github().store.user();
+      const token = stored ? null : d.githubConnect?.token();
+      if (token) await github().api.accept(token, id);
+      else await github().acceptInvitation(id);
+    },
     'brain:join': async (link, pat, via, project) => {
       const from = via === 'card' ? 'card' : 'link';
       let b: Brain;

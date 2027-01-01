@@ -66,6 +66,9 @@ export function useTeamProjects(owners: readonly Owner[]) {
     looking:
       all.some((l) => l.state === 'looking') ||
       owners.some((o) => !looks[o.owner.toLowerCase()]),
+    /** This owner did not answer yet. */
+    waits: (owner: string): boolean =>
+      (looks[owner.toLowerCase()]?.state ?? 'looking') === 'looking',
     failed: all.some((l) => l.state === 'failed'),
     again: () => {
       for (const l of all) if (l.state === 'failed') look(l.of, true);

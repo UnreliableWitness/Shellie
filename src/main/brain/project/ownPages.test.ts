@@ -136,6 +136,42 @@ describe('the pages of a project made from its repository', () => {
     ]);
   });
 
+  it('writes what is still missing when one repository got its page meanwhile', async () => {
+    const t = await setup({
+      ...CONNECTION,
+      github: {
+        ...CONNECTION.github!,
+        startsWith: [
+          { name: 'kwito', role: 'work' },
+          { name: 'docs', role: 'reference' },
+        ],
+      },
+    });
+    t.github.down = true;
+    await t.own.created(t.brain());
+    await addPages({ git, now: new Date('2026-12-31T10:00:00Z') }, t.brain(), [
+      {
+        name: 'kwito',
+        address: 'https://github.com/acme/kwito.git',
+        defaultBranch: 'mine',
+        role: 'work',
+      },
+    ]);
+    t.github.down = false;
+    await t.own.retry();
+    const pages = await readShelliePages(t.folder);
+    expect(pages.project).not.toBeNull();
+    expect([...pages.repositories.keys()].sort()).toEqual([
+      'wiki/shellie-repo-acme-docs.md',
+      'wiki/shellie-repo-acme-kwito.md',
+    ]);
+    const kwito = readRepositoryPage(
+      pages.repositories.get('wiki/shellie-repo-acme-kwito.md')!,
+    );
+    expect(kwito.ok && kwito.facts.defaultBranch).toBe('mine');
+    expect(t.brain().ownPagesWait).toBeUndefined();
+  });
+
   it('waits when GitHub cannot be reached and writes them the next time', async () => {
     const t = await setup();
     t.github.down = true;

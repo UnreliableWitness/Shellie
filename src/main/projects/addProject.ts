@@ -377,8 +377,11 @@ export function createAddProjectHandlers(
             await taken.undo();
             throw e;
           });
-        d.forgetSignIn();
-        const repositories = await place(connection.id, chosen, taken.ids);
+        const repositories = await place(
+          connection.id,
+          chosen,
+          taken.ids,
+        ).finally(d.forgetSignIn);
         d.event('project.added', {
           repositories: chosen.length,
           here: repositories.filter((r) => r.state === 'here').length,

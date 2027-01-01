@@ -8,6 +8,25 @@ import { SetUpPage } from './SetUpPage';
 /** A person's apps on GitHub, where an organization's approval is asked. */
 const MY_APPS = 'https://github.com/settings/applications';
 
+/** The organizations that hide what is theirs, a line each. */
+export function BlockedLines({
+  blocked,
+  onOpen,
+}: {
+  blocked: readonly BlockedOwner[];
+  onOpen: (b: BlockedOwner) => void;
+}) {
+  return blocked.map((b) => (
+    <p key={b.owner} className="muted">
+      <button type="button" className="link" onClick={() => onOpen(b)}>
+        {b.why === 'approval'
+          ? `${b.owner} has not approved Shellie. See how to ask`
+          : `${b.owner} wants your company sign-in. Go on`}
+      </button>
+    </p>
+  ));
+}
+
 /**
  * An organization that hides its repositories: how to ask its owners to approve Shellie, or the company sign-in it
  * wants. `onCheck` looks again and leaves this page when it is solved; it answers false when it is not.

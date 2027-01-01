@@ -34,6 +34,8 @@ several repositories of one owner, and its brain says which.
 - `src/main/brain/share/heldSignIn.ts`: a join uses the sign-in stored for brains, else the one just made. That one is stored,
   encrypted, only once a brain that signs in with it is joined. Until then it is in memory, and a page that does not add a
   project drops it (`keepsSignIn`). It never goes to the window or to Azure DevOps.
+- The sign-in just made is used for the joined project before a stored one when it reaches the owner, and Set up names the account.
+- Add project waits for the answer whether the team has one of the repositories; after ten seconds it need not.
 - `onboarding.setUpLeft` in the settings holds the projects whose Set up was left half way.
 
 ## Verified

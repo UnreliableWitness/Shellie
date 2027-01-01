@@ -1,4 +1,12 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BlockedOwner } from '../../../shared/addProject';
@@ -408,21 +416,50 @@ describe('when the team has it', () => {
     expect(sent('addProject:add')).toEqual([]);
   });
 
-  it('one that comes while it is being added changes nothing', async () => {
+  it('waits for the answer when Add project is pressed before it', async () => {
     let done: (v: {
       brains: (typeof WEBSHOP)[];
       unread: number;
     }) => void = () => undefined;
     const { sent } = open({
       'addProject:brains': () => new Promise((r) => (done = r)),
-      'addProject:add': () => new Promise(() => undefined),
     });
     await tick('web');
     await waitFor(() => expect(addButton()).toBeEnabled());
     await press('Add project');
+    expect(
+      screen.getByText('Looking if your team has this already…'),
+    ).toBeVisible();
+    expect(sent('addProject:add')).toEqual([]);
     await act(async () => done({ brains: [WEBSHOP], unread: 0 }));
-    expect(screen.queryByRole('heading', { name: /is part of/ })).toBeNull();
-    expect(sent('addProject:add')).toHaveLength(1);
+    expect(
+      await screen.findByRole('heading', { name: 'web is part of Webshop' }),
+    ).toBeVisible();
+    expect(sent('addProject:add')).toEqual([]);
+  });
+
+  it('adds it by itself once nobody has it, and after a while it need not wait', async () => {
+    let done: (v: { brains: never[]; unread: number }) => void = () =>
+      undefined;
+    const first = open({
+      'addProject:brains': () => new Promise((r) => (done = r)),
+    });
+    await tick('web');
+    await waitFor(() => expect(addButton()).toBeEnabled());
+    await press('Add project');
+    await act(async () => done({ brains: [], unread: 0 }));
+    await waitFor(() => expect(first.sent('addProject:add')).toHaveLength(1));
+    cleanup();
+
+    const second = open({ 'addProject:brains': () => new Promise(() => {}) });
+    await tick('web');
+    await waitFor(() => expect(addButton()).toBeEnabled());
+    vi.useFakeTimers();
+    fireEvent.click(addButton());
+    await act(async () => vi.advanceTimersByTime(10_001));
+    vi.useRealTimers();
+    await press('Add it without looking');
+    await waitFor(() => expect(second.sent('addProject:add')).toHaveLength(1));
   });
 
   it('says above the list that it could not look, and goes on', async () => {

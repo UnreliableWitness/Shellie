@@ -32,7 +32,7 @@ export type ConnectionForProjectDeps = {
     input: ConnectionInput,
     way?: 'sign-in' | 'token',
   ) => Promise<Connection>;
-  /** The token of a GitHub sign-in just made in Shellie, used when no other reaches the owner. */
+  /** The token of a GitHub sign-in just made in Shellie, used before a stored one when it reaches the owner. */
   heldGithub?: () => string | null;
   githubFetch?: typeof fetch;
 };
@@ -155,6 +155,8 @@ async function finish(
     again: ConnectionForProject | null;
     token: Token;
     note: string | null;
+    /** The GitHub account of the token. */
+    as?: string;
     explain?: (e: unknown) => string | null;
   },
   dry: boolean,
@@ -163,7 +165,11 @@ async function finish(
   try {
     if (dry) {
       await d.check(made.input);
-      return { state: 'would-be-made', note: made.note };
+      return {
+        state: 'would-be-made',
+        note: made.note,
+        ...(made.as && { as: made.as }),
+      };
     }
     const saved = await d.save(
       made.input,
@@ -222,6 +228,15 @@ async function azureDevOps(
   );
 }
 
+/** Whether a sign-in belongs to this GitHub owner. */
+const reaches = (d: ConnectionForProjectDeps, token: string, owner: string) =>
+  connectProbe(token, d.githubFetch ?? fetch)
+    .owners()
+    .then(
+      ({ owners }) => owners.some((o) => sameName(o.login, owner)),
+      () => false,
+    );
+
 async function gitHub(
   d: ConnectionForProjectDeps,
   tracker: Extract<Tracker, { kind: 'github' }>,
@@ -233,12 +248,12 @@ async function gitHub(
     organizationUrl: `https://github.com/${tracker.owner}`,
     provider: 'github',
   });
-  const held = d.heldGithub?.();
-  const token =
-    (key ? await tokenFor(d, key, signIn) : null) ??
-    (held
+  const held = signIn ? null : (d.heldGithub?.() ?? null);
+  const stored = key ? await tokenFor(d, key, signIn) : null;
+  const token: Token | null =
+    held && (!stored || (await reaches(d, held, tracker.owner)))
       ? { pat: held, organizationUrl: null, given: true, way: 'sign-in' }
-      : null);
+      : stored;
   if (!token)
     return {
       state: 'needs-sign-in',
@@ -249,6 +264,7 @@ async function gitHub(
   let ownerKind: 'organization' | 'user';
   let board: GithubBoard | null = null;
   let note: string | null = null;
+  let as: string | undefined;
   try {
     const probe = connectProbe(token.pat, d.githubFetch ?? fetch);
     const { owners, missingScopes } = await probe.owners();
@@ -263,6 +279,8 @@ async function gitHub(
         token.pat,
       );
     owner = found.login;
+    // GitHub's own account comes first in the list.
+    as = owners.find((o) => o.kind === 'user')?.login;
     ownerKind = found.kind;
     if (tracker.board !== null) {
       // A board the sign-in cannot see is never taken for a board that is gone.
@@ -320,6 +338,7 @@ async function gitHub(
       ),
       token,
       note,
+      as,
     },
     dry,
   );

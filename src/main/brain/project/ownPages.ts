@@ -67,26 +67,38 @@ function newPages(
   });
 }
 
+/** New pages for those of these repositories that have none. */
+function pagesMissing(
+  pages: Awaited<ReturnType<typeof readShelliePages>>,
+  repositories: readonly NewRepository[],
+) {
+  const taken = pageIdentities(pages.repositories);
+  const there = new Set(taken.values());
+  return newPages(
+    repositories.filter((r) => {
+      const identity = remoteIdentity(r.address);
+      return identity !== null && !there.has(identity);
+    }),
+    taken,
+  );
+}
+
 /** Gives the brain a page for each of these it has none for; whether anything was written. */
 export async function addPages(
   d: { git: Pick<GitClient, 'run'>; now: Date },
   brain: Pick<Brain, 'path' | 'name'>,
   repositories: readonly NewRepository[],
 ): Promise<boolean> {
-  const taken = pageIdentities(
-    (await readShelliePages(brain.path)).repositories,
+  const missing = pagesMissing(
+    await readShelliePages(brain.path),
+    repositories,
   );
-  const there = new Set(taken.values());
-  const missing = repositories.filter((r) => {
-    const identity = remoteIdentity(r.address);
-    return identity !== null && !there.has(identity);
-  });
   if (missing.length === 0) return false;
   await saveProjectPages(
     brain.path,
     d.git,
     brain.name,
-    { repositories: newPages(missing, taken) },
+    { repositories: missing },
     d.now,
   );
   return true;
@@ -107,11 +119,13 @@ export function createOwnPages(d: {
   const write = async (brain: Brain, c: Connection): Promise<void> => {
     const tracker = connectionTracker(c)?.tracker;
     if (!tracker) return;
-    const repositories = newPages(await d.repositories(c), new Map());
-    if (repositories.length === 0) return;
+    const started = await d.repositories(c);
+    if (started.length === 0) return;
     const pages = await readShelliePages(brain.path);
     // Someone described the project meanwhile: theirs stays.
-    if (pages.project !== null || pages.repositories.size > 0) return;
+    if (pages.project !== null) return;
+    // A repository that got its page meanwhile (its commands were accepted) keeps it.
+    const repositories = pagesMissing(pages, started);
     await saveProjectPages(
       brain.path,
       d.git,

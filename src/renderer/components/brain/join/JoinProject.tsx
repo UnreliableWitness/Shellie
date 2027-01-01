@@ -224,7 +224,9 @@ function setUpWords(page: JoinProject, c: ProjectChoice): string {
   const facts = page.facts;
   const parts = ['joins the brain'];
   if (conn?.state === 'would-be-made' && facts)
-    parts.push(`adds the connection ${trackerWords(facts.tracker)}`);
+    parts.push(
+      `adds the connection ${trackerWords(facts.tracker)}${conn.as ? ` as ${conn.as}` : ''}`,
+    );
   const n = choiceOf(page, c).fetch.length;
   if (n > 0) parts.push(`fetches ${plural(n, 'repository', 'repositories')}`);
   const last = parts.pop();
