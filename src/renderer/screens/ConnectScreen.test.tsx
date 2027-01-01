@@ -348,7 +348,7 @@ describe('ConnectScreen', () => {
     render(<ConnectScreen />);
     await userEvent.click(screen.getByRole('radio', { name: /GitHub/ }));
     await userEvent.click(
-      screen.getByRole('button', { name: 'or use a token' }),
+      screen.getByRole('button', { name: /Use a token, with steps/ }),
     );
     await userEvent.type(
       screen.getByLabelText('Personal access token'),

@@ -21,6 +21,16 @@ export type RepositoryChoice = {
   brain: boolean;
 };
 
+/**
+ * An owner whose repositories GitHub hides from a sign-in: its organization has to approve Shellie first, or wants its
+ * own company sign-in (`url`: GitHub's page for that).
+ */
+export type BlockedOwner = {
+  owner: string;
+  why: 'approval' | 'sign-in';
+  url: string | null;
+};
+
 /** A repository for a project, with what it is for; `folder`: one of the person's own to use instead of a download. */
 export type PickedRepository = {
   name: string;

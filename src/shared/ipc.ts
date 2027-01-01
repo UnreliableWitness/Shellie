@@ -38,6 +38,7 @@ import type { BrainUse } from './brainUse';
 import type {
   AddedRepository,
   PickedRepository,
+  BlockedOwner,
   RepositoryChoice,
   TeamBrains,
 } from './addProject';
@@ -518,12 +519,14 @@ export type Channels = {
       missingScopes: string[];
       repositories: RepositoryChoice[];
       more: boolean;
+      /** The account's organizations that hide theirs. */
+      blocked: BlockedOwner[];
     };
   };
-  /** One repository by its owner and name (a pasted link). */
+  /** One repository by its owner and name (a pasted link), or why its owner hides it. */
   'addProject:find': {
     args: [auth: GithubAuth, owner: string, name: string];
-    result: RepositoryChoice;
+    result: RepositoryChoice | BlockedOwner;
   };
   /** The brains a team shared under an owner; kept for some minutes unless `fresh`. */
   'addProject:brains': {

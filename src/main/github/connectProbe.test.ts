@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fakeGithub, type FakeAnswer } from '../test-helpers/fakeGithub';
 import { TrackerError } from '../trackers/TrackerError';
-import { connectProbe } from './connectProbe';
+import { blockedBy, connectProbe } from './connectProbe';
 
 const ME = { 'GET /user': { body: { login: 'anna-x', name: 'Anna' } } };
 
@@ -375,5 +375,70 @@ describe('repositories', () => {
       hint: 'sso',
       message: expect.stringContaining('https://github.com/orgs/acme/sso'),
     });
+  });
+});
+
+describe('an organization that keeps Shellie out', () => {
+  const RESTRICTED = {
+    status: 403,
+    body: {
+      message:
+        'Although you appear to have the correct authorization credentials, the `acme` organization has enabled OAuth App access restrictions, meaning that data access to third-parties is limited.',
+    },
+  };
+  const SSO = {
+    status: 403,
+    headers: {
+      'x-github-sso': 'required; url=https://github.com/orgs/corp/sso?a=1',
+    },
+    body: { message: 'Resource protected by organization SAML enforcement.' },
+  };
+
+  it('tells an approval from a company sign-in, and leaves the others out', async () => {
+    const gh = fakeGithub({
+      'GET /orgs/acme/repos?per_page=1': RESTRICTED,
+      'GET /orgs/corp/repos?per_page=1': SSO,
+      'GET /orgs/open/repos?per_page=1': { body: [] },
+      'GET /orgs/odd/repos?per_page=1': {
+        status: 500,
+        body: { message: 'Oops' },
+      },
+    });
+    expect(
+      await connectProbe('ghp_x', gh.fetch).blocked([
+        'acme',
+        'corp',
+        'open',
+        'odd',
+      ]),
+    ).toEqual([
+      { owner: 'acme', why: 'approval', url: null },
+      {
+        owner: 'corp',
+        why: 'sign-in',
+        url: 'https://github.com/orgs/corp/sso?a=1',
+      },
+    ]);
+  });
+
+  it('says it of one repository too', async () => {
+    const gh = fakeGithub({
+      'GET /repos/acme/kwito': RESTRICTED,
+      'GET /repos/corp/site': SSO,
+    });
+    const why = (owner: string, name: string) =>
+      connectProbe('ghp_x', gh.fetch)
+        .repository(owner, name)
+        .then(
+          () => null,
+          (e: unknown) => blockedBy(e, owner),
+        );
+    expect(await why('acme', 'kwito')).toEqual({
+      owner: 'acme',
+      why: 'approval',
+      url: null,
+    });
+    expect((await why('corp', 'site'))?.why).toBe('sign-in');
+    expect(await why('acme', 'gone')).toBeNull();
   });
 });

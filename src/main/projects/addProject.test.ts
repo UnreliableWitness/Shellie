@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import type { GithubAuth } from '../../shared/ipc';
-import type { RepositoryChoice, TeamBrain } from '../../shared/addProject';
+import type { GithubAuth, GithubOwner } from '../../shared/ipc';
+import type {
+  BlockedOwner,
+  RepositoryChoice,
+  TeamBrain,
+} from '../../shared/addProject';
 import type { FetchItem } from '../../shared/projectFetch';
 import type { Connection, ConnectionInput, Repo } from '../../shared/types';
+import { TrackerError } from '../trackers/TrackerError';
 import {
   createAddProjectHandlers,
   ownRepositoryItems,
@@ -64,6 +69,9 @@ function setup(
     addFails?: string;
     brains?: () => Promise<{ brains: TeamBrain[]; unread: number }>;
     now?: () => number;
+    owners?: GithubOwner[];
+    blocked?: BlockedOwner[];
+    findFails?: Error;
     /** The project's brain, and what adding pages to it does. */
     brain?: 'none' | 'ready' | 'old' | 'newer' | 'undescribed';
     pagesFail?: string;
@@ -83,6 +91,7 @@ function setup(
   const added: { folder: string; connectionId?: string | null }[] = [];
   const events: [string, unknown][] = [];
   const looked: string[] = [];
+  const askedBlocked: string[] = [];
   const removed: string[] = [];
   const order: string[] = [];
   let forgotten = 0;
@@ -95,14 +104,18 @@ function setup(
         probe: {
           owners: async () => ({
             login: 'anna-x',
-            owners: [],
+            owners: o.owners ?? [],
             missingScopes: ['project'],
           }),
+          blocked: async (owners) => {
+            askedBlocked.push(...owners);
+            return o.blocked ?? [];
+          },
           repositories: async () => ({ repositories: [KWITO], more: false }),
-          repository: async (_owner, name) => ({
-            ...KWITO,
-            ...o.github?.[name],
-          }),
+          repository: async (_owner, name) => {
+            if (o.findFails) throw o.findFails;
+            return { ...KWITO, ...o.github?.[name] };
+          },
           brains: async (owner) => {
             looked.push(owner);
             return o.brains?.() ?? { brains: [], unread: 0 };
@@ -157,6 +170,7 @@ function setup(
     add,
     asked,
     looked,
+    askedBlocked,
     saved,
     queued,
     linked,
@@ -226,8 +240,36 @@ describe('addProject:repositories', () => {
       missingScopes: ['project'],
       repositories: [KWITO],
       more: false,
+      blocked: [],
     });
     expect(JSON.stringify(r)).not.toContain('gho_secret');
+  });
+
+  it('asks only the organizations nothing was found of why', async () => {
+    const t = setup({
+      owners: [
+        { login: 'anna-x', kind: 'user' },
+        { login: 'Acme', kind: 'organization' },
+        { login: 'corp', kind: 'organization' },
+      ],
+      blocked: [{ owner: 'corp', why: 'approval', url: null }],
+    });
+    const r = await t.h['addProject:repositories']({ signIn: true });
+    expect(t.askedBlocked).toEqual(['corp']);
+    expect(r.blocked).toEqual([{ owner: 'corp', why: 'approval', url: null }]);
+  });
+
+  it('a link into an organization that keeps Shellie out says so', async () => {
+    const t = setup({
+      findFails: new TrackerError(
+        'http',
+        'the organization has enabled OAuth App access restrictions',
+        403,
+      ),
+    });
+    expect(
+      await t.h['addProject:find']({ signIn: true }, 'acme', 'kwito'),
+    ).toEqual({ owner: 'acme', why: 'approval', url: null });
   });
 });
 

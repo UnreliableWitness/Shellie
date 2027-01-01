@@ -16,7 +16,7 @@ import { remoteIdentity } from '../../shared/remoteIdentity';
 import { sameName } from '../../shared/text';
 import type { Connection, ConnectionInput, Repo } from '../../shared/types';
 import { mapLimit, serial } from '../async';
-import type { connectProbe } from '../github/connectProbe';
+import { blockedBy, type connectProbe } from '../github/connectProbe';
 import { pathExists } from '../fsRetry';
 import type { NewRepository } from '../brain/project/ownPages';
 import type { RepoRegistry } from '../services/RepoRegistry';
@@ -32,7 +32,7 @@ export type AddProjectDeps = {
     token: string;
     probe: Pick<
       ReturnType<typeof connectProbe>,
-      'owners' | 'repositories' | 'repository' | 'brains'
+      'owners' | 'repositories' | 'blocked' | 'repository' | 'brains'
     >;
   }>;
   /** Checks the sign-in and saves the project. */
@@ -277,12 +277,27 @@ export function createAddProjectHandlers(
     },
     'addProject:repositories': async (auth) => {
       const { probe } = await d.probe(auth);
-      const [{ login, missingScopes }, { repositories, more }] =
+      const [{ login, owners, missingScopes }, { repositories, more }] =
         await Promise.all([probe.owners(), probe.repositories()]);
-      return { login, missingScopes, repositories, more };
+      const blocked = await probe.blocked(
+        owners
+          .filter(
+            (o) =>
+              o.kind === 'organization' &&
+              !repositories.some((r) => sameName(r.owner, o.login)),
+          )
+          .map((o) => o.login),
+      );
+      return { login, missingScopes, repositories, more, blocked };
     },
     'addProject:find': async (auth, owner, name) =>
-      (await d.probe(auth)).probe.repository(owner, name),
+      (await d.probe(auth)).probe
+        .repository(owner, name)
+        .catch((e: unknown) => {
+          const blocked = blockedBy(e, owner);
+          if (blocked) return blocked;
+          throw e;
+        }),
     'addProject:brains': async (auth, owner, ownerKind, fresh) => {
       const { token, probe } = await d.probe(auth);
       const key = `${createHash('sha256').update(token).digest('hex')} ${owner.toLowerCase()}`;

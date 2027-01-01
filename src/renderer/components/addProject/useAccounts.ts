@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { RepositoryChoice } from '../../../shared/addProject';
+import type {
+  BlockedOwner,
+  RepositoryChoice,
+} from '../../../shared/addProject';
 import { errorMessage } from '../../../shared/errors';
 import type { GithubAuth } from '../../../shared/ipc';
 import { api } from '../../api';
@@ -14,6 +17,8 @@ export type Account = {
   state: 'reading' | 'ready' | 'failed';
   repositories: RepositoryChoice[];
   more: boolean;
+  /** Its organizations that hide their repositories from Shellie. */
+  blocked: BlockedOwner[];
   error: string | null;
 };
 
@@ -33,6 +38,7 @@ const account = (
   state: 'reading',
   repositories: [],
   more: false,
+  blocked: [],
   error: null,
 });
 
@@ -44,6 +50,7 @@ export function useAccounts() {
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const live = useRef(true);
 
+  /** Reads one again; what it says about its organizations, or null when it failed. */
   const read = useCallback(async (a: Account) => {
     const put = (over: Partial<Account>) => {
       if (!live.current) return;
@@ -69,9 +76,12 @@ export function useAccounts() {
         login: r.login,
         repositories: r.repositories,
         more: r.more,
+        blocked: r.blocked,
       });
+      return r.blocked;
     } catch (e) {
       put({ state: 'failed', error: errorMessage(e) });
+      return null;
     }
   }, []);
 

@@ -6,13 +6,13 @@ import type { ReactNode } from 'react';
 
 export type TileSymbol = 'brain' | 'work' | 'read' | 'person';
 
-const TILE = '#22262f';
-const EDGE = '#3d4452';
+export const TILE = '#22262f';
+export const EDGE = '#3d4452';
 const WHITE = '#f3f5f8';
 export const GREY = '#8b94a5';
 const PURPLE = '#c49bff';
 const BLUE = '#6cb6ff';
-const JADE = '#4fd1a5';
+export const JADE = '#4fd1a5';
 
 export function Stroke({
   d,

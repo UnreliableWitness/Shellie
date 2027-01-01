@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { RepositoryChoice } from '../../../shared/addProject';
+import type { AddedRepository } from '../../../shared/addProject';
 import { errorMessage } from '../../../shared/errors';
 import type { FetchState } from '../../../shared/projectFetch';
-import { remoteIdentity } from '../../../shared/remoteIdentity';
 import type { Connection } from '../../../shared/types';
 import { api } from '../../api';
 import { defaultBrainAgent } from '../../brainAgent';
@@ -67,16 +66,14 @@ const downloadStatus = (s: FetchState | undefined): Status =>
 export function AddSteps({
   connection,
   choice,
-  repository,
   onOpen,
 }: {
   connection: Connection;
-  choice: RepositoryChoice;
-  repository: 'downloading' | 'here';
+  choice: AddedRepository;
   onOpen: () => void;
 }) {
   const go = useStore((s) => s.go);
-  const identity = remoteIdentity(choice.address);
+  const { identity } = choice;
   const { offers, looking } = useTeamBrainSearch([connection.id]);
   const [waited, setWaited] = useState(false);
   const [anew, setAnew] = useState(false);
@@ -122,14 +119,14 @@ export function AddSteps({
     void make();
   }, [mayMake, make]);
 
-  const downloads = repository === 'downloading';
+  const downloads = choice.state === 'downloading';
   const states = useProjectFetches(downloads ? connection.id : null);
-  const download = identity ? states?.[identity] : undefined;
+  const download = states?.[identity];
   const [againError, setAgainError] = useState<string | null>(null);
   const fetchAgain = () => {
     setAgainError(null);
     void api()
-      .invoke('project:fetch', connection.id, [identity!])
+      .invoke('project:fetch', connection.id, [identity])
       .catch((e: unknown) => live.current && setAgainError(errorMessage(e)));
   };
   const repoId = download?.state === 'done' ? download.repoId : null;

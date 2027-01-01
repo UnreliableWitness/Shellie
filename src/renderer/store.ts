@@ -264,8 +264,18 @@ export type Screen =
       /** The guide that asked for a project: adding one and Back go to it. */
       returnTo?: Screen;
     }
-  /** Add project: from a repository's list or link to the project with its brain. Back goes to `returnTo`. */
-  | { kind: 'add-project'; returnTo?: Screen }
+  /**
+   * Add project: where to start, then `choose` its repositories (`link`: one to look up first; `into`: for a project
+   * that is there) or `find` the team's project. Cancel goes to `returnTo`.
+   */
+  | {
+      kind: 'add-project';
+      step?: 'choose' | 'find';
+      link?: string;
+      into?: string;
+      from?: 'get-started';
+      returnTo?: Screen;
+    }
   /**
    * `section` is the id of a settings category (or row) to scroll to on open; `repoId` opens the
    * Repository scope on that repo; `scope` picks the tab when neither decides it.

@@ -2089,97 +2089,16 @@
 }
 
 /* Add project: the box, the repositories per account, and what was picked. */
-.add-project {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 16px;
-}
-.add-project > .field,
-.add-project-form > .field {
-  width: 100%;
-  max-width: 680px;
-}
-/* A long list scrolls the page; it never squeezes the box above it. */
-.add-project > * {
-  flex: none;
-}
-.add-project .actions {
-  align-items: center;
-}
-.add-project p {
-  margin: 0;
-}
-.add-project-form {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-}
-.add-project-form > .actions {
-  margin-top: 8px;
-}
 .add-project-folder {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 12px;
 }
-.add-project-choices summary {
-  cursor: pointer;
-}
-.add-project-picked {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 12px;
-}
-.add-project-sign-in {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px;
-}
-.repo-account h2 {
-  margin: 0 0 4px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
-}
-.repo-account-failed {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-}
-.repo-choices,
 .repo-commands {
   margin: 0;
   padding: 0;
   list-style: none;
-}
-.repo-choice {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  width: 100%;
-  padding: 7px 10px;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-}
-button.repo-choice {
-  cursor: pointer;
-}
-button.repo-choice:hover {
-  background: var(--bg-hover);
-}
-.repo-choice-name {
-  font-weight: 600;
-  overflow-wrap: anywhere;
 }
 .fix-sign-in {
   display: flex;
