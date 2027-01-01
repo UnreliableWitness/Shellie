@@ -1,6 +1,6 @@
 # The brain is the project
 
-Status: checked against the code by a second reader; waits for the owner's approval and one answer (see Invite). Changes `2026-12-31-add-project-design.md` (v1.254.0) and builds on
+Status: approved by the owner on 2027-01-01, with the drawn paths. Changes `2026-12-31-add-project-design.md` (v1.254.0) and builds on
 `2026-12-20-project-in-the-brain-design.md`.
 
 ## Why
@@ -140,9 +140,9 @@ This is the join that exists, ending in the check of this computer that exists, 
 - **Install** is there for the tools Shellie can install today; others get their install page.
 - **Invite** on the project's Home, for a shared brain, copies the link with two lines of text. For a brain that is not
   shared it opens the Share guide. A newcomer also needs access to the brain and the code. Today Shellie can give access
-  to the brain only, and only to people who have the code already. **Open, the owner's answer:** may Invite also take a
-  GitHub name and give access to the brain and the repositories, after showing exactly which and with what right?
-  Proposed: yes, on GitHub, where the person who invites may do so; otherwise, and on Azure DevOps, it says who can.
+  to the brain only, and only to people who have the code already. The owner said yes (2027-01-01) to more: on GitHub, Invite also takes a
+  GitHub name and gives access to the brain and the repositories, after showing exactly which and with what right, where
+  the person who invites may do so. Otherwise, and on Azure DevOps, it says who can.
 
 What stays the teammate's own, and why: the sign-in (it is theirs), the yes to commands (they run on their computer),
 files with secrets (never in the brain), and a company's own install rules.
