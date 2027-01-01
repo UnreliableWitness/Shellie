@@ -1050,7 +1050,19 @@ describe('jobs on the brain agent', () => {
   });
 
   it('closes the files of the agents themselves, on both agents', async () => {
-    const names = ['.opencode', '.claude', '.mcp.json', 'opencode.json'];
+    const names = [
+      '.opencode',
+      '.claude',
+      '.mcp.json',
+      'opencode.json',
+      'CLAUDE.md',
+      'CLAUDE.local.md',
+      'AGENTS.md',
+      'AGENTS.override.md',
+      'CONTEXT.md',
+      '.gitattributes',
+      '.gitignore',
+    ];
     let settings = '';
     run = async (cmd) => {
       const at = cmd.args[cmd.args.indexOf('--settings') + 1];
@@ -1077,12 +1089,26 @@ describe('jobs on the brain agent', () => {
       'a/.CLAUDE/x.md',
       'OpenCode.JSON',
       '.MCP.json',
+      'CLAUDE.md',
+      'wiki/CLAUDE.local.md',
+      'wiki/a/AGENTS.md',
+      'AGENTS.override.md',
+      'reads/CONTEXT.md',
+      'SCHEMA.md',
+      'wiki/.gitattributes',
+      '.gitignore',
     ])
       expect(decide({ edit }, 'edit', p), p).toBe('deny');
     // Each refused write puts all of them in the conversation.
     expect(Object.keys(edit).length).toBeLessThan(95);
     // A page about one stays a page.
-    for (const p of ['wiki/opencode.md', 'wiki/claude.md'])
+    for (const p of [
+      'wiki/opencode.md',
+      'wiki/claude-code.md',
+      'wiki/our-agents.md',
+      'wiki/system-context.md',
+      'wiki/SCHEMA.md',
+    ])
       expect(decide({ edit }, 'edit', p), p).toBe('allow');
   });
 

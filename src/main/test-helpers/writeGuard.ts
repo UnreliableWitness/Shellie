@@ -22,6 +22,7 @@ export async function loadWriteGuard(env: Env, directory: string) {
     (o: { directory: string }) => Promise<{
       config: (c: unknown) => Promise<void>;
       'tool.execute.before': (i: unknown, o: unknown) => Promise<void>;
+      'tool.execute.after': (i: unknown, o: unknown) => Promise<void>;
     }>
   >;
   const hooks = await Object.values(all)[0]({ directory });
@@ -31,7 +32,13 @@ export async function loadWriteGuard(env: Env, directory: string) {
       () => 'allowed',
       (e: Error) => e.message,
     );
-  return { exported: Object.keys(all), config, tries };
+  /** What is left of the answer of a search. */
+  const found = async (tool: string, output: string) => {
+    const out = { title: '', output, metadata: { matches: 9, count: 9 } };
+    await hooks['tool.execute.after']({ tool, callID: 'c1' }, out);
+    return out;
+  };
+  return { exported: Object.keys(all), config, tries, found };
 }
 
 /** `run`, with an OpenCode that says `settings` when it is asked for the person's. */

@@ -297,6 +297,24 @@ describe('answering a proposal', () => {
     expect(fs.existsSync(path.join(brain, 'wiki/way-new.md'))).toBe(false);
   });
 
+  it('never applies a change to a page with the name of a file that tells an agent what to do', async () => {
+    await noteRun(d, brain, {
+      itemId: 8,
+      prs: [9],
+      at: AT,
+      proposal: proposal({
+        id: 'p2',
+        page: 'wiki/claude.md',
+        before: '',
+        after: 'New\n',
+      }),
+    });
+    await expect(
+      answerProposal(d, brain, { id: 'p2', accept: true, at: AT }),
+    ).rejects.toThrow('A page cannot be named claude, agents or context');
+    expect(fs.existsSync(path.join(brain, 'wiki/claude.md'))).toBe(false);
+  });
+
   it("never applies a change at Shellie's page paths", async () => {
     commitFile(brain, 'wiki/shellie-project.md', PAGE);
     await noteRun(d, brain, {

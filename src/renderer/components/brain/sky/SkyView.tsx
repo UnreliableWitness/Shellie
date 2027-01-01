@@ -29,6 +29,7 @@ import { chapterLights } from './skyFocus';
 import { moreAt } from './skyCamera';
 import { SKY_TYPE_COLOR, SKY_TYPE_COLOR_LIGHT, type Sky } from './skyLayout';
 import { placeNames, type Box, type NameBox } from './skyNames';
+import { usePaint } from '../../../look';
 import { skyTheme } from './skyTheme';
 
 /** A star or a part of the sky, by its index in `Sky.stars` or `Sky.parts`. */
@@ -550,7 +551,12 @@ export function SkyView({
     [scene, right, top, bottom, offsetY],
   );
   // The sky follows the app's theme, also when it changes while the page is open.
-  useEffect(() => scene?.setTheme(skyTheme(host.current)), [scene, theme]);
+  // The sky's colours are read from the styles: again after another theme or look.
+  const paint = usePaint();
+  useEffect(
+    () => scene?.setTheme(skyTheme(host.current)),
+    [scene, theme, paint],
+  );
 
   const first = useRef(true);
   useEffect(() => {

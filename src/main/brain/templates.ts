@@ -942,16 +942,38 @@ export const JOB_CLOSED = [
 ];
 
 /**
- * Names that no job changes at any depth: files that start a program by themselves or say what an agent may do. A job
- * on one agent leaves those of the others alone too, as a brain can change its agent.
+ * What Claude Code, OpenCode and Codex take as instructions, at the top of a folder and below it. In a brain only a
+ * person writes these. `CONTEXT.md` is an old name that OpenCode still reads.
+ */
+export const INSTRUCTION_FILES = [
+  'CLAUDE.md',
+  'CLAUDE.local.md',
+  'AGENTS.md',
+  'AGENTS.override.md',
+  'CONTEXT.md',
+];
+
+/**
+ * More that no job changes, from the brain's folder: how a brain is kept is for Shellie and a person to say. Not in the
+ * brain's own settings, as those are for a person's terminal.
+ */
+export const JOB_ONLY_READS = ['SCHEMA.md'];
+
+/**
+ * Names that no job changes at any depth: files that start a program by themselves, say what an agent may do or tell it
+ * what to do, and what git is told of files. A job on one agent leaves those of the others alone too, as a brain can
+ * change its agent. They are not in the brain's own settings: those are for a person's terminal.
  */
 export const JOB_NEVER_WRITES = [
   ...CLAUDE_PROTECTED,
+  ...INSTRUCTION_FILES,
   'opencode.json',
   'opencode.jsonc',
   '.opencode',
   '.codex',
   '.agents',
+  '.gitattributes',
+  '.gitignore',
 ];
 
 /** Claude Code's rules in a brain, for a person's terminal; `deny` closes what only Shellie writes. */

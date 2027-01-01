@@ -245,8 +245,9 @@ import { registerIpc } from './main/ipc/register';
 import { FetchQueue } from './main/projects/FetchQueue';
 import { fetchRepository } from './main/projects/fetchRepository';
 import { createProjectHandlers } from './main/projects/projectHandlers';
-import { ownRepositoryItem } from './main/projects/addProject';
-import { createOwnPages } from './main/brain/project/ownPages';
+import { ownRepositoryItems } from './main/projects/addProject';
+import { repositoriesStarted } from './main/projects/projectRepositories';
+import { addPages, createOwnPages } from './main/brain/project/ownPages';
 import { connectProbe } from './main/github/connectProbe';
 import { migrateDataFolder } from './main/migrate/dataFolder';
 import {
@@ -262,7 +263,7 @@ import {
   VENDORS,
   type Vendor,
 } from './shared/budget';
-import { sleep, withTimeout } from './main/async';
+import { mapLimit, sleep, withTimeout } from './main/async';
 import { BudgetService, inShellieFor } from './main/budget/BudgetService';
 import { effectiveBudget } from './main/budget/serverBudgets';
 import { budgetStopsOf, createBrake } from './main/budget/brake';
@@ -443,6 +444,7 @@ import {
   titleBarOptions,
   windowBackground,
 } from './main/windowChrome';
+import { DEFAULT_LOOK, LOOK_ARG, type Look } from './shared/look';
 import { schemeOf } from './shared/theme';
 import { TITLE_BAR_HEIGHT, titleBarKind } from './shared/titleBar';
 import { errorMessage } from './shared/errors';
@@ -603,6 +605,8 @@ let booting = true;
  * `brain:pendingJoin` on mount (whichever comes first takes it).
  */
 let pendingJoin: string | null = null;
+/** The look in the settings; boot gives it once they are read. */
+let lookNow: () => Look = () => DEFAULT_LOOK;
 
 /** The `shellie://join?…` link among a launch's arguments (Windows hands the link to the app that way). */
 const joinLinkIn = (argv: string[]): string | null =>
@@ -838,20 +842,24 @@ function broadcast<K extends keyof Events>(
 const scheme = () => schemeOf(nativeTheme.shouldUseDarkColors);
 
 function createWindow(): BrowserWindow {
+  const look = lookNow();
   const win = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 960,
     minHeight: 600,
     show: false,
-    backgroundColor: windowBackground(scheme()),
+    backgroundColor: windowBackground(scheme(), look),
     // The title stays for the taskbar, Alt+Tab and the Window menu; the header shows the app instead of a title bar.
     title: 'Shellie',
-    ...titleBarOptions(process.platform, scheme()),
+    ...titleBarOptions(process.platform, scheme(), look),
     ...(windowIcon ? { icon: windowIcon } : {}),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
-      additionalArguments: dropLogEnabled(process.env) ? [DROP_LOG_ARG] : [],
+      additionalArguments: [
+        `${LOOK_ARG}${look}`,
+        ...(dropLogEnabled(process.env) ? [DROP_LOG_ARG] : []),
+      ],
       contextIsolation: true,
       nodeIntegration: false,
     },
@@ -976,8 +984,20 @@ async function boot(): Promise<void> {
   const settingsLoaded = await settings.load();
   // Before any window: the splash, the first frame and prefers-color-scheme all follow it.
   nativeTheme.themeSource = settings.get().theme;
+  lookNow = () => settings.get().look;
+  /** The window's own colours, again after another theme or look: what shows before a page paints, and Windows' buttons. */
+  const paintWindow = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const look = lookNow();
+    mainWindow.setBackgroundColor(windowBackground(scheme(), look));
+    if (titleBarKind(process.platform) === 'overlay')
+      mainWindow.setTitleBarOverlay({
+        ...chromeColors(scheme(), look),
+        height: TITLE_BAR_HEIGHT,
+      });
+  };
   splashWin = settings.get().showSplash
-    ? createSplashWindow(windowIcon, scheme())
+    ? createSplashWindow(windowIcon, scheme(), lookNow())
     : null;
   if (splashWin) guardWindow(splashWin.webContents, isSplashPage, openLink);
   splashWin?.once('ready-to-show', () => {
@@ -2629,16 +2649,18 @@ async function boot(): Promise<void> {
     remoteCache = new RemoteCache(gitRemoteUrl(git));
     const registeredRemoteUrl = remoteCache.remoteUrl;
     // Repositories fetched into a project's folder sign in with that project's connection first.
-    /** The first pages of the brain of a project made from its repository. */
+    /** The first pages of the brain of a project made from its repositories. */
     const ownPages = createOwnPages({
       git,
       brains,
       connection: (id) => connections.find(id),
-      repository: async (c) =>
-        connectProbe(await connections.token(c.id)).repository(
-          c.github!.owner,
-          c.github!.repository!,
-        ),
+      repositories: async (c) => {
+        const probe = connectProbe(await connections.token(c.id));
+        return mapLimit(repositoriesStarted(c), 3, async ({ name, role }) => ({
+          ...(await probe.repository(c.github!.owner, name)),
+          role,
+        }));
+      },
       changed: (brainId) => broadcast('brain:changed', { brainId }),
       now: () => new Date(),
     });
@@ -2915,9 +2937,9 @@ async function boot(): Promise<void> {
         },
         brainDirOf: (connectionId) =>
           brainOfConnection(connectionId)?.path ?? null,
-        ownRepository: (connectionId) => {
+        ownRepositories: (connectionId) => {
           const c = connections.find(connectionId);
-          return c ? ownRepositoryItem(c) : null;
+          return c ? ownRepositoryItems(c) : [];
         },
         reports: projectReports,
         settings: {
@@ -3046,6 +3068,26 @@ async function boot(): Promise<void> {
         },
         remoteUrl: registeredRemoteUrl,
         ownPages,
+        projectPages: {
+          brainOf: async (connectionId) => {
+            const b = brainOfConnection(connectionId);
+            if (!b) return 'none';
+            if (shellieOutdated(b)) return 'newer';
+            if (!projectReady(b)) return 'old';
+            // A brain whose first pages wait gets them now.
+            await ownPages.retry(connectionId);
+            const pages = await readShelliePages(b.path);
+            return pages.repositories.size > 0 ? 'ready' : 'undescribed';
+          },
+          addPages: async (connectionId, repositories) => {
+            const b = brainOfConnection(connectionId);
+            if (
+              b &&
+              (await addPages({ git, now: new Date() }, b, repositories))
+            )
+              broadcast('brain:changed', { brainId: b.id });
+          },
+        },
         // A joined project's repositories: fetched by the same queue as the Project view's Fetch.
         projectFetch: (connectionId, items) =>
           fetchQueue
@@ -3137,6 +3179,7 @@ async function boot(): Promise<void> {
       applyTheme: (theme) => {
         nativeTheme.themeSource = theme;
       },
+      applyLook: paintWindow,
       colorScheme: scheme,
       claudeThemeSettings: claudeSettings,
       learnWays: (work) => waysHooks.learn(work),
@@ -3532,15 +3575,7 @@ async function boot(): Promise<void> {
     );
     mainWindow = win;
     // System mode follows the OS live; a Settings change lands here too.
-    nativeTheme.on('updated', () => {
-      if (!mainWindow || mainWindow.isDestroyed()) return;
-      mainWindow.setBackgroundColor(windowBackground(scheme()));
-      if (titleBarKind(process.platform) === 'overlay')
-        mainWindow.setTitleBarOverlay({
-          ...chromeColors(scheme()),
-          height: TITLE_BAR_HEIGHT,
-        });
-    });
+    nativeTheme.on('updated', paintWindow);
     // From here the page's calls are answered: every handler is registered and the terminals are picked up.
     timings.gateMs = performance.now() - bootStart;
     bootIsReady();

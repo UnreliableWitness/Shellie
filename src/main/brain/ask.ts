@@ -29,6 +29,7 @@ import {
 import { programMissing } from '../agents/run';
 import {
   CLAUDE_UNATTENDED,
+  closeGit,
   denyRulesIn,
   PERSON_SETTINGS,
 } from '../agents/claudeUnattended';
@@ -175,7 +176,11 @@ async function onClaude(d: BrainAsksDeps, r: AskRun): Promise<AskFound> {
   let resultLine: string | null = null;
   const input = await claudeSkillInput(cwd, askPrompt('claude', asked));
   const stdout = await withSettingsFile(
-    { permissions: { deny: await denyRulesIn(cwd, d.env(brainId)) } },
+    {
+      permissions: {
+        deny: [...closeGit(), ...(await denyRulesIn(cwd, d.env(brainId)))],
+      },
+    },
     (settings) =>
       d.run(
         d.platform.claudeCommand(null, [
@@ -207,43 +212,41 @@ async function onClaude(d: BrainAsksDeps, r: AskRun): Promise<AskFound> {
 
 async function onOpencode(d: BrainAsksDeps, r: AskRun): Promise<AskFound> {
   const { brainId, cwd, asked, resume, signal } = r;
-  const { env, person } = await prepareOpencodeRun(d, {
+  const { env, person, run } = await prepareOpencodeRun(d, {
     cwd,
     baseEnv: d.env(brainId),
     signal,
-    guarded: false,
+    guarded: true,
   }).catch((e: unknown) => {
     throw signal.aborted ? e : opencodeFailure(e);
   });
-  const stdout = await d
-    .run(
-      d.platform.opencodeCommand(
-        undefined,
-        askOpencodeArgs(d.opencodeModel(brainId, 'questions'), resume),
-      ),
-      {
-        ...askRun(r),
-        agent: { tool: 'opencode', asked: true },
-        onLine: (line) => r.step(opencodeStep(line, cwd)),
-        input: askPrompt('opencode', asked),
-        env: {
-          ...env,
-          OPENCODE_CONFIG_CONTENT: JSON.stringify(
-            onlyTools(askOpencodePermission(), person),
-          ),
-        },
-        ownGroup: true,
+  const stdout = await run(
+    d.platform.opencodeCommand(
+      undefined,
+      askOpencodeArgs(d.opencodeModel(brainId, 'questions'), resume),
+    ),
+    {
+      ...askRun(r),
+      agent: { tool: 'opencode', asked: true },
+      onLine: (line) => r.step(opencodeStep(line, cwd)),
+      input: askPrompt('opencode', asked),
+      env: {
+        ...env,
+        OPENCODE_CONFIG_CONTENT: JSON.stringify(
+          onlyTools(askOpencodePermission(), person),
+        ),
       },
-    )
-    .catch(async (e: unknown) => {
-      if (signal.aborted) throw e;
-      throw await opencodeFailureOf(
-        d,
-        cwd,
-        d.opencodeModel(brainId, 'questions'),
-        e,
-      );
-    });
+      ownGroup: true,
+    },
+  ).catch(async (e: unknown) => {
+    if (signal.aborted) throw e;
+    throw await opencodeFailureOf(
+      d,
+      cwd,
+      d.opencodeModel(brainId, 'questions'),
+      e,
+    );
+  });
   return opencodeResultWithSession(stdout);
 }
 

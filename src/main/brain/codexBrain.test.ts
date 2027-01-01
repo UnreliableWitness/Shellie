@@ -26,7 +26,13 @@ import {
 import { brainJobReason } from './jobReason';
 import type { RelateInput } from './project/relateAgent';
 import { SECRET_PATHS } from './project/secretPaths';
-import { brainOpencodePermission, SKILLS, templateFiles } from './templates';
+import { PAGE_NAMES } from './skillText';
+import {
+  brainOpencodePermission,
+  JOB_ONLY_READS,
+  SKILLS,
+  templateFiles,
+} from './templates';
 
 /** A path that a pattern fits. */
 const example = (pattern: string) =>
@@ -64,9 +70,76 @@ describe('what a job may touch in a brain', () => {
       brainCodexRules(dir)
         .closed!.flatMap((c) => c.write ?? [])
         .sort(),
-    ).toEqual(closed);
+    ).toEqual([...closed, ...JOB_ONLY_READS].sort());
     for (const p of closed)
       expect(await ok('write', example(p)), p).toBe(false);
+  });
+
+  it('leaves alone what an agent takes as instructions, at any depth and in any letter case', async () => {
+    const own = ['CLAUDE.md', 'wiki/AGENTS.md'];
+    fs.mkdirSync(path.join(dir, 'wiki'));
+    for (const p of own) fs.writeFileSync(path.join(dir, p), 'mine');
+    const may = async (use: 'read' | 'write' | 'remove', p: string) =>
+      (await judge(brainCodexRules(dir), use, path.join(dir, p))).ok;
+    for (const p of [
+      ...own,
+      'claude.md',
+      'wiki/deep/Claude.md',
+      'CLAUDE.local.md',
+      'reads/agents.MD',
+      'AGENTS.override.md',
+      'wiki/context.md',
+    ]) {
+      expect(await may('read', p), p).toBe(true);
+      expect(await may('write', p), p).toBe(false);
+      expect(await may('remove', p), p).toBe(false);
+    }
+    for (const p of ['wiki/claude-code.md', 'wiki/our-agents.md'])
+      expect(await may('write', p), p).toBe(true);
+  });
+
+  it('reads nothing of git’s own folders, and neither does a question', async () => {
+    fs.mkdirSync(path.join(dir, 'wiki/repo/.git'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'wiki/repo/.git/config'), 'x');
+    fs.symlinkSync(
+      path.join(dir, 'wiki/repo/.git'),
+      path.join(dir, 'wiki/linked'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+    for (const rules of [brainCodexRules(dir), askCodexRules(dir)]) {
+      const may = async (p: string) =>
+        (await judge(rules, 'read', path.join(dir, p))).ok;
+      for (const p of [
+        '.git',
+        '.git/config',
+        '.GIT/config',
+        'wiki/repo/.git',
+        'wiki/repo/.git/config',
+        'wiki/linked/config',
+      ])
+        expect(await may(p), p).toBe(false);
+      for (const p of ['.gitignore', 'wiki/git.md', 'wiki/repo/a.md', '.'])
+        expect(await may(p), p).toBe(true);
+    }
+  });
+
+  it('leaves the schema and the files of git as they are', async () => {
+    const may = async (use: 'read' | 'write' | 'remove', p: string) =>
+      (await judge(brainCodexRules(dir), use, path.join(dir, p))).ok;
+    for (const p of [
+      'SCHEMA.md',
+      'schema.md',
+      '.gitattributes',
+      'wiki/.gitattributes',
+      '.gitignore',
+      'reads/a/.GitIgnore',
+    ]) {
+      expect(await may('read', p), p).toBe(true);
+      expect(await may('write', p), p).toBe(false);
+      expect(await may('remove', p), p).toBe(false);
+    }
+    // A page may be about a schema.
+    expect(await may('write', 'wiki/schema.md')).toBe(true);
   });
 
   /**
@@ -227,6 +300,7 @@ describe('what Codex is asked', () => {
       expect(has('read_file'), kind).toBe(!isBare);
       for (const tool of ['write_file', 'edit_file', 'remove_file', 'git_read'])
         expect(has(tool), `${kind} ${tool}`).toBe(!isReading);
+      expect(said.includes(PAGE_NAMES), kind).toBe(!isReading);
     }
   });
 });

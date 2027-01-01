@@ -192,9 +192,9 @@ describe('what a bot may do on Codex', () => {
       expect(await write(asked), asked).toEqual(no);
     // Nor in the only folder of a bot that changes no code.
     expect(await write(path.join(out, name), false)).toEqual(no);
-    // Reading is another matter.
+    // Reading is another matter, but for git's own.
     const rules = codexBotRules(work, out, true);
-    expect((await judge(rules, 'read', name)).ok).toBe(true);
+    expect((await judge(rules, 'read', name)).ok).toBe(name !== '.git');
   });
   it.each([
     'npmrc.md',

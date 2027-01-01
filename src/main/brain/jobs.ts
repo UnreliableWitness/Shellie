@@ -543,8 +543,7 @@ async function onOpencode(d: BrainJobDeps, r: JobRun): Promise<JobAnswer> {
     cwd: dir,
     baseEnv: env,
     signal,
-    // Rights of its own are to read only.
-    guarded: !rights,
+    guarded: true,
   }).catch((e: unknown) => {
     throw opencodeFailure(e);
   });

@@ -106,16 +106,23 @@ describe('the flags of a Claude Code bot run', () => {
       'Edit(//gone/out/**)',
       'Edit(//gone/work/**)',
     ]);
+    const unread = [
+      'Read(//gone/work/**/.git)',
+      'Read(//gone/work/**/.git/**)',
+      'Read(//gone/out/**/.git)',
+      'Read(//gone/out/**/.git/**)',
+    ];
     expect(p.deny).toEqual([
+      ...unread,
       'Edit(//gone/work/.git)',
       'Edit(//gone/work/.git/**)',
       'Edit(//gone/work/**/.git)',
       'Edit(//gone/work/**/.git/**)',
       'Edit(//gone/work/.claude/**)',
     ]);
-    expect(claudeBotSettings('/gone/work', '/gone/out').permissions.deny).toBe(
-      undefined,
-    );
+    expect(
+      claudeBotSettings('/gone/work', '/gone/out').permissions.deny,
+    ).toEqual(unread);
     const f = claudeBotFlags('haiku', '/o', '/s.json', true);
     expect(f[f.indexOf('--tools') + 1]).toBe('Read,Glob,Grep,Write,Edit');
     expect(f.join(' ')).not.toMatch(/Bash|WebFetch|WebSearch|Task/);

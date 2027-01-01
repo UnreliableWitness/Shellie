@@ -1,26 +1,18 @@
+import { openAddProject } from '../openAddProject';
 import {
   Add16Regular,
   Add20Regular,
-  Alert20Regular,
-  ArrowSprint20Regular,
   MoreHorizontal20Regular,
-  Bot20Regular,
-  Brain20Regular,
   CheckmarkCircle12Filled,
   CheckmarkCircle16Regular,
   ChevronDown12Regular,
   ChevronRight12Regular,
   Delete16Regular,
   Document16Regular,
-  Home20Regular,
-  TaskListSquareLtr20Regular,
   Open16Regular,
-  ChatSparkle20Regular,
-  WeatherMoon20Regular,
   PanelLeftContract20Regular,
   PanelLeftExpand20Regular,
   Search16Regular,
-  Settings20Regular,
 } from '@fluentui/react-icons';
 import {
   type KeyboardEvent,
@@ -61,7 +53,7 @@ import {
   rowTitle,
   taskMark,
 } from '../taskMark';
-import { navNeeds, type NeedKind } from '../home/needsYou';
+import { navNeeds } from '../home/needsYou';
 import { useNeedAct } from '../home/useNeedAct';
 import { useNeeds } from '../home/useNeeds';
 import { track } from '../telemetry';
@@ -74,7 +66,8 @@ import { useBots } from './bots/useBots';
 import { usePlaceCommands } from './PlaceCommands';
 import { railTag } from './railTag';
 import { useNarrowWindow } from '../hooks/useNarrowWindow';
-import { modKey, WorkItemTypeIcon } from './ui';
+import { thingOfNeed } from '../home/needThing';
+import { modKey, ThingTile, WorkItemTypeIcon } from './ui';
 import { hasSprints, onTracker } from '../../shared/trackers';
 
 const AVATAR = ['#0078d4', '#8764b8', '#038387', '#ca5010', '#498205'];
@@ -526,7 +519,7 @@ function BotsItem({ rail }: { rail: boolean }) {
   const mark = navMark(useBots());
   return (
     <NavItem
-      icon={<Bot20Regular aria-hidden="true" />}
+      icon={<ThingTile thing="bots" />}
       label="Bots"
       rail={rail}
       current={kind === 'bots' || kind.startsWith('bot-') || kind === 'bot'}
@@ -563,9 +556,8 @@ function ProjectTile({ rail }: { rail: boolean }) {
   useEffect(() => {
     if (!open) return;
     const items = [
-      ...(menu.current?.querySelectorAll<HTMLElement>(
-        '[role="menuitemradio"]',
-      ) ?? []),
+      ...(menu.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ??
+        []),
     ];
     (
       items.find((i) => i.getAttribute('aria-checked') === 'true') ?? items[0]
@@ -578,9 +570,8 @@ function ProjectTile({ rail }: { rail: boolean }) {
   }, [open]);
   const onMenuKey = (e: KeyboardEvent) => {
     const items = [
-      ...(menu.current?.querySelectorAll<HTMLElement>(
-        '[role="menuitemradio"]',
-      ) ?? []),
+      ...(menu.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ??
+        []),
     ];
     const at = items.indexOf(document.activeElement as HTMLElement);
     const move = (to: number) => {
@@ -596,7 +587,7 @@ function ProjectTile({ rail }: { rail: boolean }) {
     else if (e.key === 'End') move(-1);
     else if (e.key === 'Tab') setOpen(false);
   };
-  // Rendered only with two or more projects, so there is always an active one.
+  // Rendered only with a project, so there is always an active one.
   const name = connection?.project ?? '';
   const avatar = (
     <span
@@ -616,7 +607,11 @@ function ProjectTile({ rail }: { rail: boolean }) {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Project ${name}, switch project`}
-        title={`${name} (next project: ${shortcutLabel(NEXT_PROJECT_SHORTCUT, modKey)})`}
+        title={
+          connections.length > 1
+            ? `${name} (next project: ${shortcutLabel(NEXT_PROJECT_SHORTCUT, modKey)})`
+            : name
+        }
         onClick={() => setOpen(!open)}
       >
         {avatar}
@@ -649,6 +644,20 @@ function ProjectTile({ rail }: { rail: boolean }) {
               <span className="small muted">{c.name}</span>
             </button>
           ))}
+          <div role="separator" className="menu-sep" />
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            className="menu-item taskmenu-item"
+            onClick={() => {
+              close(false);
+              openAddProject('switcher');
+            }}
+          >
+            <Add16Regular aria-hidden="true" />
+            <span className="menu-title">Add project</span>
+          </button>
         </div>
       )}
     </div>
@@ -711,17 +720,6 @@ function NavResize({
   );
 }
 
-/** The icon of a kind of row; a bell for the others. */
-const NEED_ICON: Partial<Record<NeedKind, ReactNode>> = {
-  dream: <WeatherMoon20Regular aria-hidden="true" />,
-  answer: <ChatSparkle20Regular aria-hidden="true" />,
-  bot: <Bot20Regular aria-hidden="true" />,
-  conflict: <Brain20Regular aria-hidden="true" />,
-  proposal: <Brain20Regular aria-hidden="true" />,
-  structure: <Brain20Regular aria-hidden="true" />,
-  links: <Brain20Regular aria-hidden="true" />,
-};
-
 export function TaskNav() {
   const tasks = useStore((s) => s.tasks);
   const repos = useStore((s) => s.repos);
@@ -752,9 +750,9 @@ export function TaskNav() {
   );
   const { brains, toRead } = useProjectBrains();
   // Quiet while the connection is fine: the line shows only when something is wrong.
-  const footer = !connection
-    ? { color: 'var(--disabled)', text: 'Azure DevOps: not connected' }
-    : connection.status === 'ok'
+  // Without a project the button to add one says so.
+  const footer =
+    !connection || connection.status === 'ok'
       ? null
       : {
           color: 'var(--red)',
@@ -811,17 +809,32 @@ export function TaskNav() {
         )}
       </button>
       <NavItem
-        icon={<TaskListSquareLtr20Regular aria-hidden="true" />}
+        icon={<ThingTile thing="work" />}
         label="My work"
         rail={rail}
         current={screen.kind === 'home'}
         onClick={() => go({ kind: 'home' })}
       />
-      {/* One project needs no switcher. From here to the tasks, every line is of the active project. */}
-      {connections.length > 1 && <ProjectTile rail={rail} />}
+      {/* From here to the tasks, every line is of the active project. Its menu is where another one is added. */}
+      {connections.length > 0 ? (
+        <ProjectTile rail={rail} />
+      ) : (
+        <div className="nav-add-project">
+          <button
+            type="button"
+            className="btn"
+            aria-label={rail ? 'Add your first project' : undefined}
+            title={rail ? 'Add your first project' : undefined}
+            onClick={() => openAddProject('nav')}
+          >
+            <Add16Regular aria-hidden="true" />
+            {!rail && 'Add your first project'}
+          </button>
+        </div>
+      )}
       {connection && (
         <NavItem
-          icon={<Home20Regular aria-hidden="true" />}
+          icon={<ThingTile thing="home" />}
           label="Home"
           rail={rail}
           current={screen.kind === 'project'}
@@ -832,7 +845,7 @@ export function TaskNav() {
         />
       )}
       <NavItem
-        icon={<ArrowSprint20Regular aria-hidden="true" />}
+        icon={<ThingTile thing="sprint" />}
         // A GitHub project whose board has no sprints: its page lists the open issues.
         label={connection && !hasSprints(connection) ? 'Issues' : 'Sprint'}
         rail={rail}
@@ -843,7 +856,7 @@ export function TaskNav() {
       {brains.map((b) => (
         <NavItem
           key={b.id}
-          icon={<Brain20Regular aria-hidden="true" />}
+          icon={<ThingTile thing="brain" />}
           label={b.name}
           rail={rail}
           current={screen.kind === 'brain' && screen.brainId === b.id}
@@ -914,9 +927,7 @@ export function TaskNav() {
             {needs.shown.map((r) => (
               <NavItem
                 key={r.key}
-                icon={
-                  NEED_ICON[r.kind] ?? <Alert20Regular aria-hidden="true" />
-                }
+                icon={<ThingTile thing={thingOfNeed(r.kind)} />}
                 label={r.text}
                 rail={rail}
                 current={false}
@@ -953,7 +964,7 @@ export function TaskNav() {
       <div className="leftnav-foot">
         <NavBudgets rail={rail} />
         <NavItem
-          icon={<Settings20Regular aria-hidden="true" />}
+          icon={<ThingTile thing="settings" />}
           label="Settings"
           rail={rail}
           current={screen.kind === 'settings'}

@@ -7,6 +7,7 @@ export { PageHeader, Pivots } from './PageHeader';
 export { RingGauge } from './RingGauge';
 export { PopupMenu, usePopup } from './PopupMenu';
 export { StateDot } from './StateDot';
+export { ThingTile, type Thing } from './ThingTile';
 export { TimeBar } from './TimeBar';
 export { WorkItemTypeIcon } from './WorkItemTypeIcon';
 export { StepStrip } from './StepStrip';

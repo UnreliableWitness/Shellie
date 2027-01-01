@@ -1,3 +1,4 @@
+import { addRepositoryScreen } from '../../../addRepository';
 import { useEffect, useRef, useState } from 'react';
 import {
   projectReady,
@@ -239,12 +240,13 @@ export function BrainProject({
 
   const addPart = () => {
     trackBrain('project-add-part');
-    go({
-      kind: 'add-repo',
-      from: 'settings',
-      ...(connectionId ? { connectionId } : {}),
-      returnTo: { kind: 'brain', brainId, focus: 'project' },
-    });
+    go(
+      addRepositoryScreen(
+        useStore.getState().connections,
+        connectionId ?? null,
+        { returnTo: { kind: 'brain', brainId, focus: 'project' } },
+      ),
+    );
   };
   /** What is not saved, as the question before leaving says it; null when nothing is. */
   const unsavedWords = (firstTimeChanged = false): string | null => {

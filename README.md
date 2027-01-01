@@ -21,14 +21,14 @@ Free and open source · signed installers · updates itself
 
 **Works with** Claude Code · GitHub Copilot CLI · OpenCode · Codex · Azure DevOps · GitHub
 
-[See it](#see-it-work) · [Why](#why-shellie) · [The brain](#a-brain-that-knows-the-project) · [Bots](#bots-with-one-small-job-each) · [Dreams](#dreams-that-make-your-agents-better) · [Cost](#a-bill-you-can-explain) · [Get started](#get-started-in-five-minutes)
+[See it](#see-it-work) · [Why](#why-shellie) · [The brain](#a-brain-that-knows-the-project) · [Bots](#bots-with-one-small-job-each) · [Dreams](#dreams-that-make-your-agents-better) · [Cost](#a-bill-you-can-explain) · [Get started](#get-started-in-five-minutes) · [Documentation](https://github.com/UnreliableWitness/Shellie/wiki)
 
 </div>
 
 ## See it work
 
 <p align="center">
-  <img src="docs/screenshots/tour.gif" alt="A task in Shellie: the sprint, then Claude Code reads the work item, finds in the project's brain that the carrier allows five minutes and not fifteen, and changes the code; then the diff with a review comment, then what it cost" width="100%" />
+  <img src="docs/screenshots/tour.gif" alt="A task in Shellie: Start in the sprint, the workspace being set up, then Claude Code reads the work item, finds in the project's brain that the carrier allows five minutes and not fifteen, and changes the code; then the diff with a review comment, then what it cost" width="100%" />
 </p>
 
 The work item asked for a 15 minute cache. The contract with the carrier says 5. The agent knew, because the project's
@@ -87,7 +87,7 @@ turns them into a linked wiki with sources, and every task's Claude Code, OpenCo
   <img src="docs/screenshots/brain.jpg" alt="A brain's home: the project's repositories in the middle, every page a star around them, grouped in named chapters, with a box to ask a question" width="100%" />
 </p>
 
-- **Feed it anything.** PDF, Word, PowerPoint, Excel, Outlook mail, draw.io, transcripts, pictures, your wiki and the
+- **Feed it anything.** PDF, Word, PowerPoint, Excel, Outlook mail, draw.io, transcripts, your wiki and the
   facts of your Azure environments. Files that look like they hold a password or key are refused at the door.
 - **Ask it anything.** Answers come with their sources, and say when they rest on pages nobody has checked.
 - **It argues with itself.** When two sources disagree, Shellie shows both claims side by side and you decide once.
@@ -118,7 +118,7 @@ A brain is a plain git folder of Markdown. It is yours, on your machine, and rea
 </table>
 
 <p align="center">
-  <img src="docs/screenshots/bots.png" alt="The Bots page: a change to the brain waiting for a yes or no, and the project's bots with their runs and cost" width="100%" />
+  <img src="docs/screenshots/bots.png" alt="The Bots page: the project's bots, what each starts on, its agent, and its runs and cost" width="100%" />
 </p>
 
 They run on your own computer, on the agent and model you choose (Claude Code, OpenCode or Codex), and you see what each
@@ -132,10 +132,10 @@ open. On Codex it only checks and asks for now; it builds on Claude Code or Open
 ## Dreams that make your agents better
 
 You told the agent "cents, not euros" on Monday. And again on Thursday. While your machine is idle, Shellie reads back
-over past sessions and proposes the rule or skill that would have saved you the trouble, **with your own words as
-the evidence**. Keep it, drop it or ask for a change, and it becomes a pull request. Dreams are off until you switch
-them on, and run on the brain's agent and within its daily limit. They cannot run on Codex yet: a brain on Codex needs
-a second model on Claude Code or OpenCode for them.
+over past sessions and proposes what would have saved you the trouble, **with your own words as the evidence**. It
+starts as a way of working in the brain; make it a rule and the next dream proposes the rule file as a pull request.
+Dreams are off until you switch them on, and run on the brain's agent and within its daily limit. They
+cannot run on Codex yet: a brain on Codex needs a second model on Claude Code or OpenCode for them.
 
 Shellie also learns **ways of working**: how a kind of work went well in this project, step by step, learned from
 your team's sessions and from what happened to the pull request afterwards. They live in the brain. Most go in by
@@ -143,7 +143,7 @@ themselves and you can take each one back; Shellie asks you first when one would
 another system. The next task and the bots start from them as ideas, not as orders.
 
 <p align="center">
-  <img src="docs/screenshots/dream.png" alt="A dream's result: a proposed rule that money is always in cents, two quotes it comes from, and the file it adds" width="100%" />
+  <img src="docs/screenshots/dream.png" alt="The Dreams tab: a proposed way of working in three steps, with Keep it, Change the words first and Leave it out" width="100%" />
 </p>
 
 ## A bill you can explain
@@ -172,11 +172,13 @@ another system. The next task and the bots start from them as ideas, not as orde
 You need git and at least one agent: Claude Code, GitHub Copilot CLI, OpenCode or Codex, with your own subscription or key.
 **Get started** in the app checks what your computer has, then walks you through the rest:
 
-1. **Connect your project**: Azure DevOps with a personal access token, or GitHub with a sign-in.
-2. **Add a repository**: any folder with a clone.
-3. **Press Start** on a work item. Give the project a brain when you are ready.
+1. **Does your team use Shellie already?** Paste a colleague's link, or let Shellie look for the project.
+2. **If not, add your project.** On GitHub you sign in and choose its repositories, and Shellie makes the brain and
+   downloads them. For Azure DevOps you paste a personal access token, then add a repository.
+3. **Press Start** on a work item or issue.
 
-Does your team use Shellie already? Choose **Join your team's project** and paste their link.
+Every step, and every other part of the app, is explained in the
+[documentation](https://github.com/UnreliableWitness/Shellie/wiki).
 
 <details>
 <summary><b>Windows SmartScreen warns about the installer</b></summary>
@@ -189,7 +191,7 @@ publisher is **Hoebeke, Dries**, then choose **More info → Run anyway**.
 <details>
 <summary><b>What the Azure DevOps token needs</b></summary>
 
-**Work Items (Read & write)**, **Code (Read & write)**, **Project and Team (Read)** and, for a brain, **Wiki (Read)**.
+**Work Items (Read & write)**, **Code (Read & write)**, **Project and Team (Read)**, **Build (Read)** and, for a brain, **Wiki (Read)**.
 The Wiki keeper bot needs **Wiki (Read & write)**. Tokens are encrypted with the operating system's secure storage and
 go nowhere but to Azure DevOps.
 
@@ -220,7 +222,7 @@ setup:                            # runs in a Setup tab once the terminals are o
 
 run:                              # named commands: a Run button each, and `shellie run <name>` for agents
   dev: npm run dev
-  test: npm test
+  seed: npm run seed
 
 apm: [claude, copilot]            # agent packages per harness, or false to skip; default follows the task's tabs
 review:
@@ -245,7 +247,7 @@ packages) and `.shellie-pr.md` (a style guide for the pull request summary).
 <details>
 <summary><b>How secrets work, and what they do not protect against</b></summary>
 
-**Settings › User › Secrets** and **Settings › Repository › Secrets & env** keep each repo's secrets encrypted on your
+**Settings › User › This computer › Secrets** and **Settings › Repository › Secrets & env** keep each repo's secrets encrypted on your
 machine (Electron `safeStorage`), one value per environment: Development, Test, UAT and Production. Shellie finds
 what the repo already has (`.env*` files, `appsettings.<Environment>.json`, launch profiles, .NET user secrets,
 `.vscode/launch.json`, docker-compose, `local.settings.json`, `secrets/` folders) and imports what you tick; worktrees
@@ -279,7 +281,7 @@ Shellie's issues are triaged, implemented, reviewed, fixed and merged by agents 
 ([how that works](docs/agents.md)), and new versions ship up to twice a day. Every change has a note that says what it
 does, what was checked and what was not: [docs/changes](docs/changes).
 
-**Found a bug or miss something?** [Open an issue](https://github.com/UnreliableWitness/Shellie/issues/new/choose). If Shellie saves you a stash today,
+**Found a bug or miss something?** [Open an issue](https://github.com/UnreliableWitness/Shellie/issues/new/choose). A weak spot in the security? [Tell it privately](SECURITY.md). If Shellie saves you a stash today,
 [give it a star](https://github.com/UnreliableWitness/Shellie) so others find it.
 
 <details>

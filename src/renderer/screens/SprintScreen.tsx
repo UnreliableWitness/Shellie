@@ -1,3 +1,4 @@
+import { addRepositoryScreen } from '../addRepository';
 import { type AgentChoice, whyMoved } from '../../shared/roomToday';
 import { useStartChoice } from '../hooks/useRoomToday';
 import { startLabel, StartsOn } from '../components/budget/StartsOn';
@@ -439,12 +440,16 @@ function Row({
             className="btn sprint-start"
             onClick={(e) => {
               e.stopPropagation();
-              go({
-                kind: 'add-repo',
-                from: 'settings',
-                connectionId,
-                returnTo: useStore.getState().screen,
-              });
+              go(
+                addRepositoryScreen(
+                  useStore.getState().connections,
+                  connectionId,
+                  {
+                    repository: w.project,
+                    returnTo: useStore.getState().screen,
+                  },
+                ),
+              );
             }}
           >
             Add its repository

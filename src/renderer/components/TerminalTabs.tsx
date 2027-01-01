@@ -3,13 +3,8 @@ import { isTypedKind } from '../../shared/agents';
 import { brainAskKey } from '../../shared/askProgress';
 import { askFocusCommand } from './ask';
 import {
-  Bot16Regular,
-  Brain16Regular,
-  BranchCompare16Regular,
   Dismiss12Regular,
   Warning16Regular,
-  DataPie16Regular,
-  Document16Regular,
   Globe16Regular,
 } from '@fluentui/react-icons';
 import {
@@ -75,7 +70,7 @@ import { ChangesTab } from './review/ChangesTab';
 import { DiscardBar } from './DiscardBar';
 import { NEW_TERMINALS, NewTerminalMenu } from './NewTerminalMenu';
 import { TerminalView } from './TerminalView';
-import { MindMark, modKey } from './ui';
+import { MindMark, modKey, ThingTile } from './ui';
 import { UsagePanel } from './UsagePanel';
 import { EnvironmentBand } from './secrets/EnvironmentBand';
 import { RunApproveBar } from './secrets/RunApproveBar';
@@ -136,26 +131,26 @@ const VIEW_TABS: Record<
   string,
   { label: string; icon: ReactNode; newWord?: string; shortcut?: Shortcut }
 > = {
-  [BOT_TAB]: { label: 'Bot', icon: <Bot16Regular aria-hidden="true" /> },
+  [BOT_TAB]: { label: 'Bot', icon: <ThingTile thing="bots" size={16} /> },
   [USAGE_TAB]: {
     label: 'Usage',
-    icon: <DataPie16Regular aria-hidden="true" />,
+    icon: <ThingTile thing="cost" size={16} />,
     newWord: 'new usage',
     shortcut: { code: 'Digit0' },
   },
   [DOCS_TAB]: {
     label: 'Docs',
-    icon: <Document16Regular aria-hidden="true" />,
+    icon: <ThingTile thing="docs" size={16} />,
     newWord: 'changed',
     shortcut: { code: 'KeyD', shift: true },
   },
   [CHANGES_TAB]: {
     label: 'Changes',
-    icon: <BranchCompare16Regular aria-hidden="true" />,
+    icon: <ThingTile thing="changes" size={16} />,
   },
   [BRAIN_TAB]: {
     label: 'Brain',
-    icon: <Brain16Regular aria-hidden="true" />,
+    icon: <ThingTile thing="brain" size={16} />,
     newWord: 'an answer is ready',
     shortcut: { code: 'KeyB', shift: true },
   },

@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Connection } from '../../shared/types';
+import type { Connection, Repo } from '../../shared/types';
 import type { AppSettings } from '../../shared/usage';
 import { defaultSettings } from '../../shared/usage';
 import { Shell } from '../App';
@@ -93,10 +93,17 @@ function open(s: AppSettings = settings(), connections: Connection[] = []) {
 const NEEDS = 'Needs Claude Code, OpenCode, or Codex 0.180.0 or later.';
 const card = (name: string) => screen.getByRole('region', { name });
 
+/** Half way: a repository was added, with no project connected. */
+const repoOnly = (s = settings()) => {
+  open(s);
+  useStore.setState({ repos: [{ id: 'r1', name: 'webshop' } as Repo] });
+};
+
 beforeEach(() => open());
 
 describe('Get started page', () => {
   it('says everything needed is here and the tabs new tasks open', async () => {
+    open(settings(), [conn]);
     const { tracked } = installFakeApi({ 'agents:detect': () => detected });
     render(<Shell />);
     expect(
@@ -111,6 +118,7 @@ describe('Get started page', () => {
   });
 
   it('with Agents done, Connect is the primary button and Agents is ticked', async () => {
+    repoOnly();
     installFakeApi({ 'agents:detect': () => detected });
     render(<Shell />);
     expect(
@@ -129,8 +137,8 @@ describe('Get started page', () => {
     ).not.toHaveClass('btn-primary');
   });
 
-  it('a fresh install has Agents current with an Open button, saying the tabs it will tick', async () => {
-    open(settings({ agentsCheckedAt: null }));
+  it('who did not look at the computer yet has Agents current with an Open button, saying the tabs it will tick', async () => {
+    open(settings({ agentsCheckedAt: null }), [conn]);
     const { calls } = installFakeApi({ 'agents:detect': () => detected });
     render(<Shell />);
     expect(
@@ -148,6 +156,7 @@ describe('Get started page', () => {
   });
 
   it('Skip for now saves dismissedAt and goes Home', async () => {
+    open(settings(), [conn]);
     const saved: AppSettings[] = [];
     const { tracked } = installFakeApi({
       'settings:get': () => settings(),
@@ -168,24 +177,12 @@ describe('Get started page', () => {
     expect(tracked).toContainEqual({
       type: 'event',
       name: 'onboarding.dismissed',
-      props: { repos: 0, connections: 0 },
+      props: { repos: 0, connections: 1 },
     });
   });
 
-  it('Add folder… picks a folder and opens Add a repository on it', async () => {
-    installFakeApi({ 'repos:pickFolder': () => '/src/webshop' });
-    render(<Shell />);
-    await userEvent.click(screen.getByRole('button', { name: 'Add folder…' }));
-    await waitFor(() =>
-      expect(useStore.getState().screen).toEqual({
-        kind: 'add-repo',
-        from: 'get-started',
-        folder: '/src/webshop',
-      }),
-    );
-  });
-
   it('Connect opens the Connect step, Change the This computer step', async () => {
+    repoOnly();
     installFakeApi();
     render(<Shell />);
     await userEvent.click(
@@ -197,7 +194,7 @@ describe('Get started page', () => {
       kind: 'connect',
       from: 'get-started',
     });
-    act(() => open());
+    act(() => repoOnly());
     await userEvent.click(
       await screen.findByRole('button', { name: 'Change' }),
     );
@@ -213,8 +210,8 @@ describe('Get started texts', () => {
   const BRAIN_TODO =
     'What your team knows about the project. Every task reads it, and every finished task adds to it.';
 
-  it('a fresh install shows the five cards with their texts and What you get', async () => {
-    open(settings({ agentsCheckedAt: null }));
+  it('shows the five cards with their texts and What you get', async () => {
+    repoOnly(settings({ agentsCheckedAt: null }));
     installFakeApi({ 'agents:detect': () => detected });
     render(<Shell />);
     expect(
@@ -518,7 +515,7 @@ describe('Get started texts', () => {
   });
 
   it('no project connected: one button', async () => {
-    open(settings(), []);
+    repoOnly();
     installFakeApi({ 'brain:discover': () => [team] });
     render(<Shell />);
     await act(async () => {});
@@ -554,38 +551,81 @@ describe('Home band with a team brain', () => {
   });
 });
 
-describe('Two ways in', () => {
-  it("agents first, then Join your team's project beside Start a new project", async () => {
-    installFakeApi({ 'agents:detect': () => detected });
+describe('A new install', () => {
+  const fresh = () => {
+    open(settings({ agentsCheckedAt: null }), []);
+    const fake = installFakeApi({
+      'agents:detect': () => detected,
+      'settings:get': () => settings(),
+      'settings:save': (s) => s,
+    });
     render(<Shell />);
-    const join = card("Join your team's project");
+    return fake;
+  };
+  it('says what Shellie is and asks the one question, and looks at the computer meanwhile', async () => {
+    const { calls } = fresh();
     expect(
-      within(join).getByText(
-        'A colleague sends you a link. Shellie sets up the project and fetches its repositories.',
+      await screen.findByRole('heading', { name: 'Welcome to Shellie' }),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        'Your agents write the code. Shellie runs the project, and its brain remembers what your team learns.',
       ),
     ).toBeTruthy();
-    const fresh = screen.getByRole('group', { name: 'Start a new project' });
-    for (const title of [
-      'Connect your project',
-      'Add a repository',
-      'A brain for your project',
-    ])
-      expect(within(fresh).getByRole('region', { name: title })).toBeTruthy();
     expect(
-      within(fresh).queryByRole('region', { name: 'This computer' }),
-    ).toBeNull();
-    // Agents card comes first.
-    const regions = screen
-      .getAllByRole('region')
-      .map((r) => r.getAttribute('aria-label'));
-    expect(regions[0]).toBe('This computer');
-    await userEvent.click(within(join).getByRole('button', { name: 'Join' }));
+      screen.getByRole('heading', {
+        name: 'Is your team already using Shellie?',
+      }),
+    ).toBeTruthy();
+    expect(screen.queryByRole('region', { name: 'This computer' })).toBeNull();
+    await waitFor(() =>
+      expect(calls.some((c) => c.channel === 'setup:check')).toBe(true),
+    );
+  });
+
+  it('goes on to choosing repositories', async () => {
+    fresh();
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Choose repositories' }),
+    );
     expect(useStore.getState().screen).toEqual({
-      kind: 'brain-join',
+      kind: 'add-project',
       from: 'get-started',
+      step: 'choose',
     });
   });
 
+  it('shows how a task goes, and comes back to the question', async () => {
+    fresh();
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'see how a task goes' }),
+    );
+    expect(
+      screen.getByRole('heading', { name: 'How a task goes in Shellie' }),
+    ).toBeTruthy();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Add your project' }),
+    );
+    expect(
+      screen.getByRole('heading', { name: 'Welcome to Shellie' }),
+    ).toBeTruthy();
+  });
+
+  it('can be skipped', async () => {
+    const { calls } = fresh();
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'skip this for now' }),
+    );
+    await waitFor(() =>
+      expect(useStore.getState().screen).toEqual({ kind: 'home' }),
+    );
+    expect(
+      calls.filter((c) => c.channel === 'settings:save').at(-1)?.args[0],
+    ).toMatchObject({ onboarding: { dismissedAt: expect.any(String) } });
+  });
+});
+
+describe('Half way in the steps', () => {
   it('someone who already connected sees the steps as before, no join card', async () => {
     open(settings(), [conn]);
     installFakeApi({ 'agents:detect': () => detected });

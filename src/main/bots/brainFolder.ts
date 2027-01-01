@@ -11,36 +11,25 @@ import { mapAtOnce } from '../brain/fileCache';
 import { indexWithSources } from '../brain/indexPage';
 import { ontologyFiles } from '../brain/ontology/modules';
 import { isWayPath, WAY_TYPE } from '../../shared/ways';
+import { copyNames } from '../brain/wikiCopy';
 import { isWayTarget } from '../brain/projectGuard';
 import { relatedFor } from '../brain/ontology/related';
 import { splitFrontmatter } from '../brain/pages';
 import { botWayPage, waysText, type GivenWay } from '../brain/ways/offer';
 
-/**
- * Copies the `.md` files of `from`, folders and all, to `to`; a folder that cannot be read is skipped, and so is a file
- * of `from` itself that `skip` names.
- */
-async function copyMarkdown(
-  from: string,
-  to: string,
-  skip: (name: string) => boolean | Promise<boolean> = () => false,
-): Promise<void> {
+/** The `.md` files of `dir`, folders and all, with forward slashes; a folder that cannot be read has none. */
+async function markdownIn(dir: string, rel = ''): Promise<string[]> {
   const entries = await fsp
-    .readdir(from, { withFileTypes: true })
+    .readdir(path.join(dir, rel), { withFileTypes: true })
     .catch(() => []);
+  const found: string[] = [];
   for (const e of entries) {
-    const src = path.join(from, e.name);
-    const dest = path.join(to, e.name);
-    if (e.isDirectory()) await copyMarkdown(src, dest);
-    else if (
-      e.isFile() &&
-      e.name.toLowerCase().endsWith('.md') &&
-      !(await skip(e.name))
-    ) {
-      await fsp.mkdir(to, { recursive: true });
-      await fsp.copyFile(src, dest);
-    }
+    const next = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isDirectory()) found.push(...(await markdownIn(dir, next)));
+    else if (e.isFile() && e.name.toLowerCase().endsWith('.md'))
+      found.push(next);
   }
+  return found;
 }
 
 /** What an agent can look at beside the texts: the pictures of a source are part of it. */
@@ -61,14 +50,15 @@ async function placeSources(from: string, to: string): Promise<boolean> {
     }
   };
   await walk('');
-  for (const dir of new Set(files.map((f) => path.dirname(f))))
+  const names = copyNames(files);
+  for (const dir of new Set(names.map((f) => path.dirname(f))))
     await fsp.mkdir(path.join(to, dir), { recursive: true });
-  const copied = await mapAtOnce(files, (f) =>
+  const copied = await mapAtOnce([...files.entries()], ([i, f]) =>
     // A clone where the disk can make one: it takes no room and no time.
     fsp
       .copyFile(
         path.join(from, f),
-        path.join(to, f),
+        path.join(to, names[i]!),
         constants.COPYFILE_FICLONE,
       )
       .then(
@@ -147,34 +137,49 @@ export async function placeBrain(o: {
 }): Promise<BrainFiles & { given: GivenWay[] }> {
   noteCopy(o.dest, o.brainDir);
   await fsp.mkdir(o.dest, { recursive: true });
+  const wiki = await markdownIn(path.join(o.brainDir, 'wiki'));
+  const laidAs = copyNames(wiki);
+  /** A list with the pages by the names they get here. */
+  const renamed = (list: string) =>
+    wiki.reduce(
+      (text, f, i) =>
+        f === laidAs[i]
+          ? text
+          : text.replaceAll(`wiki/${f}`, () => `wiki/${laidAs[i]}`),
+      list,
+    );
   await fsp
     .readFile(path.join(o.brainDir, 'index.md'), 'utf8')
     .then((text) => indexWithSources(o.brainDir, text))
-    .then((text) => fsp.writeFile(path.join(o.dest, 'index.md'), text))
+    .then((text) => fsp.writeFile(path.join(o.dest, 'index.md'), renamed(text)))
     .catch(() => undefined);
   const without = o.without ?? [];
-  if (without.length) await unlisted(path.join(o.dest, 'index.md'), without);
+  if (without.length)
+    await unlisted(path.join(o.dest, 'index.md'), without.map(renamed));
   const bot = !o.builds;
   const { text, given } = await relatedFor(o.brainDir, o.texts, o.prefix, {
     bot,
     builds: o.builds,
     without,
   });
-  await copyMarkdown(
-    path.join(o.brainDir, 'wiki'),
-    path.join(o.dest, 'wiki'),
-    async (name) => {
-      const page = `wiki/${name}`;
-      if (without.includes(page)) return true;
-      // In any case, as `isWayTarget` reads it: some disks do not tell `Way-` from `way-`.
-      if (!isWayPath(page.toLowerCase())) return false;
-      const text = await fsp
-        .readFile(path.join(o.brainDir, 'wiki', name), 'utf8')
-        .catch(() => null);
-      // One that cannot be read now may be a way: it is left out.
-      return text === null || mayBeWay(page, text);
-    },
-  );
+  /** Whether the run is not to have a page, by its name in `wiki/`. */
+  const isLeftOut = async (name: string): Promise<boolean> => {
+    const page = `wiki/${name}`;
+    if (without.includes(page)) return true;
+    // In any case, as `isWayTarget` reads it: some disks do not tell `Way-` from `way-`.
+    if (!isWayPath(page.toLowerCase())) return false;
+    const text = await fsp
+      .readFile(path.join(o.brainDir, 'wiki', name), 'utf8')
+      .catch(() => null);
+    // One that cannot be read now may be a way: it is left out.
+    return text === null || mayBeWay(page, text);
+  };
+  for (const [i, f] of wiki.entries()) {
+    if (!f.includes('/') && (await isLeftOut(f))) continue;
+    const to = path.join(o.dest, 'wiki', laidAs[i]!);
+    await fsp.mkdir(path.dirname(to), { recursive: true });
+    await fsp.copyFile(path.join(o.brainDir, 'wiki', f), to);
+  }
   for (const w of given) {
     try {
       await fsp.mkdir(path.join(o.dest, 'wiki'), { recursive: true });
@@ -214,7 +219,7 @@ export async function placeBrain(o: {
   };
   const related = await write(
     'related.md',
-    text.trim() && `# The brain pages closest to this work\n\n${text}`,
+    text.trim() && `# The brain pages closest to this work\n\n${renamed(text)}`,
   );
   const ways = await write('ways.md', waysText(given, { pages: true, bot }));
   return { sources, ontology, related, ways, given: ways ? given : [] };

@@ -10,7 +10,7 @@
 4. **Every task is counted.** Person hours, agent hours and AI cost per work item and customer: awareness while working, and what a company invoices from. Shellie captures and exports these; it does not calculate the invoice.
 5. **One list says where a person is needed.**
 
-The aim is a dark factory: this same line with fewer people on it. Before adding a feature, find its place on the line; one that has none does not belong. The words to use on screen and in docs are in `docs/words.md`. The plan that pulls the app in line with this is `docs/superpowers/plans/2026-12-25-one-story.md`.
+The aim is a dark factory: this same line with fewer people on it. Before adding a feature, find its place on the line; one that has none does not belong. The words to use on screen and in docs are in `docs/words.md`; the colours, corners and icons are in `docs/style.md`. The plan that pulls the app in line with this is `docs/superpowers/plans/2026-12-25-one-story.md`.
 
 ## What it does
 
@@ -34,7 +34,8 @@ The aim is a dark factory: this same line with fewer people on it. Before adding
 ## Conventions
 
 - Per-repo setup file: `.shellie.yml` (setup commands, terminals, dev server, etc.).
-- CLI entry point: `shellie start <workitem>`.
+- `shellie run <name>` and `shellie use <repository>` are commands for agents in a task's tab (`src/main/secrets/shim.ts`); there is no command that starts a task.
+- **The public documentation is `docs/wiki/`**, published to the GitHub wiki on each merge. A change that makes a page there untrue corrects it in the same pull request; `node tools/wiki/check.mjs` checks the links. Never edit the wiki in the browser.
 
 ## External resources
 
@@ -52,7 +53,7 @@ Shellie ships from `main` twice a day: at 12:00 and 17:00 Brussels time the app 
 **What changed and why lives in `docs/changes/`, one file per change** (`YYYY-MM-DD-[issue-]topic.md`): the spec it followed, how it works, what was verified and its known gaps. Read the notes for the area you touch. Each change adds its own new file there; never add change notes to this file (every PR editing the same lines here conflicted with every other).
 
 - Run with `npm start` (`SHELLIE_USER_DATA=<absolute path> npm start` runs on a separate, fresh data folder; ignored by packaged builds); checks are `npm test`, `npm run typecheck`, `npm run lint`. Run `npm install` after pulling: a `postinstall` step fixes node-pty's spawn-helper permissions.
-- App telemetry (issue #14, merged in PR #17): anonymous usage events, errors and timings to Azure Application Insights `shellie-app` (resource group `shellie-telemetry`; `miac-app` in `miac-telemetry` before 2026-10-18) via a dependency-free client in `src/main/telemetry/` (not OpenTelemetry, so it cannot clash with the OTLP receiver). The connection string is the repo variable `APPINSIGHTS_CONNECTION_STRING`, baked in at build time by `vite.main.config.mts`; local builds send nothing. Setting `sendTelemetry` (Settings > Appearance, default on), `SHELLIE_TELEMETRY=0` turns it off for a launch. Renderer code calls `track()`/`trackScreen()` from `src/renderer/telemetry.ts`; main scrubs paths and repo/task/work item/org names. What is collected is listed in `docs/telemetry.md`; keep it in sync when adding events.
+- App telemetry (issue #14, merged in PR #17): anonymous usage events, errors and timings to Azure Application Insights via a dependency-free client in `src/main/telemetry/` (not OpenTelemetry, so it cannot clash with the OTLP receiver). The connection string is the repo variable `APPINSIGHTS_CONNECTION_STRING`, baked in at build time by `vite.main.config.mts`; local builds send nothing. Setting `sendTelemetry` (Settings > User > About, default on), `SHELLIE_TELEMETRY=0` turns it off for a launch. Renderer code calls `track()`/`trackScreen()` from `src/renderer/telemetry.ts`; main scrubs paths and repo/task/work item/org names. What is collected is listed in `docs/telemetry.md`; keep it in sync when adding events.
 - Azure DevOps test project `unreliablewitness/Shellie` (named MIAC until 2026-10-18; Basic process, Sprint 1, team `Shellie Team`) has seeded items 1-4 from `tools/ado/seed-test-items.mjs`. PAT for dev scripts lives in the macOS Keychain (account `shellie`, service `shellie-ado-unreliablewitness`); the app itself stores connections in `connections.json`, encrypted with safeStorage.
 - GitHub test project, the twin of the Azure DevOps one: private repository `UnreliableWitness/shellie-test` with the board "Shellie Test" (https://github.com/users/UnreliableWitness/projects/3; fields Status and Sprint, two-week sprints), seeded with the Azure DevOps project's sprint items by `tools/github/seed-test-project.mjs` (signs in through `gh`). GitHub projects can be connected since step 2; issues, start, pull requests, chips, cost and sprints work (step 3), and all bots work too, the Wiki keeper included (step 4): see `docs/superpowers/specs/2026-12-16-github-projects-design.md`.
 - Specs live in `docs/superpowers/specs/`, plans in `docs/superpowers/plans/`.

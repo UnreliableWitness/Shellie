@@ -27,7 +27,7 @@ import {
 const NOTE_HINT =
   'Goes with the text and every file. What is this, what matters, what is outdated?';
 const FORMATS =
-  'PDF, Word, PowerPoint, Excel, draw.io, VTT, Markdown, text, pictures, Outlook mails';
+  'PDF, Word, PowerPoint, Excel, draw.io, VTT, Markdown, text, Outlook mails';
 const PLACEHOLDER =
   'Write or paste here. Markdown works.\nRich text pastes as Markdown.\nDrop files anywhere on this page.';
 

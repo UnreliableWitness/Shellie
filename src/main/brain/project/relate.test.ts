@@ -330,8 +330,10 @@ describe('a relate pass with a stand-in agent', () => {
     expect(t.calls[0].args).not.toContain('--disallowedTools');
     const deny = (t.calls[0].settings as { permissions: { deny: string[] } })
       .permissions.deny;
-    // Beside the brain's own rules, which are all for writing.
-    expect(deny.filter((r) => r.startsWith('Read('))).toHaveLength(20 * 2 * 18);
+    // Beside the brain's own rules: those for writing, and the two for git's folders.
+    expect(deny.filter((r) => r.startsWith('Read('))).toHaveLength(
+      20 * 2 * 18 + 2,
+    );
   });
 
   it('runs OpenCode with a question’s rights: nothing edited, no command, secrets not read', async () => {

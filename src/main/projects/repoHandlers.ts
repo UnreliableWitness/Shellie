@@ -16,6 +16,7 @@ import type { ConnectionStore } from '../services/ConnectionStore';
 import type { EffectiveConfig } from '../services/effectiveConfig';
 import { inspectCopyEntries } from '../services/envFiles';
 import type { GitClient } from '../services/GitClient';
+import type { WorksOn } from '../services/azureRepos';
 import { inspectRepo } from '../services/repoInspect';
 import type { RepoRegistry } from '../services/RepoRegistry';
 import { insideDir } from '../services/SetupRunner';
@@ -57,6 +58,8 @@ type RepoDeps = {
   dataRoot?: string;
   /** Why something else uses the repository's git now, else null. */
   repoBusy?: (repo: Repo) => string | null;
+  /** What each project works on; absent: the repository it was made from. */
+  worksOn?: () => Promise<WorksOn>;
   repoPageIdentity?: (repo: Repo) => Promise<string | null>;
   pageSettings?: (repo: Repo) => Promise<PageSettingsRead>;
   /** The address of a registered folder, from main's shared cache where there is one. */
@@ -138,6 +141,7 @@ export function createRepoHandlers(d: RepoDeps): Pick<Handlers, RepoChannels> {
       const r = await inspectRepo(folder, {
         git: d.git,
         connections: d.connections.list(),
+        worksOn: await d.worksOn?.(),
       });
       // One discovery: the count only (names and values stay here); a failure just shows nothing.
       const secretsFound = await d

@@ -3,6 +3,7 @@ import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CommentCard } from './CommentCard';
+import { setLook } from '../../look';
 import { setTestColorScheme } from '../../testColorScheme';
 import { DiffView, type DiffZone } from './DiffView';
 
@@ -189,11 +190,16 @@ describe('DiffView theme', () => {
     setTestColorScheme('light');
     render(<DiffView {...props} />);
     await vi.waitFor(() => expect(fake.diffOptions).toHaveLength(1));
-    expect(fake.diffOptions[0]?.theme).toBe('shellie-light');
+    expect(fake.diffOptions[0]?.theme).toBe('shellie-syntax-light');
     act(() => setTestColorScheme('dark'));
     expect(fake.monaco.editor.setTheme).toHaveBeenLastCalledWith(
-      'shellie-dark',
+      'shellie-syntax-dark',
     );
+    act(() => setLook('classic'));
+    expect(fake.monaco.editor.setTheme).toHaveBeenLastCalledWith(
+      'shellie-classic-dark',
+    );
+    act(() => setLook('calm'));
     expect(fake.diffOptions).toHaveLength(1);
   });
 });

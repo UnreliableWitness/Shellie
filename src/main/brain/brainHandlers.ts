@@ -51,6 +51,7 @@ import {
   conflictOf,
   writeReady,
   writeTarget,
+  projectBrainOf,
   NEWER_AGENT_WORDS,
   type BrainOptions,
 } from '../../shared/brain';
@@ -60,7 +61,9 @@ import {
   askWithContext,
 } from '../../shared/brainAsk';
 import type { Events, Handlers } from '../../shared/ipc';
+import type { ConnectSignIn } from '../github/connectSignIn';
 import type { GithubSignIn } from './share/githubSignIn';
+import { heldSignIn } from './share/heldSignIn';
 import type { SignInForProject } from '../../shared/projectConnection';
 import { dayKey } from '../../shared/time';
 import { azureOnly, type TrackerProvider } from '../../shared/trackers';
@@ -196,6 +199,7 @@ import {
 import { withBrainGit } from './gitMutex';
 import { removeTree } from '../fsRetry';
 import { brainHealth, ownFindings } from './health';
+import { livePages, repositoriesOf } from '../projects/projectRepositories';
 import { gitRemoteUrl, type RemoteUrl } from '../projects/remotes';
 import type { ProjectCheckFacts } from './project/health';
 import { takeBackTidy } from './takeBack';
@@ -543,12 +547,15 @@ export type BrainHandlerDeps = {
    * screens' check and save), removed again by `forget`, and the repositories handed to the fetch queue. Absent: the
    * join goes as before (the project connected first).
    */
-  projectJoin?: Pick<JoinProjectDeps, 'connection' | 'forget' | 'fetch'>;
+  projectJoin?: Pick<
+    JoinProjectDeps,
+    'connection' | 'forget' | 'rename' | 'fetch'
+  >;
   /**
    * The connect screens' GitHub sign-in (`github:connect:*`): the join screen signs in for a GitHub tracker with it,
    * and its token, which never leaves main, makes the page's connection. Absent in tests.
    */
-  githubConnect?: { token(): string | null; forget(): void };
+  githubConnect?: Pick<ConnectSignIn, 'token' | 'login' | 'forget'>;
 };
 
 /** What `brain:openSource` hands to the system: a source's original or a picture, never a script or a program. */
@@ -592,6 +599,7 @@ const JoinChoiceSchema = z
     leaveOut: IdentitiesSchema,
     joinKey: z.string().max(100).optional(),
     seen: z.string().max(200).optional(),
+    replaces: z.string().min(1).max(200).optional(),
   })
   .strict();
 const ARCHIVED =
@@ -730,6 +738,11 @@ export function createBrainHandlers(
       .catch((e: unknown) =>
         console.warn('[brain] waiting clones not swept', errorMessage(e)),
       );
+  /** The GitHub sign-in a join may use, the one just made among them. */
+  const held =
+    d.github && d.githubConnect
+      ? heldSignIn(d.github.store, d.githubConnect)
+      : null;
   const joinDeps: JoinDeps = {
     brains: d.brains,
     git: d.git,
@@ -739,12 +752,25 @@ export function createBrainHandlers(
     installId: myInstall,
     ado: d.ado,
     githubProject: d.githubProject,
-    signIn: d.signIn,
-    github: d.github,
+    repositoriesOf: (c) =>
+      repositoriesOf(
+        {
+          pages: livePages(() => d.brains.list()),
+          repos: d.repos,
+          remoteUrl,
+        },
+        c,
+      ),
+    signIn: d.signIn && { ...d.signIn, ...(held && { github: held }) },
+    github: d.github && { api: d.github.api, store: held ?? d.github.store },
     now: d.now,
     ...(d.projectJoin && {
       project: {
         ...d.projectJoin,
+        connection: {
+          ...d.projectJoin.connection,
+          heldGithub: () => d.githubConnect?.token() ?? null,
+        },
         waiting,
         repos: d.repos,
         remoteUrl: remoteUrl,
@@ -1341,6 +1367,8 @@ export function createBrainHandlers(
         name,
         connectionId: input.connectionId,
         project: input.project,
+        // A folder that is a shared brain already is that project's.
+        projectId: (await readOrigin(dir))?.projectId ?? randomUUID(),
         path: dir,
         ...wikiFields(wiki),
         templatesVersion,
@@ -1371,6 +1399,14 @@ export function createBrainHandlers(
       const name = patch.name?.trim();
       if (patch.name !== undefined && !name)
         throw new Error('A brain needs a name');
+      if (
+        patch.archived === false &&
+        b.archived &&
+        projectBrainOf(d.brains.list(), b.connectionId, b.project)
+      )
+        throw new Error(
+          'This project has a brain already. Archive that one first.',
+        );
       if (patch.wiki !== undefined) {
         const wiki = WikiChoiceSchema.nullable().parse(patch.wiki);
         await mayFollow(b, wiki);
@@ -2183,11 +2219,18 @@ export function createBrainHandlers(
             )
           : takeOver(d.git, dir, me, now());
       }),
-    'brain:previewJoin': async (link, pat, signInForTracker, joinKey) => {
+    'brain:previewJoin': async (
+      link,
+      pat,
+      signInForTracker,
+      joinKey,
+      connectionId,
+    ) => {
       rememberRepoOf(link);
       const p = await previewJoin(joinDeps, link, {
         pat,
         joinKey: z.string().max(100).optional().parse(joinKey),
+        connectionId: z.string().max(200).optional().parse(connectionId),
         signInForTracker: trackerSignIn(
           SignInForTrackerSchema.parse(signInForTracker),
           false,
@@ -2200,9 +2243,17 @@ export function createBrainHandlers(
     'brain:githubSignIn:start': () => github().start(),
     'brain:githubSignIn:cancel': async () => d.github?.cancel(),
     'brain:githubSignIn:openPage': async () => d.github?.openPage(),
-    'brain:githubSignIn:signOut': async () => d.github?.signOut(),
-    'brain:githubSignIn:acceptInvitation': (id) =>
-      github().acceptInvitation(id),
+    'brain:githubSignIn:signOut': async () => {
+      await d.github?.signOut();
+      // The one just made while adding a project is what a join used: another account means not that one.
+      d.githubConnect?.forget();
+    },
+    'brain:githubSignIn:acceptInvitation': async (id) => {
+      const stored = github().store.user();
+      const token = stored ? null : d.githubConnect?.token();
+      if (token) await github().api.accept(token, id);
+      else await github().acceptInvitation(id);
+    },
     'brain:join': async (link, pat, via, project) => {
       const from = via === 'card' ? 'card' : 'link';
       let b: Brain;
@@ -2221,16 +2272,26 @@ export function createBrainHandlers(
             signInForTracker: trackerSignIn(choice.signInForTracker, true),
           },
         });
+        await held
+          ?.keepFor(b)
+          .catch((e: unknown) =>
+            console.warn(
+              '[brain] the GitHub sign-in was not kept',
+              errorMessage(e),
+            ),
+          );
+        d.githubConnect?.forget();
       } catch (e) {
         d.event('brain.join', { via: from, outcome: joinOutcome(e) });
         throw e;
       } finally {
         if (mine) runningJoins.delete(runKey);
-        // Made or not, the join is over: the sign-in lets go of its token, as the connect screens' save does.
+        // Given for this join: made or not, its token is let go, as the connect screens' save does.
         if (githubSignIn) d.githubConnect?.forget();
       }
       d.event('brain.join', { via: from, outcome: 'joined' });
       d.remember([b.name, b.path]);
+      if (choice?.replaces) changed(choice.replaces);
       changed(b.id);
       return view(b);
     },

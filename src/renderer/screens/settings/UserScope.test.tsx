@@ -81,6 +81,34 @@ describe('UserScope rows', () => {
     expect(row('Theme')).not.toHaveAttribute('data-modified');
   });
 
+  it('the look is saved when picked, and Reset goes back to Calm', async () => {
+    let stored = settings({});
+    const { calls } = installFakeApi({
+      'settings:get': () => stored,
+      'settings:save': (next) => (stored = next),
+    });
+    useStore.setState({
+      settings: stored,
+      screen: { kind: 'settings', section: 'appearance' },
+    });
+    render(<SettingsScreen />);
+    const saved = () =>
+      calls.filter((c) => c.channel === 'settings:save').at(-1)?.args[0];
+    expect(await screen.findByRole('radio', { name: 'Calm' })).toBeChecked();
+    await userEvent.click(screen.getByRole('radio', { name: 'Loud' }));
+    await waitFor(() =>
+      expect(screen.getByRole('radio', { name: 'Loud' })).toBeChecked(),
+    );
+    expect(saved()).toMatchObject({ look: 'loud', theme: 'system' });
+    await userEvent.click(
+      within(row('Look')).getByRole('button', {
+        name: 'More actions for Look',
+      }),
+    );
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Reset' }));
+    await waitFor(() => expect(saved()).toMatchObject({ look: 'calm' }));
+  });
+
   it("search 'idle' finds Time: Idle minutes only", async () => {
     installFakeApi();
     render(<SettingsScreen />);

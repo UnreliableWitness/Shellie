@@ -224,6 +224,8 @@ export const BrainSchema = z.object({
   name: z.string().min(1),
   connectionId: z.string().min(1),
   project: z.string().min(1),
+  /** The project's own id, the same for everybody who has this brain; one made or joined before 2027 may have none. */
+  projectId: z.string().min(1).optional().catch(undefined),
   path: z.string().min(1),
   wiki: BrainWikiSchema.nullable().default(null),
   /**
@@ -945,6 +947,10 @@ export const SHELLIE_PAGES_REFUSAL =
 /** What Shellie answers when a bot or a dream would change or add the page of a way of working. */
 export const WAYS_REFUSAL =
   'Ways of working are changed on the Ways of working tab.';
+
+/** What Shellie answers when a bot or a dream would change or add a page with the name of a file that tells an agent what to do. */
+export const PAGE_NAME_REFUSAL =
+  'A page cannot be named claude, agents or context. Use a longer name, such as claude-code.';
 
 /** Page types by file name (Shellie's own kinds by `type:`), in the order the front page shows them. */
 export const BRAIN_PAGE_TYPES = [

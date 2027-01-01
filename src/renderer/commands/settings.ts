@@ -126,6 +126,11 @@ export const SETTINGS_PLACES: Place[] = [
     title: 'Theme',
     words: ['dark', 'light', 'colour', 'color', 'appearance'],
   },
+  {
+    section: 'user-appearance-look',
+    title: 'Look',
+    words: ['calm', 'loud', 'classic', 'colour', 'color', 'style'],
+  },
   { section: 'user-appearance-splash', title: 'Splash at start' },
   {
     section: 'user-notify-done',

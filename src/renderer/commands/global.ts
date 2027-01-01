@@ -1,3 +1,4 @@
+import { openAddProject } from '../openAddProject';
 import { hasSprints } from '../../shared/trackers';
 import { activeConnection, type Store, useStore } from '../store';
 import { listTasks } from '../taskList';
@@ -184,6 +185,20 @@ export function globalCommands(s: Store): Command[] {
       ...place('goto.sprint'),
       // A GitHub project whose board has no sprints: the page lists its open issues.
       ...(connection && !hasSprints(connection) && { title: 'Issues' }),
+    },
+    {
+      id: 'goto.addProject',
+      title: 'Add project',
+      group: 'goto',
+      keywords: [
+        'new project',
+        'repository',
+        'connect',
+        'join',
+        'GitHub',
+        'Azure DevOps',
+      ],
+      run: () => openAddProject('palette'),
     },
     place('goto.week'),
     place('goto.cost'),

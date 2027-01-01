@@ -72,7 +72,7 @@ function setup(
   dir: string | null,
   keep: ProjectHandlerDeps['keep'] = NO_KEEP,
   localFiles?: ProjectHandlerDeps['localFiles'],
-  ownRepository?: ProjectHandlerDeps['ownRepository'],
+  ownRepositories?: ProjectHandlerDeps['ownRepositories'],
 ) {
   const asked: { connectionId: string; items: FetchItem[] }[] = [];
   const cancelled: string[][] = [];
@@ -82,7 +82,7 @@ function setup(
   const handlers = createProjectHandlers({
     keep,
     localFiles,
-    ownRepository,
+    ownRepositories,
     queue: {
       fetch: async (connectionId, items) => {
         asked.push({ connectionId, items });
@@ -302,18 +302,23 @@ describe('project handlers', () => {
     expect([...t.asked, ...none.asked]).toEqual([]);
   });
 
-  it('fetches the project’s own repository without a brain or a page, and it asks first with a page too', async () => {
+  it('fetches each repository the project started with, without a brain or a page, and it asks first with a page too', async () => {
     const own = {
       identity: 'github.com/acme/api',
       address: 'https://github.com/acme/api.git',
       defaultBranch: '',
       asksFirst: true,
     };
-    const none = setup(null, NO_KEEP, undefined, () => own);
-    await none.handlers['project:fetch']('a', ['github.com/acme/api']);
-    expect(none.asked).toEqual([{ connectionId: 'a', items: [own] }]);
+    const web = {
+      ...own,
+      identity: 'github.com/acme/web',
+      address: 'https://github.com/acme/web.git',
+    };
+    const none = setup(null, NO_KEEP, undefined, () => [own, web]);
+    await none.handlers['project:fetch']('a', [own.identity, web.identity]);
+    expect(none.asked).toEqual([{ connectionId: 'a', items: [own, web] }]);
     await expect(
-      none.handlers['project:fetch']('a', ['github.com/acme/web']),
+      none.handlers['project:fetch']('a', ['github.com/acme/other']),
     ).rejects.toThrow('no brain');
 
     const paged = setup(
@@ -322,12 +327,12 @@ describe('project handlers', () => {
       }),
       NO_KEEP,
       undefined,
-      () => own,
+      () => [own, web],
     );
     await paged.handlers['project:fetch']('a', ['github.com/acme/api']);
     expect(paged.asked[0].items).toEqual([{ ...own, defaultBranch: 'dev' }]);
     await expect(
-      paged.handlers['project:fetch']('a', ['github.com/acme/web']),
+      paged.handlers['project:fetch']('a', ['github.com/acme/other']),
     ).rejects.toThrow('has no page');
   });
 

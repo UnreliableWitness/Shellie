@@ -1,0 +1,1 @@
+These pages come from [docs/wiki](https://github.com/UnreliableWitness/Shellie/tree/main/docs/wiki) in the repository. Something wrong or missing? [Open an issue](https://github.com/UnreliableWitness/Shellie/issues/new/choose) · [Download](https://github.com/UnreliableWitness/Shellie/releases/latest) · [MIT license](https://github.com/UnreliableWitness/Shellie/blob/main/LICENSE)

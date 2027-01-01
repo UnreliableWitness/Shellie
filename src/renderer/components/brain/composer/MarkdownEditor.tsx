@@ -15,11 +15,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import {
-  currentColorScheme,
-  monacoTheme,
-  useColorScheme,
-} from '../../../colorScheme';
+import { currentPaint, monacoTheme, usePaint } from '../../../look';
 import { loadMonaco } from '../../../review/loadMonaco';
 import { MarkdownView } from '../../docs/MarkdownView';
 import { trackBrain } from '../brainActions';
@@ -102,7 +98,7 @@ export function MarkdownEditor({
   const host = useRef<HTMLDivElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
-  const scheme = useColorScheme();
+  const paint = usePaint();
   const [pasted, setPasted] = useState<{
     start: number;
     length: number;
@@ -135,8 +131,8 @@ export function MarkdownEditor({
   }, []);
 
   useEffect(() => {
-    m?.editor.setTheme(monacoTheme(scheme));
-  }, [m, scheme]);
+    m?.editor.setTheme(monacoTheme(paint));
+  }, [m, paint]);
 
   useEffect(() => {
     if (!m || !host.current) return;
@@ -146,7 +142,7 @@ export function MarkdownEditor({
     const e = m.editor.create(host.current, {
       value: latest.current.value,
       language: 'markdown',
-      theme: monacoTheme(currentColorScheme()),
+      theme: monacoTheme(currentPaint()),
       wordWrap: 'on',
       lineNumbers: 'on',
       minimap: { enabled: false },

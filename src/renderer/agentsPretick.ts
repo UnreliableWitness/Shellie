@@ -1,6 +1,11 @@
-import { AGENT_PICK_ORDER, type AgentsDetected } from '../shared/agents';
+import {
+  AGENT_PICK_ORDER,
+  type AgentId,
+  type AgentsDetected,
+} from '../shared/agents';
 import { onlyAgent, type DefaultTerminals } from '../shared/terminals';
 import type { AppSettings } from '../shared/usage';
+import { api, saveSettings } from './api';
 
 /** The first found of Claude Code, OpenCode, Copilot, Codex is ticked; the shell always. */
 export function pretick(detected: AgentsDetected): DefaultTerminals {
@@ -27,3 +32,21 @@ export function agentsCheckedPatch(
     },
   };
 }
+
+/** The agents step is done: the person has seen what this computer has, on a page of Shellie's. */
+export async function markAgentsChecked(): Promise<void> {
+  const detected = await api()
+    .invoke('agents:detect', false)
+    .catch(() => undefined);
+  await saveSettings((f) => agentsCheckedPatch(f, detected) ?? {});
+}
+
+/** The person chose this agent: from now on a task opens it. */
+export const chooseAgent = (id: AgentId): Promise<AppSettings> =>
+  saveSettings((f) => ({
+    defaultTerminals: onlyAgent(id, f.defaultTerminals.shell),
+    onboarding: {
+      ...f.onboarding,
+      agentsCheckedAt: f.onboarding.agentsCheckedAt ?? new Date().toISOString(),
+    },
+  }));

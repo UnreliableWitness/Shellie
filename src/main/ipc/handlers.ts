@@ -4,7 +4,10 @@ import { codexHome } from '../budget/codexSessions';
 import type { LimitRow } from '../../shared/limitsView';
 import { agentRoom } from '../budget/agentRoom';
 import { z } from 'zod';
+import type { Connection } from '../../shared/types';
+import type { WorksOn } from '../services/azureRepos';
 import { createRepoHandlers } from '../projects/repoHandlers';
+import { livePages, repositoriesListed } from '../projects/projectRepositories';
 import { isInstallPage } from '../setup/installPages';
 import {
   AGENTS_SECTION,
@@ -219,7 +222,10 @@ import { runWork } from '../ledger/runHours';
 import type { BuildOf } from '../budget/buildSessions';
 import { withoutBuilds, type AgentRun } from '../time/AgentRuns';
 import { createConnectionHandlers } from '../trackers/connectionHandlers';
-import { createAddProjectHandlers } from '../projects/addProject';
+import {
+  createAddProjectHandlers,
+  type AddProjectDeps,
+} from '../projects/addProject';
 import { TrackerError } from '../trackers/TrackerError';
 import { createGithubReposOf } from '../trackers/github/reposOf';
 import type { ConnectSignIn } from '../github/connectSignIn';
@@ -420,6 +426,8 @@ export type Services = {
     /** Main's cached remote reads of registered folders (`RemoteCache`); absent: each read runs git. */
     remoteUrl?: BrainHandlerDeps['remoteUrl'];
     ownPages?: BrainHandlerDeps['ownPages'];
+    /** A project's brain and its pages, for repositories added to it; absent: no brain. */
+    projectPages?: Pick<AddProjectDeps, 'brainOf' | 'addPages'>;
   };
   /** What needs the developer's attention (main); absent in tests. */
   attention?: Pick<AttentionHub, 'setView' | 'snapshot'> &
@@ -540,6 +548,8 @@ export type Services = {
   terminalFailures?: Pick<TerminalFailures, 'get' | 'clear' | 'spawnFailed'>;
   /** Sets nativeTheme.themeSource (main); absent in tests that don't care. */
   applyTheme?: (theme: ThemeChoice) => void;
+  /** Gives the window the colours of the look in the settings (main); absent in tests that don't care. */
+  applyLook?: () => void;
   appVersion: string;
   /** Windows OS build number (e.g. 22631), null elsewhere. */
   windowsBuild?: number | null;
@@ -898,8 +908,21 @@ export function createHandlers(s: Services): Handlers {
     broadcast: (event, payload) => s.broadcast(event, payload),
     reposChanged,
   });
+  const brainPagesOf = livePages(() => s.brain?.store.list() ?? []);
+  const listed = (c: Connection) =>
+    repositoriesListed({ pages: brainPagesOf }, c);
+  const worksOn = async (): Promise<WorksOn> =>
+    new Map(
+      await Promise.all(
+        s.connections
+          .list()
+          .filter((c) => c.github)
+          .map(async (c) => [c.id, await listed(c)] as const),
+      ),
+    );
   const addProjectHandlers = createAddProjectHandlers({
     connections: s.connections,
+    listed,
     probe: async (auth) => {
       const p = await githubProbe(auth);
       // A stored sign-in GitHub refuses marks its project, as every call with it does.
@@ -910,7 +933,10 @@ export function createHandlers(s: Services): Handlers {
               owners: () =>
                 withConnection(auth.connectionId, () => p.probe.owners()),
               repositories: () => p.probe.repositories(),
+              blocked: (orgs) => p.probe.blocked(orgs),
+              person: () => p.probe.person(),
               repository: (owner, name) => p.probe.repository(owner, name),
+              brains: (owner, kind) => p.probe.brains(owner, kind),
             },
           }
         : p;
@@ -924,6 +950,10 @@ export function createHandlers(s: Services): Handlers {
       (() =>
         Promise.reject(new Error('Fetching repositories is not available'))),
     reposChanged,
+    brainOf: (id) =>
+      s.brain?.projectPages?.brainOf(id) ?? Promise.resolve('none'),
+    addPages: (id, repositories) =>
+      s.brain?.projectPages?.addPages(id, repositories) ?? Promise.resolve(),
     forgetSignIn: () => s.githubConnect?.forget(),
     event: (name, props) => tel.event(name, props),
   });
@@ -1200,6 +1230,10 @@ export function createHandlers(s: Services): Handlers {
               githubFetch: s.githubFetch,
             },
             forget: forgetMadeConnection,
+            rename: async (id, project) => {
+              await s.connections.rename(id, project);
+              s.broadcast('connections:changed', s.connections.list());
+            },
             fetch: brain.projectFetch,
           }
         : undefined,
@@ -2540,6 +2574,7 @@ export function createHandlers(s: Services): Handlers {
       git: s.git,
       repos: s.repos,
       connections: () => s.connections.list(),
+      worksOn,
       projectsDir: () => claudeProjectsDir(),
       ...(s.opencodeWrittenPaths
         ? { openCodeReader: { writtenPaths: s.opencodeWrittenPaths } }
@@ -3686,6 +3721,7 @@ export function createHandlers(s: Services): Handlers {
       dreams,
       dataRoot: s.dataRoot,
       repoBusy: s.repoBusy,
+      worksOn,
       repoPageIdentity: s.repoPageIdentity,
       pageSettings: s.pageSettings,
       remoteUrl:
@@ -4572,6 +4608,7 @@ export function createHandlers(s: Services): Handlers {
       const saved = await s.settings.save(next);
       const changed = changedKeys(before, saved);
       if (saved.theme !== before.theme) s.applyTheme?.(saved.theme);
+      if (saved.look !== before.look) s.applyLook?.();
       // Turning telemetry off is the one change that is not reported.
       if (changed.length > 0 && saved.sendTelemetry)
         tel.event('settings.changed', { keys: changed.join(',') });

@@ -11,7 +11,8 @@
  * while that is where many repositories keep their rules: see `STAGED`.
  */
 
-import { CLAUDE_UNATTENDED } from '../agents/claudeUnattended';
+import { INSTRUCTION_FILES } from '../brain/templates';
+import { CLAUDE_UNATTENDED, closeGit } from '../agents/claudeUnattended';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { BrainModel } from '../../shared/brain';
@@ -98,6 +99,7 @@ export function claudeDreamSettings(
         ...under('Edit', wiki, '/wiki'),
       ],
       deny: [
+        ...closeGit([...work, ...data, ...brain]),
         ...[...work, ...data, ...brain].flatMap((f) => [
           ...[...DREAM_PROTECTED, '.git'].flatMap((n) => [
             `Edit(${f}/**/${n})`,
@@ -105,6 +107,10 @@ export function claudeDreamSettings(
           ]),
           `Edit(${f}/**/${DREAM_PROTECTED_SETTINGS})`,
         ]),
+        // In a repository a dream may propose these.
+        ...wiki.flatMap((f) =>
+          INSTRUCTION_FILES.map((n) => `Edit(${f}/wiki/**/${n})`),
+        ),
         ...denyRules(closed),
       ],
     },

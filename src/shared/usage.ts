@@ -6,6 +6,7 @@ import { AGENT_IDS } from './agents';
 import { AgentModelsSchema, MAX_TASK_STEPS, TaskStepSchema } from './taskOrder';
 import { defaultTerminals, DefaultTerminalsSchema } from './terminals';
 import { PR_SUMMARY_MODELS } from './prDraft';
+import { DEFAULT_LOOK, LOOKS } from './look';
 import { THEMES } from './theme';
 import { defaultDreamingAll, DreamingAllSchema } from './dreams';
 import { BotsAllSchema, defaultBotsAll } from './bots';
@@ -101,6 +102,10 @@ const OnboardingSchema = z.object({
   migrated: z.boolean().default(false),
   /** Home's setup line dismissed, one key per set of failing needed checks (their ids sorted and joined). */
   setupDismissed: z.array(z.string()).default([]),
+  /** The project (its connection's id) whose Set up was not finished: the app opens on it again. */
+  settingUp: z.string().optional(),
+  /** The projects whose Set up was left half way: their Home and My work lead back to it. */
+  setUpLeft: z.array(z.string()).optional(),
 });
 
 export const AppSettingsSchema = z.object({
@@ -129,6 +134,8 @@ export const AppSettingsSchema = z.object({
   teamsSharing: z.boolean().default(false),
   /** Light or dark look; `system` follows the OS appearance (sets nativeTheme.themeSource). */
   theme: z.enum(THEMES).default('system'),
+  /** The colours and shapes on screen, in either theme. One a newer Shellie wrote reads as the default. */
+  look: z.enum(LOOKS).default(DEFAULT_LOOK).catch(DEFAULT_LOOK),
   /** The developer's monthly Claude budget (Home's Claude budget band). */
   claudeBudget: BudgetSettingsSchema.default(defaultBudgetSettings()),
   /** The developer's monthly Copilot budget (Copilot CLI and OpenCode through GitHub Copilot). */

@@ -1,5 +1,9 @@
 import { occurrences, type KeeperEvidence } from '../../../shared/botKeeper';
-import { isShellieTarget, isWayTarget } from '../../brain/projectGuard';
+import {
+  isInstructionFile,
+  isShellieTarget,
+  isWayTarget,
+} from '../../brain/projectGuard';
 import { linesIn, obj } from '../report';
 import { oneLine } from '../../../shared/text';
 
@@ -109,6 +113,8 @@ export function checkKeeperReport(
 
   const page = str(r.page).trim();
   if (!isWikiPage(page)) return { failed: 'a page that is not in the wiki' };
+  if (isInstructionFile(page))
+    return { failed: 'a page with a name that agents keep' };
   const before = str(r.before);
   const after = str(r.after);
   const why = oneLine(str(r.why));

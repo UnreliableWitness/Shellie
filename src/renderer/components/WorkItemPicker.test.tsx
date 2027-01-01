@@ -223,6 +223,7 @@ describe('WorkItemPicker for a GitHub project', () => {
     organizationUrl: 'https://github.com/acme',
     project: 'Shellie Test',
     provider: 'github',
+    github: { owner: 'acme', ownerKind: 'organization', board: null },
   } as Connection;
   const issue = (id: string, title: string, repo: string): WorkItemSummary => ({
     ...item(id, title),
@@ -377,9 +378,10 @@ describe('WorkItemPicker for a GitHub project', () => {
     expect(screen.getByText('Faster API')).toBeInTheDocument();
     expect(onPick).not.toHaveBeenCalled();
     expect(useStore.getState().screen).toEqual({
-      kind: 'add-repo',
-      from: 'settings',
-      connectionId: 'g1',
+      kind: 'add-project',
+      step: 'choose',
+      into: 'g1',
+      link: 'https://github.com/acme/api',
       returnTo,
     });
   });

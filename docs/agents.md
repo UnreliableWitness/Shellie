@@ -36,11 +36,11 @@ They run on the owner's **Claude subscription**, never on an API key, and only o
    # This repo's OIDC subjects carry owner and repo ids (repo:UnreliableWitness@1764189/Shellie@1418599084:...), not just the names.
    sub=$(gh api repos/UnreliableWitness/Shellie/actions/oidc/customization/sub -q .sub_claim_prefix)
    az ad app federated-credential create --id "$app" --parameters "{\"name\":\"agents-nightly-main\",\"issuer\":\"https://token.actions.githubusercontent.com\",\"subject\":\"${sub}:ref:refs/heads/main\",\"audiences\":[\"api://AzureADTokenExchange\"]}"
-   az role assignment create --assignee "$app" --role "Monitoring Reader" --scope "$(az group show -n shellie-telemetry --query id -o tsv)"
+   az role assignment create --assignee "$app" --role "Monitoring Reader" --scope "$(az group show -n <resource group of the telemetry> --query id -o tsv)"
    gh variable set AZURE_HEALTH_CLIENT_ID -R UnreliableWitness/Shellie --body "$app"
    gh variable set AZURE_HEALTH_TENANT_ID -R UnreliableWitness/Shellie --body "$(az account show --query tenantId -o tsv)"
    ```
-   Done on 2026-11-11 (app `shellie-nightly-telemetry`). The role is on the resource group, so it covers `shellie-app` and its `shellie-logs` workspace. It can only read telemetry; there is no secret, GitHub's OIDC token is exchanged at each run.
+   Done on 2026-11-11 (an app registration of its own). The role is on the resource group, so it covers the telemetry resource and its log workspace. It can only read telemetry; there is no secret, GitHub's OIDC token is exchanged at each run.
 
 Branch protection on `main` comes in a later stage; its steps will be listed here.
 
@@ -80,7 +80,7 @@ The scripts ignore whatever does not concern them, so an extra start costs a min
 | `agent:ready` | A fix spec is in the status comment. |
 | `agent:needs-owner` | The agent needs your decision; the status comment says what. Comment to have it triaged again. |
 | `agent:stop` | Agents leave this issue alone for good. |
-| `kind:*`, `risk:*` | Triage's call. Features and high-risk changes never merge without your approval. |
+| `kind:*`, `risk:*` | Triage's call. A low-risk feature merges by the normal rule. A high-risk change merges when you approve it, when the verifier passes it, or after 48 hours without a word from you when the verifier was unsure; changes to owner-only files wait for you. |
 | `source:health`, `source:performance`, `source:product` | Opened by the nightly or weekly agent from app telemetry: a problem, something that gets slower, or an idea from how the app is used. Triage writes the spec and asks you; only `agent:go` has it built ([why](#trust)). |
 | `source:simplify`, `source:gardener` | Opened by the nightly or weekly agent from the repository itself: its review of the day's merges, or a flaky test or known gap. Built without asking you. |
 | `agent:learned` | A pull request with rules the agents want to learn. Only you merge it. |
@@ -197,7 +197,7 @@ GitHub sends no event when a card moves on a personal account's board, so a move
 
 Spec: `docs/superpowers/specs/2026-11-10-nightly-agent-design.md`. Two read-only passes, one Claude run each, at 03:27 UTC:
 
-- **Health** (`sdlc-health`, Sonnet): a separate job logs in to Azure (step 5 above) and runs fixed queries over App Insights `shellie-app` (`tools/agents/nightly-telemetry.mjs`): exceptions grouped by a normalised signature (App Insights' `problemId` changes with every release), crashes and hangs, main-process stalls and memory from `app.health`, `ipc.ms`/`git.ms` per operation, failed git calls by error class, how deferred worktree cleanups ended, startup and setup times, failure events, renderer long tasks, failing or slow dependencies, each for the last 24 h against the 13 days before. The agent gets only those aggregated rows, reads the code to find the cause, and files at most 3 issues for what is new, rising, a crash, or back after a fix.
+- **Health** (`sdlc-health`, Sonnet): a separate job logs in to Azure (step 5 above) and runs fixed queries over App Insights (`tools/agents/nightly-telemetry.mjs`): exceptions grouped by a normalised signature (App Insights' `problemId` changes with every release), crashes and hangs, main-process stalls and memory from `app.health`, `ipc.ms`/`git.ms` per operation, failed git calls by error class, how deferred worktree cleanups ended, startup and setup times, failure events, renderer long tasks, failing or slow dependencies, each for the last 24 h against the 13 days before. The agent gets only those aggregated rows, reads the code to find the cause, and files at most 3 issues for what is new, rising, a crash, or back after a fix.
 - **Simplify** (`sdlc-simplify`, Opus): the app code (`src/`) merged since the last night's run (or the last 24 h). It looks for reuse, simplification, efficiency and logic in the wrong layer, and files at most 2 issues. No app code merged: no run.
 
 The issues are opened by the app with `source:health` or `source:simplify` and a hidden signature; triage picks them up on its next poll and never asks the bot questions (it goes to `needs-owner` instead). A health issue is specified and then waits for your `agent:go`; a simplify issue does not. An open issue with the same signature is not filed again; a closed one is filed as "seen again after #n was closed". Both runs count against `maxAgentRunsPerDay`; a usage limit pauses every agent.

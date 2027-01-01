@@ -9,6 +9,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
+  PAGE_NAME_REFUSAL,
   SHELLIE_PAGES_REFUSAL,
   WAYS_REFUSAL,
   type BrainFinding,
@@ -30,7 +31,11 @@ import { withBrainGit } from '../brain/gitMutex';
 import { rebuildIndex } from '../brain/indexPage';
 import { parsePage } from '../brain/pages';
 import { absPath, relUnder } from '../brain/paths';
-import { isShellieTarget, isWayTarget } from '../brain/projectGuard';
+import {
+  isInstructionFile,
+  isShellieTarget,
+  isWayTarget,
+} from '../brain/projectGuard';
 import { findSecrets } from '../secrets/findSecrets';
 import {
   parseSourceFrontmatter,
@@ -60,6 +65,8 @@ export const TO_BRAIN = {
   shelliePages: SHELLIE_PAGES_REFUSAL,
   /** A page proposal that would change or add the page of a way of working: nothing is added. */
   ways: WAYS_REFUSAL,
+  /** A page proposal with the name of a file that tells an agent what to do: nothing is added. */
+  pageName: PAGE_NAME_REFUSAL,
   /** The line a skipped proposal shows. */
   changed: 'The page changed since; ask for a change or drop it',
 } as const;
@@ -389,7 +396,7 @@ export async function addToBrain(
 async function refusedPage(
   g: (args: string[]) => Promise<string>,
   pages: DreamProposal[],
-): Promise<'shelliePages' | 'ways' | null> {
+): Promise<'shelliePages' | 'ways' | 'pageName' | null> {
   const textAt = (rev: string, f: string) =>
     g(['show', `${rev}:${f}`]).catch(() => null);
   try {
@@ -402,6 +409,7 @@ async function refusedPage(
         const texts = [await textAt('HEAD', f), await textAt(p.commit, f)];
         if (isShellieTarget(f, ...texts)) return 'shelliePages';
         if (isWayTarget(f, ...texts)) return 'ways';
+        if (isInstructionFile(f)) return 'pageName';
       }
   } catch (e) {
     logFailed('[dreams] the proposals could not be read', e);

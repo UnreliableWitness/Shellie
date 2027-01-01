@@ -48,3 +48,7 @@ export const insteadOfCommands = (tools: {
     `Where the skill names a git command, call ${tools.git} instead. Its args are the words after git, each on its own and without shell quotes: for \`git diff --stat HEAD~1 HEAD\` they are diff, --stat, HEAD~1 and HEAD.`,
     `To delete a file, call ${tools.remove}.`,
   ].join(' ');
+
+/** For a job that writes: these names are closed to it (`INSTRUCTION_FILES`), and a page may be about one of them. */
+export const PAGE_NAMES =
+  'A page cannot be named claude, agents or context: use a longer name, such as claude-code.';

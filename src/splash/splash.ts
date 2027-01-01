@@ -11,8 +11,9 @@ const api = (window as unknown as { splash: SplashApi }).splash;
 const $ = (id: string) => document.getElementById(id)!;
 const sp = $('sp');
 
-$('ver').textContent =
-  `v${new URLSearchParams(location.hash.slice(1)).get('v') ?? ''}`;
+const given = new URLSearchParams(location.hash.slice(1));
+$('ver').textContent = `v${given.get('v') ?? ''}`;
+document.documentElement.dataset.look = given.get('look') ?? '';
 
 const skip = () => api.skip();
 window.addEventListener('keydown', skip, { once: true });

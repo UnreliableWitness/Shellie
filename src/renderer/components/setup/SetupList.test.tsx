@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SetupCheck, SetupReport } from '../../../shared/setup';
+import type { Repo } from '../../../shared/types';
 import type { AppSettings } from '../../../shared/usage';
 import { defaultSettings } from '../../../shared/usage';
 import { Shell } from '../../App';
@@ -399,8 +400,13 @@ describe('useSetup', () => {
 });
 
 describe('Get started card 1', () => {
+  // Half way in the steps: a new install shows its question instead.
   const open = (s: AppSettings) =>
-    useStore.setState({ screen: { kind: 'get-started' }, settings: s });
+    useStore.setState({
+      screen: { kind: 'get-started' },
+      settings: s,
+      repos: [{ id: 'r1', name: 'webshop' } as Repo],
+    });
   const card = () => screen.getByRole('region', { name: 'This computer' });
 
   it.each([

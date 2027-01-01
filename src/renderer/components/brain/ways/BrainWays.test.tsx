@@ -711,7 +711,7 @@ describe('BrainWays: the training', () => {
     });
     expect(
       await screen.findByText(
-        'Shellie can also read the 42 older tasks on this computer, in 118 sessions, back to 24 November. It shows you what it found before anything goes into the brain. Claude Code keeps sessions for about 30 days.',
+        'Shellie can also read the 42 older tasks on this computer, in 118 sessions, back to 24 November. What it finds shows here, and you can take each one out. Claude Code keeps sessions for about 30 days.',
       ),
     ).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Read them' }));
@@ -1173,7 +1173,7 @@ describe('BrainWays: the three steps', () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        'Shellie also learns from every task you finish with "Learn from how I worked" ticked.',
+        'Shellie also learns from every task you finish with "Dream about this task" ticked.',
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText('The ways in this brain')).toBeNull();

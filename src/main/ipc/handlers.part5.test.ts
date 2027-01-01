@@ -1219,6 +1219,7 @@ describe('handlers: connecting a GitHub project', () => {
         start: vi.fn(),
         cancel: vi.fn(),
         openPage: vi.fn(),
+        login: () => null,
         token: () => signInToken,
         forget,
       },

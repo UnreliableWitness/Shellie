@@ -5,7 +5,7 @@ import {
   isShut,
   shutNote,
 } from '../agents/closedPlaces';
-import { CLAUDE_UNATTENDED } from '../agents/claudeUnattended';
+import { CLAUDE_UNATTENDED, closeGit } from '../agents/claudeUnattended';
 import fs from 'node:fs';
 import path from 'node:path';
 import { BOT_AGENT_LABELS } from '../../shared/bots';
@@ -36,7 +36,7 @@ export function claudeBotSettings(
   closed: string[] = [],
 ): {
   env: Record<string, string>;
-  permissions: { allow: string[]; deny?: string[] };
+  permissions: { allow: string[]; deny: string[] };
 } {
   const outs = rulePaths(out);
   const works = rulePaths(work);
@@ -49,19 +49,16 @@ export function claudeBotSettings(
         ...outs.map((p) => `Edit(${p}/**)`),
         ...(edit ? works.map((p) => `Edit(${p}/**)`) : []),
       ],
-      ...(edit || closed.length > 0
-        ? {
-            deny: [
-              // A worktree's `.git` says where its repository is, and `.claude` what Claude Code may do.
-              ...(edit ? works : []).flatMap((p) =>
-                ['.git', '.git/**', '**/.git', '**/.git/**', '.claude/**'].map(
-                  (f) => `Edit(${p}/${f})`,
-                ),
-              ),
-              ...closed,
-            ],
-          }
-        : {}),
+      deny: [
+        ...closeGit([...works, ...outs]),
+        // A worktree's `.git` says where its repository is, and `.claude` what Claude Code may do.
+        ...(edit ? works : []).flatMap((p) =>
+          ['.git', '.git/**', '**/.git', '**/.git/**', '.claude/**'].map(
+            (f) => `Edit(${p}/${f})`,
+          ),
+        ),
+        ...closed,
+      ],
     },
   };
 }
