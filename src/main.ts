@@ -293,6 +293,7 @@ import {
 import { LedgerService } from './main/ledger/LedgerService';
 import { LedgerStore } from './main/ledger/LedgerStore';
 import { createPlatform } from './main/platform';
+import { addShellPath } from './main/setup/shellPath';
 import { TrackerRegistry } from './main/trackers/TrackerRegistry';
 import { createGithubReposOf } from './main/trackers/github/reposOf';
 import {
@@ -958,6 +959,8 @@ async function boot(): Promise<void> {
   const bootStart = performance.now();
   const userData = app.getPath('userData');
   noteDataFolder(userData);
+  // Not waited for: a slow .zshrc must not hold up the start.
+  void addShellPath(createPlatform());
   // First on purpose: before settings load and before any window, copy MIAC's data folder.
   const migrationStart = performance.now();
   // A SHELLIE_USER_DATA profile stays fresh: no copy of MIAC's data into it.

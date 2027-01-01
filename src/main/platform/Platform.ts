@@ -115,9 +115,14 @@ export interface Platform {
   setupStandIn(text: string, fail: boolean): string;
   /**
    * Windows: prints the machine PATH and the user PATH as stored in the registry (unexpanded, `%VAR%` as written),
-   * with a line `---` between them. Absent on macOS, where a login shell reads the PATH each time.
+   * with a line `---` between them. Absent on macOS, which has `shellPath`.
    */
   pathProbe?(): Command;
+  /**
+   * macOS: where to find the folders a login shell misses (`addShellPath`). `known` holds the ones to add without
+   * asking; `probe` prints `marker` and then the PATH of the user's interactive shell. Absent on Windows.
+   */
+  shellPath?: { known: string[]; marker: string; probe: Command };
   /** `<name> <args…>` with the user's PATH loaded, output on stdout (every word single-quoted). */
   toolCommand(name: string, args: string[]): Command;
   /** Start GitHub Copilot CLI. */

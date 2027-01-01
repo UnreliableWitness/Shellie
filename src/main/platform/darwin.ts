@@ -27,6 +27,9 @@ const CLONE_DIR = [
   '}',
 ].join('\n');
 
+/** Before the PATH in what the shell prints: a `.zshrc` can print text of its own. */
+const PATH_MARKER = '---PATH---';
+
 /** `kill` is enough on macOS: open folders do not block a worktree's removal. */
 export const darwinKillTree: Platform['killTree'] = (_pid, kill, done) => {
   kill();
@@ -144,6 +147,17 @@ export function darwinPlatform(
       ]),
     probeCommand: (name) =>
       login(['-c', `command -v ${name} && ${name} --version`]),
+    shellPath: {
+      // Claude Code's own installer puts `claude` here and only tells the user to add it to `.zshrc`.
+      known: [path.posix.join(home, '.local', 'bin')],
+      marker: PATH_MARKER,
+      // printenv, not $PATH: fish prints that one with spaces.
+      probe: login([
+        '-i',
+        '-c',
+        `echo; echo '${PATH_MARKER}'; /usr/bin/printenv PATH`,
+      ]),
+    },
     gitToolsProbe: () => ({ command: 'xcode-select', args: ['-p'] }),
     pythonVersionArgs: () => [
       ['python3', '--version'],
