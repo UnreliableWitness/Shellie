@@ -1,18 +1,12 @@
-import { pluginRefusal } from './implement/opencodePlugins';
 import { AGENTS } from '../../shared/agents';
 import { BOT_JOB_TITLE } from '../../shared/bots';
 import {
   CLAUDE_PROTECTED_FILES,
   CLAUDE_PROTECTED_FOLDERS,
 } from '../../shared/claudeProtected';
-import {
-  AS_AGENT,
-  denyFiles,
-  denyNames,
-  unattendedEnv,
-} from '../agents/opencodeUnattended';
-import { personRules, SettingsRefusal } from '../agents/opencodePerson';
-import { guardedRun } from '../agents/opencodeWriteGuard';
+import { AS_AGENT, denyFiles, denyNames } from '../agents/opencodeUnattended';
+import { SettingsRefusal } from '../agents/opencodePerson';
+import { PluginRefusal, prepareOpencodeRun } from '../agents/opencodeRun';
 import { errorMessage } from '../../shared/errors';
 import { isOpencodeModel } from '../../shared/brain';
 import { DreamFailed, sessionOf } from '../dreams/dreamRun';
@@ -208,20 +202,22 @@ export async function botCall(
     onLine?: (line: string) => void;
   },
 ): Promise<{ sessionId: string | null; others: string[] }> {
-  const refusal = await pluginRefusal(o.work);
-  if (refusal) throw new BotCallFailed(refusal);
   const cmd = d.platform.opencodeCommand(
     undefined,
     botArgs(o.model, o.project, o.apart),
   );
   let env: Record<string, string>;
+  let run: typeof runWithInput;
   try {
     const base = cmd.env ?? {};
-    const person = await personRules(d, {
+    const prepared = await prepareOpencodeRun(d, {
       cwd: o.work,
-      env: unattendedEnv(o.work, base),
+      baseEnv: base,
       signal: o.signal,
+      guarded: true,
     });
+    const { person } = prepared;
+    run = prepared.run;
     env = dreamEnv(base, {
       person,
       model: o.model,
@@ -243,12 +239,14 @@ export async function botCall(
         : {}),
     });
   } catch (e) {
+    // Said as it is, also when stopped.
+    if (e instanceof PluginRefusal) throw new BotCallFailed(e.message);
     if (o.signal.aborted) throw new BotCallFailed('stopped');
     if (e instanceof SettingsRefusal || programMissing(e))
       throw new BotCallFailed(runReason(e, o.timeoutMs, 'OpenCode'));
     throw e;
   }
-  const stdout = await botProcess(guardedRun(d.run), cmd, env, 'opencode', o);
+  const stdout = await botProcess(run, cmd, env, 'opencode', o);
   let sessionId: string | null;
   try {
     sessionId = sessionOf(stdout);

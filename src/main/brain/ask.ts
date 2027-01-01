@@ -27,13 +27,8 @@ import {
   denyRulesIn,
   PERSON_SETTINGS,
 } from '../agents/claudeUnattended';
-import { personRules } from '../agents/opencodePerson';
-import {
-  AS_AGENT,
-  onlyTools,
-  unattendedEnv,
-} from '../agents/opencodeUnattended';
-import { pluginRefusal } from '../bots/implement/opencodePlugins';
+import { prepareOpencodeRun } from '../agents/opencodeRun';
+import { AS_AGENT, onlyTools } from '../agents/opencodeUnattended';
 import { askGiven } from './askGiven';
 import {
   claudeSkillInput,
@@ -245,13 +240,11 @@ export class BrainAsks {
       };
       let found: { result: string; sessionId: string | null };
       if (opencode) {
-        const refusal = await pluginRefusal(cwd);
-        if (refusal) throw new Error(refusal);
-        const env = unattendedEnv(cwd, d.env(brainId));
-        const person = await personRules(d, {
+        const { env, person } = await prepareOpencodeRun(d, {
           cwd,
-          env,
+          baseEnv: d.env(brainId),
           signal: stop.signal,
+          guarded: false,
         }).catch((e: unknown) => {
           throw stop.signal.aborted ? e : opencodeFailure(e);
         });
