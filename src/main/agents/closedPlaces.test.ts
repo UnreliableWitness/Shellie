@@ -49,6 +49,8 @@ const person = (...deny: string[]) => closes(config, ...deny);
 /** A repository with a worktree that Shellie made. */
 const worktree = (repo: string, tree: string) => {
   git(folder(repo), 'init', '-q', '-b', 'main');
+  git(path.join(home, repo), 'config', 'user.email', 'test@example.com');
+  git(path.join(home, repo), 'config', 'user.name', 'Shellie tests');
   git(path.join(home, repo), 'commit', '-q', '--allow-empty', '-m', 'a');
   git(path.join(home, repo), 'worktree', 'add', '-q', path.join(home, tree));
   return path.join(home, tree);
