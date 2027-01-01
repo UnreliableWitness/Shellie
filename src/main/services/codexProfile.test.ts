@@ -1,4 +1,4 @@
-import { promises as fs, mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, promises as fs, realpathSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parse, stringify } from 'smol-toml';
@@ -421,6 +421,89 @@ describe('CodexProfiles', () => {
       profiles().write(ID, { ...task, read: ['/brain', '/skills'] });
       const f = (await read()).permissions[NAME]!.filesystem;
       expect(f).not.toHaveProperty(['/brain']);
+      expect(f['/skills']).toBe('read');
+    });
+  });
+
+  describe('what it looks up of the person’s own rules', () => {
+    const away = path.resolve('/away/x');
+    const gone = path.resolve('/gone/y');
+    const mine = `default_permissions = "mine"\n[permissions.mine]\nextends = ":workspace"\n[permissions.mine.filesystem]\n${JSON.stringify(away)} = "deny"\n${JSON.stringify(gone)} = "write"\n`;
+    const sync = () => vi.spyOn(realpathSync, 'native');
+    const later = () => vi.spyOn(fs, 'realpath');
+    afterEach(() => vi.restoreAllMocks());
+    const asked = (spy: { mock: { calls: unknown[][] } }) =>
+      spy.mock.calls.map(([p]) => p);
+
+    it('is only what a task’s folders are compared with, and not while the app waits', async () => {
+      await own(mine);
+      const [now, after] = [sync(), later()];
+      const p = profiles();
+      await p.look();
+      expect(asked(after)).toContain(away);
+      expect(asked(after)).not.toContain(gone);
+      p.write(ID, task);
+      expect(asked(now)).not.toContain(away);
+      expect(asked(now)).not.toContain(gone);
+    });
+
+    it('is nothing for a task that is given no folder to read', async () => {
+      await own(mine);
+      const now = sync();
+      profiles().write(ID, { ...task, read: [] });
+      expect(now).not.toHaveBeenCalled();
+    });
+
+    it('is every rule for a brain, and not while the app waits', async () => {
+      await own(mine);
+      const [now, after] = [sync(), later()];
+      const p = profiles();
+      await p.look('/b');
+      expect(asked(after)).toEqual(expect.arrayContaining([away, gone]));
+      p.write(ID, { ...task, readOnly: { folder: '/b', paths: ['sources'] } });
+      expect(asked(now)).not.toContain(away);
+      expect(asked(now)).not.toContain(gone);
+    });
+
+    it('closes what a link of theirs leads to, looked up before', async () => {
+      await fs.mkdir(path.join(dir, 'real'));
+      await fs.symlink(
+        path.join(dir, 'real'),
+        path.join(dir, 'link'),
+        'junction',
+      );
+      await own(
+        mine.replace(
+          JSON.stringify(away),
+          JSON.stringify(path.join(dir, 'link')),
+        ),
+      );
+      const p = profiles();
+      await p.look();
+      p.write(ID, { ...task, read: [path.join(dir, 'real')] });
+      expect((await read()).permissions[NAME]!.filesystem).not.toHaveProperty([
+        path.join(dir, 'real'),
+      ]);
+    });
+
+    it('does not wait for a drive that does not answer', async () => {
+      await own(mine);
+      later().mockReturnValue(new Promise(() => {}));
+      vi.useFakeTimers();
+      try {
+        const now = sync();
+        const p = profiles();
+        const looked = p.look();
+        await vi.advanceTimersByTimeAsync(5000);
+        await looked;
+        p.write(ID, { ...task, read: [away, '/skills'] });
+        expect(asked(now).filter((x) => x === away)).toHaveLength(1);
+      } finally {
+        vi.useRealTimers();
+      }
+      const f = (await read()).permissions[NAME]!.filesystem;
+      // By the path as it is written.
+      expect(f).not.toHaveProperty([away]);
       expect(f['/skills']).toBe('read');
     });
   });

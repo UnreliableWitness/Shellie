@@ -655,6 +655,22 @@ describe('createBrainTerminals on Codex', () => {
     expect(store.get('b1')!.terminal).toEqual(was);
   });
 
+  it('shows one that runs also when Codex could not start now, and starts or restarts none', async () => {
+    await onCodex();
+    const bt = make();
+    const def = await bt.open('b1');
+    codex.why = 'Set up its default sandbox first';
+    expect(await bt.open('b1')).toMatchObject({ id: def.id, kind: 'codex' });
+    await expect(bt.restart('brain-b1')).rejects.toThrow(codex.why);
+    // Another session takes the place of what runs, so that is a start.
+    codex.conversations.add('cx-2');
+    await expect(bt.open('b1', 'cx-2')).rejects.toThrow(codex.why);
+    expect(killed).toEqual([]);
+    ends();
+    await expect(bt.open('b1')).rejects.toThrow(codex.why);
+    expect(spawned).toHaveLength(1);
+  });
+
   it('says whose hours a terminal’s agent works', async () => {
     const bt = make();
     await bt.open('b1');

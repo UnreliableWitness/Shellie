@@ -242,7 +242,7 @@ export function createBrainTerminals(d: BrainTerminalDeps) {
       };
     },
   };
-  /** Said before anything is looked up, kept or closed. */
+  /** Said before anything is kept or closed. */
   const checkAgent = async (agent: BrainAgent): Promise<void> => {
     const why = agent === 'codex' ? await d.codex.whyNot() : null;
     if (why !== null) throw new Error(why);
@@ -280,7 +280,11 @@ export function createBrainTerminals(d: BrainTerminalDeps) {
     if (!brain) throw new Error(`Unknown brain ${brainId}`);
     const wanted = brainTerminalDef(brain, agent);
     const on = agentOf(wanted);
-    await checkAgent(on);
+    const isOpen = () =>
+      brain.terminal?.kind === wanted.kind && d.terminals.isRunning(wanted.id);
+    // One that runs is shown all the same: it is where a person puts right what Codex needs.
+    const wasOpen = isOpen();
+    if (!wasOpen) await checkAgent(on);
     // On Codex a job's session, or another agent's, is none to go on with: the terminal keeps its own.
     const asked =
       resumeSession &&
@@ -291,11 +295,7 @@ export function createBrainTerminals(d: BrainTerminalDeps) {
     // Continue names its session: nothing to look up.
     const stored = asked ? wanted : await withFoundSession(brain, wanted);
     const otherSession = asked !== null && asked !== stored.sessionId;
-    if (
-      brain.terminal?.kind === stored.kind &&
-      d.terminals.isRunning(stored.id) &&
-      !otherSession
-    ) {
+    if (isOpen() && !otherSession) {
       if (prompt) {
         if (on === 'codex') throw new Error(NO_TYPING_IN_CODEX);
         // xterm's Enter is \r; typed on its own after the text so the agent submits it rather than adding a line.
@@ -305,6 +305,7 @@ export function createBrainTerminals(d: BrainTerminalDeps) {
       }
       return stored;
     }
+    if (wasOpen) await checkAgent(on);
     const sessionId = asked ?? stored.sessionId;
     const resume = Boolean(sessionId);
     // A new session: its id is looked up after this spawn time on a later open.

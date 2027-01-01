@@ -2339,11 +2339,13 @@ async function boot(): Promise<void> {
           latestCodexSession(codexDir, folderPaths(brain.path), since),
         isConversation: (brain, id) =>
           isCodexConversation(codexDir, id, folderPaths(brain.path)),
-        profile: async (brain) =>
-          codexProfiles.write(
+        profile: async (brain) => {
+          await codexProfiles.look(brain.path);
+          return codexProfiles.write(
             codexBrainId(brain.id),
             brainCodexTask(brain, platform),
-          ),
+          );
+        },
       },
     });
     protocol.handle(VIEW_SCHEME, (req) => serveView(htmlViews, req.url));
@@ -3169,6 +3171,7 @@ async function boot(): Promise<void> {
       opencodeSessionExists: (id) => openCodeSessions.sessionExists(id),
       codexSession: (folders, since) =>
         latestCodexSession(codexDir, folders, since),
+      codexLook: () => codexProfiles.look(),
       codexProfile: (taskId, t) => {
         try {
           return codexProfiles.write(taskId, t);

@@ -1,6 +1,7 @@
 import {
   existsSync,
   mkdirSync,
+  promises,
   readFileSync,
   realpathSync,
   renameSync,
@@ -10,6 +11,7 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import { parse, stringify } from 'smol-toml';
+import { withTimeout } from '../async';
 import { isInside, samePath } from '../paths';
 import type { Platform } from '../platform/Platform';
 
@@ -88,11 +90,30 @@ function realOf(p: string): string {
   }
 }
 
+/** How long a person's rule for a drive that does not answer is waited for. */
+const LOOK_MS = 5000;
+
+/** `realOf` without keeping the app waiting; `p` itself when there is no answer in time. */
+function realLater(p: string): Promise<string> {
+  const until = Date.now() + LOOK_MS;
+  const real = async (at: string): Promise<string> => {
+    try {
+      return await promises.realpath(at);
+    } catch {
+      const up = path.dirname(at);
+      return up === at || Date.now() >= until
+        ? at
+        : path.join(await real(up), path.basename(at));
+    }
+  };
+  return withTimeout(real(p), LOOK_MS, () => p);
+}
+
 /** A path in Codex's settings as it is on this computer, from `base` when it is not whole. */
 const wholeOf = (p: string, base: string) =>
   path.resolve(base, p.replace(/^~(?=[\\/]|$)/, os.homedir()));
 
-/** One rule of the person for a path: `key` and, in a table, `sub` as they wrote it, and the real path it means. */
+/** One rule of the person for a path: `key` and, in a table, `sub` as they wrote it, and the path it means. */
 type Rule = { key: string; sub: string | null; path: string; access: unknown };
 
 /** What Codex calls the folders it works in, now and in older settings. */
@@ -121,7 +142,7 @@ function rulesOf(own: Table, level: string, folder?: string): Rule[] {
           rules.set(id, {
             key,
             sub,
-            path: realOf(path.join(whole, sub ?? '')),
+            path: path.join(whole, sub ?? ''),
             access,
           });
       };
@@ -134,6 +155,15 @@ function rulesOf(own: Table, level: string, folder?: string): Rule[] {
   }
   return [...rules.values()];
 }
+
+/**
+ * The rules that are compared with a path: all of them for the brain Codex runs in, and for a task, which only is not
+ * given what the person closed, those that close. A pattern is no path.
+ */
+const comparedOf = (rules: Rule[], isBrain: boolean): Rule[] =>
+  rules.filter(
+    (r) => (isBrain || isDenied(r)) && isPlain(r.key) && isPlain(r.sub ?? ''),
+  );
 
 const isDenied = (r: Rule) => r.access === 'deny' || r.access === 'none';
 
@@ -155,9 +185,9 @@ function accessOf(p: string, folder: string, rules: Rule[]): 'read' | 'deny' {
 type Entry = [key: string, says: string | Record<string, string>];
 
 /**
- * `entries` as one table; a later one goes over an earlier one for the same path. Where the person has a list of rules for a key and Shellie one
- * rule, or the other way round, it becomes a list with both: Codex puts one in the place of the other, and a list
- * beside a list.
+ * `entries` as one table; a later one goes over an earlier one for the same path. Where the person has a list of rules
+ * for a key and Shellie one rule, or the other way round, it becomes a list with both: Codex puts one in the place of
+ * the other, and a list beside a list.
  */
 function beside(rules: Rule[], entries: Entry[]): Table {
   const out = new Map<string, Record<string, string>>();
@@ -184,6 +214,23 @@ export class CodexProfiles {
     /** Where the folders a person trusted in a task's Codex are kept: Codex writes the answer in the task's file. */
     private readonly trustFile: string,
   ) {}
+
+  /** The real paths of the person's rules, by the path as they wrote it. */
+  private readonly looked = new Map<string, string>();
+
+  /**
+   * Looks up the person's rules for the next `write`, which would otherwise do it while the app waits. `folder` is that
+   * of a brain.
+   */
+  async look(folder?: string): Promise<void> {
+    const own = readToml(path.join(this.home, 'config.toml'));
+    const rules = comparedOf(rulesOf(own, levelOf(own), folder), !!folder);
+    await Promise.all(
+      [...new Set(rules.map((r) => r.path))].map(async (p) =>
+        this.looked.set(p, await realLater(p)),
+      ),
+    );
+  }
 
   private fileOf(taskId: string) {
     return path.join(this.home, `${nameOf(taskId)}.config.toml`);
@@ -234,12 +281,21 @@ export class CodexProfiles {
     const stayIn = t.readOnly?.folder ?? '';
     const closed = stays.map((p) => realOf(path.resolve(stayIn, p)));
     const rules = rulesOf(own, level, t.readOnly?.folder);
-    const access = closed.map((p) => accessOf(p, realOf(stayIn), rules));
+    const read = t.read.filter(isPlain);
+    const compared =
+      t.ownLevel || (read.length === 0 && stays.length === 0)
+        ? []
+        : comparedOf(rules, stays.length > 0).map((r) => ({
+            ...r,
+            path: this.looked.get(r.path) ?? realOf(r.path),
+          }));
+    const denied = compared.filter(isDenied);
+    const access = closed.map((p) => accessOf(p, realOf(stayIn), compared));
     /**
      * The person's rules that open what stays as it is, closed again as they spelled them: Codex lets a rule to write
      * go over one to read for the same path, unless it is spelled the same. What they open deeper inside is left to them.
      */
-    const again = rules.flatMap((r) => {
+    const again = compared.flatMap((r) => {
       const i = closed.findIndex((c) => samePath(c, r.path));
       return i >= 0 && r.access === 'write'
         ? [[r.key, { [r.sub ?? '.']: access[i]! }] as Entry]
@@ -294,13 +350,9 @@ export class CodexProfiles {
                     .filter(isPlain)
                     .map((p): Entry => [p, 'write']),
                   // Not what the person closed: for the same path this would go over it.
-                  ...t.read
-                    .filter(isPlain)
+                  ...read
                     .filter(
-                      (p) =>
-                        !rules.some(
-                          (r) => isDenied(r) && samePath(r.path, realOf(p)),
-                        ),
+                      (p) => !denied.some((r) => samePath(r.path, realOf(p))),
                     )
                     .map((p): Entry => [p, 'read']),
                   ...t.deny.map((p): Entry => [asPattern(p), 'deny']),

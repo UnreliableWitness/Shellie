@@ -621,6 +621,7 @@ export type Services = {
   opencodeSessionExists?: (sessionId: string) => boolean | null;
   codexSession?: AgentLaunchDeps['codexSession'];
   codexProfile?: AgentLaunchDeps['codexProfile'];
+  codexLook?: AgentLaunchDeps['codexLook'];
   /** What was said in the top-level OpenCode sessions in `dirs` since `since` (epoch ms), oldest first (main); none when absent. */
   opencodeSessionTexts?: OpenCodeAsk['sessionTexts'];
   /** The OpenCode session in `dirs` updated last, created since `since` (main); none when absent. */
@@ -1418,6 +1419,7 @@ export function createHandlers(s: Services): Handlers {
     codexSession: async (folders, since) =>
       (await s.codexSession?.(folders, since)) ?? null,
     codexProfile: (taskId, t) => s.codexProfile?.(taskId, t) ?? null,
+    codexLook: async () => s.codexLook?.(),
     claudeSettings: (o) => s.claudeThemeSettings?.(o) ?? null,
     brainAgentPlugin: (b) => s.brainAgentPlugin?.(b) ?? null,
     terminalEnv: (def, ctx) => s.terminalEnv?.(def, ctx),

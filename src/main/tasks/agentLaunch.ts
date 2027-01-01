@@ -209,6 +209,8 @@ export type AgentLaunchDeps = {
   ) => Promise<string | null>;
   /** Writes the task's Codex settings file and returns its name; null when it could not. */
   codexProfile?: (taskId: string, t: CodexTask) => string | null;
+  /** Looks up what that needs of the person's own Codex settings, before the start. */
+  codexLook?: () => Promise<void>;
   /** Writes Claude Code's settings file; null when there is none. */
   claudeSettings: (o: {
     deny?: string[];
@@ -754,6 +756,7 @@ export function createAgentLaunch(deps: AgentLaunchDeps) {
             .codexSession(folderPaths(cwd), Date.parse(task.createdAt) || 0)
             .catch(() => null)
         : null,
+      def.kind === 'codex' ? deps.codexLook?.() : undefined,
     ]);
     const denyPaths = [...secret.paths, ...inMain.paths];
     return {
