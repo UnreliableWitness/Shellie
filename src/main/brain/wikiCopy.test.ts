@@ -283,7 +283,7 @@ describe('the copy of a wiki in a brain', () => {
         new Date(at.getTime() + hours * 3600_000);
       const refresh = (hours: number, text = 'Text\n') =>
         write([{ ...page('CLAUDE.md'), text }], {}, later(hours));
-      // As it was before: the name was never put right.
+      // A copy that has the name.
       await fs.mkdir(inWiki(), { recursive: true });
       await write([page('Other.md')]);
       await fs.rename(inWiki('Other.md'), inWiki('CLAUDE.md'));

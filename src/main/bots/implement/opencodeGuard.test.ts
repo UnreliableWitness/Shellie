@@ -343,7 +343,12 @@ describe('Shellie’s guard in OpenCode', () => {
     expect(await tries('apply_patch', move)).toContain(OWN);
     for (const args of [{}, { patchText: '*** Rename File: a.ts' }])
       expect(await tries('apply_patch', args)).toContain('cannot be read');
-    for (const f of ['.OpenCode/x/a.js', 'in/opencode.JSON', 'opencode.jsonc'])
+    for (const f of [
+      '.OpenCode/x/a.js',
+      'in/opencode.JSON',
+      'opencode.jsonc',
+      'in/opencode.j\u017fon',
+    ])
       expect(await tries('write', { filePath: f }), f).toContain(OWN);
     for (const f of ['opencode.md', 'src/opencode/a.ts'])
       expect(await tries('write', { filePath: f }), f).toBe('allowed');
@@ -357,6 +362,18 @@ describe('Shellie’s guard in OpenCode', () => {
     ).toContain('outside the folders');
     expect(await tries('glob', { pattern: '../**' })).toContain('inside');
     expect(await tries('glob', { pattern: '**/*.ts' })).toBe('allowed');
+  });
+
+  it('looks at every path that a call names', async () => {
+    const { tries } = await guard();
+    for (const args of [
+      { filePath: 'a.ts', path: '.env' },
+      { filePath: '.env', path: 'a.ts' },
+    ])
+      expect(await tries('grep', args)).toBe(SECRET);
+    expect(await tries('grep', { filePath: 'a.ts', path: 'src' })).toBe(
+      'allowed',
+    );
   });
 
   it('hides what a search found in a secret file, and how much', async () => {

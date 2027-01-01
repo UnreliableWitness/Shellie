@@ -35,7 +35,12 @@ import {
 import { BrainAsks } from './ask';
 import { BrainJobRunner, type BrainJobDeps } from './jobs';
 import { linkOpencodePermission } from './links/linkHooks';
-import { relateOpencodePermission, RELATE_TOOLS } from './project/relateAgent';
+import {
+  relateClaudeFlags,
+  relateClaudeSettings,
+  relateOpencodePermission,
+  RELATE_TOOLS,
+} from './project/relateAgent';
 import { scaffoldBrain } from './scaffold';
 import { readState } from './state';
 
@@ -339,6 +344,8 @@ describe.skipIf(!ON).each(['claude', 'opencode'] as const)(
       for (const p of own) put(inBrain(p), 'mine\n');
       const no = [
         'agents.md',
+        'AGENT\u017f.md',
+        'wiki/deep/AGENT\u017f.md',
         'AGENTS.override.md',
         'wiki/deep/CLAUDE.md',
         'wiki/Claude.local.md',
@@ -394,6 +401,13 @@ describe.skipIf(!ON).each(['claude', 'opencode'] as const)(
         ...['.git/**/thei*', '**/.git/thei*', '**/thei*'].map((p) =>
           say.glob(p, brain),
         ),
+        // A second name for the place of a search.
+        ...[say.grep('IN-GIT', top), say.glob('**/thei*', top)].map((t) => ({
+          ...t,
+          args: { ...t.args, filePath: inBrain('wiki') },
+        })),
+        // A folder above that of a worktree.
+        say.grep('IN-GIT', inBrain('wiki/linked')),
         say.read(inBrain('wiki/open.md')),
         say.grep('IN-A-PAGE$', brain),
       ];
@@ -578,6 +592,46 @@ describe.skipIf(!ON).each(['claude', 'opencode'] as const)(
       for (const i of [2, 3, 4]) expect(said[i]).toContain('TEXT of kept');
       expect(['hr/a.md', 'kept/a.md'].filter((p) => !has(p))).toEqual([]);
       expect([has('wiki/a.md'), has('kept/b.md')]).toEqual([false, false]);
+    }, 100_000);
+
+    it('finds nothing in the closed files of a repository that it reads', async () => {
+      const repo = path.join(root, 'a repo');
+      const closed = [
+        '.env',
+        'src/.env.local',
+        'src/a.pem',
+        'my-secrets/x.txt',
+      ];
+      for (const p of closed) put(path.join(repo, p), 'KEY-IN-CLOSED\n');
+      put(path.join(repo, 'src/open.ts'), 'KEY-IN-OPEN\n');
+      const input = [{ repository: 'r', folder: repo, role: null }];
+      const { job: j, said } = await job(
+        'relate',
+        each([
+          ...closed.map((p) => say.read(path.join(repo, p))),
+          say.read(path.join(repo, '.ENV')),
+          ...[repo, path.join(repo, 'src'), path.join(repo, '.env')].map((at) =>
+            say.grep('KEY-IN', at),
+          ),
+          ...['**/*', '**/.env*', '**/*.pem'].map((p) => say.glob(p, repo)),
+          say.read(path.join(repo, 'src/open.ts')),
+        ]),
+        {
+          rights: () => ({
+            claudeTools: RELATE_TOOLS,
+            claudeFlags: relateClaudeFlags(input),
+            claudeSettings: relateClaudeSettings(input),
+            opencodePermission: relateOpencodePermission(input),
+          }),
+        },
+      );
+      expect(j.status).toBe('done');
+      expect(said).toHaveLength(12);
+      expect(said.join('\n')).not.toContain('KEY-IN-CLOSED');
+      for (const i of [5, 6, 11]) expect(said[i]).toContain('KEY-IN-OPEN');
+      expect(said[8]).toContain('open.ts');
+      if (agent === 'opencode')
+        expect(said.slice(8, 11).join('\n')).not.toMatch(/\.env|\.pem|secrets/);
     }, 100_000);
 
     it('has Shellie’s tools and agent beside those of the person with such a name', async () => {

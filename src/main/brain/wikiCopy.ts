@@ -85,8 +85,8 @@ function plainName(name: string): string {
 }
 
 /**
- * The files for a copy of these, in the same order: a path without the names of `AGENT_NAMES`, and no two alike. All of a
- * copy are to be given at once. A path that is fine stays as it is.
+ * The files for a copy of these, in the same order: a path without the names of `AGENT_NAMES`, and a name that is
+ * changed is like no other. All of a copy are to be given at once. A path that is fine stays as it is.
  */
 export function copyNames(rels: string[]): string[] {
   const out = rels.map((rel) => rel.split('/').map(plainName).join('/'));

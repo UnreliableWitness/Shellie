@@ -7,7 +7,7 @@ import type { runWithInput } from './run';
 
 /**
  * Shellie's own OpenCode plugin for the runs without a person (the builder's has more to look after: `opencodeGuard.ts`).
- * Shellie holds every file that is written to the run's own rules itself, and keeps git's own files from being read.
+ * Shellie holds every file that is written, read or found to the run's own rules itself, and keeps git's own files closed.
  */
 
 type Rules = Record<string, unknown>;
@@ -26,21 +26,27 @@ const SOURCE = String.raw`// Written by Shellie for one run.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-export const ShellieWriteGuard = async ({ directory }) => {
+export const ShellieWriteGuard = async ({ directory, worktree }) => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const o = JSON.parse(fs.readFileSync(path.join(here, 'guard.json'), 'utf8'));
 ${GUARD_PATHS}
   const READERS = ['read', 'grep', 'glob', 'list'];
   const slashes = (p) => p.replace(/\\/g, '/');
   // OpenCode's own matching, in any letter case: the last rule that fits wins.
-  const fits = (text, pattern) =>
-    new RegExp('^' + same(slashes(pattern)).replace(/[.+^$\{}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 's').test(same(slashes(text)));
-  const allows = (kind, text) => {
-    let action;
-    for (const [name, rules] of Object.entries(o.permission))
-      if (fits(kind, name)) for (const [p, a] of Object.entries(typeof rules === 'string' ? { '*': rules } : rules)) if (fits(text, p)) action = a;
-    return action === 'allow';
+  const made = new Map();
+  const fits = (text, pattern, as) => {
+    const all = as(slashes(pattern));
+    if (!made.has(all)) made.set(all, new RegExp('^' + all.replace(/[.+^$\{}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 's'));
+    return made.get(all).test(as(slashes(text)));
   };
+  const ruleFor = (kind, text, as) => {
+    let last = [];
+    for (const [name, rules] of Object.entries(o.permission))
+      if (fits(kind, name, as)) for (const one of Object.entries(typeof rules === 'string' ? { '*': rules } : rules)) if (fits(text, one[0], as)) last = one;
+    return last;
+  };
+  // Also as the disk may take the name: that can only close it.
+  const allows = (kind, text) => [same, alike].every((as) => ruleFor(kind, text, as)[1] === 'allow');
   const base = same(real(directory));
   const mayWrite = (p) => {
     const given = path.resolve(directory, p);
@@ -54,15 +60,23 @@ ${GUARD_PATHS}
       if (f === base || !allows('edit', path.relative(base, f))) no('this file is not yours to change');
     }
   };
-  // Git's settings can hold a sign-in. OpenCode has no rule for the folder that a search starts in.
-  const mayRead = (p) => {
-    const given = path.resolve(directory, p);
-    for (const f of both(given)) {
+  // Git's settings can hold a sign-in.
+  const isGit = (given) =>
+    both(given).some((f) => {
       const names = (within(base, f) ? path.relative(base, f) : f).split(path.sep);
       // Windows leaves a dot or a space at the end out, and a colon starts a part of the same file.
-      if (names.some((n) => (posix ? n : n.replace(/(:|[. ]+$).*/, '')) === '.git')) no('these files are git’s own');
-    }
-  };
+      return names.some((n) => (posix ? n : n.replace(/(:|[. ]+$).*/, '')) === '.git');
+    });
+  // OpenCode names a file that is read from here.
+  const top = worktree ?? directory;
+  const isShut = (given) =>
+    !allows('read', path.relative(top, given)) || !allows('read', path.relative(real(top), real(given)));
+  // A folder outside that is closed by its own rule, and not by the one for all.
+  const isShutOutside = (given) =>
+    both(given).some((f) => !within(base, f) && [same, alike].some((as) => {
+      const [pattern, action] = ruleFor('external_directory', f, as);
+      return action !== 'allow' && /[^*\/]/.test(pattern ?? '');
+    }));
   return {
     config: async (c) => {
       const lists = Object.values(c.agent ?? {}).map((x) => x?.permission?.edit).filter((x) => x?.[o.lock]);
@@ -72,11 +86,21 @@ ${GUARD_PATHS}
     },
     'tool.execute.before': async ({ tool }, { args }) => {
       fresh();
-      if (READERS.includes(tool)) return mayRead(args?.filePath ?? args?.path ?? '.');
+      if (READERS.includes(tool)) {
+        const files = named(args);
+        for (const f of (files.length ? files : ['.']).map((p) => path.resolve(directory, p))) {
+          if (isGit(f)) no('these files are git’s own');
+          if (tool === 'read' && isShut(f)) no('this file is closed');
+        }
+        return;
+      }
       if (!WRITERS.includes(tool)) return;
       const files = PATCHERS.includes(tool) ? patched(args?.patchText) : [args?.filePath ?? args?.path];
       if (!files) no('the patch cannot be read');
       for (const f of files) typeof f === 'string' ? mayWrite(f) : no('the name of the file is missing');
+    },
+    'tool.execute.after': async ({ tool }, out) => {
+      if (['grep', 'glob'].includes(tool)) sift(tool, out, (file) => isGit(file) || isShut(file) || isShutOutside(file));
     },
   };
 };

@@ -5,7 +5,8 @@ A job of a brain, a question to it, a bot and a dream do not read, search or lis
 ## How it works
 
 - Claude Code: `closeGit` in `agents/claudeUnattended.ts` makes the rules; jobs, questions, bots and dreams have them in their settings.
-- OpenCode: Shellie's guard (`agents/opencodeWriteGuard.ts`) looks at where a file is read and where a search starts. It is now in every job and question, also in those that only read.
+- OpenCode: Shellie's guard (`agents/opencodeWriteGuard.ts`) looks at every path that a call names, and takes git's own files out of what a search found. It is now in every job and question, also in those that only read.
+- The guard holds reading to the rules of the run as well: a file that is closed to read is closed in any letter case, and a search does not show it, its text or how many there were. This is for what the person closes and for what Shellie closes, such as the files with secrets in the repositories that a job reads.
 - Codex, and Shellie's own tools on the other agents: `judge` in `agents/folderRules.ts` says no for every run.
 
 ## Verified

@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { opencodeJobConfig } from '../brain/jobTools';
+import { relateOpencodePermission } from '../brain/project/relateAgent';
 import { dreamEnv } from '../dreams/opencodeDream';
 import { isWindows } from '../test-helpers/shell';
 import { loadWriteGuard } from '../test-helpers/writeGuard';
@@ -39,15 +40,17 @@ const patch = (...lines: string[]) => ({
 const move = (to: string, from = 'wiki/a.md') =>
   patch(`*** Update File: ${from}`, `*** Move to: ${to}`, '@@', '-a', '+b');
 
-type Tries = Awaited<ReturnType<typeof loadWriteGuard>>['tries'];
+type Loaded = Awaited<ReturnType<typeof loadWriteGuard>>;
+type Tries = Loaded['tries'];
 /** `use` in a run with this environment, as the guard's own plugin sees it. */
 async function inRun<T>(
   env: Record<string, string>,
-  use: (tries: Tries) => Promise<T>,
+  use: (tries: Tries, found: Loaded['found']) => Promise<T>,
 ): Promise<T> {
   let got: T | undefined;
   await guardedRun((async (cmd) => {
-    got = await use((await loadWriteGuard(cmd.env!, dir)).tries);
+    const { tries, found } = await loadWriteGuard(cmd.env!, dir);
+    got = await use(tries, found);
     return '';
   }) as Run)(
     { command: 'opencode', args: [] },
@@ -121,7 +124,12 @@ describe('the guard for what an OpenCode run writes', () => {
             own,
           ]);
           for (const tool of ['grep', 'glob', 'list'])
-            expect([at, await tries(tool, { path: at })]).toEqual([at, own]);
+            for (const args of [
+              { path: at },
+              { filePath: 'wiki', path: at },
+              { filePath: at, path: 'wiki' },
+            ])
+              expect([args, await tries(tool, args)]).toEqual([args, own]);
         }
         for (const at of ['.gitignore', 'wiki/git.md', 'in', '.'])
           expect(await tries('read', { filePath: at })).toBe('allowed');
@@ -141,6 +149,139 @@ describe('the guard for what an OpenCode run writes', () => {
       for (const to of ['Sources/x.md', 'wiki/WAY-x.md', '.OpenCode/x'])
         expect(await tries('apply_patch', move(to))).toBe(CLOSED);
     }));
+
+  it('knows a closed name in look-alike letters', () =>
+    inRun(job(), async (tries) => {
+      for (const filePath of [
+        'AGENT\u017f.md',
+        'wiki/AGENT\u017f.md',
+        'wiki/deep/agent\u017f.md',
+        'wiki/AGENTS\u200d.md',
+        '\u017fources/x.md',
+      ])
+        expect([filePath, await tries('write', { filePath })]).toEqual([
+          filePath,
+          CLOSED,
+        ]);
+      expect(await tries('write', { filePath: 'wiki/stra\u00dfe.md' })).toBe(
+        'allowed',
+      );
+    }));
+
+  it('takes no folder for its own by a look-alike name', async () => {
+    dir = path.join(root, 'stra\u00dfe');
+    fs.mkdirSync(dir);
+    await inRun(job(), async (tries) => {
+      expect(await tries('write', { filePath: 'wiki/a.md' })).toBe('allowed');
+      // A Mac can take both for one folder.
+      const other = path.join(root, 'strasse');
+      expect(
+        await tries('write', { filePath: path.join(other, 'wiki', 'a.md') }),
+      ).toBe(fs.existsSync(other) ? 'allowed' : OUTSIDE);
+    });
+  });
+
+  describe('what the run may not read', () => {
+    const relate = (person = {}) => ({
+      OPENCODE_CONFIG_CONTENT: JSON.stringify(
+        opencodeJobConfig(
+          null,
+          relateOpencodePermission([
+            { repository: 'r', folder: path.join(root, 'else'), role: null },
+          ]),
+          person,
+        ),
+      ),
+    });
+    const shut = 'Shellie does not allow this: this file is closed';
+    const grep = (...files: string[]) =>
+      `Found ${files.length} matches\n${files.map((f) => `${f}:\n  Line 1: TEXT of ${f}:\n  Line 2: b`).join('\n\n')}`;
+
+    it('is not read under a name in another case', () =>
+      inRun(relate(), async (tries) => {
+        for (const f of ['.ENV', '../else/.Env.local', '../else/A.PEM'])
+          expect([f, await tries('read', { filePath: f })]).toEqual([f, shut]);
+        for (const f of ['wiki/a.md', '../else/a.ts', '.', '../else'])
+          expect([f, await tries('read', { filePath: f })]).toEqual([
+            f,
+            'allowed',
+          ]);
+      }));
+
+    it('is not in what a search found, and neither is how much', () =>
+      inRun(
+        relate({
+          every: {
+            read: { 'hr/**': 'deny' },
+            external_directory: {
+              [`${path.join(root, 'else', 'pay').replaceAll('\\', '/')}/**`]:
+                'deny',
+            },
+          },
+        }),
+        async (_, found) => {
+          const at = (p: string) => path.join(root, ...p.split('/'));
+          const open = [at('else/a.ts'), at('here/wiki/a.md')];
+          const closed = [
+            'else/.env',
+            'else/src/.ENV.local',
+            'else/a.pem',
+            'else/my-secrets/x.txt',
+            'else/pay/a.md',
+            'else/.git',
+            'here/wiki/.git',
+            'here/hr/a.md',
+          ].map(at);
+          const all = [closed[0]!, open[0]!, ...closed.slice(1), open[1]!];
+          const [a, b] = open as [string, string];
+          const said = await found('grep', grep(...all));
+          expect(said.output).toBe(
+            grep(a, b).replace(/^Found \d+ matches\n/, ''),
+          );
+          expect(said.metadata).toEqual({ matches: 0, count: 0 });
+          expect((await found('glob', all.join('\n'))).output).toBe(
+            open.join('\n'),
+          );
+          for (const [tool, text] of [
+            ['grep', grep(...closed)],
+            ['glob', closed.join('\n')],
+          ] as const)
+            expect((await found(tool, text)).output).toBe('No files found');
+        },
+      ));
+
+    it('leaves another answer as it is', () =>
+      inRun(relate(), async (_, found) => {
+        const a = path.join(root, 'else', 'a.ts');
+        for (const [tool, text] of [
+          ['grep', grep(a)],
+          [
+            'glob',
+            `${a}\n\n(Results are truncated: showing first 100 results.)`,
+          ],
+          ['glob', 'No files found'],
+          ['grep', 'No files found'],
+          ['read', `${path.join(root, 'else', '.env')}:`],
+        ] as const) {
+          const said = await found(tool, text);
+          expect(said.output).toBe(text);
+          expect(said.metadata.matches).toBe(9);
+        }
+      }));
+
+    it('holds for a dream and a bot too', () =>
+      inRun(
+        dream({ person: { every: { read: { 'hr/**': 'deny' } } } }),
+        async (tries, found) => {
+          expect(await tries('read', { filePath: 'HR/a.md' })).toBe(shut);
+          expect(await tries('read', { filePath: '../data/a' })).toBe(
+            'allowed',
+          );
+          const at = path.join(dir, 'hr', 'a.md');
+          expect((await found('glob', at)).output).toBe('No files found');
+        },
+      ));
+  });
 
   it('follows links, and does not change one in a closed folder', async () => {
     const link = (to: string, at: string) =>
