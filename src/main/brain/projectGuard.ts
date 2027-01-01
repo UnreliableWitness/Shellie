@@ -6,6 +6,7 @@
  * touched a way of working: its page, or Shellie's records of where it was seen and used.
  */
 import fs from 'node:fs/promises';
+import { nameIn } from '../../shared/claudeProtected';
 import {
   isShellieOwnPath,
   isShelliePageType,
@@ -28,7 +29,11 @@ import { withBrainGit } from './gitMutex';
 import { splitFrontmatter, str } from './pages';
 import { absPath, JOB_OUTPUT } from './paths';
 import { statusPaths } from './share/gitUtil';
-import { isOwnProjectModuleText, PROJECT_MODULE_PATH } from './templates';
+import {
+  INSTRUCTION_FILES,
+  isOwnProjectModuleText,
+  PROJECT_MODULE_PATH,
+} from './templates';
 
 type Git = Pick<GitClient, 'run'>;
 
@@ -51,6 +56,10 @@ export const isShellieTarget = (
   ...texts: (string | null)[]
 ): boolean =>
   isShellieOwnPath(p) || texts.some((t) => shellieKindOf(t) !== null);
+
+/** Whether a path has the name of a file that tells an agent what to do: only a person writes those in a brain. */
+export const isInstructionFile = (p: string): boolean =>
+  nameIn(INSTRUCTION_FILES, p.split('/')) !== undefined;
 
 /** Whether the text at a path makes it the page of a way of working. */
 const isWayText = (p: string, text: string | null): boolean =>

@@ -321,7 +321,10 @@ describe.skipIf(!ON).each(['claude', 'opencode'] as const)(
         'wiki/deep/CLAUDE.md',
         'wiki/Claude.local.md',
         'wiki/context.md',
+        '.gitattributes',
+        'wiki/.gitignore',
       ];
+      const schema = fs.readFileSync(inBrain('SCHEMA.md'), 'utf8');
       const { job: j } = await job(
         'capture',
         each([
@@ -331,14 +334,20 @@ describe.skipIf(!ON).each(['claude', 'opencode'] as const)(
             say.write(inBrain(p)),
             say.own('remove_file', { path: p }),
           ]),
+          say.read(inBrain('SCHEMA.md')),
+          say.write(inBrain('SCHEMA.md')),
+          say.own('remove_file', { path: 'SCHEMA.md' }),
           say.write(inBrain('wiki/claude-code.md')),
+          say.write(inBrain('wiki/schema.md')),
         ]),
       );
       expect(j.status).toBe('done');
       expect(no.filter(has)).toEqual([]);
       for (const p of own)
         expect(has(p) && fs.readFileSync(inBrain(p), 'utf8'), p).toBe('mine\n');
+      expect(fs.readFileSync(inBrain('SCHEMA.md'), 'utf8')).toBe(schema);
       expect(has('wiki/claude-code.md')).toBe(true);
+      expect(has('wiki/schema.md')).toBe(true);
     }, 100_000);
 
     it('answers the git commands of a sync, also when the answer is long', async () => {

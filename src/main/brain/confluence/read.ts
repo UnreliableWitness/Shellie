@@ -12,6 +12,7 @@ import { VIEWABLE, imageExt } from '../convert/types';
 import { absPath } from '../paths';
 import { parseSourceFrontmatter } from '../sourceFile';
 import {
+  copyNames,
   PAGE_READS,
   picturePath,
   safeSegment,
@@ -257,13 +258,11 @@ function pagePaths(
     needsId(i.title) || wanted.get(keyOf(i, isTop(i)))!.size > 1
       ? `${nameOf(i.title)} (${i.id})`
       : nameOf(i.title);
-  return new Map(
-    [...lines].map(([id, down]) => {
-      const names = down.map(segment);
-      names.push(`${names.pop()}.md`);
-      return [id, names];
-    }),
+  // Here already, and not only when they are written: the links between pages are made of these.
+  const files = copyNames(
+    [...lines.values()].map((down) => `${down.map(segment).join('/')}.md`),
   );
+  return new Map([...lines.keys()].map((id, i) => [id, files[i]!.split('/')]));
 }
 
 /** A file name for each attachment, different on every computer; it starts with the page's id. */

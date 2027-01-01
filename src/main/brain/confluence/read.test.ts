@@ -251,6 +251,26 @@ describe('readConfluence', () => {
     );
   });
 
+  it('gives a page another name than an agent’s own, and links it by that', async () => {
+    const { read } = make({
+      pages: [
+        p('10', 'CLAUDE'),
+        p('11', 'Child', '10', link('CLAUDE')),
+        p('12', 'agents', undefined, link('Child')),
+      ],
+    });
+    const r = await read();
+    expect(paths(r)).toEqual([
+      'CLAUDE.page.md',
+      'CLAUDE/Child.md',
+      'agents.page.md',
+    ]);
+    const text = (i: number) => r.pages[i]!.text;
+    expect(text(1)).toContain('](../CLAUDE.page.md)');
+    expect(text(2)).toContain('](CLAUDE/Child.md)');
+    expect(r.pages.map((x) => x.title)).toEqual(['CLAUDE', 'Child', 'agents']);
+  });
+
   it('writes links that survive # and % in a name', async () => {
     const r = await make({
       pages: [

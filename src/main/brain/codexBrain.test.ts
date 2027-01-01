@@ -26,7 +26,13 @@ import {
 import { brainJobReason } from './jobReason';
 import type { RelateInput } from './project/relateAgent';
 import { SECRET_PATHS } from './project/secretPaths';
-import { brainOpencodePermission, SKILLS, templateFiles } from './templates';
+import { PAGE_NAMES } from './skillText';
+import {
+  brainOpencodePermission,
+  JOB_ONLY_READS,
+  SKILLS,
+  templateFiles,
+} from './templates';
 
 /** A path that a pattern fits. */
 const example = (pattern: string) =>
@@ -64,7 +70,7 @@ describe('what a job may touch in a brain', () => {
       brainCodexRules(dir)
         .closed!.flatMap((c) => c.write ?? [])
         .sort(),
-    ).toEqual(closed);
+    ).toEqual([...closed, ...JOB_ONLY_READS].sort());
     for (const p of closed)
       expect(await ok('write', example(p)), p).toBe(false);
   });
@@ -90,6 +96,25 @@ describe('what a job may touch in a brain', () => {
     }
     for (const p of ['wiki/claude-code.md', 'wiki/our-agents.md'])
       expect(await may('write', p), p).toBe(true);
+  });
+
+  it('leaves the schema and the files of git as they are', async () => {
+    const may = async (use: 'read' | 'write' | 'remove', p: string) =>
+      (await judge(brainCodexRules(dir), use, path.join(dir, p))).ok;
+    for (const p of [
+      'SCHEMA.md',
+      'schema.md',
+      '.gitattributes',
+      'wiki/.gitattributes',
+      '.gitignore',
+      'reads/a/.GitIgnore',
+    ]) {
+      expect(await may('read', p), p).toBe(true);
+      expect(await may('write', p), p).toBe(false);
+      expect(await may('remove', p), p).toBe(false);
+    }
+    // A page may be about a schema.
+    expect(await may('write', 'wiki/schema.md')).toBe(true);
   });
 
   /**
@@ -250,6 +275,7 @@ describe('what Codex is asked', () => {
       expect(has('read_file'), kind).toBe(!isBare);
       for (const tool of ['write_file', 'edit_file', 'remove_file', 'git_read'])
         expect(has(tool), `${kind} ${tool}`).toBe(!isReading);
+      expect(said.includes(PAGE_NAMES), kind).toBe(!isReading);
     }
   });
 });

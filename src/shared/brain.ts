@@ -926,6 +926,10 @@ export const SHELLIE_PAGES_REFUSAL =
 export const WAYS_REFUSAL =
   'Ways of working are changed on the Ways of working tab.';
 
+/** What Shellie answers when a bot or a dream would change or add a page with the name of a file that tells an agent what to do. */
+export const PAGE_NAME_REFUSAL =
+  'A page cannot be named claude, agents or context. Use a longer name, such as claude-code.';
+
 /** Page types by file name (Shellie's own kinds by `type:`), in the order the front page shows them. */
 export const BRAIN_PAGE_TYPES = [
   'shellieProject',

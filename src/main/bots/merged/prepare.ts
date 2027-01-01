@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { WIKI_LIMITS } from '../../../shared/botWiki';
+import { copyNames } from '../../brain/wikiCopy';
 import type { BotWikiPage } from '../../../shared/botTracker';
 
 /** A page as the run read it: what a change is checked against, and the ETag its save names. */
@@ -59,13 +60,14 @@ export async function placeWiki(
   }
   const rows: string[] = [];
   let cut = 0;
-  for (const p of paths) {
+  const files = copyNames(paths.map(wikiFile));
+  for (const [i, p] of paths.entries()) {
     const page = pages.get(p);
     if (!page) {
       rows.push(`- \`${p}\` (not laid down)`);
       continue;
     }
-    const file = wikiFile(p);
+    const file = files[i]!;
     const long = page.content.length > WIKI_LIMITS.pageChars;
     if (long) cut += 1;
     await fsp.mkdir(path.dirname(path.join(dir, file)), { recursive: true });

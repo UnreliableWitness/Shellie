@@ -1057,6 +1057,8 @@ describe('jobs on the brain agent', () => {
       'AGENTS.md',
       'AGENTS.override.md',
       'CONTEXT.md',
+      '.gitattributes',
+      '.gitignore',
     ];
     let settings = '';
     run = async (cmd) => {
@@ -1089,6 +1091,9 @@ describe('jobs on the brain agent', () => {
       'wiki/a/AGENTS.md',
       'AGENTS.override.md',
       'reads/CONTEXT.md',
+      'SCHEMA.md',
+      'wiki/.gitattributes',
+      '.gitignore',
     ])
       expect(decide({ edit }, 'edit', p), p).toBe('deny');
     // Each refused write puts all of them in the conversation.
@@ -1099,6 +1104,7 @@ describe('jobs on the brain agent', () => {
       'wiki/claude-code.md',
       'wiki/our-agents.md',
       'wiki/system-context.md',
+      'wiki/SCHEMA.md',
     ])
       expect(decide({ edit }, 'edit', p), p).toBe('allow');
   });

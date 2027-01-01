@@ -9,8 +9,18 @@ import { BotCallFailed } from '../bots/opencodeBot';
 import type { Platform } from '../platform/Platform';
 import type { RelateInput } from './project/relateAgent';
 import { SECRET_PATHS } from './project/secretPaths';
-import { argumentOf, insteadOfCommands, skillText } from './skillText';
-import { JOB_CLOSED, JOB_NEVER_WRITES, SKILLS } from './templates';
+import {
+  argumentOf,
+  insteadOfCommands,
+  PAGE_NAMES,
+  skillText,
+} from './skillText';
+import {
+  JOB_CLOSED,
+  JOB_NEVER_WRITES,
+  JOB_ONLY_READS,
+  SKILLS,
+} from './templates';
 
 /**
  * What a job may touch in the brain at `dir`: all of it to read, and to write and remove what Shellie does not keep to
@@ -21,7 +31,7 @@ export const brainCodexRules = (dir: string): FolderRules => ({
   read: [dir],
   write: [dir],
   neverWrite: JOB_NEVER_WRITES,
-  closed: [{ folder: dir, write: JOB_CLOSED }],
+  closed: [{ folder: dir, write: [...JOB_CLOSED, ...JOB_ONLY_READS] }],
   canRemove: true,
 });
 
@@ -95,6 +105,7 @@ function toolNote(kind: Kind): string {
             git: named('git_read'),
             remove: named('remove_file'),
           }),
+          PAGE_NAMES,
         ]
       : []),
   ].join(' ');

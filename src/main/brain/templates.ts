@@ -954,9 +954,15 @@ export const INSTRUCTION_FILES = [
 ];
 
 /**
+ * More that no job changes, from the brain's folder: how a brain is kept is for Shellie and a person to say. Not in the
+ * brain's own settings, as those are for a person's terminal.
+ */
+export const JOB_ONLY_READS = ['SCHEMA.md'];
+
+/**
  * Names that no job changes at any depth: files that start a program by themselves, say what an agent may do or tell it
- * what to do. A job on one agent leaves those of the others alone too, as a brain can change its agent. They are not in
- * the brain's own settings: those are for a person's terminal.
+ * what to do, and what git is told of files. A job on one agent leaves those of the others alone too, as a brain can
+ * change its agent. They are not in the brain's own settings: those are for a person's terminal.
  */
 export const JOB_NEVER_WRITES = [
   ...CLAUDE_PROTECTED,
@@ -966,6 +972,8 @@ export const JOB_NEVER_WRITES = [
   '.opencode',
   '.codex',
   '.agents',
+  '.gitattributes',
+  '.gitignore',
 ];
 
 /** Claude Code's rules in a brain, for a person's terminal; `deny` closes what only Shellie writes. */

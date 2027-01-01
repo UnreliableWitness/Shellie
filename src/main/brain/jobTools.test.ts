@@ -7,6 +7,7 @@ import { claudeEvent, opencodeStep } from '../ask/steps';
 import { AGENT } from '../agents/opencodeUnattended';
 import { git } from '../test-helpers/gitRepo';
 import { shimSafePrompt } from '../platform/windows';
+import { rulePaths } from '../agents/claudeOutput';
 import {
   claudeJobSettings,
   jobNote,
@@ -187,9 +188,25 @@ describe('the tools of a job', () => {
     expect(pastProxy({ NO_PROXY: '*' }).no_proxy).toBe('*');
   });
 
+  it('come with word of what a page cannot be named', () => {
+    for (const agent of ['claude', 'opencode'] as const)
+      expect(jobNote(agent)).toContain(
+        'A page cannot be named claude, agents or context: use a longer name, such as claude-code.',
+      );
+  });
+
   it('are told of in words that reach the agent whole on Windows too', () => {
     for (const agent of ['claude', 'opencode'] as const)
       expect(shimSafePrompt(jobNote(agent))).toBe(jobNote(agent));
+  });
+
+  it('come with settings that close the schema of the brain, and no page of that name', async () => {
+    const { permissions } = (await claudeJobSettings(brain)) as {
+      permissions: { deny: string[] };
+    };
+    expect(permissions.deny.filter((d) => d.includes('SCHEMA.md'))).toEqual(
+      rulePaths(brain).map((d) => `Edit(${d}/SCHEMA.md)`),
+    );
   });
 
   it('come with settings that start nothing a skill holds', async () => {
