@@ -17,10 +17,11 @@ several repositories of one owner, and its brain says which.
 - **Your own project can give way to the team's.** Its tasks, hours and costs stay, its brain is archived and can be restored.
 - **Set up** makes the project and its brain and downloads the repositories with what is needed on this computer beside it: Git,
   a coding agent of your choice, a name for commits, and your yes to the commands of each repository. It asks only what it cannot
-  find out. You can leave; it goes on, and My work and "Needs you" say what waits.
+  find out. You can leave half way: My work and the project's Home then say that it is not finished and lead back to it.
 - **Ready** offers three open issues to start with.
 - **Adding a repository later** to a GitHub project starts from the same list.
-- **One sign-in.** The GitHub sign-in made while choosing, looking or opening a link is used for the join and for its project.
+- **One sign-in.** The GitHub sign-in made while choosing, looking or opening a link is used for the join and for its project, and
+  is still there after Back.
 - A GitHub project made by an earlier version is a project with one repository. Nothing has to be moved.
 
 ## How it works
@@ -31,8 +32,9 @@ several repositories of one owner, and its brain says which.
 - `src/shared/addProject.ts` holds the shapes of `addProject:*`; the pages are in `src/renderer/components/addProject/`, the drawing
   in `components/projectMap/`.
 - `src/main/brain/share/heldSignIn.ts`: a join uses the sign-in stored for brains, else the one just made. That one is stored,
-  encrypted, only once a brain that signs in with it is joined. Leaving the join drops it. It never goes to the window or to
-  Azure DevOps.
+  encrypted, only once a brain that signs in with it is joined. Until then it is in memory, and a page that does not add a
+  project drops it (`keepsSignIn`). It never goes to the window or to Azure DevOps.
+- `onboarding.setUpLeft` in the settings holds the projects whose Set up was left half way.
 
 ## Verified
 
@@ -42,6 +44,7 @@ several repositories of one owner, and its brain says which.
   an agent, an install that works and one that fails (pretend installs); a slow and a broken download; sharing, and joining from the
   second repository, from a link and from "Find my team's project"; an own project with a task that gives way, and its brain
   restored; adding a repository; a project with the data of v1.254.0 opened, shared and joined.
+- A fresh reader used the app as three people. What stopped or confused them most was fixed and walked again.
 
 ## Known gaps
 
