@@ -96,25 +96,25 @@ type BrainTerminalDeps = {
     whyNot: () => Promise<string | null>;
     /** The session a person last used in the brain folder since `since`. */
     session: (brain: Brain, since: number) => Promise<string | null>;
-    /** Whether Codex has this session and a person can go on with it: never one of a job or a question. */
-    isConversation: (id: string) => Promise<boolean>;
+    /**
+     * Whether Codex has this session of the brain and a person can go on with it: never one of a job or a question.
+     * Null when that cannot be read now.
+     */
+    isConversation: (brain: Brain, id: string) => Promise<boolean | null>;
     /** Writes the brain's settings file for Codex and gives its name. */
     profile: (brain: Brain) => Promise<string>;
   };
   now?: () => number;
-  /** Between a message typed into a running terminal and its Enter (`SUBMIT_DELAY_MS`). */
+  /** Between a message typed into a running terminal and its Enter (default 50 ms). */
   wait?: (ms: number) => Promise<void>;
 };
 
-/**
- * How long a typed message settles in the agent's input box before Enter submits it. Codex takes an Enter right after
- * a text for a new line of a paste (0.180.0: after 50 ms it is not sent, after 300 ms it is).
- */
-const SUBMIT_DELAY_MS: Record<BrainAgent, number> = {
-  claude: 50,
-  opencode: 50,
-  codex: 300,
-};
+/** How long a typed message settles in the agent's input box before Enter submits it. */
+const SUBMIT_DELAY_MS = 50;
+
+/** Codex can have a menu of its own open without saying so, and what is typed there chooses. */
+const NO_TYPING_IN_CODEX =
+  'This brain’s terminal is open on Codex, and Shellie does not type in it. Type it there yourself.';
 
 const NO_CODEX_SETTINGS =
   'Shellie could not write the settings of this terminal for Codex, so it did not start.';
@@ -133,14 +133,14 @@ export function createBrainTerminals(d: BrainTerminalDeps) {
       {
         name: string;
         latest: (brain: Brain, since: number) => Promise<string | null>;
-        exists: (id: string) => Promise<boolean | null>;
+        exists: (brain: Brain, id: string) => Promise<boolean | null>;
       }
     >
   > = {
     opencode: {
       name: 'OpenCode',
       latest: async (brain, since) => d.opencodeSession(brain, since),
-      exists: async (id) => d.opencodeSessionExists(id),
+      exists: async (_brain, id) => d.opencodeSessionExists(id),
     },
     codex: {
       name: 'Codex',
@@ -172,12 +172,15 @@ export function createBrainTerminals(d: BrainTerminalDeps) {
   };
 
   /** A session its agent no longer has is not resumed: a new session, looked up after this spawn time. */
-  const unlessGone = async (def: TerminalDef): Promise<TerminalDef> => {
+  const unlessGone = async (
+    brain: Brain,
+    def: TerminalDef,
+  ): Promise<TerminalDef> => {
     const sessions = SESSIONS[def.kind];
     if (!sessions || !def.sessionId) return def;
     let exists: boolean | null = null;
     try {
-      exists = await sessions.exists(def.sessionId);
+      exists = await sessions.exists(brain, def.sessionId);
     } catch (e) {
       console.error(`[brain] could not read ${sessions.name} sessions`, e);
     }
@@ -281,7 +284,8 @@ export function createBrainTerminals(d: BrainTerminalDeps) {
     // On Codex a job's session, or another agent's, is none to go on with: the terminal keeps its own.
     const asked =
       resumeSession &&
-      (on !== 'codex' || (await d.codex.isConversation(resumeSession)))
+      (on !== 'codex' ||
+        (await d.codex.isConversation(brain, resumeSession)) === true)
         ? resumeSession
         : null;
     // Continue names its session: nothing to look up.
@@ -293,9 +297,10 @@ export function createBrainTerminals(d: BrainTerminalDeps) {
       !otherSession
     ) {
       if (prompt) {
+        if (on === 'codex') throw new Error(NO_TYPING_IN_CODEX);
         // xterm's Enter is \r; typed on its own after the text so the agent submits it rather than adding a line.
         d.terminals.write(stored.id, prompt);
-        await wait(SUBMIT_DELAY_MS[on]);
+        await wait(SUBMIT_DELAY_MS);
         d.terminals.write(stored.id, '\r');
       }
       return stored;
@@ -305,7 +310,7 @@ export function createBrainTerminals(d: BrainTerminalDeps) {
     // A new session: its id is looked up after this spawn time on a later open.
     const lookedUp = async (): Promise<TerminalDef> =>
       sessionId
-        ? unlessGone({ ...stored, sessionId })
+        ? unlessGone(brain, { ...stored, sessionId })
         : { ...stored, spawnedAt: now() };
     const withSession: Record<BrainAgent, () => Promise<TerminalDef>> = {
       claude: async () => ({ ...stored, sessionId: sessionId || randomUUID() }),
@@ -344,7 +349,7 @@ export function createBrainTerminals(d: BrainTerminalDeps) {
       const on = agentOf(brain.terminal);
       await checkAgent(on);
       const found = await withFoundSession(brain, brain.terminal);
-      const def = await unlessGone(found);
+      const def = await unlessGone(brain, found);
       const started = await START[on](brain, def, true);
       if (def !== found) await d.brains.patch(brain.id, { terminal: def });
       if (d.terminals.has(terminalId)) await d.terminals.kill(terminalId);

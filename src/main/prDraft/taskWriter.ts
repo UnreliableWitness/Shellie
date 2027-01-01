@@ -53,11 +53,6 @@ type TaskWriterDeps = {
   tabActivity: () => Pick<TabActivity, 'view' | 'onState'> | undefined;
   opencodeLatestSession?: OpenCodeAsk['latestSession'];
   opencodeTurnsSince?: OpenCodeAsk['turnsSince'];
-  /** The Codex session last used in one of these folders since then, and when that was. */
-  codexSession?: (
-    folders: readonly string[],
-    since: number,
-  ) => Promise<{ id: string; updatedAt: number } | null>;
   /** False once detection said Claude Code is missing; undefined before it ran. */
   claudeFound: () => boolean | undefined;
   runAgent: (
@@ -83,15 +78,11 @@ type TaskWriterDeps = {
   sessionFile: (sessionId: string) => string | null;
 };
 
-type AgentTab<Kind extends TabCandidate['kind']> = TabCandidate & {
-  kind: Kind;
+type AgentTab = TabCandidate & {
   cwd: string;
   transcript: string | null;
   opencodeSession: string | null;
 };
-
-/** The agents whose tab is asked for a pull request text. */
-const PR_TABS = ['claude', 'opencode'] as const;
 
 /** Who writes a task's pull request text: its own agent tab when one can be asked (`pick`), else a run without one (`headless`). */
 export function createTaskWriter(d: TaskWriterDeps) {
@@ -229,27 +220,24 @@ export function createTaskWriter(d: TaskWriterDeps) {
 
   let prRequestCount = 0;
   /**
-   * The task's tabs of these agents that run and are not paused, each with its folder, its session and when its agent
-   * last answered: what picking a tab to type into starts from (the PR draft, a brain's answer). None without tab
-   * activity (tests).
+   * The task's Claude Code and OpenCode tabs that run and are not paused, each with its folder, its session and when
+   * its agent last answered: what picking a tab to type into starts from (the PR draft, a brain's answer). None
+   * without tab activity (tests).
    */
-  const agentTabs = async <Kind extends TabCandidate['kind']>(
-    task: Task,
-    kinds: readonly Kind[],
-  ): Promise<AgentTab<Kind>[]> => {
+  const agentTabs = async (task: Task): Promise<AgentTab[]> => {
     const activity = d.tabActivity();
     if (!activity) return [];
     const since = Date.parse(task.createdAt) || 0;
     // The cheap checks first: only a tab that runs and is not paused has its session read, all at once.
     const tabs = task.terminals.filter(
       (def) =>
-        (kinds as readonly string[]).includes(def.kind) &&
+        (def.kind === 'claude' || def.kind === 'opencode') &&
         d.terminals.isRunning(def.id) &&
         !d.paused(def.id),
     );
     return Promise.all(
-      tabs.map(async (def): Promise<AgentTab<Kind>> => {
-        const kind = def.kind as Kind;
+      tabs.map(async (def): Promise<AgentTab> => {
+        const kind = def.kind as 'claude' | 'opencode';
         const cwd = workspaceById(
           task,
           def.workspaceId ?? HOME_ID,
@@ -277,13 +265,11 @@ export function createTaskWriter(d: TaskWriterDeps) {
           };
         }
         const latest =
-          (await (kind === 'codex'
-            ? d.codexSession?.(folderPaths(cwd), since)
-            : d.opencodeLatestSession?.(folderPaths(cwd), since))) ?? null;
+          (await d.opencodeLatestSession?.(folderPaths(cwd), since)) ?? null;
         return {
           ...base,
           transcript: null,
-          opencodeSession: kind === 'opencode' ? (latest?.id ?? null) : null,
+          opencodeSession: latest?.id ?? null,
           lastAgentTurnAt: latest?.updatedAt ?? null,
         };
       }),
@@ -303,8 +289,8 @@ export function createTaskWriter(d: TaskWriterDeps) {
     if (!activity) return { reason: 'no-tab' };
     const prWs = workspaceById(task, workspaceId);
     const since = Date.parse(task.createdAt) || 0;
-    type Found = AgentTab<(typeof PR_TABS)[number]>;
-    const found = await agentTabs(task, PR_TABS);
+    type Found = AgentTab;
+    const found = await agentTabs(task);
     const picked = pickTab(found, Date.now());
     if ('reason' in picked) return picked;
     const tab = picked.tab as Found;

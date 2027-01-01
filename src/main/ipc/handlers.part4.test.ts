@@ -340,34 +340,23 @@ describe('handlers: finish with a pull request', () => {
     ).toBe(false);
   });
 
-  it('types an answer in a Codex tab', async () => {
+  it('types no answer in a Codex tab, where a menu of its own would take it for a choice', async () => {
     const hx = await prHarness();
     await hx.store.update((st) => {
-      for (const [id, kind] of [
-        ['c1', 'claude'],
-        ['x1', 'codex'],
-      ] as const)
-        st.tasks[0].terminals.push({ id, kind, label: id });
+      st.tasks[0].terminals.push({ id: 'x1', kind: 'codex', label: 'x1' });
     });
-    const asked: string[][] = [];
-    hx.services.codexSession = async (folders) => {
-      asked.push([...folders]);
-      return { id: 'cx', updatedAt: Date.now() };
-    };
-    const typed: string[] = [];
     hx.services.tabActivity = {
-      view: () => ({ state: 'idle', typed: false, quietFor: 60_000 }),
+      view: () => ({ state: 'done', typed: false, quietFor: 60_000 }),
       onState: () => () => undefined,
     };
     hx.services.terminals.isRunning = () => true;
-    hx.services.terminals.write = (id: string) => void typed.push(id);
+    const write = vi.fn();
+    hx.services.terminals.write = write;
     expect(await hx.h['brain:sendAnswer'](hx.t.id, 'Q', 'A')).toEqual({
-      ok: true,
-      terminalId: 'x1',
+      ok: false,
+      reason: 'none',
     });
-    expect(typed).toEqual(['x1']);
-    expect(asked).toHaveLength(1);
-    expect(asked[0]).toContain(hx.t.worktreePath);
+    expect(write).not.toHaveBeenCalled();
   });
 
   describe('prDrafts:write (headless)', () => {
@@ -388,7 +377,7 @@ describe('handlers: finish with a pull request', () => {
         view: () => ({ state: 'idle', typed: false, quietFor: 60_000 }),
         onState: () => () => undefined,
       };
-      const session = vi.fn(async () => ({ id: 'cx', updatedAt: Date.now() }));
+      const session = vi.fn(async () => 'cx');
       hx.services.codexSession = session;
       hx.services.terminals.isRunning = () => true;
       const write = vi.fn();

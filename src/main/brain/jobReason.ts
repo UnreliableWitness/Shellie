@@ -22,12 +22,13 @@ export const NOT_SIGNED_IN =
 export const OUT_OF_USAGE =
   /usage limit|rate limit|rate_limit|(session|weekly|5-hour|daily|opus|sonnet) limit reached|hit your ((?!context)[\w'-]+ ){0,3}limit|out of (extra )?usage|"api_error_status":\s*429/i;
 /**
- * How Codex begins when a plan, its credits or its spend cap are used up (0.180.0, `codex-rs/protocol/src/error.rs`).
+ * How Codex begins when a plan, its credits or a spend limit are used up, or a rate limit outlasts its retries
+ * (0.180.0, `codex-rs/protocol/src/error.rs` and `codex-rs/codex-api/src/api_bridge.rs`).
  * Another model may still have room, so each is a limit. Only the beginning counts: the rest can quote what a server
  * said of something else.
  */
 export const CODEX_USED_UP =
-  /^(you['’]ve hit your usage limit\b|exceeded retry limit, last status: 429\b|your workspace is out of credits|you hit your spend cap|quota exceeded\b)/i;
+  /^(you['’]ve hit your usage limit\b|exceeded retry limit, last status: 429\b|your workspace is out of credits|you hit your spend cap|quota exceeded\b|your api (key|project|organization) has reached its spend limit|you['’]ve reached your spend limit\b|rate limit exceeded: )/i;
 /**
  * Shellie's own sentence for an agent program that is not there (`runWithInput`, `opencodeFailure`), or for a Codex
  * that cannot work without a person (`whyNoCodex`).

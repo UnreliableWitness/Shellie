@@ -221,21 +221,26 @@ async function list(
   dir: string,
   into: Map<string, Listed>,
   only?: string,
+  failed?: (e: unknown) => void,
 ): Promise<void> {
   const entries = await fs
     .readdir(dir, { withFileTypes: true })
-    .catch(() => []);
+    .catch((e: unknown) => {
+      failed?.(e);
+      return [];
+    });
   for (const e of entries) {
     const file = path.join(dir, e.name);
-    if (e.isDirectory()) await list(file, into, only);
+    if (e.isDirectory()) await list(file, into, only, failed);
     const name = /^(.+\.jsonl)(\.zst)?$/.exec(e.name);
     if (!e.isFile() || !name || (name[2] && into.get(name[1]!)?.zst === false))
       continue;
     if (only !== undefined && !name[1]!.endsWith(`-${only}.jsonl`)) continue;
     try {
       into.set(name[1]!, { file, st: await fs.stat(file), zst: !!name[2] });
-    } catch {
-      // Gone since its folder was read.
+    } catch (e) {
+      // Gone since its folder was read, or not to be read now.
+      failed?.(e);
     }
   }
 }
@@ -310,24 +315,43 @@ function conversationOf(p: Record<string, unknown> | null): string | null {
     : null;
 }
 
-/** Whether Codex has this session, and a person can go on with it. */
+/** What the disk itself refused for a moment, unlike what is not there or cannot be understood. */
+function isUnread(e: unknown): boolean {
+  const err = e as NodeJS.ErrnoException | null;
+  return typeof err?.syscall === 'string' && err.code !== 'ENOENT';
+}
+
+/**
+ * Whether Codex has this session of one of `folders`, and a person can go on with it. Null when that cannot be read
+ * now.
+ */
 export async function isCodexConversation(
   home: string,
   id: string,
-): Promise<boolean> {
+  folders: readonly string[],
+): Promise<boolean | null> {
   const files = new Map<string, Listed>();
-  await list(path.join(home, 'sessions'), files, id);
-  for (const f of files.values())
-    if (conversationOf(await headOf(f).catch(() => null)) === id) return true;
-  return false;
+  let unread = false;
+  const failed = (e: unknown) => {
+    unread ||= isUnread(e);
+    return null;
+  };
+  await list(path.join(home, 'sessions'), files, id, failed);
+  for (const f of files.values()) {
+    const p = await headOf(f).catch(failed);
+    const cwd = text(p?.cwd, '');
+    if (conversationOf(p) === id && folders.some((x) => samePath(x, cwd)))
+      return true;
+  }
+  return unread ? null : false;
 }
 
-/** The session last used in one of `folders` since then, to go on with, and when that was. Null without. */
+/** The session last used in one of `folders` since then, to go on with. Null without. */
 export async function latestCodexSession(
   home: string,
   folders: readonly string[],
   since: number,
-): Promise<{ id: string; updatedAt: number } | null> {
+): Promise<string | null> {
   const files = new Map<string, Listed>();
   await list(path.join(home, 'sessions'), files);
   const recent = [...files.values()]
@@ -337,8 +361,7 @@ export async function latestCodexSession(
     const p = await headOf(f).catch(() => null);
     const cwd = text(p?.cwd, '');
     const id = conversationOf(p);
-    if (id && cwd && folders.some((x) => samePath(x, cwd)))
-      return { id, updatedAt: f.st.mtimeMs };
+    if (id && cwd && folders.some((x) => samePath(x, cwd))) return id;
   }
   return null;
 }

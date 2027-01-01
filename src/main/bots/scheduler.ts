@@ -2122,6 +2122,7 @@ export function startBotScheduler(d: BotSchedulerDeps) {
       // Whoever gives it back may have put the repository right.
       resting.delete(restKey(project, botId));
       given.add(givenKey(project, botId, target));
+      usedUpRuns.delete(givenKey(project, botId, target));
       if (isAuditKey(target.itemId)) audits.lookNow(project);
     },
     /** Whether the bot is at work on the target, or has it in line. A person's try is neither. */

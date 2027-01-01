@@ -619,11 +619,7 @@ export type Services = {
   claudeSessionExists?: (sessionId: string) => boolean;
   /** Whether OpenCode has a session with this id (main); null, or absent, when that is not known. */
   opencodeSessionExists?: (sessionId: string) => boolean | null;
-  /** The Codex session last used in one of these folders since then, and when that was. */
-  codexSession?: (
-    folders: readonly string[],
-    since: number,
-  ) => Promise<{ id: string; updatedAt: number } | null>;
+  codexSession?: AgentLaunchDeps['codexSession'];
   codexProfile?: AgentLaunchDeps['codexProfile'];
   /** What was said in the top-level OpenCode sessions in `dirs` since `since` (epoch ms), oldest first (main); none when absent. */
   opencodeSessionTexts?: OpenCodeAsk['sessionTexts'];
@@ -1420,7 +1416,7 @@ export function createHandlers(s: Services): Handlers {
     sessionExists,
     opencodeSessionExists: (id) => s.opencodeSessionExists?.(id) ?? null,
     codexSession: async (folders, since) =>
-      (await s.codexSession?.(folders, since))?.id ?? null,
+      (await s.codexSession?.(folders, since)) ?? null,
     codexProfile: (taskId, t) => s.codexProfile?.(taskId, t) ?? null,
     claudeSettings: (o) => s.claudeThemeSettings?.(o) ?? null,
     brainAgentPlugin: (b) => s.brainAgentPlugin?.(b) ?? null,
@@ -2640,8 +2636,6 @@ export function createHandlers(s: Services): Handlers {
     tabActivity: () => s.tabActivity,
     opencodeLatestSession: s.opencodeLatestSession,
     opencodeTurnsSince: s.opencodeTurnsSince,
-    codexSession: async (folders, since) =>
-      (await s.codexSession?.(folders, since)) ?? null,
     claudeFound: () => agentsCache?.agents.claude.found,
     runAgent,
     taskById,
@@ -2658,14 +2652,8 @@ export function createHandlers(s: Services): Handlers {
     sendAnswer(
       {
         pick: async () =>
-          pickSendTab(
-            await taskWriter.agentTabs(taskById(taskId), [
-              'claude',
-              'opencode',
-              'codex',
-            ]),
-            Date.now(),
-          ),
+          // Not a Codex tab: Codex can open a menu of its own without saying so, and a digit typed there chooses.
+          pickSendTab(await taskWriter.agentTabs(taskById(taskId)), Date.now()),
         nextFile: async (cwd) => {
           for (let n = 1; ; n++) {
             const rel = `.shellie/brain-answer-${n}.md`;

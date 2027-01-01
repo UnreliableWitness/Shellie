@@ -2334,9 +2334,9 @@ async function boot(): Promise<void> {
       codex: {
         whyNot: async () => whyNoCodex(await codexOfRuns.find()),
         session: async (brain, since) =>
-          (await latestCodexSession(codexDir, folderPaths(brain.path), since))
-            ?.id ?? null,
-        isConversation: (id) => isCodexConversation(codexDir, id),
+          latestCodexSession(codexDir, folderPaths(brain.path), since),
+        isConversation: (brain, id) =>
+          isCodexConversation(codexDir, id, folderPaths(brain.path)),
         profile: async (brain) =>
           codexProfiles.write(codexBrainId(brain.id), brainCodexTask(brain)),
       },

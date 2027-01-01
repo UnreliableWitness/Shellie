@@ -2,6 +2,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -9,6 +10,7 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import { parse, stringify } from 'smol-toml';
+import { isInside, samePath } from '../paths';
 
 /** What the Codex of a task or a brain is told, and the folders and files it gets or is kept from, with whole paths. */
 export type CodexTask = {
@@ -17,8 +19,8 @@ export type CodexTask = {
   read: string[];
   /** Files, folders as `dir/**`, and patterns. */
   deny: string[];
-  /** Folders and files that stay as they are, from the folder Codex runs in, which it may write in. No patterns. */
-  readOnly?: string[];
+  /** What stays as it is in `folder`, where Codex runs and may write: `paths` from there, without patterns. */
+  readOnly?: { folder: string; paths: string[] };
   /** The person's start command says what Codex may do: only the briefing is written. */
   ownLevel?: boolean;
 };
@@ -70,7 +72,47 @@ function levelOf(own: Table): string {
 const asPattern = (p: string) => p.replace(/[[\]{}]/g, '?');
 
 /** Codex takes a pattern only to close files, and does not start with one that opens a folder. */
-const isPlain = (p: string) => !/[[\]{}*?]/.test(p);
+export const isPlain = (p: string) => !/[[\]{}*?]/.test(p);
+
+/** The real path, also of what is not there yet. */
+function realOf(p: string): string {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    const up = path.dirname(p);
+    return up === p ? p : path.join(realOf(up), path.basename(p));
+  }
+}
+
+/** A path in Codex's settings as it is on this computer, from `base` when it is not whole. */
+const wholeOf = (p: string, base: string) =>
+  path.resolve(base, p.replace(/^~(?=[\\/]|$)/, os.homedir()));
+
+/**
+ * The person's own rules, at the level they chose and those it builds on, that open one of `closed` (real paths), now
+ * closed. Codex lets a rule to write go over one to read for the same path, unless it is spelled the same. What they
+ * open deeper inside is left to them.
+ */
+function closedAgain(own: Table, level: string, closed: string[]): Table {
+  const profiles = table(own.permissions);
+  const isClosed = (p: string) => closed.some((c) => samePath(c, realOf(p)));
+  const out: Table = {};
+  const seen = new Set<string>();
+  for (let at = level; !seen.has(at) && at in profiles;) {
+    seen.add(at);
+    const profile = table(profiles[at]);
+    for (const [key, rule] of Object.entries(table(profile.filesystem))) {
+      if (key.startsWith(':')) continue;
+      const whole = wholeOf(key, path.sep);
+      if (rule === 'write' && isClosed(whole)) out[key] = 'read';
+      for (const [sub, access] of Object.entries(table(rule)))
+        if (access === 'write' && isClosed(path.join(whole, sub)))
+          out[key] = { ...table(out[key]), [sub]: 'read' };
+    }
+    at = typeof profile.extends === 'string' ? profile.extends : '';
+  }
+  return out;
+}
 
 /** The settings file each task and each brain has in the person's Codex folder, given with `--profile`. No other file is touched. */
 export class CodexProfiles {
@@ -125,12 +167,14 @@ export class CodexProfiles {
           own.default_permissions === undefined))
         ? table(own.sandbox_workspace_write)
         : {};
+    const stays = t.readOnly?.paths ?? [];
+    const stayIn = t.readOnly?.folder ?? '';
+    const closed = stays.map((p) => realOf(path.resolve(stayIn, p)));
     const roots = Array.isArray(older.writable_roots)
       ? older.writable_roots
           .filter((r) => typeof r === 'string')
-          .map((r) =>
-            path.resolve(this.home, r.replace(/^~(?=[\\/]|$)/, os.homedir())),
-          )
+          .map((r) => wholeOf(r, this.home))
+          .filter((r) => !closed.some((c) => isInside(c, realOf(r))))
       : [];
     const mine = own.developer_instructions;
     // What the person's own settings say of a folder goes over an earlier yes.
@@ -176,14 +220,18 @@ export class CodexProfiles {
                     .map((p) => [p, 'write']),
                   ...t.read.filter(isPlain).map((p) => [p, 'read']),
                   ...t.deny.map((p) => [asPattern(p), 'deny']),
-                  // From the folder itself, so that brackets in its name do no harm.
-                  ...(t.readOnly?.length
+                  // In full, which goes over the same path in settings of the person or the project.
+                  ...stays
+                    .map((p) => path.resolve(stayIn, p))
+                    .filter(isPlain)
+                    .map((p) => [p, 'read']),
+                  ...Object.entries(closedAgain(own, level, closed)),
+                  // And from the folder itself, so that brackets in its name do no harm.
+                  ...(stays.length > 0
                     ? [
                         [
                           ':workspace_roots',
-                          Object.fromEntries(
-                            t.readOnly.filter(isPlain).map((p) => [p, 'read']),
-                          ),
+                          Object.fromEntries(stays.map((p) => [p, 'read'])),
                         ],
                       ]
                     : []),

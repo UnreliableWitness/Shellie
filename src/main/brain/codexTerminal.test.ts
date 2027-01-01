@@ -19,7 +19,11 @@ beforeEach(() => {
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
-const task = () => brainCodexTask({ name: 'Acme', path: dir });
+const task = async (o?: { isWindows: boolean }) => {
+  const t = brainCodexTask({ name: 'Acme', path: dir }, o);
+  expect(t.readOnly!.folder).toBe(dir);
+  return { ...t, readOnly: t.readOnly!.paths };
+};
 
 describe('what the terminal of a brain is told on Codex', () => {
   it('names the brain, its rules and every path that nobody edits', async () => {
@@ -48,7 +52,7 @@ describe('what stays as it is in the terminal of a brain on Codex', () => {
       ]),
     );
     // Codex does not start with a pattern here.
-    expect(readOnly!.filter((p) => p.includes('*'))).toEqual([]);
+    expect(readOnly.filter((p) => p.includes('*'))).toEqual([]);
     for (const open of [
       'wiki',
       'wiki/account.md',
@@ -70,7 +74,7 @@ describe('what stays as it is in the terminal of a brain on Codex', () => {
     for (let i = 0; i < 201; i++) put(`wiki/way-${i}.md`);
     const { readOnly, brief } = await task();
     expect(readOnly).toContain('wiki');
-    expect(readOnly!.length).toBeLessThan(50);
+    expect(readOnly.length).toBeLessThan(50);
     expect(brief).toContain('all of wiki');
     fs.rmSync(path.join(dir, 'wiki/way-0.md'));
     fs.rmSync(path.join(dir, 'wiki/way-1.md'));
@@ -78,6 +82,26 @@ describe('what stays as it is in the terminal of a brain on Codex', () => {
       if (!f.startsWith('way-')) fs.rmSync(path.join(dir, 'wiki', f));
     expect((await task()).readOnly).not.toContain('wiki');
     expect((await task()).brief).not.toContain('all of wiki');
+  });
+
+  it('is the whole folder when a closed page has a bracket in its name, which Codex reads as a pattern', async () => {
+    put('wiki/way-[draft].md');
+    const { readOnly, brief } = await task();
+    expect(readOnly).toContain('wiki');
+    expect(readOnly.filter((p) => p.includes('['))).toEqual([]);
+    expect(brief).toContain('all of wiki');
+  });
+
+  it('leaves a file that is not there out on Windows, where Codex makes a folder of that name', async () => {
+    fs.rmSync(path.join(dir, 'brain/conflicts.json'), { force: true });
+    put('brain/reads.json', '{}');
+    const { readOnly } = await task({ isWindows: true });
+    expect(readOnly).toContain('brain/reads.json');
+    expect(readOnly).toContain('sources/ways');
+    expect(readOnly).not.toContain('brain/conflicts.json');
+    expect((await task({ isWindows: false })).readOnly).toContain(
+      'brain/conflicts.json',
+    );
   });
 
   it('opens and closes nothing else', async () => {
@@ -96,7 +120,9 @@ it('a person’s own Codex settings are byte for byte the same after it, and its
   fs.mkdirSync(home);
   fs.writeFileSync(path.join(home, 'config.toml'), own);
   const profiles = new CodexProfiles(home, path.join(root, 'trust.json'));
-  expect(profiles.write('brain-b1', await task())).toBe('shellie-brain-b1');
+  expect(
+    profiles.write('brain-b1', brainCodexTask({ name: 'Acme', path: dir })),
+  ).toBe('shellie-brain-b1');
   expect(fs.readFileSync(path.join(home, 'config.toml'), 'utf8')).toBe(own);
   await profiles.remove('brain-b1');
   expect(fs.readdirSync(home)).toEqual(['config.toml']);

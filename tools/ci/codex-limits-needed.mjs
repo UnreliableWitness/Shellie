@@ -1,5 +1,6 @@
 // Whether a pull request needs the real Codex to try to get out of a closed run (src/main/agents/codexLimits.test.ts) or
-// of a brain's terminal (codexTerminalLimits.test.ts beside it): only when it changes what such a run is made of. On main it always runs; the workflow asks this on pull requests.
+// of a brain's terminal (codexTerminalLimits.test.ts beside it): only when it changes what such a run is made of. On main
+// it always runs; the workflow asks this on pull requests.
 //
 //   node tools/ci/codex-limits-needed.mjs <pr number>    prints "true" or "false" (needs gh and GH_TOKEN)
 //

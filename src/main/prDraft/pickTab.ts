@@ -8,7 +8,7 @@ export const RECENT_MS = 60 * 60 * 1000;
 export type TabCandidate = {
   id: string;
   label: string;
-  kind: 'claude' | 'opencode' | 'codex';
+  kind: 'claude' | 'opencode';
   /** Its process runs (a tab can outlive it). */
   running: boolean;
   /** Paused after a Production value showed up: nothing may be typed into it. */
@@ -26,8 +26,6 @@ export function tabVerdict(c: TabCandidate, now: number): Verdict {
   if (now - c.lastAgentTurnAt > RECENT_MS) return 'stale';
   const a = c.activity;
   if (!a) return 'busy';
-  // Codex says when it waits at its prompt. Before that it can ask something, and a typed line would answer it.
-  if (c.kind === 'codex' && a.state === null) return 'busy';
   // No report since it (re)started is a resumed tab waiting at its prompt; Claude's `clear` means it exited.
   if (a.state !== null && a.state !== 'idle' && a.state !== 'done')
     return 'busy';

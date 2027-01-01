@@ -3949,9 +3949,10 @@ describe('what a person starts on an item', () => {
       let isUsedUp = false;
       const begin = () => {
         isUsedUp = false;
-        start({ budgetStops: () => (isUsedUp ? 'plan' : null) });
+        const s = start({ budgetStops: () => (isUsedUp ? 'plan' : null) });
         has({ seconds: {} });
         candidates = [7, 8];
+        return s;
       };
       const refused = async () => {
         isUsedUp = true;
@@ -3980,6 +3981,15 @@ describe('what a person starts on an item', () => {
         await runs(done, later);
         expect(ran().at(-1)).toBe(7);
         expect(store.modelSetup('c1', FIRST).failures).toBe(0);
+      });
+
+      it('starts anew when a person gives it back', async () => {
+        const s = begin();
+        for (let i = 0; i < 3; i += 1) await runs(refused);
+        s.forget('c1', 'triage', { itemId: 7, repo: null });
+        await runs(refused, LOOK_MS);
+        await runs(done);
+        expect(ran()).toEqual([7, 7, 7, 7, 7]);
       });
 
       it('goes first again once it ended in another way', async () => {

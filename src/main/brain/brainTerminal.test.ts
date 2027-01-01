@@ -39,6 +39,8 @@ let codex: {
   profiles: string[];
   /** Its folder cannot be written in. */
   broken: boolean;
+  /** Its sessions cannot be read. */
+  unread: boolean;
 };
 
 beforeEach(async () => {
@@ -72,6 +74,7 @@ beforeEach(async () => {
     lookups: [],
     profiles: [],
     broken: false,
+    unread: false,
   };
 });
 afterEach(async () => {
@@ -126,7 +129,8 @@ const make = (
         codex.lookups.push(since);
         return codex.found;
       },
-      isConversation: async (id) => codex.conversations.has(id),
+      isConversation: async (b, id) =>
+        codex.unread ? null : b.id === 'b1' && codex.conversations.has(id),
       profile: async (b) => {
         if (codex.broken) throw new Error('EACCES');
         codex.profiles.push(b.id);
@@ -606,17 +610,32 @@ describe('createBrainTerminals on Codex', () => {
     expect(line(spawned[2]!)).toContain('--session-id');
   });
 
-  it('sends what is typed in a running one after Codex took it in', async () => {
+  it('types nothing in a running one, where a menu would take it for a choice', async () => {
     await onCodex();
     const bt = make();
     await bt.open('b1');
-    await bt.open('b1', null, 'What did we agree?');
-    expect(written).toEqual([
-      ['brain-b1', 'What did we agree?'],
-      ['brain-b1', '\r'],
-    ]);
-    // Within a moment of a text Codex takes Enter for a new line of it.
-    expect(waited).toEqual([300]);
+    await expect(bt.open('b1', null, 'What did we agree?')).rejects.toThrow(
+      'This brain’s terminal is open on Codex, and Shellie does not type in it. Type it there yourself.',
+    );
+    expect(written).toEqual([]);
+    expect(killed).toEqual([]);
+    expect(await bt.open('b1')).toMatchObject({ id: 'brain-b1' });
+  });
+
+  it('keeps its session when Codex’s files cannot be read for a moment', async () => {
+    await onCodex();
+    const bt = make();
+    await bt.open('b1');
+    ends();
+    codex.found = 'cx-1';
+    await bt.open('b1');
+    codex.unread = true;
+    expect(await bt.restart('brain-b1')).toBe(true);
+    expect(profile(spawned[2]!)).toContain('resume cx-1');
+    expect(store.get('b1')!.terminal).toMatchObject({ sessionId: 'cx-1' });
+    // Nor is another session gone on with then.
+    await bt.open('b1', 'a-job');
+    expect(spawned).toHaveLength(3);
   });
 
   it('says why Codex cannot start, and leaves what runs alone', async () => {

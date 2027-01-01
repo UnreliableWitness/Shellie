@@ -21,10 +21,8 @@ const tab = (o: Partial<TabCandidate> & { id: string }): TabCandidate => ({
   },
   ...o,
 });
-const act = (
-  o: Partial<NonNullable<TabCandidate['activity']>>,
-): TabCandidate['activity'] => ({
-  state: 'done',
+const act = (o: Partial<NonNullable<TabCandidate['activity']>>) => ({
+  state: 'done' as const,
   typed: false,
   quietFor: 60_000,
   ...o,
@@ -141,18 +139,6 @@ describe('sendVerdict and pickSendTab', () => {
     expect(sendVerdict(tab({ id: 'a', lastAgentTurnAt: null }), NOW)).toBe(
       'ok',
     );
-  });
-
-  it('takes a Codex tab once it says that it waits: before that a question of its own can be on screen', () => {
-    const codex = (state: 'idle' | 'done' | 'blocked' | 'clear' | null) =>
-      sendVerdict(
-        tab({ id: 'a', kind: 'codex', activity: act({ state }) }),
-        NOW,
-      );
-    expect(codex('idle')).toBe('ok');
-    expect(codex('done')).toBe('ok');
-    for (const state of ['blocked', 'clear', null] as const)
-      expect(codex(state), String(state)).toBe('busy');
   });
 
   it('refuses a tab with unsent text, a working agent or fresh output', () => {

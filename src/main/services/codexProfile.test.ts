@@ -1,8 +1,8 @@
 import { promises as fs, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parse } from 'smol-toml';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { parse, stringify } from 'smol-toml';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CodexProfiles, type CodexTask, endedTasks } from './codexProfile';
 
 let dir: string;
@@ -179,15 +179,96 @@ describe('CodexProfiles', () => {
       await own(level);
       profiles().write(ID, {
         ...task,
-        readOnly: ['sources', 'wiki/shellie-project.md'],
+        readOnly: {
+          folder: '/b',
+          paths: ['sources', 'wiki/shellie-project.md'],
+        },
       });
       const p = (await read()).permissions[NAME]!;
       expect(p.filesystem[':workspace_roots']).toEqual({
         sources: 'read',
         'wiki/shellie-project.md': 'read',
       });
+      // Also in full: a rule of the person for the same path would go first.
+      expect(p.filesystem).toMatchObject({
+        [path.resolve('/b/sources')]: 'read',
+        [path.resolve('/b/wiki/shellie-project.md')]: 'read',
+      });
     },
   );
+
+  it('names what stays as it is only from the folder when its path has a bracket', async () => {
+    profiles().write(ID, {
+      ...task,
+      readOnly: { folder: '/b [x]', paths: ['sources'] },
+    });
+    expect(
+      Object.keys((await read()).permissions[NAME]!.filesystem).filter((k) =>
+        k.includes('sources'),
+      ),
+    ).toEqual([]);
+  });
+
+  it('what stays as it is goes over a folder the person lets Codex write in', async () => {
+    const at = (p: string) => path.join(dir, 'b', p);
+    await fs.mkdir(at('sources/ways'), { recursive: true });
+    await fs.mkdir(at('wiki'));
+    await fs.symlink(at('sources'), path.join(dir, 'link'), 'junction');
+    const roots = ['b', 'b/sources', 'b/sources/ways', 'link', 'b/wiki'].map(
+      (p) => path.join(dir, p),
+    );
+    await own(
+      `[sandbox_workspace_write]\nwritable_roots = ${JSON.stringify(roots)}`,
+    );
+    profiles().write(ID, {
+      ...task,
+      write: [],
+      readOnly: { folder: path.join(dir, 'b'), paths: ['sources'] },
+    });
+    const f = (await read()).permissions[NAME]!.filesystem;
+    expect(
+      Object.keys(f)
+        .filter((k) => f[k] === 'write')
+        .sort(),
+    ).toEqual([path.join(dir, 'b'), at('wiki')].sort());
+  });
+
+  it('closes what the person opened by another spelling, in a level of theirs', async () => {
+    const at = (p: string) => path.join(dir, 'b', p);
+    await fs.mkdir(at('sources/ways'), { recursive: true });
+    await fs.symlink(at('sources'), path.join(dir, 'link'), 'junction');
+    const home_ = vi.spyOn(os, 'homedir').mockReturnValue(dir);
+    await own(
+      stringify({
+        default_permissions: 'mine',
+        permissions: {
+          mine: {
+            extends: 'base',
+            filesystem: {
+              [path.join(dir, 'link')]: 'write',
+              [path.join(dir, 'b')]: { sources: 'write', wiki: 'write' },
+              [at('sources/ways')]: 'write',
+            },
+          },
+          base: { extends: 'mine', filesystem: { '~/b/sources': 'write' } },
+        },
+      }),
+    );
+    profiles().write(ID, {
+      ...task,
+      readOnly: { folder: path.join(dir, 'b'), paths: ['sources'] },
+    });
+    home_.mockRestore();
+    const f = (await read()).permissions[NAME]!.filesystem;
+    expect(f).toMatchObject({
+      [path.join(dir, 'link')]: 'read',
+      '~/b/sources': 'read',
+      [path.join(dir, 'b')]: { sources: 'read' },
+    });
+    // A rule for something deeper is the person's own choice, as is another page.
+    expect(f).not.toHaveProperty([at('sources/ways')]);
+    expect(f[path.join(dir, 'b')]).not.toHaveProperty('wiki');
+  });
 
   it('takes a brain’s id', async () => {
     const id = `brain-${ID}`;
