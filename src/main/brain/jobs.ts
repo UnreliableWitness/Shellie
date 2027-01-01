@@ -38,7 +38,7 @@ import {
   ExitError,
   type runWithInput,
 } from '../agents/run';
-import type { AskProgress } from '../../shared/askProgress';
+import type { AskProgress, AskStep } from '../../shared/askProgress';
 import {
   claudeEvent,
   claudeStreamResult,
@@ -487,6 +487,139 @@ const byItself = (j: BrainJob): boolean =>
     j.cause === 'refresh' ||
     j.kind === 'digest' ||
     (j.kind === 'pictures' && j.source === MIRROR_SOURCE));
+
+/** One run of a job's agent, as the runner asks for it. */
+type JobRun = {
+  brainId: string;
+  dir: string;
+  job: BrainJob;
+  /** `/<kind> <argument>`. */
+  input: string;
+  rights: JobRights | undefined;
+  env: Record<string, string>;
+  timeoutMs: number;
+  signal: AbortSignal;
+  /** Starts Shellie's tools, held to what the agent's own rules close; null for a job with rights of its own. */
+  start: (
+    closed: Pick<FolderRules, 'closed' | 'isClosed'>,
+  ) => Promise<JobTools | null>;
+  /** Told each line the agent prints. */
+  line: (line: string) => void;
+  step: (step: AskStep | null | undefined) => void;
+};
+type JobAnswer = { result: string; sessionId: string | null };
+
+async function onOpencode(d: BrainJobDeps, r: JobRun): Promise<JobAnswer> {
+  const { brainId, dir, job, input, rights, env, timeoutMs, signal, start } = r;
+  const model =
+    opencodeModelArg(job.instead?.by ?? job.model) ??
+    d.opencodeModel(brainId, WORK_OF[job.kind]);
+  if (model) job.ranOn = model;
+  const {
+    env: jobEnv,
+    person,
+    run,
+  } = await prepareOpencodeRun(d, {
+    cwd: dir,
+    baseEnv: env,
+    signal,
+    // Rights of its own are to read only.
+    guarded: !rights,
+  }).catch((e: unknown) => {
+    throw opencodeFailure(e);
+  });
+  const configOf = (t: JobTools | null) =>
+    opencodeJobConfig(t, rights?.opencodePermission, person);
+  const at = await realpath(dir);
+  const top = (await checkoutTop(at)) ?? at;
+  const tools = await start({
+    isClosed: closedIn(rulesOf(configOf(null)), toRel(top, at)),
+  });
+  const config = configOf(tools);
+  const stdout = await run(
+    d.platform.opencodeCommand(undefined, opencodeJobArgs(job.kind, model)),
+    {
+      cwd: dir,
+      input: [
+        ...(tools ? [jobNote('opencode')] : []),
+        opencodeInput(job.kind, input),
+      ].join('\n\n'),
+      timeoutMs,
+      env: {
+        ...jobEnv,
+        OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
+      },
+      signal,
+      agent: { tool: 'opencode' },
+      ownGroup: true,
+      onLine: (line) => {
+        r.line(line);
+        r.step(opencodeStep(line, dir));
+      },
+    },
+  ).catch(async (e: unknown) => {
+    throw await opencodeFailureOf(d, dir, model, e);
+  });
+  return opencodeResultWithSession(stdout);
+}
+
+async function onClaude(d: BrainJobDeps, r: JobRun): Promise<JobAnswer> {
+  const { brainId, dir, job, input, rights, env, timeoutMs, signal, start } = r;
+  let resultLine: string | null = null;
+  const own =
+    (job.instead && claudeModelOf(job.instead.by)) ??
+    d.model(brainId, WORK_OF[job.kind]);
+  const model =
+    !job.instead && job.model && isBrainModel(job.model) ? job.model : own;
+  job.ranOn = model;
+  const asked = await claudeSkillInput(dir, input);
+  const servers = await start({ closed: await closedInClaude(dir, env) });
+  const stdout = await withFlagFiles(
+    {
+      '--settings': await claudeJobSettings(dir, rights?.claudeSettings, env),
+      ...(servers && { '--mcp-config': claudeServers(servers) }),
+    },
+    (files) =>
+      d
+        .run(
+          d.platform.claudeCommand(servers ? jobNote('claude') : null, [
+            ...brainJobFlags(model, rights?.claudeTools),
+            ...(rights?.claudeFlags ?? []),
+            ...files,
+          ]),
+          {
+            cwd: dir,
+            input: asked,
+            timeoutMs,
+            env: {
+              ...env,
+              ...CLAUDE_UNATTENDED,
+              ...(servers && { [TOOLS_TOKEN]: servers.token }),
+            },
+            signal,
+            agent: { tool: 'claude-code' },
+            onLine: (line) => {
+              // Kept as it passes: a long run prints more than the runner collects, and the result comes last.
+              if (isClaudeResultLine(line)) resultLine = line;
+              r.line(line);
+              r.step(claudeEvent(line, dir)?.step);
+            },
+          },
+        )
+        .catch((e: unknown) => {
+          throw claudeFailure(e, resultLine);
+        }),
+  );
+  return resultLine
+    ? claudeResultWithSession(resultLine)
+    : claudeStreamResult(stdout);
+}
+
+/** How each agent does a job. Each says on the job which model it runs on. */
+const ON_AGENT: Record<
+  BrainAgent,
+  (d: BrainJobDeps, r: JobRun) => Promise<JobAnswer>
+> = { claude: onClaude, opencode: onOpencode };
 
 /** Runs the brain's skills headless, one job at a time per brain (brains in parallel). */
 export class BrainJobRunner {
@@ -1110,7 +1243,7 @@ export class BrainJobRunner {
         : job.kind === 'sync'
           ? SYNC_TIMEOUT_MS
           : JOB_TIMEOUT_MS);
-    let tools: JobTools | null = null;
+    let tools = null as JobTools | null;
     const without = new AbortController();
     const signal = AbortSignal.any([stop, without.signal]);
     const look = (line: string) => {
@@ -1121,8 +1254,6 @@ export class BrainJobRunner {
     const before = await syncedTo();
     let result: string;
     let sessionId: string | null;
-    let resultLine: string | null = null;
-    const work = WORK_OF[job.kind];
     // The steps only: what the agent writes as it thinks is not shown.
     const env = ownRights
       ? d.env(brainId)
@@ -1131,118 +1262,21 @@ export class BrainJobRunner {
       everyMs: 1000,
     });
     try {
-      if (job.agent === 'opencode') {
-        const model =
-          opencodeModelArg(job.instead?.by ?? job.model) ??
-          d.opencodeModel(brainId, work);
-        if (model) job.ranOn = model;
-        const {
-          env: jobEnv,
-          person,
-          run,
-        } = await prepareOpencodeRun(d, {
-          cwd: dir,
-          baseEnv: env,
-          signal,
-          // Rights of its own are to read only.
-          guarded: !ownRights,
-        }).catch((e: unknown) => {
-          throw opencodeFailure(e);
-        });
-        const configOf = (t: JobTools | null) =>
-          opencodeJobConfig(t, ownRights?.opencodePermission, person);
-        const at = await realpath(dir);
-        const top = (await checkoutTop(at)) ?? at;
-        tools = await start({
-          isClosed: closedIn(rulesOf(configOf(null)), toRel(top, at)),
-        });
-        const config = configOf(tools);
-        const stdout = await run(
-          d.platform.opencodeCommand(
-            undefined,
-            opencodeJobArgs(job.kind, model),
-          ),
-          {
-            cwd: dir,
-            input: [
-              ...(tools ? [jobNote('opencode')] : []),
-              opencodeInput(job.kind, input),
-            ].join('\n\n'),
-            timeoutMs,
-            env: {
-              ...jobEnv,
-              OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
-            },
-            signal,
-            agent: { tool: 'opencode' },
-            ownGroup: true,
-            onLine: (line) => {
-              look(line);
-              const step = opencodeStep(line, dir);
-              if (step) log.step(step);
-            },
-          },
-        ).catch(async (e: unknown) => {
-          throw await opencodeFailureOf(d, dir, model, e);
-        });
-        ({ result, sessionId } = opencodeResultWithSession(stdout));
-      } else {
-        const own =
-          (job.instead && claudeModelOf(job.instead.by)) ??
-          d.model(brainId, work);
-        const model =
-          !job.instead && job.model && isBrainModel(job.model)
-            ? job.model
-            : own;
-        job.ranOn = model;
-        const asked = await claudeSkillInput(dir, input);
-        const servers = await start({ closed: await closedInClaude(dir, env) });
-        tools = servers;
-        const stdout = await withFlagFiles(
-          {
-            '--settings': await claudeJobSettings(
-              dir,
-              ownRights?.claudeSettings,
-              env,
-            ),
-            ...(servers && { '--mcp-config': claudeServers(servers) }),
-          },
-          (files) =>
-            d
-              .run(
-                d.platform.claudeCommand(servers ? jobNote('claude') : null, [
-                  ...brainJobFlags(model, ownRights?.claudeTools),
-                  ...(ownRights?.claudeFlags ?? []),
-                  ...files,
-                ]),
-                {
-                  cwd: dir,
-                  input: asked,
-                  timeoutMs,
-                  env: {
-                    ...env,
-                    ...CLAUDE_UNATTENDED,
-                    ...(servers && { [TOOLS_TOKEN]: servers.token }),
-                  },
-                  signal,
-                  agent: { tool: 'claude-code' },
-                  onLine: (line) => {
-                    // Kept as it passes: a long run prints more than the runner collects, and the result comes last.
-                    if (isClaudeResultLine(line)) resultLine = line;
-                    look(line);
-                    const step = claudeEvent(line, dir)?.step;
-                    if (step) log.step(step);
-                  },
-                },
-              )
-              .catch((e: unknown) => {
-                throw claudeFailure(e, resultLine);
-              }),
-        );
-        ({ result, sessionId } = resultLine
-          ? claudeResultWithSession(resultLine)
-          : claudeStreamResult(stdout));
-      }
+      ({ result, sessionId } = await ON_AGENT[job.agent](d, {
+        brainId,
+        dir,
+        job,
+        input,
+        rights: ownRights,
+        env,
+        timeoutMs,
+        signal,
+        start: async (closed) => (tools = await start(closed)),
+        line: look,
+        step: (step) => {
+          if (step) log.step(step);
+        },
+      }));
     } catch (e) {
       throw without.signal.aborted ? new NotKept(NOT_FOUND) : e;
     } finally {

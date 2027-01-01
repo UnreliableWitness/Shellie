@@ -80,11 +80,14 @@ export function botModelLabel(model: string): string {
  * A brain's agent and model as such a string; null while it leaves OpenCode's model to OpenCode, and while it is on an
  * agent only a newer Shellie knows: it has no model then that anybody chose.
  */
-export const brainModelString = (
+export function brainModelString(
   o: Pick<BrainOptions, 'agent' | 'model' | 'opencodeModel' | 'newerAgent'>,
-): string | null =>
-  o.newerAgent
-    ? null
-    : o.agent === 'claude'
-      ? `${CLAUDE_BOT}${o.model}`
-      : opencodeModelArg(o.opencodeModel);
+): string | null {
+  if (o.newerAgent) return null;
+  switch (o.agent) {
+    case 'claude':
+      return `${CLAUDE_BOT}${o.model}`;
+    case 'opencode':
+      return opencodeModelArg(o.opencodeModel);
+  }
+}

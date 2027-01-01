@@ -20,7 +20,7 @@ export type BrainModel = z.infer<typeof BrainModelSchema>;
 export const isBrainModel = (model: string): model is BrainModel =>
   BrainModelSchema.safeParse(model).success;
 
-const BrainAgentSchema = z.enum(['claude', 'opencode']);
+export const BrainAgentSchema = z.enum(['claude', 'opencode']);
 export type BrainAgent = z.infer<typeof BrainAgentSchema>;
 export const BRAIN_AGENT_LABELS: Record<BrainAgent, string> = {
   claude: 'Claude Code',
@@ -312,25 +312,33 @@ export const picturesReady = from(PICTURES_TEMPLATES);
 export const OPENCODE_TEMPLATES = 7;
 /** Whether the brain's skills include the OpenCode commands (templates v7 or later). */
 export const opencodeReady = from(OPENCODE_TEMPLATES);
+const SKILLS_FIT: Record<
+  BrainAgent,
+  (brain: Pick<Brain, 'templatesVersion'>) => boolean
+> = { claude: () => true, opencode: opencodeReady };
 /**
  * Whether the brain's jobs can run on its agent: not on one only a newer Shellie knows; Claude Code always, OpenCode
  * from templates v7.
  */
 export const agentReady = (
   brain: Pick<Brain, 'options' | 'templatesVersion'>,
-) =>
-  !brain.options.newerAgent &&
-  (brain.options.agent !== 'opencode' || opencodeReady(brain));
+) => !brain.options.newerAgent && SKILLS_FIT[brain.options.agent](brain);
 /** Why a brain with `newerAgent` waits. */
 export const NEWER_AGENT_WORDS =
   'This brain runs on an agent that this Shellie does not know. Update Shellie, or choose another model.';
 /** What a brain with `newerAgent` is said to run on. */
 export const UNKNOWN_AGENT = 'an unknown agent';
 /** The brain's own model for its agent: OpenCode's `provider/model` (null: OpenCode's default), else the Claude model. */
-export const brainModel = (brain: Pick<Brain, 'options'>): string | null =>
-  brain.options.agent === 'opencode'
-    ? brain.options.opencodeModel
-    : brain.options.model;
+export function brainModel({
+  options: o,
+}: Pick<Brain, 'options'>): string | null {
+  switch (o.agent) {
+    case 'claude':
+      return o.model;
+    case 'opencode':
+      return o.opencodeModel;
+  }
+}
 
 /** The skills version that has the book skill: the book needs it. */
 export const BOOK_TEMPLATES = 8;
@@ -422,10 +430,14 @@ export const isBookJob = (j: Pick<BrainJob, 'kind' | 'background'>) =>
 export const BRAIN_JOB_TITLE = 'Shellie brain job';
 
 /** A question for the brain's read-only ask skill: the `/ask` command on Claude Code, plain text on OpenCode (a `/` message is not reliably run there). */
-export const askPrompt = (agent: BrainAgent, q: string): string =>
-  agent === 'opencode'
-    ? `Load the ask skill and answer from this brain, reading only: ${q}`
-    : `/ask ${q}`;
+export function askPrompt(agent: BrainAgent, q: string): string {
+  switch (agent) {
+    case 'claude':
+      return `/ask ${q}`;
+    case 'opencode':
+      return `Load the ask skill and answer from this brain, reading only: ${q}`;
+  }
+}
 
 export const BrainsFileSchema = z.object({
   brains: z.array(BrainSchema).default([]),

@@ -2,6 +2,7 @@ import { claudeWorkModel } from '../../../../shared/brainWork';
 import { useEffect, useRef, useState } from 'react';
 import type {
   AddSourceResult,
+  BrainModel,
   BrainView,
   SourceType,
 } from '../../../../shared/brain';
@@ -62,13 +63,15 @@ const args = <T extends unknown[]>(...a: T): T => {
 const nameOnly = (name: string) => name.replace(/\.[^.]+$/, '');
 
 /** The model kind telemetry may see: a Claude Code model's name, or just `opencode`. */
-const modelKind = (brain: BrainView, model: string | null) =>
-  brain.options.agent === 'opencode'
-    ? 'opencode'
-    : ((model ?? claudeWorkModel(brain.options, 'reading')) as
-        | 'haiku'
-        | 'sonnet'
-        | 'opus');
+function modelKind(brain: BrainView, model: string | null) {
+  const { agent } = brain.options;
+  switch (agent) {
+    case 'claude':
+      return (model ?? claudeWorkModel(brain.options, 'reading')) as BrainModel;
+    case 'opencode':
+      return agent;
+  }
+}
 
 /**
  * The composer's state for a brain: its draft (text, files, note, model), what could not be added, and what the

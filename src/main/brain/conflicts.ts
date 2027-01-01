@@ -2,6 +2,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { BRAIN_JOB_REASONS } from '../../shared/brainJobReason';
 import {
+  BrainAgentSchema,
   BrainFindingSchema,
   CONFLICT_KINDS,
   conflictIdOf,
@@ -51,7 +52,7 @@ const ConflictsFileSchema = z.object({
           failure: z
             .object({
               reason: z.enum(BRAIN_JOB_REASONS),
-              agent: z.enum(['claude', 'opencode']),
+              agent: BrainAgentSchema,
               failedIn: z.enum(['start', 'agent', 'output']).optional(),
               by: z.string().optional(),
             })

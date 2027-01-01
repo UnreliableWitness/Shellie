@@ -6,7 +6,11 @@ import {
   brainModelString,
   CLAUDE_BOT_MODELS,
 } from '../../../shared/agentModel';
-import { UNKNOWN_AGENT, type BrainView } from '../../../shared/brain';
+import {
+  UNKNOWN_AGENT,
+  type BrainAgent,
+  type BrainView,
+} from '../../../shared/brain';
 import {
   BRAIN_WORK,
   BRAIN_WORK_LABELS,
@@ -20,14 +24,20 @@ import { api } from '../../api';
 import { track } from '../../telemetry';
 import { failure } from './ModelChoice';
 
-const nameOf = (model: string | null): string =>
-  model ? botModelName(model) : 'OpenCode’s default';
+/** What an agent runs on while the brain names no model, as a person reads it. */
+const NO_MODEL: Record<BrainAgent, { runsOn: string; name: string }> = {
+  claude: { runsOn: 'Claude Code', name: 'Claude Code’s default' },
+  opencode: {
+    runsOn: 'OpenCode, its default model',
+    name: 'OpenCode’s default',
+  },
+};
 
 /** What a brain runs on, as a person reads it. */
 export const brainRunsOn = (brain: Pick<BrainView, 'options'>): string => {
   if (brain.options.newerAgent) return UNKNOWN_AGENT;
   const m = brainModelString(brain.options);
-  return m ? botModelLabel(m) : 'OpenCode, its default model';
+  return m ? botModelLabel(m) : NO_MODEL[brain.options.agent].runsOn;
 };
 
 /** Tests and keeps a brain's model for a kind of work (null: its own); resolves to why not, or null. */
@@ -68,6 +78,9 @@ function WorkRow({
   const [problem, setProblem] = useState<string | null>(null);
   const chosen = chosenWorkModel(o, work);
   const standard = standardWorkModel(o, work);
+  const standardName = standard
+    ? botModelName(standard)
+    : NO_MODEL[o.agent].name;
   const list = o.agent === 'claude' ? CLAUDE_BOT_MODELS : (listed ?? []);
   const value = testing ?? chosen ?? '';
   const models = value && !list.includes(value) ? [value, ...list] : list;
@@ -90,8 +103,8 @@ function WorkRow({
       >
         <option value="">
           {standard === brainModelString(o)
-            ? `As the brain (${nameOf(standard)})`
-            : `Standard (${nameOf(standard)})`}
+            ? `As the brain (${standardName})`
+            : `Standard (${standardName})`}
         </option>
         {models.map((m) => (
           <option key={m} value={m}>

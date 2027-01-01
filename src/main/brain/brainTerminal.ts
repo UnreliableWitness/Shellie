@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  BrainAgentSchema,
   brainTaskId,
   opencodeModelArg,
   type Brain,
@@ -8,7 +9,7 @@ import {
 import type { TerminalDef } from '../../shared/types';
 import { sharedByKey, sleep } from '../async';
 import type { Wait } from '../fsRetry';
-import type { Platform } from '../platform/Platform';
+import type { Command, Platform } from '../platform/Platform';
 import type { TerminalManager } from '../services/TerminalManager';
 import type { BrainStore } from './BrainStore';
 import { opencodeTerminalEnv } from './jobs';
@@ -21,6 +22,10 @@ function brainTerminalDef(
   if (brain.terminal?.kind === agent) return brain.terminal;
   return { id: `brain-${brain.id}`, kind: agent, label: `${brain.name} brain` };
 }
+
+/** A brain's terminal has an agent; any other kind in an old file opens Claude Code. */
+const agentOf = (def: TerminalDef): BrainAgent =>
+  BrainAgentSchema.safeParse(def.kind).data ?? 'claude';
 
 /** Resumes the stored session when it exists, else the latest one in the folder; a new terminal gets its session id. */
 export function brainClaudeArgs(
@@ -119,39 +124,49 @@ export function createBrainTerminals(d: BrainTerminalDeps) {
     return { ...rest, spawnedAt: now() };
   };
 
+  type Start = (
+    brain: Brain,
+    def: TerminalDef,
+    resume: boolean,
+    prompt?: string,
+  ) => { command: Command; env: Record<string, string> };
   /**
    * `prompt` is the agent's first message: Claude's positional argument, OpenCode's `--prompt`. OpenCode gets the
    * brain's own rules as its inline config, as a job does (a developer's own cannot loosen them), with the attention
    * plugin, so the brain terminal says when it waits or is done like a task tab.
    */
+  const START: Record<BrainAgent, Start> = {
+    claude: (brain, def, resume, prompt) => ({
+      command: d.platform.claudeCommand(
+        null,
+        brainClaudeArgs(def, resume, d.sessionExists, d.themeFile()),
+        undefined,
+        prompt,
+      ),
+      env: d.env(brain.id),
+    }),
+    opencode: (brain, def, _resume, prompt) => {
+      const attention = d.opencodeAttention();
+      return {
+        command: d.platform.opencodeCommand(
+          undefined,
+          brainOpencodeArgs(def, brain.options.opencodeModel),
+          prompt,
+        ),
+        env: opencodeTerminalEnv(
+          { ...d.env(brain.id), ...attention.env },
+          attention.plugin,
+        ),
+      };
+    },
+  };
   const spawn = async (
     brain: Brain,
     def: TerminalDef,
     resume: boolean,
     prompt?: string,
   ) => {
-    let command;
-    let env: Record<string, string>;
-    if (def.kind === 'opencode') {
-      command = d.platform.opencodeCommand(
-        undefined,
-        brainOpencodeArgs(def, brain.options.opencodeModel),
-        prompt,
-      );
-      const attention = d.opencodeAttention();
-      env = opencodeTerminalEnv(
-        { ...d.env(brain.id), ...attention.env },
-        attention.plugin,
-      );
-    } else {
-      command = d.platform.claudeCommand(
-        null,
-        brainClaudeArgs(def, resume, d.sessionExists, d.themeFile()),
-        undefined,
-        prompt,
-      );
-      env = d.env(brain.id);
-    }
+    const { command, env } = START[agentOf(def)](brain, def, resume, prompt);
     await d.terminals.spawn({
       id: def.id,
       taskId: brainTaskId(brain.id),
@@ -200,17 +215,16 @@ export function createBrainTerminals(d: BrainTerminalDeps) {
       return stored;
     }
     const resume = Boolean(resumeSession || stored.sessionId);
-    let def: TerminalDef;
-    if (stored.kind === 'opencode') {
-      const sessionId = resumeSession || stored.sessionId;
+    const sessionId = resumeSession || stored.sessionId;
+    const withSession: Record<BrainAgent, () => TerminalDef> = {
+      claude: () => ({ ...stored, sessionId: sessionId || randomUUID() }),
       // A new session: its id is looked up after this spawn time on a later open.
-      def = sessionId
-        ? unlessGone({ ...stored, sessionId })
-        : { ...stored, spawnedAt: now() };
-    } else {
-      const sessionId = resumeSession || stored.sessionId || randomUUID();
-      def = { ...stored, sessionId };
-    }
+      opencode: () =>
+        sessionId
+          ? unlessGone({ ...stored, sessionId })
+          : { ...stored, spawnedAt: now() },
+    };
+    const def = withSession[agentOf(stored)]();
     await d.brains.patch(brainId, { terminal: def });
     // An exited process stays in the manager until it is killed; a running one on another session is replaced.
     if (d.terminals.has(def.id)) await d.terminals.kill(def.id);

@@ -10,6 +10,7 @@ import {
   BRAIN_AGENTS,
   NEWER_AGENT_WORDS,
   brainLimitOf,
+  type BrainAgent,
   type BrainView,
 } from '../../../shared/brain';
 import { BUDGETS, type Vendor, VENDORS } from '../../../shared/budget';
@@ -104,6 +105,15 @@ function BudgetTile({
 
 const OLD_SKILLS = 'Update this brain’s skills first';
 
+/** What the lane says while the brain names no model. */
+const UNNAMED: Record<
+  BrainAgent,
+  { agent: string; model: string } | undefined
+> = {
+  claude: undefined,
+  opencode: { agent: 'OpenCode', model: 'Its own model' },
+};
+
 function BrainLane({
   brain,
   ...rest
@@ -130,9 +140,7 @@ function BrainLane({
       unnamed={
         o.newerAgent
           ? { agent: 'Unknown agent', model: 'Choose a model', swaps: true }
-          : o.agent === 'opencode'
-            ? { agent: 'OpenCode', model: 'Its own model' }
-            : undefined
+          : UNNAMED[o.agent]
       }
       second={o.secondModel ?? null}
       held={

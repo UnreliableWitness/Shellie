@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { BrainView } from '../../../../shared/brain';
+import type { BrainAgent, BrainView } from '../../../../shared/brain';
 import {
   claudeWorkModel,
   opencodeWorkModel,
@@ -18,6 +18,32 @@ const DEFAULT = '';
 export const modelLabel = (model: string) =>
   CLAUDE.find((m) => m.id === model)?.label ?? model;
 
+/** What can be chosen on each agent, the brain's own first. */
+const OPTIONS: Record<
+  BrainAgent,
+  (brain: BrainView, listed: string[]) => { id: string; label: string }[]
+> = {
+  claude: (brain) => {
+    const own = claudeWorkModel(brain.options, 'reading');
+    return [
+      { id: DEFAULT, label: `${modelLabel(own)} (brain default)` },
+      ...CLAUDE.filter((m) => m.id !== own),
+    ];
+  },
+  opencode: (brain, listed) => {
+    const own = opencodeWorkModel(brain.options, 'reading');
+    return [
+      {
+        id: DEFAULT,
+        label: own
+          ? `${own} (brain default)`
+          : 'OpenCode default (brain default)',
+      },
+      ...listed.filter((m) => m !== own).map((m) => ({ id: m, label: m })),
+    ];
+  },
+};
+
 /**
  * Capture with: the model for this one add. The model it reads with is listed first-class as "(brain default)" and
  * stands for null; for an OpenCode brain the models `opencode models` lists.
@@ -33,10 +59,10 @@ export function ModelPicker({
   onChange(model: string | null): void;
   disabled?: boolean;
 }) {
-  const opencode = brain.options.agent === 'opencode';
+  const { agent } = brain.options;
   const [listed, setListed] = useState<string[]>([]);
   useEffect(() => {
-    if (!opencode) return;
+    if (agent !== 'opencode') return;
     let live = true;
     api()
       .invoke('agents:opencodeModels')
@@ -47,28 +73,9 @@ export function ModelPicker({
     return () => {
       live = false;
     };
-  }, [opencode]);
+  }, [agent]);
 
-  const own = opencode
-    ? opencodeWorkModel(brain.options, 'reading')
-    : claudeWorkModel(brain.options, 'reading');
-  const options = opencode
-    ? [
-        {
-          id: DEFAULT,
-          label: own
-            ? `${own} (brain default)`
-            : 'OpenCode default (brain default)',
-        },
-        ...listed.filter((m) => m !== own).map((m) => ({ id: m, label: m })),
-      ]
-    : [
-        {
-          id: DEFAULT,
-          label: `${modelLabel(own ?? '')} (brain default)`,
-        },
-        ...CLAUDE.filter((m) => m.id !== own),
-      ];
+  const options = OPTIONS[agent](brain, listed);
   // A chosen model the list does not hold (yet) still shows.
   if (value && !options.some((o) => o.id === value))
     options.push({ id: value, label: modelLabel(value) });

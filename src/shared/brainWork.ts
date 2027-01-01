@@ -1,6 +1,7 @@
 import { brainAgentOf, brainModelString, claudeModelOf } from './agentModel';
 import {
   opencodeModelArg,
+  type BrainAgent,
   type BrainJobKind,
   type BrainModel,
   type BrainOptions,
@@ -61,14 +62,16 @@ export function chosenWorkModel(o: Models, work: BrainWork): string | null {
   return m && brainAgentOf(m) === o.agent ? m : null;
 }
 
+const STANDARD: Record<BrainAgent, Partial<Record<BrainWork, string>>> = {
+  claude: { connections: 'claude-code:haiku' },
+  opencode: {},
+};
 /**
  * What the work runs on without a choice: the brain's model, but Haiku for connections on Claude Code (the owner's
  * call, 2026-12-21: it reads and names, which Haiku does well and cheaply). Null: OpenCode's own default.
  */
 export const standardWorkModel = (o: Models, work: BrainWork): string | null =>
-  work === 'connections' && o.agent === 'claude'
-    ? 'claude-code:haiku'
-    : brainModelString(o);
+  STANDARD[o.agent][work] ?? brainModelString(o);
 
 /**
  * The model the work runs on, as agent and model in one string; null leaves it to OpenCode, or there is none
@@ -103,14 +106,15 @@ export function brainModelPatch(
     const { [work]: _was, ...rest } = o.workModels ?? {};
     return { workModels: model ? { ...rest, [work]: model } : rest };
   }
+  const agent = model ? brainAgentOf(model) : null;
   // None of its agents has this model: the brain stays as it is.
-  if (!model || brainAgentOf(model) === null) return {};
-  const claude = claudeModelOf(model);
+  if (!model || agent === null) return {};
   // A person's choice takes the place of an agent only a newer Shellie knows.
-  return {
-    newerAgent: undefined,
-    ...(claude
-      ? { agent: 'claude', model: claude }
-      : { agent: 'opencode', opencodeModel: model }),
-  };
+  const chosen = { newerAgent: undefined, agent };
+  switch (agent) {
+    case 'claude':
+      return { ...chosen, model: claudeModelOf(model)! };
+    case 'opencode':
+      return { ...chosen, opencodeModel: model };
+  }
 }

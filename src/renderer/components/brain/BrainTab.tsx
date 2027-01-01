@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   picturesReady,
   UNKNOWN_AGENT,
+  type BrainAgent,
   type BrainView,
 } from '../../../shared/brain';
 import { ASK_SUGGESTIONS } from '../../../shared/brainAsk';
@@ -30,6 +31,12 @@ import { PageCard, PageSections } from './PageCards';
 import { AddedNotes, PendingFiles } from './PendingFiles';
 import { useBrainDrop } from './useBrainDrop';
 import { useBrainNav } from './useBrainNav';
+
+/** The brain's agent and model, as the tab says them. */
+const RUNS_ON: Record<BrainAgent, (o: BrainView['options']) => string> = {
+  claude: (o) => `Claude Code, ${o.model}`,
+  opencode: (o) => `OpenCode${o.opencodeModel ? `, ${o.opencodeModel}` : ''}`,
+};
 
 /**
  * A task's Brain tab, as a guide: what the brain is, then three steps. Ask (the answers show in place, BrainAnswers),
@@ -134,9 +141,7 @@ export function BrainTab({
   };
   const agent = brain.options.newerAgent
     ? UNKNOWN_AGENT
-    : brain.options.agent === 'opencode'
-      ? `OpenCode${brain.options.opencodeModel ? `, ${brain.options.opencodeModel}` : ''}`
-      : `Claude Code, ${brain.options.model}`;
+    : RUNS_ON[brain.options.agent](brain.options);
   const empty = loaded && rows.length === 0;
   const showAnswers = answersOpen && asked > 0;
 
