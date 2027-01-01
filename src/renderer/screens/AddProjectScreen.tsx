@@ -21,6 +21,10 @@ export function AddProjectScreen() {
     const id = s.screen.kind === 'add-project' ? s.screen.project : undefined;
     return s.connections.find((c) => c.id === id);
   });
+  const to = useStore((s) => {
+    const id = s.screen.kind === 'add-project' ? s.screen.into : undefined;
+    return s.connections.find((c) => c.id === id && c.github);
+  });
   const [tour, setTour] = useState(false);
 
   // Leaving drops a sign-in under way, or one no project was made with; main ignores it when there is none.
@@ -48,11 +52,26 @@ export function AddProjectScreen() {
     return <SetUpProject key={made.id} connection={made} />;
   if (made && step === 'ready')
     return <ProjectMade key={made.id} connection={made} />;
+  if (to && step === 'choose') {
+    const back = () => {
+      useStore.getState().setConnectionId(to.id);
+      go(screen.returnTo ?? { kind: 'project' });
+    };
+    return (
+      <ChooseRepositories
+        key={to.id}
+        to={to}
+        link={link}
+        onAdded={back}
+        onBack={back}
+      />
+    );
+  }
   if (step === 'choose')
     return (
       <ChooseRepositories
         link={link}
-        onAdded={({ connection }) =>
+        onAdded={(connection) =>
           go({ kind: 'add-project', step: 'set-up', project: connection.id })
         }
         onBack={() => go(start)}

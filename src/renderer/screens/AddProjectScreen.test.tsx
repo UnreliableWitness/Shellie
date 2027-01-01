@@ -140,3 +140,109 @@ describe('adding', () => {
     expect(await screen.findByText('Add a project')).toBeVisible();
   });
 });
+
+describe('for a project that is there', () => {
+  const shop = project({
+    id: 'c2',
+    project: 'Webshop',
+    github: {
+      owner: 'acme',
+      ownerKind: 'organization',
+      board: null,
+      repository: 'web',
+    },
+  });
+  const add = (over: FakeHandlers = {}, to: { returnTo?: Screen } = {}) => {
+    const fake = open(
+      {
+        'addProject:repositories': () =>
+          answer([
+            repository('web'),
+            repository('docs'),
+            repository('notes', { owner: 'anna', ownerKind: 'user' }),
+          ]),
+        'addProject:into': () => ({ repositories: [], note: null }),
+        ...over,
+      },
+      { step: 'choose', into: 'c2', ...to },
+      [project(), shop],
+    );
+    return (channel: string) =>
+      fake.calls.filter((c) => c.channel === channel).map((c) => c.args);
+  };
+  const docs = () => screen.findByRole('checkbox', { name: /^docs\b/ });
+
+  it('lists the repositories of its owner only', async () => {
+    add();
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Add to Webshop' }),
+    ).toBeVisible();
+    await docs();
+    expect(screen.queryByText('notes')).toBeNull();
+    expect(screen.queryByLabelText(/Is this part of a project/)).toBeNull();
+    expect(screen.queryByLabelText('Project name')).toBeNull();
+    expect(screen.queryByRole('list', { name: 'Steps' })).toBeNull();
+  });
+
+  it('adds for everyone, and goes back to where it was asked', async () => {
+    const sent = add({}, { returnTo: { kind: 'sprint' } });
+    await userEvent.click(await docs());
+    await press('Add to Webshop');
+    await waitFor(() =>
+      expect(sent('addProject:into')[0]?.[0]).toMatchObject({
+        connectionId: 'c2',
+        repositories: [{ name: 'docs', role: 'work', folder: null }],
+        everyone: true,
+      }),
+    );
+    await waitFor(() =>
+      expect(useStore.getState().screen).toEqual({ kind: 'sprint' }),
+    );
+  });
+
+  it('adds on this computer only when that is ticked', async () => {
+    const sent = add();
+    await userEvent.click(await docs());
+    await userEvent.click(screen.getByText('More choices'));
+    await userEvent.click(
+      screen.getByRole('checkbox', { name: 'Only on this computer' }),
+    );
+    expect(
+      screen.getByText(/The brain of Webshop does not get it/),
+    ).toBeVisible();
+    await press('Add to Webshop');
+    await waitFor(() =>
+      expect(sent('addProject:into')[0]?.[0]).toMatchObject({
+        everyone: false,
+      }),
+    );
+  });
+
+  it('a folder the person has opens the page for that', async () => {
+    add();
+    await docs();
+    await press('Use a folder I already have');
+    expect(useStore.getState().screen).toEqual({
+      kind: 'add-repo',
+      from: 'settings',
+      connectionId: 'c2',
+      returnTo: { kind: 'project' },
+    });
+  });
+
+  it('a link to a repository of another owner says why not', async () => {
+    add({
+      'addProject:find': (_a: unknown, owner: string, name: string) =>
+        repository(name, { owner }),
+    } as FakeHandlers);
+    await docs();
+    await userEvent.click(screen.getByLabelText('Search, or paste a link'));
+    await userEvent.paste('https://github.com/globex/tool');
+    expect(
+      await screen.findByText(
+        'tool is of globex. The repositories of Webshop are all of acme.',
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole('checkbox', { name: /^tool\b/ })).toBeNull();
+  });
+});

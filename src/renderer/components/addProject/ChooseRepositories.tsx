@@ -43,6 +43,7 @@ import { SetUpPage } from './SetUpPage';
 import { SignInPage } from './SignInPage';
 import { joinOf, TeamHasIt } from './TeamHasIt';
 import { useAccounts } from './useAccounts';
+import { useProjectHere } from './useProjectHere';
 import { useSlow } from './useSlow';
 import { useTeamProjects, type Owner } from './useTeamProjects';
 
@@ -53,7 +54,6 @@ const SUB = 'One is fine. They are all equal: there is no main one.';
 
 type Wanted = { owner: string; name: string };
 type Boards = Channels['github:connect:boards']['result'];
-export type Added = Channels['addProject:add']['result'];
 type View =
   | { kind: 'list' }
   | { kind: 'team'; r: Reached }
@@ -70,13 +70,17 @@ type View =
  * stays while the person signs in, asks an approval or looks at the team's project.
  */
 export function ChooseRepositories({
+  to,
   link: first = '',
   onAdded,
   onBack,
 }: {
+  /** The project they are added to; absent: they begin a new one, or go to one picked here. */
+  to?: Connection;
   /** A repository's address to start with. */
   link?: string;
-  onAdded: (added: Added) => void;
+  /** They are in the project: a new one, or `to`. */
+  onAdded: (project: Connection) => void;
   onBack: () => void;
 }) {
   const id = useId();
@@ -99,6 +103,8 @@ export function ChooseRepositories({
   const [inProject, setInProject] = useState<Record<string, string>>({});
   const [title, setTitle] = useState<string | null>(null);
   const [into, setInto] = useState('');
+  /** Only this computer gets them: the project's brain does not. */
+  const [alone, setAlone] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -112,17 +118,22 @@ export function ChooseRepositories({
     };
   }, []);
 
-  const groups = useMemo(
-    () => groupsOf(accounts ?? [], extra),
-    [accounts, extra],
-  );
+  const only = to?.github?.owner;
+  const groups = useMemo(() => {
+    const all = groupsOf(accounts ?? [], extra);
+    if (!only) return all;
+    return all
+      .filter((g) => sameName(g.owner, only))
+      .map((g) => ({ ...g, rows: g.rows.filter((r) => !r.choice.brain) }));
+  }, [accounts, extra, only]);
   const rows = useMemo(() => groups.flatMap((g) => g.rows), [groups]);
 
   // Owners with a brain in sight, and the one chosen from: those can have the project already.
   const chosenOwner = picks[0]?.choice.owner;
   const owners = useMemo(
     () =>
-      groups.flatMap((g): Owner[] => {
+      // For a project that is there, the team's others do not matter.
+      (only ? [] : groups).flatMap((g): Owner[] => {
         const r =
           g.rows.find((x) => x.choice.brain) ??
           (g.owner === chosenOwner ||
@@ -139,7 +150,7 @@ export function ChooseRepositories({
             ]
           : [];
       }),
-    [groups, chosenOwner, extra],
+    [groups, chosenOwner, extra, only],
   );
   const team = useTeamProjects(owners);
 
@@ -215,6 +226,13 @@ export function ChooseRepositories({
     if (choice.brain) return join(choice);
     const r = { key: keyOf(choice), choice, ways };
     setText('');
+    if (to && only && !sameName(only, choice.owner)) {
+      setView({ kind: 'list' });
+      setSaid(
+        `${choice.name} is of ${choice.owner}. The repositories of ${to.project} are all of ${only}.`,
+      );
+      return;
+    }
     setExtra((all) => [r, ...all.filter((x) => x.key !== r.key)]);
     setView({ kind: 'list' });
     const mine = projectMadeWith(connections, choice);
@@ -351,14 +369,14 @@ export function ChooseRepositories({
   const chosenBoard = boards?.boards.find((b) => b.number === board) ?? null;
 
   const name = title ?? picks[0]?.choice.name ?? '';
-  const nothingToChange =
-    !into && picks.length > 0 && picks.every((p) => p.role !== 'work');
   const homes = chosenOwner
     ? connections.filter(
         (c) => c.github && sameName(c.github.owner, chosenOwner),
       )
     : [];
-  const home = homes.find((c) => c.id === into);
+  const home = to ?? homes.find((c) => c.id === into);
+  const nothingToChange =
+    !home && picks.length > 0 && picks.every((p) => p.role !== 'work');
   const mayAdd =
     picks.length > 0 &&
     picks.every((p) => p.here !== null) &&
@@ -388,10 +406,11 @@ export function ChooseRepositories({
           connectionId: home.id,
           auth: way.auth,
           repositories,
-          everyone: true,
+          everyone: !alone,
         });
         if (note) notify('warn', note);
-        openProject(home);
+        if (to) onAdded(to);
+        else openProject(home);
         return;
       }
       const r = await api().invoke('addProject:add', {
@@ -410,7 +429,7 @@ export function ChooseRepositories({
         .invoke('connections:list')
         .catch(() => [...connections, r.connection]);
       setConnections(list);
-      onAdded(r);
+      onAdded(r.connection);
     } catch (e) {
       pressed.current = false;
       const secret = 'pat' in way.auth ? way.auth.pat : null;
@@ -421,21 +440,22 @@ export function ChooseRepositories({
     }
   };
 
-  const map =
-    picks.length > 0 ? (
-      <ProjectMap
-        name={(home?.project ?? name.trim()) || 'Your project'}
-        repositories={picks.map((p) => ({
-          name: p.choice.name,
-          note: roleNote(p.role),
-          role: p.role,
-          here: false,
-        }))}
-        room={picks.length === 1}
-      />
-    ) : (
-      <EmptyMap />
-    );
+  const map = to ? (
+    <IntoMap to={to} picks={picks} />
+  ) : picks.length > 0 ? (
+    <ProjectMap
+      name={(home?.project ?? name.trim()) || 'Your project'}
+      repositories={picks.map((p) => ({
+        name: p.choice.name,
+        note: roleNote(p.role),
+        role: p.role,
+        here: false,
+      }))}
+      room={picks.length === 1}
+    />
+  ) : (
+    <EmptyMap />
+  );
   const toList = () => {
     setSigning(false);
     setText('');
@@ -574,9 +594,9 @@ export function ChooseRepositories({
 
   return (
     <SetUpPage
-      title={TITLE}
-      sub={SUB}
-      at={0}
+      title={to ? `Add to ${to.project}` : TITLE}
+      sub={to ? 'Tick a repository, or paste its link.' : SUB}
+      at={to ? undefined : 0}
       map={map}
       actions={
         <>
@@ -761,6 +781,26 @@ export function ChooseRepositories({
           {approve('approve Shellie first')}, or you can {another}.
         </p>
       )}
+      {to && (
+        <p>
+          <button
+            type="button"
+            className="link"
+            onClick={() => {
+              const { screen } = useStore.getState();
+              go({
+                kind: 'add-repo',
+                from: 'settings',
+                connectionId: to.id,
+                returnTo: (screen.kind === 'add-project' &&
+                  screen.returnTo) || { kind: 'project' },
+              });
+            }}
+          >
+            Use a folder I already have
+          </button>
+        </p>
+      )}
       <form
         id={`${id}-form`}
         className="choice-form"
@@ -771,7 +811,7 @@ export function ChooseRepositories({
       >
         {picks.length > 0 && (
           <>
-            {homes.length > 0 && (
+            {!to && homes.length > 0 && (
               <div className="set-up-field">
                 <label htmlFor={`${id}-into`}>
                   Is this part of a project you have?
@@ -866,6 +906,20 @@ export function ChooseRepositories({
                       onError={setError}
                     />
                   ))}
+                {home && (
+                  <>
+                    <span className="muted">Who gets it</span>
+                    <label className="checkbox">
+                      <input
+                        type="checkbox"
+                        checked={alone}
+                        disabled={busy}
+                        onChange={(e) => setAlone(e.target.checked)}
+                      />
+                      <span>Only on this computer</span>
+                    </label>
+                  </>
+                )}
                 {!home && (
                   <>
                     <span className="muted">On task start</span>
@@ -913,9 +967,11 @@ export function ChooseRepositories({
             <p className="muted">
               {downloads.length > 0 &&
                 `Shellie downloads ${plural(downloads.length, 'repository', 'repositories')} to a folder of its own. `}
-              {home
-                ? `It goes into the brain of ${home.project}, so who shares that brain gets it too.`
-                : 'Nothing changes on GitHub, and only you see this project.'}
+              {home && alone
+                ? `The brain of ${home.project} does not get it, so nobody else sees it.`
+                : home
+                  ? `It goes into the brain of ${home.project}, so who shares that brain gets it too.`
+                  : 'Nothing changes on GitHub, and only you see this project.'}
             </p>
           </>
         )}
@@ -931,6 +987,47 @@ export function ChooseRepositories({
         )}
       </form>
     </SetUpPage>
+  );
+}
+
+/** The project that is there, with what is chosen for it. */
+function IntoMap({ to, picks }: { to: Connection; picks: Pick[] }) {
+  const began = useProjectHere(to);
+  const repos = useStore((s) => s.repos);
+  const there = [
+    ...began.map((r) => ({
+      name: r.name,
+      role: r.role,
+      note: roleNote(r.role),
+      here: !r.known || r.repoId !== null,
+    })),
+    ...repos
+      .filter(
+        (r) =>
+          r.connectionId === to.id &&
+          !began.some((b) => b.repoId === r.id || sameName(b.name, r.name)),
+      )
+      .map((r) => ({
+        name: r.name,
+        role: 'work' as const,
+        note: 'here',
+        here: true,
+      })),
+  ];
+  return (
+    <ProjectMap
+      name={to.project}
+      repositories={[
+        ...there,
+        ...picks.map((p) => ({
+          name: p.choice.name,
+          role: p.role,
+          note: 'new',
+          here: false,
+        })),
+      ]}
+      room={picks.length === 0}
+    />
   );
 }
 

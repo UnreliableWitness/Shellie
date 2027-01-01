@@ -1,3 +1,4 @@
+import { addRepositoryScreen } from '../addRepository';
 import { useEffect, useRef, useState } from 'react';
 import { sizeOf } from '../../shared/botTags';
 import type { HomeItem } from '../../shared/home';
@@ -118,11 +119,14 @@ function Suggestions({
               type="button"
               className="btn"
               onClick={() =>
-                go({
-                  kind: 'add-repo',
-                  from: 'get-started',
-                  connectionId: connection.id,
-                })
+                go(
+                  addRepositoryScreen([connection], connection.id, {
+                    from: 'get-started',
+                    ...(connection.github && {
+                      returnTo: useStore.getState().screen,
+                    }),
+                  }),
+                )
               }
             >
               Add a repository
