@@ -21,6 +21,10 @@ describe('darwinPlatform', () => {
     );
   });
   const p = darwinPlatform({ SHELL: '/bin/zsh' });
+
+  it('holds Codex to its limits itself', () => {
+    expect(p.codexSandbox).toBe('system');
+  });
   it('converts TIFF, BMP and GIF pictures with sips, not EMF', () => {
     const p = darwinPlatform({});
     expect(p.rasterizeCommand?.('/t/a.tiff', '/t/a.png')).toEqual({

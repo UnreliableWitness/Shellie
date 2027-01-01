@@ -151,6 +151,7 @@ export function darwinPlatform(
     ],
     appleStub: (name) => macAppleStub(toolCommand, name),
     installers: ['brew', 'npm'],
+    codexSandbox: 'system',
     installWays: (check, has): SetupWay[] => {
       const brew = (formula: string, cask = false) =>
         has.brew ? [brewWay(formula, cask)] : [];

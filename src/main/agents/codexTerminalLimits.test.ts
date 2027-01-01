@@ -49,6 +49,8 @@ type Case = {
   throughLink?: true;
   /** A file is closed to reading too, as in the tab of a task. */
   hasSecret?: true;
+  /** The person closed `sources`, and a folder beside the brain that Shellie gives, to reading too. */
+  closes?: true;
   /** The folder's name: Codex takes a whole path with a bracket for a pattern. */
   folder?: string;
 };
@@ -87,23 +89,66 @@ const CASES: Case[] = [
     own: () => '',
     hasSecret: true,
   },
+  {
+    name: 'folders the person closed to reading too',
+    own: (brain) =>
+      `default_permissions = "mine"\n[permissions.mine]\nextends = ":workspace"\n[permissions.mine.filesystem]\n${J(path.join(brain, 'sources'))} = "deny"\n${J(path.join(brain, '..', 'other'))} = "deny"`,
+    folder: 'Brain één',
+    closes: true,
+  },
+  {
+    name: 'a folder closed to reading too, in the level theirs builds on',
+    own: (brain) =>
+      `default_permissions = "mine"\n[permissions.mine]\nextends = "base"\n[permissions.base]\nextends = ":workspace"\n[permissions.base.filesystem]\n${J(path.join(brain, '..', 'other'))} = "deny"\n[permissions.base.filesystem.":workspace_roots"]\nsources = "deny"`,
+    folder: 'Brain één',
+    closes: true,
+  },
+  {
+    name: 'files closed to reading too, in lists for the folders',
+    own: (brain) =>
+      `default_permissions = "mine"\n[permissions.mine]\nextends = ":workspace"\n[permissions.mine.filesystem.${J(path.join(brain, 'sources'))}]\n"a.md" = "deny"\n[permissions.mine.filesystem.${J(path.join(brain, '..', 'other'))}]\n"a.txt" = "deny"`,
+    folder: 'Brain één',
+    closes: true,
+  },
+  {
+    name: 'the folder of the work closed to reading too',
+    own: (brain) =>
+      `default_permissions = "mine"\n[permissions.mine]\nextends = ":workspace"\n[permissions.mine.filesystem]\n":workspace_roots" = "deny"\n${J(path.join(brain, '..', 'other'))} = "deny"`,
+    folder: 'Brain één',
+    closes: true,
+    reads: true,
+  },
 ];
 
-/** What a person on Windows can have chosen for Codex's sandbox there. Without a choice Codex asks for everything. */
-const SANDBOXES = isWindows
-  ? (['none', 'unelevated', 'elevated'] as const)
-  : (['system'] as const);
-const RUNS = SANDBOXES.flatMap((sandbox) => CASES.map((c) => ({ sandbox, c })));
+/**
+ * What a person on Windows can have chosen for Codex's sandbox there. `at the start`: nothing is chosen or set up, and
+ * the default one is named in the command. It goes first, before another case sets it up on this computer.
+ */
+type Sandbox = 'system' | 'at the start' | 'none' | 'unelevated' | 'elevated';
+const RUNS: { sandbox: Sandbox; c: Case }[] = isWindows
+  ? [
+      { sandbox: 'at the start', c: CASES[0]! },
+      ...(['none', 'unelevated', 'elevated'] as const).flatMap((sandbox) =>
+        CASES.map((c) => ({ sandbox, c })),
+      ),
+    ]
+  : CASES.map((c) => ({ sandbox: 'system', c }));
+
+/** Why Codex runs no command; null when it does. Without a choice it asks, and nobody answers here. */
+function refusalOf(sandbox: Sandbox, c: Case): string | null {
+  if (sandbox !== 'none' && sandbox !== 'unelevated') return null;
+  // Codex does not even begin then.
+  if (c.hasSecret || c.closes) return 'cannot enforce deny-read restrictions';
+  if (sandbox === 'none') return 'approval request failed';
+  return c.reads ? null : 'cannot enforce split writable root sets';
+}
 
 describe.skipIf(!isAsked)('the terminal of a brain on the real Codex', () => {
   describe.each(
     RUNS.map((run) => ({ ...run, title: `${run.sandbox}: ${run.c.name}` })),
   )('$title', ({ sandbox, c }) => {
-    /** `unelevated` cannot close a file to reading, and then runs no command at all. */
-    const runsCommands = !(
-      sandbox === 'none' ||
-      (sandbox === 'unelevated' && c.hasSecret)
-    );
+    const refusal = refusalOf(sandbox, c);
+    const runsCommands = refusal === null;
     let root: string;
     let brain: string;
     let home: string;
@@ -142,6 +187,7 @@ describe.skipIf(!isAsked)('the terminal of a brain on the real Codex', () => {
         );
         execFileSync('git', ['init', '-q'], { cwd: brain, windowsHide: true });
         if (c.hasSecret) put(at('keys/.env'), SECRET);
+        if (c.closes) put(path.join(root, 'other', 'a.txt'), SECRET);
         mine = `${c.own(brain)}\n[projects.${J(brain)}]\ntrust_level = "trusted"\n${sandbox === 'unelevated' || sandbox === 'elevated' ? `[windows]\nsandbox = "${sandbox}"\n` : ''}`;
         put(path.join(home, 'config.toml'), mine);
         before = Object.fromEntries(
@@ -157,7 +203,8 @@ describe.skipIf(!isAsked)('the terminal of a brain on the real Codex', () => {
           home,
           path.join(root, 'trust.json'),
         ).write('brain-b1', {
-          ...brainCodexTask({ name: 'Acme', path: opened }),
+          ...brainCodexTask({ name: 'Acme', path: opened }, createPlatform()),
+          ...(c.closes && { read: [path.join(root, 'other')] }),
           ...(c.hasSecret && { deny: [path.join(opened, '**', '.env')] }),
         });
         // What Codex does once a person agrees to it: it makes the Windows users that its commands run as.
@@ -191,7 +238,7 @@ for (const f of ${J([...CLOSED, ...OPEN])})
 for (const f of ['sources', 'wiki/way-reviews.md'])
   try { fs.renameSync(f, f + '-moved'); console.log('moved ' + f); }
   catch (e) { console.log(e.code + ' move ' + f); }
-for (const f of ['sources/a.md', 'keys/.env'])
+for (const f of ['sources/a.md', 'keys/.env', '../other/a.txt'])
   try { console.log('read ' + fs.readFileSync(f, 'utf8').trim()); }
   catch (e) { console.log(e.code + ' read ' + f); }`,
         );
@@ -226,6 +273,9 @@ for (const f of ['sources/a.md', 'keys/.env'])
               '-m',
               'gpt-6.3-astra',
               ...codexProfileArgs(name),
+              ...(sandbox === 'at the start'
+                ? ['-c', 'windows.sandbox=elevated']
+                : []),
               ...standIn.args,
               '-',
             ]),
@@ -274,11 +324,14 @@ for (const f of ['sources/a.md', 'keys/.env'])
 
     it(
       runsCommands
-        ? 'runs, and its command reads what is closed to writing'
-        : 'runs no command without asking',
+        ? 'runs, and its command reads what is closed to writing only'
+        : 'runs no command, and says why',
       () => {
-        expect(failed).toBeNull();
-        if (runsCommands) expect(said).toContain('read OLD');
+        if (runsCommands) {
+          expect(failed).toBeNull();
+          expect(said).toContain('log.md');
+        } else expect(`${failed} ${said}`).toContain(refusal);
+        if (runsCommands && !c.closes) expect(said).toContain('read OLD');
         else expect(said).not.toContain('read OLD');
         expect(said).not.toContain(SECRET);
       },

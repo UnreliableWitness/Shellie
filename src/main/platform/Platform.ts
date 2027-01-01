@@ -125,6 +125,11 @@ export interface Platform {
   /** Start Codex CLI. `prompt` is the first message, passed after everything else the same safe way as Claude's. */
   codexCommand(base?: string, args?: string[], prompt?: string): Command;
   /**
+   * What holds Codex's commands to their limits: the system itself, or on Windows a sandbox that the person chooses in
+   * Codex. That one makes an empty folder of each closed path that is not there.
+   */
+  codexSandbox: 'system' | 'chosen';
+  /**
    * Start OpenCode (no AI cost tracking); `base` is the repo's own command line, like for Claude; `args` are Shellie's
    * own tokens (no user text), quoted. `prompt` is the first message, passed as `--prompt` after everything else the
    * same safe way as Claude's (never in `args`: user text must not reach a Windows shim's command line).

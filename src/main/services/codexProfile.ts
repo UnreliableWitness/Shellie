@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { parse, stringify } from 'smol-toml';
 import { isInside, samePath } from '../paths';
+import type { Platform } from '../platform/Platform';
 
 /** What the Codex of a task or a brain is told, and the folders and files it gets or is kept from, with whole paths. */
 export type CodexTask = {
@@ -37,6 +38,9 @@ function readToml(file: string): Table {
     return {};
   }
 }
+
+const NO_BRAIN_IN_NON_ADMIN =
+  'Codex’s non-admin sandbox cannot keep a brain’s closed files as they are, so it runs no commands here. Set up its default sandbox: type /setup-default-sandbox in Codex.';
 
 const ID = /^[0-9a-zA-Z-]+$/;
 /** The name of a task's file and of its permissions. A project's settings cannot redefine a name with the task's id. */
@@ -88,30 +92,89 @@ function realOf(p: string): string {
 const wholeOf = (p: string, base: string) =>
   path.resolve(base, p.replace(/^~(?=[\\/]|$)/, os.homedir()));
 
-/**
- * The person's own rules, at the level they chose and those it builds on, that open one of `closed` (real paths), now
- * closed. Codex lets a rule to write go over one to read for the same path, unless it is spelled the same. What they
- * open deeper inside is left to them.
- */
-function closedAgain(own: Table, level: string, closed: string[]): Table {
+/** One rule of the person for a path: `key` and, in a table, `sub` as they wrote it, and the real path it means. */
+type Rule = { key: string; sub: string | null; path: string; access: unknown };
+
+/** What Codex calls the folders it works in, now and in older settings. */
+const WORK = [':workspace_roots', ':project_roots'];
+
+/** The person's rules at the level they chose and those it builds on. `folder` is where Codex runs, when it matters. */
+function rulesOf(own: Table, level: string, folder?: string): Rule[] {
   const profiles = table(own.permissions);
-  const isClosed = (p: string) => closed.some((c) => samePath(c, realOf(p)));
-  const out: Table = {};
+  const rules = new Map<string, Rule>();
+  // Of a rule and a list of rules for one key, the one closest to the person's choice replaces the other.
+  const shapes = new Map<string, string>();
   const seen = new Set<string>();
   for (let at = level; !seen.has(at) && at in profiles;) {
     seen.add(at);
     const profile = table(profiles[at]);
     for (const [key, rule] of Object.entries(table(profile.filesystem))) {
-      if (key.startsWith(':')) continue;
-      const whole = wholeOf(key, path.sep);
-      if (rule === 'write' && isClosed(whole)) out[key] = 'read';
-      for (const [sub, access] of Object.entries(table(rule)))
-        if (access === 'write' && isClosed(path.join(whole, sub)))
-          out[key] = { ...table(out[key]), [sub]: 'read' };
+      if ((shapes.get(key) ?? typeof rule) !== typeof rule) continue;
+      shapes.set(key, typeof rule);
+      const isWork = WORK.includes(key);
+      if (key.startsWith(':') && !(isWork && folder)) continue;
+      const whole = isWork ? folder! : wholeOf(key, path.sep);
+      const add = (sub: string | null, access: unknown) => {
+        const id = JSON.stringify([key, sub]);
+        // The level closest to the person's choice goes first.
+        if (!rules.has(id))
+          rules.set(id, {
+            key,
+            sub,
+            path: realOf(path.join(whole, sub ?? '')),
+            access,
+          });
+      };
+      if (typeof rule === 'string') add(null, rule);
+      else
+        for (const [sub, access] of Object.entries(table(rule)))
+          add(sub, access);
     }
     at = typeof profile.extends === 'string' ? profile.extends : '';
   }
-  return out;
+  return [...rules.values()];
+}
+
+const isDenied = (r: Rule) => r.access === 'deny' || r.access === 'none';
+
+/**
+ * What a path that stays as it is gets: `read`, or `deny` where the person closed it to reading too, by itself or with
+ * a folder around it in `folder`. Their rule closest to the path counts. All paths are real ones.
+ */
+function accessOf(p: string, folder: string, rules: Rule[]): 'read' | 'deny' {
+  const around = rules.filter(
+    (r) => isInside(folder, r.path) && isInside(r.path, p),
+  );
+  const closest = Math.max(...around.map((r) => r.path.length));
+  return around.some((r) => r.path.length === closest && isDenied(r))
+    ? 'deny'
+    : 'read';
+}
+
+/** What Shellie says of one key: what it gets, or that of paths in it. */
+type Entry = [key: string, says: string | Record<string, string>];
+
+/**
+ * `entries` as one table; a later one goes over an earlier one for the same path. Where the person has a list of rules for a key and Shellie one
+ * rule, or the other way round, it becomes a list with both: Codex puts one in the place of the other, and a list
+ * beside a list.
+ */
+function beside(rules: Rule[], entries: Entry[]): Table {
+  const out = new Map<string, Record<string, string>>();
+  const isList = new Set(rules.filter((r) => r.sub !== null).map((r) => r.key));
+  for (const [key, says] of entries) {
+    const isOne = typeof says === 'string';
+    const theirs = rules.find((r) => r.key === key && r.sub === null);
+    if (!isOne && Object.keys(says).some((sub) => sub !== '.')) isList.add(key);
+    out.set(key, {
+      ...(typeof theirs?.access === 'string' ? { '.': theirs.access } : {}),
+      ...out.get(key),
+      ...(isOne ? { '.': says } : says),
+    });
+  }
+  return Object.fromEntries(
+    [...out].map(([key, says]) => [key, isList.has(key) ? says : says['.']]),
+  );
 }
 
 /** The settings file each task and each brain has in the person's Codex folder, given with `--profile`. No other file is touched. */
@@ -170,6 +233,18 @@ export class CodexProfiles {
     const stays = t.readOnly?.paths ?? [];
     const stayIn = t.readOnly?.folder ?? '';
     const closed = stays.map((p) => realOf(path.resolve(stayIn, p)));
+    const rules = rulesOf(own, level, t.readOnly?.folder);
+    const access = closed.map((p) => accessOf(p, realOf(stayIn), rules));
+    /**
+     * The person's rules that open what stays as it is, closed again as they spelled them: Codex lets a rule to write
+     * go over one to read for the same path, unless it is spelled the same. What they open deeper inside is left to them.
+     */
+    const again = rules.flatMap((r) => {
+      const i = closed.findIndex((c) => samePath(c, r.path));
+      return i >= 0 && r.access === 'write'
+        ? [[r.key, { [r.sub ?? '.']: access[i]! }] as Entry]
+        : [];
+    });
     const roots = Array.isArray(older.writable_roots)
       ? older.writable_roots
           .filter((r) => typeof r === 'string')
@@ -207,32 +282,42 @@ export class CodexProfiles {
                 ...(older.network_access === true
                   ? { network: { enabled: true } }
                   : {}),
-                filesystem: Object.fromEntries([
+                filesystem: beside(rules, [
                   ...(older.exclude_slash_tmp === true
-                    ? [[':slash_tmp', 'read']]
+                    ? [[':slash_tmp', 'read'] as Entry]
                     : []),
                   ...(older.exclude_tmpdir_env_var === true
-                    ? [[':tmpdir', 'read']]
+                    ? [[':tmpdir', 'read'] as Entry]
                     : []),
                   // At another level the person's own rules say where Codex may write.
                   ...(level === ':workspace' ? [...t.write, ...roots] : [])
                     .filter(isPlain)
-                    .map((p) => [p, 'write']),
-                  ...t.read.filter(isPlain).map((p) => [p, 'read']),
-                  ...t.deny.map((p) => [asPattern(p), 'deny']),
+                    .map((p): Entry => [p, 'write']),
+                  // Not what the person closed: for the same path this would go over it.
+                  ...t.read
+                    .filter(isPlain)
+                    .filter(
+                      (p) =>
+                        !rules.some(
+                          (r) => isDenied(r) && samePath(r.path, realOf(p)),
+                        ),
+                    )
+                    .map((p): Entry => [p, 'read']),
+                  ...t.deny.map((p): Entry => [asPattern(p), 'deny']),
                   // In full, which goes over the same path in settings of the person or the project.
                   ...stays
-                    .map((p) => path.resolve(stayIn, p))
-                    .filter(isPlain)
-                    .map((p) => [p, 'read']),
-                  ...Object.entries(closedAgain(own, level, closed)),
+                    .map((p, i): Entry => [path.resolve(stayIn, p), access[i]!])
+                    .filter(([p]) => isPlain(p)),
+                  ...again,
                   // And from the folder itself, so that brackets in its name do no harm.
                   ...(stays.length > 0
                     ? [
                         [
-                          ':workspace_roots',
-                          Object.fromEntries(stays.map((p) => [p, 'read'])),
-                        ],
+                          WORK[0],
+                          Object.fromEntries(
+                            stays.map((p, i) => [p, access[i]]),
+                          ),
+                        ] as Entry,
                       ]
                     : []),
                 ]),
@@ -243,6 +328,27 @@ export class CodexProfiles {
     });
     write(this.fileOf(taskId), text);
     return name;
+  }
+
+  /**
+   * Why a brain's terminal cannot run with the sandbox the person chose on Windows; null when it can. The non-admin one
+   * refuses every command in a folder that is partly closed. One that only reads is left alone.
+   */
+  whyNoBrain(platform: Pick<Platform, 'codexSandbox'>): string | null {
+    if (platform.codexSandbox === 'system') return null;
+    const own = readToml(path.join(this.home, 'config.toml'));
+    const features = table(own.features);
+    const isNonAdmin =
+      table(own.windows).sandbox !== undefined
+        ? table(own.windows).sandbox === 'unelevated'
+        : features.elevated_windows_sandbox !== true &&
+          (features.experimental_windows_sandbox === true ||
+            features.enable_experimental_windows_sandbox === true);
+    return isNonAdmin &&
+      features.prefer_mxc !== true &&
+      levelOf(own) !== ':read-only'
+      ? NO_BRAIN_IN_NON_ADMIN
+      : null;
   }
 
   /** The task is over. */

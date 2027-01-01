@@ -21,6 +21,10 @@ const make = (found: Record<string, string>) =>
   windowsPlatform({}, { which: (n) => found[n] ?? null });
 
 describe('windowsPlatform', () => {
+  it('leaves Codex’s limits to the sandbox the person chose in Codex', () => {
+    expect(make({}).codexSandbox).toBe('chosen');
+  });
+
   it('has no user secrets folder without APPDATA or USERPROFILE', () => {
     expect(
       windowsPlatform({}, { which: () => null }).userSecretsDir('abc'),

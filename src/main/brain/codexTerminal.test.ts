@@ -2,6 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { darwinPlatform } from '../platform/darwin';
+import type { Platform } from '../platform/Platform';
+import { windowsPlatform } from '../platform/windows';
 import { CodexProfiles } from '../services/codexProfile';
 import { brainCodexTask } from './codexTerminal';
 import { JOB_CLOSED, templateFiles } from './templates';
@@ -19,8 +22,10 @@ beforeEach(() => {
 });
 afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
 
-const task = async (o?: { isWindows: boolean }) => {
-  const t = brainCodexTask({ name: 'Acme', path: dir }, o);
+const darwin = darwinPlatform({});
+const windows = windowsPlatform({}, { which: () => null });
+const task = async (platform: Platform = darwin) => {
+  const t = brainCodexTask({ name: 'Acme', path: dir }, platform);
   expect(t.readOnly!.folder).toBe(dir);
   return { ...t, readOnly: t.readOnly!.paths };
 };
@@ -36,31 +41,37 @@ describe('what the terminal of a brain is told on Codex', () => {
 });
 
 describe('what stays as it is in the terminal of a brain on Codex', () => {
-  it('is what nobody edits: whole folders, files that are not there yet, and each page of a name', async () => {
-    put('wiki/shellie-repo-api.md');
-    put('wiki/way-reviews.md');
-    put('wiki/account.md');
-    const { readOnly } = await task();
-    expect(readOnly).toEqual(
-      expect.arrayContaining([
-        'sources',
-        'sources/ways',
-        'brain/conflicts.json',
-        'ontology/core.yaml',
-        'wiki/shellie-repo-api.md',
-        'wiki/way-reviews.md',
-      ]),
-    );
-    // Codex does not start with a pattern here.
-    expect(readOnly.filter((p) => p.includes('*'))).toEqual([]);
-    for (const open of [
-      'wiki',
-      'wiki/account.md',
-      'brain/state.json',
-      'log.md',
-    ])
-      expect(readOnly).not.toContain(open);
-  });
+  it.each([
+    ['macOS, files that are not there yet', darwin, true],
+    ['Windows, only files that are there', windows, false],
+  ])(
+    'is what nobody edits: whole folders, each page of a name, and on %s',
+    async (_, platform, isAbsentClosed) => {
+      put('wiki/shellie-repo-api.md');
+      put('wiki/way-reviews.md');
+      put('wiki/account.md');
+      const { readOnly } = await task(platform);
+      expect(readOnly).toEqual(
+        expect.arrayContaining([
+          'sources',
+          'sources/ways',
+          'ontology/core.yaml',
+          'wiki/shellie-repo-api.md',
+          'wiki/way-reviews.md',
+        ]),
+      );
+      expect(readOnly.includes('brain/conflicts.json')).toBe(isAbsentClosed);
+      // Codex does not start with a pattern here.
+      expect(readOnly.filter((p) => p.includes('*'))).toEqual([]);
+      for (const open of [
+        'wiki',
+        'wiki/account.md',
+        'brain/state.json',
+        'log.md',
+      ])
+        expect(readOnly).not.toContain(open);
+    },
+  );
 
   it('is also what says what an agent may do, where the brain has it', async () => {
     const { readOnly } = await task();
@@ -95,13 +106,11 @@ describe('what stays as it is in the terminal of a brain on Codex', () => {
   it('leaves a file that is not there out on Windows, where Codex makes a folder of that name', async () => {
     fs.rmSync(path.join(dir, 'brain/conflicts.json'), { force: true });
     put('brain/reads.json', '{}');
-    const { readOnly } = await task({ isWindows: true });
+    const { readOnly } = await task(windows);
     expect(readOnly).toContain('brain/reads.json');
     expect(readOnly).toContain('sources/ways');
     expect(readOnly).not.toContain('brain/conflicts.json');
-    expect((await task({ isWindows: false })).readOnly).toContain(
-      'brain/conflicts.json',
-    );
+    expect((await task(darwin)).readOnly).toContain('brain/conflicts.json');
   });
 
   it('opens and closes nothing else', async () => {
@@ -121,7 +130,10 @@ it('a person’s own Codex settings are byte for byte the same after it, and its
   fs.writeFileSync(path.join(home, 'config.toml'), own);
   const profiles = new CodexProfiles(home, path.join(root, 'trust.json'));
   expect(
-    profiles.write('brain-b1', brainCodexTask({ name: 'Acme', path: dir })),
+    profiles.write(
+      'brain-b1',
+      brainCodexTask({ name: 'Acme', path: dir }, darwin),
+    ),
   ).toBe('shellie-brain-b1');
   expect(fs.readFileSync(path.join(home, 'config.toml'), 'utf8')).toBe(own);
   await profiles.remove('brain-b1');

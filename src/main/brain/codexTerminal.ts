@@ -2,6 +2,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import type { Brain } from '../../shared/brain';
 import { globMatcher } from '../agents/glob';
+import type { Platform } from '../platform/Platform';
 import { isPlain, type CodexTask } from '../services/codexProfile';
 import { JOB_CLOSED, JOB_NEVER_WRITES } from './templates';
 
@@ -48,7 +49,7 @@ const briefOf = (name: string, whole: string[]): string =>
  */
 export const brainCodexTask = (
   brain: Pick<Brain, 'name' | 'path'>,
-  o = { isWindows: process.platform === 'win32' },
+  platform: Pick<Platform, 'codexSandbox'>,
 ): CodexTask => {
   const has = (p: string) => existsSync(path.join(brain.path, p));
   const named = JOB_CLOSED.map((pattern) => ({
@@ -56,7 +57,8 @@ export const brainCodexTask = (
       ? path.posix.dirname(pattern)
       : null,
     paths: pathsOf(brain.path, pattern).filter(
-      (p) => !o.isWindows || pattern.endsWith('/**') || has(p),
+      (p) =>
+        platform.codexSandbox === 'system' || pattern.endsWith('/**') || has(p),
     ),
   }));
   const pages = named.filter((n) => n.folder !== null);

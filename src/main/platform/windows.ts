@@ -420,6 +420,7 @@ export function windowsPlatform(
       ['python', '--version'],
     ],
     installers: ['winget', 'npm'],
+    codexSandbox: 'chosen',
     installWays: (check, has): SetupWay[] => {
       const winget = (id: string) => (has.winget ? [wingetWay(id)] : []);
       switch (check) {

@@ -2332,13 +2332,18 @@ async function boot(): Promise<void> {
         plugin: opencodePluginReady ? opencodePlugin : null,
       }),
       codex: {
-        whyNot: async () => whyNoCodex(await codexOfRuns.find()),
+        whyNot: async () =>
+          whyNoCodex(await codexOfRuns.find()) ??
+          codexProfiles.whyNoBrain(platform),
         session: async (brain, since) =>
           latestCodexSession(codexDir, folderPaths(brain.path), since),
         isConversation: (brain, id) =>
           isCodexConversation(codexDir, id, folderPaths(brain.path)),
         profile: async (brain) =>
-          codexProfiles.write(codexBrainId(brain.id), brainCodexTask(brain)),
+          codexProfiles.write(
+            codexBrainId(brain.id),
+            brainCodexTask(brain, platform),
+          ),
       },
     });
     protocol.handle(VIEW_SCHEME, (req) => serveView(htmlViews, req.url));

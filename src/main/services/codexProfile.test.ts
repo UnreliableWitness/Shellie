@@ -3,6 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { parse, stringify } from 'smol-toml';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { darwinPlatform } from '../platform/darwin';
+import { windowsPlatform } from '../platform/windows';
 import { CodexProfiles, type CodexTask, endedTasks } from './codexProfile';
 
 let dir: string;
@@ -213,6 +215,7 @@ describe('CodexProfiles', () => {
     const at = (p: string) => path.join(dir, 'b', p);
     await fs.mkdir(at('sources/ways'), { recursive: true });
     await fs.mkdir(at('wiki'));
+    await fs.rm(path.join(dir, 'link'), { force: true });
     await fs.symlink(at('sources'), path.join(dir, 'link'), 'junction');
     const roots = ['b', 'b/sources', 'b/sources/ways', 'link', 'b/wiki'].map(
       (p) => path.join(dir, p),
@@ -236,6 +239,7 @@ describe('CodexProfiles', () => {
   it('closes what the person opened by another spelling, in a level of theirs', async () => {
     const at = (p: string) => path.join(dir, 'b', p);
     await fs.mkdir(at('sources/ways'), { recursive: true });
+    await fs.rm(path.join(dir, 'link'), { force: true });
     await fs.symlink(at('sources'), path.join(dir, 'link'), 'junction');
     const home_ = vi.spyOn(os, 'homedir').mockReturnValue(dir);
     await own(
@@ -268,6 +272,205 @@ describe('CodexProfiles', () => {
     // A rule for something deeper is the person's own choice, as is another page.
     expect(f).not.toHaveProperty([at('sources/ways')]);
     expect(f[path.join(dir, 'b')]).not.toHaveProperty('wiki');
+  });
+
+  describe('what the person closed to reading too', () => {
+    const at = (p: string) => path.join(dir, 'b', p);
+    const inB = { ':workspace_roots': {} as Record<string, string> };
+    const stays = ['sources', 'sources/ways', 'wiki/way-a.md'];
+    /** The person's level `mine` on `base`, and what the file then says of the paths that stay as they are. */
+    const wrote = async (mine: object, base: object = {}) => {
+      await fs.mkdir(at('sources/ways'), { recursive: true });
+      await fs.rm(path.join(dir, 'link'), { force: true });
+      await fs.symlink(at('sources'), path.join(dir, 'link'), 'junction');
+      const home_ = vi.spyOn(os, 'homedir').mockReturnValue(dir);
+      await own(
+        stringify({
+          default_permissions: 'mine',
+          permissions: {
+            mine: { extends: 'base', filesystem: mine },
+            base: { extends: ':workspace', filesystem: base },
+          },
+        }),
+      );
+      profiles().write(ID, {
+        ...task,
+        read: [at('sources'), '/other'],
+        readOnly: { folder: path.join(dir, 'b'), paths: stays },
+      });
+      home_.mockRestore();
+      const f = (await read()).permissions[NAME]!.filesystem as typeof inB &
+        Record<string, string>;
+      // Both spellings say the same.
+      // One rule, or the one for the folder itself in a list.
+      const said = (p: string) =>
+        (f[at(p)] as unknown as Record<string, string>)['.'] ?? f[at(p)];
+      for (const p of stays) expect(said(p)).toBe(f[':workspace_roots'][p]);
+      expect(f['/other']).toBe('read');
+      return stays.map(said);
+    };
+    const all = ['deny', 'deny', 'read'];
+
+    it.each<[string, () => [object, object?], string[]]>([
+      ['in full', () => [{ [at('sources')]: 'deny' }], all],
+      ['by its other word', () => [{ [at('sources')]: 'none' }], all],
+      [
+        'in the level it builds on',
+        () => [{}, { [at('sources')]: 'deny' }],
+        all,
+      ],
+      ['from the home folder', () => [{ '~/b/sources': 'deny' }], all],
+      ['through a link', () => [{ [path.join(dir, 'link')]: 'deny' }], all],
+      ['under its folder', () => [{ [at('')]: { sources: 'deny' } }], all],
+      [
+        'under the folders of the work',
+        () => [{ ':workspace_roots': { sources: 'deny' } }],
+        all,
+      ],
+      [
+        'under their older name, in the level it builds on',
+        () => [{}, { ':project_roots': { sources: 'deny' } }],
+        all,
+      ],
+      [
+        'with the whole brain',
+        () => [{ ':workspace_roots': { '.': 'deny' } }],
+        ['deny', 'deny', 'deny'],
+      ],
+      [
+        'but for a folder in it',
+        () => [{ [at('sources')]: 'deny', [at('sources/ways')]: 'read' }],
+        ['deny', 'read', 'read'],
+      ],
+      [
+        'in one spelling, and opened in another',
+        () => [{ [at('sources')]: 'write', '~/b/sources': 'deny' }],
+        all,
+      ],
+      [
+        'in the level it builds on, and opened in their own',
+        () => [{ [at('sources')]: 'write' }, { [at('sources')]: 'deny' }],
+        ['read', 'read', 'read'],
+      ],
+      [
+        'above the brain, where Codex works all the same',
+        () => [{ [dir]: 'deny' }],
+        ['read', 'read', 'read'],
+      ],
+    ])('stays closed: %s', async (_, rules, said) => {
+      expect(await wrote(...rules())).toEqual(said);
+    });
+
+    it('takes the nearer of a rule and a list of rules for one folder', async () => {
+      const sources = at('sources');
+      const list = { ways: 'deny' };
+      expect(await wrote({ [sources]: list }, { [sources]: 'write' })).toEqual([
+        'read',
+        'deny',
+        'read',
+      ]);
+      expect(
+        await wrote({ '~/b/sources': list }, { '~/b/sources': 'write' }),
+      ).toEqual(['read', 'deny', 'read']);
+      expect((await read()).permissions[NAME]!.filesystem).not.toHaveProperty([
+        '~/b/sources',
+      ]);
+      expect(await wrote({ [sources]: 'read' }, { [sources]: list })).toEqual([
+        'read',
+        'read',
+        'read',
+      ]);
+    });
+
+    it('goes beside a list of rules of the person, and keeps what is in it', async () => {
+      await own(
+        stringify({
+          default_permissions: 'mine',
+          permissions: {
+            mine: {
+              extends: ':workspace',
+              filesystem: {
+                [at('sources')]: { 'a.md': 'deny', ways: 'write' },
+                '/other': { '**/*.env': 'deny' },
+                ':workspace_roots': 'deny',
+              },
+            },
+          },
+        }),
+      );
+      await fs.mkdir(at('sources/ways'), { recursive: true });
+      const readOnly = {
+        folder: path.join(dir, 'b'),
+        paths: ['sources', 'sources/ways'],
+      };
+      profiles().write(ID, { ...task, read: ['/other'], readOnly });
+      const f = (await read()).permissions[NAME]!.filesystem;
+      expect(f[at('sources')]).toEqual({ '.': 'deny', ways: 'read' });
+      expect(f['/other']).toEqual({ '.': 'read' });
+      expect(f[':workspace_roots']).toEqual({
+        '.': 'deny',
+        sources: 'deny',
+        'sources/ways': 'read',
+      });
+    });
+
+    it('stays closed in the tab of a task, which reads a brain', async () => {
+      await own(
+        'default_permissions = "mine"\n[permissions.mine]\nextends = ":workspace"\n[permissions.mine.filesystem]\n"/brain" = "deny"\n',
+      );
+      profiles().write(ID, { ...task, read: ['/brain', '/skills'] });
+      const f = (await read()).permissions[NAME]!.filesystem;
+      expect(f).not.toHaveProperty(['/brain']);
+      expect(f['/skills']).toBe('read');
+    });
+  });
+
+  describe('why a brain’s terminal cannot run with the sandbox a person chose on Windows', () => {
+    const why = async (
+      text: string,
+      platform = windowsPlatform({}, { which: () => null }),
+    ) => {
+      await own(text);
+      return profiles().whyNoBrain(platform);
+    };
+    const NON_ADMIN = '[windows]\nsandbox = "unelevated"\n';
+    const SAYS =
+      'Codex’s non-admin sandbox cannot keep a brain’s closed files as they are, so it runs no commands here. Set up its default sandbox: type /setup-default-sandbox in Codex.';
+
+    it.each([
+      ['as it is written now', NON_ADMIN],
+      ['as it was written', '[features]\nexperimental_windows_sandbox = true'],
+      [
+        'as it was written first',
+        '[features]\nenable_experimental_windows_sandbox = true',
+      ],
+      ['with full access', `sandbox_mode = "danger-full-access"\n${NON_ADMIN}`],
+    ])('says so for the non-admin one, %s', async (_, text) => {
+      expect(await why(text)).toBe(SAYS);
+    });
+
+    it.each([
+      ['the default one', '[windows]\nsandbox = "elevated"'],
+      ['none chosen', ''],
+      [
+        'the default one over an older choice',
+        '[windows]\nsandbox = "elevated"\n[features]\nexperimental_windows_sandbox = true',
+      ],
+      [
+        'the newer one that is preferred',
+        `${NON_ADMIN}[features]\nprefer_mxc = true`,
+      ],
+      [
+        'only reading, which the non-admin one can do',
+        `sandbox_mode = "read-only"\n${NON_ADMIN}`,
+      ],
+    ])('has nothing to say for %s', async (_, text) => {
+      expect(await why(text)).toBeNull();
+    });
+
+    it('has nothing to say on macOS, which has a sandbox itself', async () => {
+      expect(await why(NON_ADMIN, darwinPlatform({}))).toBeNull();
+    });
   });
 
   it('takes a brain’s id', async () => {
