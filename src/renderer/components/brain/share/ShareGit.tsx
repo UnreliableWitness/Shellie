@@ -278,8 +278,8 @@ export function ShareGit({
               ? 'They need access to the repo.'
               : 'They need access to the project in Azure DevOps.'}{' '}
             When the brain describes its project, the join sets the project up
-            in Shellie too. If the link does not open Shellie, they paste it
-            under Get started, &quot;Join your team&apos;s project&quot;.
+            in Shellie too. If the link does not open Shellie, they choose Add
+            project and paste it there.
           </p>
         </div>
       )}

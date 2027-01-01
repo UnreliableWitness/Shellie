@@ -1,0 +1,51 @@
+# Publishes docs/wiki to the GitHub wiki (https://github.com/UnreliableWitness/Shellie/wiki). The repository is the source:
+# a page is changed in a pull request here, never in the browser. When somebody did edit in the browser, this stops
+# before it overwrites them: bring the edit into docs/wiki, then run this by hand, which does overwrite.
+name: Wiki
+on:
+  push:
+    branches: [main]
+    paths: ['docs/wiki/**', '.github/workflows/wiki.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # By hand from another branch it would publish pages nobody merged.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # a wiki has no right of its own: it goes with the repository's contents
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Nothing of the repository runs here, beside a token that can write: the tests check the links (tools/wiki).
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BY_HAND: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          gh auth setup-git
+          git clone --quiet "https://github.com/$GITHUB_REPOSITORY.wiki.git" "$RUNNER_TEMP/wiki"
+          cd "$RUNNER_TEMP/wiki"
+          last=$(git log -1 --format=%s)
+          if [ "$BY_HAND" != true ] && [[ "$last" != 'From the repository'* ]]; then
+            echo "::error::The wiki was edited in the browser ($(git log -1 --format='%h')). Bring that edit into docs/wiki, then run this workflow by hand."
+            exit 1
+          fi
+          rsync --archive --delete --exclude=.git "$GITHUB_WORKSPACE/docs/wiki/" ./
+          git add --all
+          if git diff --cached --quiet; then echo "Nothing changed."; exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit --quiet --message "From the repository at ${GITHUB_SHA::8}"
+          git push --quiet

@@ -147,7 +147,7 @@ export function TrainingStep({
             <span role="status">{reading}</span>
             <Beside>{tip}</Beside>
           </p>
-          <p className="muted small">What it finds waits for you in step 2.</p>
+          <p className="muted small">What it finds shows in step 2.</p>
           <div className="brain-ways-line">{stop}</div>
         </>
       )}
@@ -332,7 +332,7 @@ const olderWords = (s: TrainingSurvey): string => {
   const sessions = plural(s.sessions.claude + s.sessions.opencode, 'session');
   const from = s.from ? `, back to ${dayMonth(s.from)}` : '';
   const tasks = `the ${plural(s.work, 'older task')} on this computer, in ${sessions}${from}`;
-  return `Shellie can also read ${tasks}. It shows you what it found before anything goes into the brain. ${keepsWords(s)}`;
+  return `Shellie can also read ${tasks}. What it finds shows here, and you can take each one out. ${keepsWords(s)}`;
 };
 
 /** The folders Shellie could not place, and those a person placed here, in one order: a row stays where it is. */

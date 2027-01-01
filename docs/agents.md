@@ -80,7 +80,7 @@ The scripts ignore whatever does not concern them, so an extra start costs a min
 | `agent:ready` | A fix spec is in the status comment. |
 | `agent:needs-owner` | The agent needs your decision; the status comment says what. Comment to have it triaged again. |
 | `agent:stop` | Agents leave this issue alone for good. |
-| `kind:*`, `risk:*` | Triage's call. Features and high-risk changes never merge without your approval. |
+| `kind:*`, `risk:*` | Triage's call. A low-risk feature merges by the normal rule. A high-risk change merges when you approve it, when the verifier passes it, or after 48 hours without a word from you when the verifier was unsure; changes to owner-only files wait for you. |
 | `source:health`, `source:performance`, `source:product` | Opened by the nightly or weekly agent from app telemetry: a problem, something that gets slower, or an idea from how the app is used. Triage writes the spec and asks you; only `agent:go` has it built ([why](#trust)). |
 | `source:simplify`, `source:gardener` | Opened by the nightly or weekly agent from the repository itself: its review of the day's merges, or a flaky test or known gap. Built without asking you. |
 | `agent:learned` | A pull request with rules the agents want to learn. Only you merge it. |

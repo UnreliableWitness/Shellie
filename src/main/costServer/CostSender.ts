@@ -243,7 +243,7 @@ export class CostSender {
     if (e.kind === 'auth') {
       if (this.blockedOn !== sig(c))
         this.d.notice(
-          'Your cost server refused the key. Check Settings › Cost server.',
+          'Your cost server refused the key. Check AI and cost › Prices.',
         );
       this.block(sig(c));
       this.error = REFUSED;

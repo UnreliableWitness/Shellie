@@ -127,8 +127,8 @@ export const BrainWays = memo(function BrainWays({
       </div>
       {first && (
         <p>
-          Shellie also learns from every task you finish with &quot;Learn from
-          how I worked&quot; ticked.
+          Shellie also learns from every task you finish with &quot;Dream about
+          this task&quot; ticked.
         </p>
       )}
       {view.ways.length > 0 && (
