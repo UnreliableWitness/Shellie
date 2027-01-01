@@ -192,9 +192,8 @@ import {
 import { withBrainGit } from './gitMutex';
 import { removeTree } from '../fsRetry';
 import { brainHealth, ownFindings } from './health';
-import { repositoriesOf } from '../projects/projectRepositories';
+import { livePages, repositoriesOf } from '../projects/projectRepositories';
 import { gitRemoteUrl, type RemoteUrl } from '../projects/remotes';
-import { readShelliePages } from './project/pages';
 import type { ProjectCheckFacts } from './project/health';
 import { takeBackTidy } from './takeBack';
 import { prune, readTidy, saveTidy, sortFindings } from './tidy';
@@ -740,12 +739,7 @@ export function createBrainHandlers(
     repositoriesOf: (c) =>
       repositoriesOf(
         {
-          pages: async (id) => {
-            const b = d.brains
-              .list()
-              .find((x) => x.connectionId === id && !x.archived);
-            return b ? readShelliePages(b.path) : null;
-          },
+          pages: livePages(() => d.brains.list()),
           repos: d.repos,
           remoteUrl,
         },

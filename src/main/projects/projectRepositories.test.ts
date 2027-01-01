@@ -5,7 +5,7 @@ import {
 } from '../../shared/projectPages';
 import type { Connection, Repo } from '../../shared/types';
 import type { ShelliePages } from '../brain/project/pages';
-import { repositoriesOf } from './projectRepositories';
+import { repositoriesListed, repositoriesOf } from './projectRepositories';
 
 const page = (name: string, role: RepositoryRole) =>
   [
@@ -98,5 +98,30 @@ describe('repositoriesOf', () => {
         'github.com/acme/web',
         'github.com/acme/api',
       ]);
+  });
+});
+
+describe('repositoriesListed', () => {
+  it('is what the brain or the project itself names, never what is only linked here', async () => {
+    const none = { pages: async () => null };
+    expect(await repositoriesListed(none, c())).toEqual([]);
+    expect(await repositoriesListed(none, c('web'))).toEqual([
+      'github.com/acme/web',
+    ]);
+    const started = c('web');
+    started.github!.startsWith = [
+      { name: 'web', role: 'work' },
+      { name: 'api', role: 'work' },
+      { name: 'docs', role: 'reference' },
+    ];
+    expect(await repositoriesListed(none, started)).toEqual([
+      'github.com/acme/web',
+      'github.com/acme/api',
+    ]);
+    const read = async () =>
+      pages(page('api', 'work'), page('web', 'reference'));
+    expect(await repositoriesListed({ pages: read }, started)).toEqual([
+      'github.com/acme/api',
+    ]);
   });
 });

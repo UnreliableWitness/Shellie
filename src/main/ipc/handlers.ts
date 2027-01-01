@@ -4,7 +4,10 @@ import { codexHome } from '../budget/codexSessions';
 import type { LimitRow } from '../../shared/limitsView';
 import { agentRoom } from '../budget/agentRoom';
 import { z } from 'zod';
+import type { Connection } from '../../shared/types';
+import type { WorksOn } from '../services/azureRepos';
 import { createRepoHandlers } from '../projects/repoHandlers';
+import { livePages, repositoriesListed } from '../projects/projectRepositories';
 import { isInstallPage } from '../setup/installPages';
 import {
   AGENTS_SECTION,
@@ -902,8 +905,21 @@ export function createHandlers(s: Services): Handlers {
     broadcast: (event, payload) => s.broadcast(event, payload),
     reposChanged,
   });
+  const brainPagesOf = livePages(() => s.brain?.store.list() ?? []);
+  const listed = (c: Connection) =>
+    repositoriesListed({ pages: brainPagesOf }, c);
+  const worksOn = async (): Promise<WorksOn> =>
+    new Map(
+      await Promise.all(
+        s.connections
+          .list()
+          .filter((c) => c.github)
+          .map(async (c) => [c.id, await listed(c)] as const),
+      ),
+    );
   const addProjectHandlers = createAddProjectHandlers({
     connections: s.connections,
+    listed,
     probe: async (auth) => {
       const p = await githubProbe(auth);
       // A stored sign-in GitHub refuses marks its project, as every call with it does.
@@ -2552,6 +2568,7 @@ export function createHandlers(s: Services): Handlers {
       git: s.git,
       repos: s.repos,
       connections: () => s.connections.list(),
+      worksOn,
       projectsDir: () => claudeProjectsDir(),
       ...(s.opencodeWrittenPaths
         ? { openCodeReader: { writtenPaths: s.opencodeWrittenPaths } }
@@ -3697,6 +3714,7 @@ export function createHandlers(s: Services): Handlers {
       dreams,
       dataRoot: s.dataRoot,
       repoBusy: s.repoBusy,
+      worksOn,
       repoPageIdentity: s.repoPageIdentity,
       pageSettings: s.pageSettings,
       remoteUrl:

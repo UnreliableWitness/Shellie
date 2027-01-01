@@ -188,6 +188,37 @@ describe('inspectRepo', () => {
     });
   });
 
+  it('links a GitHub remote to the project whose brain works on it', async () => {
+    const gh = (id: string, repository: string) =>
+      conn({
+        id,
+        provider: 'github',
+        organizationUrl: 'https://github.com/me',
+        github: { owner: 'me', ownerKind: 'user', board: null, repository },
+      });
+    const look = async (works: [string, string[]][]) =>
+      (
+        await inspectRepo(withRemote('git@github.com:me/thing.git'), {
+          git: deps.git,
+          connections: [gh('g1', 'api'), gh('g2', 'web')],
+          worksOn: new Map(works),
+        })
+      ).remote;
+    const on = (...names: string[]) => names.map((n) => `github.com/me/${n}`);
+    expect(
+      await look([
+        ['g1', on('api')],
+        ['g2', on('web', 'thing')],
+      ]),
+    ).toMatchObject({ connectionId: 'g2', candidates: [] });
+    expect(
+      await look([
+        ['g1', on('api', 'thing')],
+        ['g2', on('web', 'thing')],
+      ]),
+    ).toMatchObject({ connectionId: null, candidates: ['g1', 'g2'] });
+  });
+
   it('lists the candidates when several connections have the owner', async () => {
     const gh = (id: string) =>
       conn({

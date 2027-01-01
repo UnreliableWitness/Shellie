@@ -67,6 +67,8 @@ function setup(
     /** The project's brain, and what adding pages to it does. */
     brain?: 'none' | 'ready' | 'old' | 'newer' | 'undescribed';
     pagesFail?: string;
+    /** What each project works on, as its brain says. */
+    listed?: Record<string, string[]>;
     /** GitHub's repositories by the name asked for; KWITO for any other. */
     github?: Record<string, Partial<RepositoryChoice>>;
   } = {},
@@ -132,6 +134,7 @@ function setup(
       remove: async (id) => void removed.push(id),
     },
     remoteUrl: async (folder) => remotes[folder] ?? null,
+    listed: async (c) => o.listed?.[c.id] ?? [],
     folderExists: async () => true,
     brainOf: async () => o.brain ?? 'none',
     addPages: async (_c, repositories) => {
@@ -292,6 +295,34 @@ describe('addProject:state', () => {
       projectId: null,
       here: null,
     });
+  });
+});
+
+describe('a repository only a brain names', () => {
+  const shop = () =>
+    connection({
+      id: 'shop',
+      project: 'Shop',
+      github: {
+        owner: 'acme',
+        ownerKind: 'organization',
+        board: null,
+        repository: 'api',
+      },
+    });
+  const listed = { shop: ['github.com/acme/api', 'github.com/acme/kwito'] };
+
+  it('is of that project', async () => {
+    const t = setup({ connections: [shop()], listed });
+    expect((await t.h['addProject:state']('Acme', 'Kwito')).projectId).toBe(
+      'shop',
+    );
+  });
+
+  it('starts no other project', async () => {
+    const t = setup({ connections: [shop()], listed });
+    await expect(t.add()).rejects.toThrow('is already in the project Shop.');
+    expect(t.saved).toEqual([]);
   });
 });
 

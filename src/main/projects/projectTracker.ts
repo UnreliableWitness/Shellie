@@ -58,15 +58,14 @@ export function connectionTracker(
 
 /**
  * Whether the page's tracker says something else than the connection. A page without a board or a repository says less,
- * not else.
+ * not else, and two made from a repository may have begun with another one of their project.
  */
 export function differs(page: Tracker, brain: Tracker): boolean {
   if (page.kind !== brain.kind) return true;
   if (page.kind === 'github' && brain.kind === 'github')
     return (
       !sameName(page.owner, brain.owner) ||
-      (page.repository !== undefined &&
-        !sameName(page.repository, brain.repository ?? '')) ||
+      (page.repository !== undefined && brain.repository === undefined) ||
       (page.board !== null && page.board !== brain.board)
     );
   if (page.kind === 'github' || brain.kind === 'github') return true;
@@ -92,5 +91,13 @@ export function isTrackerOf(page: Tracker, c: TrackerConnection): boolean {
   if (!conn) return false;
   const t = conn.tracker;
   if (t.kind === 'azure-devops' && t.organization === '') return false;
+  // Two projects of one owner are told apart by the repository each was made from.
+  if (
+    page.kind === 'github' &&
+    t.kind === 'github' &&
+    page.repository !== undefined &&
+    !sameName(page.repository, t.repository ?? '')
+  )
+    return false;
   return !differs(page, t);
 }

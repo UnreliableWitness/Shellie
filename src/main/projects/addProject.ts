@@ -41,6 +41,8 @@ export type AddProjectDeps = {
     way?: 'sign-in' | 'token',
   ) => Promise<Connection>;
   repos: Pick<RepoRegistry, 'list' | 'setConnection' | 'add' | 'remove'>;
+  /** What a project works on (`repositoriesListed`). */
+  listed: (c: Connection) => Promise<string[]>;
   remoteUrl: RemoteUrl;
   folderExists?: (folder: string) => Promise<boolean>;
   /** `FetchQueue.fetch`. */
@@ -108,7 +110,28 @@ export function createAddProjectHandlers(
 ): Pick<Handlers, AddProjectChannel> {
   /** One at a time: two clicks never make two projects. */
   const locked = serial();
-  const projectOf = (owner: string, repository: string) =>
+  /**
+   * The project on this computer that has a repository: made with it, or its brain works on it; `into` first when several
+   * do.
+   */
+  const projectOf = async (
+    owner: string,
+    repository: string,
+    into?: string,
+  ) => {
+    const began = madeWith(owner, repository);
+    if (began) return began;
+    const identity = remoteIdentity(
+      `https://github.com/${owner}/${repository}`,
+    );
+    const github = d.connections.list().filter((c) => c.github);
+    const listed = await mapLimit(github, 4, (c) => d.listed(c));
+    const working = github.filter(
+      (_, i) => identity !== null && listed[i].includes(identity),
+    );
+    return working.find((c) => c.id === into) ?? working[0];
+  };
+  const madeWith = (owner: string, repository: string) =>
     d.connections
       .list()
       .find(
@@ -177,7 +200,7 @@ export function createAddProjectHandlers(
         here?.connectionId && here.connectionId !== into
           ? (d.connections.list().find((c) => c.id === here.connectionId) ??
             null)
-          : projectOf(choice.owner, choice.name);
+          : await projectOf(choice.owner, choice.name, into);
       if (other !== undefined && other?.id !== into)
         throw new Error(
           `${choice.name} is already in the project ${other?.project ?? 'of another sign-in'}.`,
@@ -279,7 +302,7 @@ export function createAddProjectHandlers(
       const identity = remoteIdentity(`https://github.com/${owner}/${name}`);
       const here = identity ? (await registered())(identity) : null;
       return {
-        projectId: projectOf(owner, name)?.id ?? null,
+        projectId: (await projectOf(owner, name))?.id ?? null,
         here: here && { repoId: here.id, folder: here.path },
       };
     },

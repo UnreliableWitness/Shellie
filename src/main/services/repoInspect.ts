@@ -4,7 +4,12 @@ import type { Connection } from '../../shared/types';
 import type { PageCommands } from '../../shared/repoConfig';
 import type { RepoFacts, RepoInspection } from '../../shared/repoInspection';
 import { readJson } from '../fsRetry';
-import { matchConnection, parseAzureReposRemote } from './azureRepos';
+import {
+  matchConnection,
+  parseAzureReposRemote,
+  workingOn,
+  type WorksOn,
+} from './azureRepos';
 import { parseGithubRemote } from '../trackers/github/remote';
 import type { GitClient } from './GitClient';
 import { configFileFor, DEFAULT_BRANCH_TEMPLATE } from './ShellieConfig';
@@ -140,7 +145,7 @@ async function readFacts(
 
 export async function inspectRepo(
   folder: string,
-  deps: { git: GitClient; connections: Connection[] },
+  deps: { git: GitClient; connections: Connection[]; worksOn?: WorksOn },
 ): Promise<RepoInspection> {
   const { git } = deps;
   let top: string | null = null;
@@ -165,11 +170,14 @@ export async function inspectRepo(
             c.github?.owner.toLowerCase() === gh.owner.toLowerCase(),
         )
       : [];
-    // The project made from this repository, else the owner's only one, else the person chooses.
+    // The project that works on this repository, else the owner's only one, else the person chooses.
+    const working = workingOn(url, owners, deps.worksOn ?? new Map());
     const own =
-      owners.find(
-        (c) => c.github?.repository?.toLowerCase() === gh?.name.toLowerCase(),
-      ) ?? (owners.length === 1 ? owners[0] : null);
+      working.length === 1
+        ? working[0]
+        : owners.length === 1
+          ? owners[0]
+          : null;
     remote = {
       url,
       provider: azure ? 'azure-devops' : gh ? 'github' : 'other',

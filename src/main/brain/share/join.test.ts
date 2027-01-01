@@ -1554,7 +1554,7 @@ describe('a brain with a project page', () => {
     const d = projectDeps();
     const p = await previewJoin(d, customerLink, { pat: PAT });
     const add = vi
-      .spyOn(brains, 'add')
+      .spyOn(brains, 'join')
       .mockRejectedValueOnce(new Error('disk full'));
     await expect(
       joinBrain(d, customerLink, {
@@ -1583,7 +1583,7 @@ describe('a brain with a project page', () => {
     inUse = true;
     const d = projectDeps();
     const p = await previewJoin(d, customerLink, { pat: PAT });
-    vi.spyOn(brains, 'add').mockRejectedValueOnce(new Error('disk full'));
+    vi.spyOn(brains, 'join').mockRejectedValueOnce(new Error('disk full'));
     await expect(
       joinBrain(d, customerLink, { pat: PAT, project: choose(p) }),
     ).rejects.toThrow(
