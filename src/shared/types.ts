@@ -1,4 +1,4 @@
-import { CODEX_ACCESS } from './codexAccess';
+import { CODEX_ACCESS, CODEX_RUNS } from './codexAccess';
 import {
   type AgentModels,
   AgentModelsSchema,
@@ -60,6 +60,8 @@ export const TerminalDefSchema = z.object({
   setupCommands: z.array(z.string()).optional(),
   /** The model a new conversation of an agent's tab starts with; one that goes on keeps its own. */
   model: TaskModelSchema.optional().catch(undefined),
+  /** What a running Codex was started with, once its repository's command changed since; gone at its next start. */
+  codexStill: z.enum(CODEX_RUNS).optional().catch(undefined),
 });
 export type TerminalDef = z.infer<typeof TerminalDefSchema>;
 /** A tab of an agent only a newer Shellie knows; one without a kind is damage, not that. */

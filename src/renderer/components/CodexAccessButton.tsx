@@ -4,7 +4,7 @@ import {
   CODEX_ACCESS,
   type CodexAccess,
   codexCommandSays,
-  isFullCommand,
+  codexRunsWith,
 } from '../../shared/codexAccess';
 import type { TaskView, TerminalDef } from '../../shared/types';
 import { activeHome, activeWorkspaces } from '../../shared/workspaces';
@@ -51,12 +51,10 @@ export function CodexAccessButton({
   const own = repo?.agentCommands?.codex;
   const says = codexCommandSays(own);
   const access = task.codexAccess ?? 'normal';
-  const isFull = says ? isFullCommand(own) : access === 'full';
-  const now = isFull
-    ? WORDS.full.name
-    : says
-      ? 'your own command'
-      : WORDS[access].name;
+  // A Codex that runs since before the command changed still has what it was started with.
+  const runs = tab.codexStill ?? codexRunsWith(access, own);
+  const isFull = runs === 'full';
+  const now = runs === 'own' ? 'your own command' : WORDS[runs].name;
 
   const done = () => {
     close();
@@ -73,7 +71,7 @@ export function CodexAccessButton({
     setSwitching(false);
   };
   const choose = (next: CodexAccess) => {
-    if (next === access) return done();
+    if (next === access && !tab.codexStill) return done();
     if (busy) return setAsking(next);
     void set(next);
   };
@@ -110,6 +108,8 @@ export function CodexAccessButton({
               <p className="codex-access-note small">
                 {`The Codex command of ${repo.name} says what Codex may do:`}
                 <code className="mono">{own}</code>
+                {tab.codexStill &&
+                  'This tab started before that, and keeps what it had until it starts again.'}
               </p>
               <button
                 type="button"
@@ -157,7 +157,7 @@ export function CodexAccessButton({
                   key={a}
                   type="button"
                   role="menuitemradio"
-                  aria-checked={a === access}
+                  aria-checked={a === runs}
                   className="menu-item"
                   onClick={() => choose(a)}
                 >

@@ -23,3 +23,18 @@ export function codexCommandSays(
 
 /** The command lets Codex do everything the person can. */
 export const isFullCommand = (own?: string): boolean => FULL.test(own ?? '');
+
+/** What a Codex runs with: an access of ours, or a level of the person's own command that is not full. */
+export const CODEX_RUNS = [...CODEX_ACCESS, 'own'] as const;
+export type CodexRuns = (typeof CODEX_RUNS)[number];
+
+/** What a Codex that starts now gets. */
+export const codexRunsWith = (
+  access: CodexAccess | undefined,
+  own?: string,
+): CodexRuns =>
+  isFullCommand(own)
+    ? 'full'
+    : codexCommandSays(own)
+      ? 'own'
+      : (access ?? 'normal');

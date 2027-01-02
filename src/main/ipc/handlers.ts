@@ -1,4 +1,8 @@
-import { CODEX_ACCESS, codexCommandSays } from '../../shared/codexAccess';
+import {
+  CODEX_ACCESS,
+  codexCommandSays,
+  codexRunsWith,
+} from '../../shared/codexAccess';
 import { codexModels } from '../services/codexModels';
 import { captureOffText, USAGE_PORT_SECTION } from '../../shared/usage';
 import { codexHome } from '../budget/codexSessions';
@@ -1618,10 +1622,38 @@ export function createHandlers(s: Services): Handlers {
     else spawnedWithSecrets.delete(def.id);
     if (def.kind === 'claude') s.claudeSpawned?.(def.id);
     if (isBriefedKind(def.kind)) s.agentSpawned?.(def.id);
-    return started.catch((e: unknown) => {
-      s.terminalFailures?.spawnFailed(def.id, def.kind, e);
-      throw e;
-    });
+    return started.then(
+      () => codexStarted(task.id, def.id),
+      (e: unknown) => {
+        s.terminalFailures?.spawnFailed(def.id, def.kind, e);
+        throw e;
+      },
+    );
+  };
+
+  /** A Codex that just started has what the task and the command say now. */
+  const codexStarted = async (taskId: string, tabId: string) => {
+    const tabs = s.store.state.tasks.find((t) => t.id === taskId)?.terminals;
+    if (!tabs?.find((t) => t.id === tabId)?.codexStill) return;
+    await updateTerminals(taskId, (list) =>
+      list.map((t) => (t.id === tabId ? { ...t, codexStill: undefined } : t)),
+    );
+  };
+
+  /** A running Codex keeps what it was started with: its tab says so until it starts again. */
+  const codexCommandChanged = async (repoId: string, before?: string) => {
+    for (const task of s.store.state.tasks) {
+      const isStill = (t: TerminalDef) =>
+        t.kind === 'codex' &&
+        !t.codexStill &&
+        s.terminals.isRunning(t.id) &&
+        terminalWorkspace(task, t).repoId === repoId;
+      if (!task.terminals.some(isStill)) continue;
+      const codexStill = codexRunsWith(task.codexAccess, before);
+      await updateTerminals(task.id, (list) =>
+        list.map((t) => (isStill(t) ? { ...t, codexStill } : t)),
+      );
+    }
   };
 
   /** The shared rule (inject.ts): a stored secret of the tab's repo is given to it. */
@@ -3734,6 +3766,7 @@ export function createHandlers(s: Services): Handlers {
       tracker: s.tracker,
     }),
     ...createRepoHandlers({
+      codexCommandChanged,
       repos: s.repos,
       connections: s.connections,
       git: s.git,
@@ -4148,8 +4181,10 @@ export function createHandlers(s: Services): Handlers {
         ['ready'],
         'change what Codex may do in',
         async () => {
-          const from = taskById(taskId).codexAccess ?? 'normal';
-          if (from === access) return taskById(taskId);
+          const task = taskById(taskId);
+          const from = task.codexAccess ?? 'normal';
+          if (from === access && !task.terminals.some((t) => t.codexStill))
+            return task;
           await patchTask(taskId, {
             codexAccess: access === 'normal' ? undefined : access,
           });

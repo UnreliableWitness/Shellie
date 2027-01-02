@@ -42,7 +42,8 @@ const repo = (codex?: string) =>
   }) as Repo;
 
 const setCodexAccess = vi.fn(() => task());
-const show = (t = task()) => render(<CodexAccessButton task={t} tab={TAB} />);
+const show = (t = task()) =>
+  render(<CodexAccessButton task={t} tab={t.terminals[0]!} />);
 const button = () => screen.getByRole('button', { name: /^Codex:/ });
 
 beforeEach(() => {
@@ -113,5 +114,16 @@ describe('CodexAccessButton', () => {
     show(task({ codexAccess: 'full' }));
     expect(button()).toHaveTextContent('Codex: your own command');
     expect(button()).not.toHaveClass('is-full');
+  });
+
+  it('still says full for a Codex that started before the command was removed, and can end that', async () => {
+    show(task({ terminals: [{ ...TAB, codexStill: 'full' }] }));
+    expect(button()).toHaveTextContent('Codex: Full access');
+    expect(button()).toHaveClass('is-full');
+    await userEvent.click(button());
+    await userEvent.click(
+      screen.getByRole('menuitemradio', { name: /^Normal/ }),
+    );
+    expect(setCodexAccess.mock.calls).toEqual([['t1', 'normal']]);
   });
 });

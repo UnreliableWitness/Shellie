@@ -116,4 +116,28 @@ describe('handlers: what Codex may do in a task', () => {
     expect(e.stored().status).toBe('done');
     expect(e.stored().codexAccess).toBeUndefined();
   });
+
+  it('remembers what a running Codex has when its repository’s command changes, until it starts again', async () => {
+    const e = await scenario('codex --sandbox danger-full-access');
+    const still = () =>
+      e.stored().terminals.find((t) => t.id === e.codex.id)!.codexStill;
+    const command = (codex: string) =>
+      e.hx.h['repos:setAgentCommands'](e.hx.added.id, { codex });
+    await command('');
+    expect(still()).toBe('full');
+    // Changed once more: it still runs with the first.
+    await command('codex --sandbox read-only');
+    await command('');
+    expect(still()).toBe('full');
+    // The task is on Normal already, yet Codex is not.
+    await e.hx.h['tasks:setCodexAccess'](e.task.id, 'normal');
+    expect(e.starts.at(-1)!.at(-1)).toBe(
+      `default_permissions=shellie-${e.task.id}`,
+    );
+    expect(still()).toBeUndefined();
+    await command('codex --yolo');
+    expect(still()).toBe('normal');
+    await e.hx.h['terminals:restart'](e.codex.id);
+    expect(still()).toBeUndefined();
+  });
 });
