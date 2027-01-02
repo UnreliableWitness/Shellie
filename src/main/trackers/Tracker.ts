@@ -1,5 +1,5 @@
-import type { AdoWiki, AdoWikiPage } from '../../shared/brain';
-import type { ItemField } from '../../shared/botAudit';
+import type { AdoWiki, AdoWikiPage } from "../../shared/brain";
+import type { ItemField } from "../../shared/botAudit";
 import type {
   BotBuild,
   BotBuildStep,
@@ -9,8 +9,8 @@ import type {
   BotPrVersion,
   BotWikiPage,
   ItemPullRequest,
-} from '../../shared/botTracker';
-import type { KindTags } from '../../shared/botTags';
+} from "../../shared/botTracker";
+import type { KindTags } from "../../shared/botTags";
 import type {
   ItemDetails,
   ItemKey,
@@ -18,28 +18,32 @@ import type {
   PullPulse,
   RepoRef,
   StateCategory,
-} from '../../shared/tracker';
+} from "../../shared/tracker";
 import type {
+  NumberedItem,
   PullRequestRef,
   Sprint,
   SprintItem,
   SprintIteration,
+  WorkItemSearch,
   WorkItemSummary,
   WorkItemTypeMeta,
-} from '../../shared/types';
+} from "../../shared/types";
 
 /** The items part of a tracker. Single items are named by an `ItemKey`. */
 export interface ItemsPart {
   list(place: string, ids: number[]): Promise<SprintItem[]>;
   search(opts: {
     place: string;
-    scope: 'sprint' | 'mine' | 'open';
+    scope: WorkItemSearch["scope"];
     text: string;
     iterationPath: string | null;
   }): Promise<WorkItemSummary[]>;
+  /** The items of the project with this number, closed ones too: on GitHub one per repository. */
+  byNumber(place: string, n: number): Promise<NumberedItem[]>;
   types(
     place: string,
-  ): Promise<(Omit<WorkItemTypeMeta, 'icon'> & { iconUrl: string | null })[]>;
+  ): Promise<(Omit<WorkItemTypeMeta, "icon"> & { iconUrl: string | null })[]>;
   icon(iconUrl: string): Promise<string | null>;
   typeStates(
     place: string,
@@ -139,11 +143,11 @@ export interface SprintsPart {
  * for and not given yet, `changes-asked` is Azure DevOps' "waiting for author" and GitHub's "changes requested".
  */
 export type PrVote =
-  | 'approved'
-  | 'approved-with-suggestions'
-  | 'waiting'
-  | 'changes-asked'
-  | 'rejected';
+  | "approved"
+  | "approved-with-suggestions"
+  | "waiting"
+  | "changes-asked"
+  | "rejected";
 
 /** An open pull request as Home lists it, whatever the tracker. */
 export type HomePrRow = {
@@ -165,15 +169,15 @@ export type HomePrRow = {
  * say. `byPerson`: a person approved or completed it, not only an app or a service; false when nothing says so.
  */
 export type PullEnd =
-  | { status: 'active' }
+  | { status: "active" }
   | {
-      status: 'completed';
+      status: "completed";
       asked: boolean;
       rounds: number | null;
       mergedAt: string;
       byPerson: boolean;
     }
-  | { status: 'abandoned' };
+  | { status: "abandoned" };
 
 /** The pulls part of a tracker. Repositories are named by a `RepoRef`. */
 export interface PullsPart {
@@ -200,7 +204,7 @@ export interface PullsPart {
   state(
     repo: RepoRef,
     pull: { id: number; repositoryId: string },
-  ): Promise<{ status: PullRequestRef['status']; isDraft: boolean }>;
+  ): Promise<{ status: PullRequestRef["status"]; isDraft: boolean }>;
   /**
    * How a known pull request ended, and when it was merged, whether a change was asked on it: someone other than its
    * author, and no bot, commented or voted for changes and a push came after, or such a vote still stood at the merge.
@@ -286,7 +290,7 @@ export interface PullsPart {
     place: string,
     repositoryId: string,
     prId: number,
-  ): Promise<{ status: PullRequestRef['status']; asks: PullAskedFor[] }>;
+  ): Promise<{ status: PullRequestRef["status"]; asks: PullAskedFor[] }>;
   /** Answers in the thread of an ask, or on the pull request as a whole where there is none. */
   answer(
     place: string,
@@ -334,7 +338,7 @@ export type PullAskedFor = {
 /** Where a pull request a bot made or read stands. */
 export type BotPrState = {
   pullRequestId: number;
-  status: 'active' | 'completed' | 'abandoned';
+  status: "active" | "completed" | "abandoned";
   isDraft: boolean;
 };
 
@@ -380,7 +384,7 @@ export interface MarksPart {
     rev: number,
     tags: string[],
     repo: string | null,
-  ): Promise<'ok' | 'moved' | 'gone'>;
+  ): Promise<"ok" | "moved" | "gone">;
   /**
    * How long a claim waits after its tag write before it reads the item back, for a tracker whose revision test and
    * write are two calls (GitHub): longer than a round trip, so a write that raced it has landed by then. None: read
@@ -473,7 +477,7 @@ export interface MarksPart {
       botId: string;
       version: number;
       head: string | null;
-      state: 'checked' | 'failed';
+      state: "checked" | "failed";
       person: string;
     },
   ): Promise<void>;

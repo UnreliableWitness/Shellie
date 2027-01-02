@@ -2,15 +2,15 @@ import {
   type AgentModels,
   AgentModelsSchema,
   TaskModelSchema,
-} from './taskOrder';
-import { type AgentMoved, AgentMovedSchema } from './roomToday';
-import { AGENT_IDS } from './agents';
-import { TrackerProviderSchema, type TrackerProvider } from './trackers';
-import { z } from 'zod';
-import { TimeBookingSchema } from './time';
-import type { GitAuthHint } from './gitAuth';
-import { ENVIRONMENTS, type Environment } from './secrets';
-import type { StateCategory } from './tracker';
+} from "./taskOrder";
+import { type AgentMoved, AgentMovedSchema } from "./roomToday";
+import { AGENT_IDS } from "./agents";
+import { TrackerProviderSchema, type TrackerProvider } from "./trackers";
+import { z } from "zod";
+import { TimeBookingSchema } from "./time";
+import type { GitAuthHint } from "./gitAuth";
+import { ENVIRONMENTS, type Environment } from "./secrets";
+import type { StateCategory } from "./tracker";
 
 export const EnvironmentSchema = z.enum(ENVIRONMENTS);
 
@@ -43,7 +43,7 @@ export type WorkItemDetails = {
   }[];
 };
 
-const TAB_KINDS = ['shell', 'run', ...AGENT_IDS] as const;
+const TAB_KINDS = ["shell", "run", ...AGENT_IDS] as const;
 export const TerminalDefSchema = z.object({
   id: z.string().min(1),
   kind: z.enum(TAB_KINDS),
@@ -65,7 +65,7 @@ export type TerminalDef = z.infer<typeof TerminalDefSchema>;
 export const isUnknownTab = (tab: unknown): boolean => {
   const kind = (tab as { kind?: unknown } | null | undefined)?.kind;
   return (
-    typeof kind === 'string' && !(TAB_KINDS as readonly string[]).includes(kind)
+    typeof kind === "string" && !(TAB_KINDS as readonly string[]).includes(kind)
   );
 };
 /**
@@ -76,14 +76,14 @@ const TerminalsSchema = z.preprocess(
   (tabs) => (Array.isArray(tabs) ? tabs.filter((t) => !isUnknownTab(t)) : tabs),
   z.array(TerminalDefSchema),
 );
-export type NewTerminal = Omit<TerminalDef, 'id'>;
+export type NewTerminal = Omit<TerminalDef, "id">;
 
 const TaskStatusSchema = z.enum([
-  'setting-up',
-  'ready',
-  'setup-failed',
-  'finishing',
-  'done',
+  "setting-up",
+  "ready",
+  "setup-failed",
+  "finishing",
+  "done",
 ]);
 export type TaskStatus = z.infer<typeof TaskStatusSchema>;
 
@@ -168,7 +168,7 @@ export const PullRequestRefSchema = z.object({
   repositoryId: z.string(),
   project: z.string(),
   repo: z.string(),
-  status: z.enum(['active', 'completed', 'abandoned']),
+  status: z.enum(["active", "completed", "abandoned"]),
   isDraft: z.boolean(),
 });
 export type PullRequestRef = z.infer<typeof PullRequestRefSchema>;
@@ -181,7 +181,7 @@ const WorkspaceSchema = z.object({
   worktreePath: z.string().min(1),
   baseRef: z.string().min(1),
   baseSha: z.string().nullable().default(null),
-  source: z.enum(['detected', 'manual', 'use']),
+  source: z.enum(["detected", "manual", "use"]),
   summary: TaskSummarySchema.nullable().default(null),
   pullRequest: PullRequestRefSchema.nullable().default(null),
   reopen: z.object({ from: z.string().nullable() }).nullable().default(null),
@@ -267,7 +267,7 @@ export const TaskSchema = z.object({
   /** What was booked at Finish; null while open and for tasks finished before time tracking. */
   time: TimeBookingSchema.nullable().default(null),
   /** Which environment's secrets the task's tabs get; tasks from before secrets are on Development. */
-  environment: EnvironmentSchema.default('development'),
+  environment: EnvironmentSchema.default("development"),
   /** When a Production task falls back to Development (ISO instant); null otherwise. */
   environmentUntil: z.string().nullable().default(null),
   /** The environment the task was on when it finished (Finish then puts it back on Development); absent before. */
@@ -290,7 +290,7 @@ export const TaskSchema = z.object({
   /** The build of the Implementer this task was made for (`Build.id`); absent on every other task. */
   botBuild: z.string().optional(),
   /** The agent that build works with, which has no tab: setup installs the agent packages for it too. */
-  botAgent: z.enum(['claude', 'opencode']).optional().catch(undefined),
+  botAgent: z.enum(["claude", "opencode"]).optional().catch(undefined),
   /**
    * The sessions of that build's builder and reviewers, which have no tab: the ledger counts their use for this task.
    * Lessons and the finding of sessions do not know them.
@@ -347,7 +347,7 @@ export const RepoOverridesSchema = z
     copyAgentConfig: z.boolean(),
     setup: z.array(z.string()),
     run: z.record(z.string(), z.string()),
-    apm: z.union([z.literal(false), z.literal('auto'), z.array(z.string())]),
+    apm: z.union([z.literal(false), z.literal("auto"), z.array(z.string())]),
     reviewCollapse: z.array(z.string()),
   })
   .partial();
@@ -420,7 +420,7 @@ const RepoObjectSchema = z.object({
 // Repos saved before the rename have miacYmlFound.
 export const RepoSchema = z.preprocess(
   (v) =>
-    v && typeof v === 'object' && 'miacYmlFound' in v && !('configFound' in v)
+    v && typeof v === "object" && "miacYmlFound" in v && !("configFound" in v)
       ? { ...v, configFound: (v as { miacYmlFound: unknown }).miacYmlFound }
       : v,
   RepoObjectSchema,
@@ -442,11 +442,7 @@ export const StateSchema = z.object({
 export type State = z.infer<typeof StateSchema>;
 
 export type CopyEntryState =
-  | 'present'
-  | 'missing'
-  | 'holdsSecrets'
-  | 'notIgnored'
-  | 'outside';
+  "present" | "missing" | "holdsSecrets" | "notIgnored" | "outside";
 /** One `copy:` entry of a repo, as Settings shows it (never contents). */
 export type CopyEntry = {
   path: string;
@@ -509,7 +505,7 @@ export type CreateTaskInput = {
  * neither (it is still cleaned up per the global options), `drop` takes it out of the task without a push
  * and always removes its worktree and branch.
  */
-export type WorkspaceAction = 'pr' | 'push' | 'keep' | 'drop';
+export type WorkspaceAction = "pr" | "push" | "keep" | "drop";
 
 export type FinishOptions = {
   closeTerminals: boolean;
@@ -560,7 +556,7 @@ export type FinishRowResult = {
   /** Set when the push could not sign in to the remote. */
   auth?: GitAuthHint;
   /** Not pushed: the branch adds a stored secret's value (`found`) or could not be checked (`unchecked`). */
-  leak?: 'found' | 'unchecked';
+  leak?: "found" | "unchecked";
 };
 
 /** The Finish page's look at one workspace still in the task. */
@@ -624,20 +620,20 @@ export type DiscardChecks = {
 };
 
 type SetupStepKind =
-  | 'fetch'
-  | 'worktree'
-  | 'copy'
-  | 'task-file'
-  | 'node-modules'
-  | 'apm'
+  | "fetch"
+  | "worktree"
+  | "copy"
+  | "task-file"
+  | "node-modules"
+  | "apm"
   /** A setup command run by the setup itself; only a reopened extra workspace's commands (the home's go to its Setup tab). */
-  | 'command'
-  | 'terminals'
-  | 'work-item'
+  | "command"
+  | "terminals"
+  | "work-item"
   /** The project's brain: its index appended to task.md. */
-  | 'brain'
+  | "brain"
   /** A repository's commands from the project wait for a person's yes on this computer: none of them run. */
-  | 'commands-wait';
+  | "commands-wait";
 export type SetupStepDef = {
   kind: SetupStepKind;
   label: string;
@@ -646,11 +642,11 @@ export type SetupStepDef = {
   /** The extra workspace a reopen step restores; absent for the home's steps. */
   workspaceId?: string;
 };
-type SetupStepStatus = 'todo' | 'running' | 'done' | 'warn' | 'failed';
+type SetupStepStatus = "todo" | "running" | "done" | "warn" | "failed";
 export type SetupEvent =
   | {
       taskId: string;
-      type: 'step';
+      type: "step";
       index: number;
       status: SetupStepStatus;
       detail?: string;
@@ -662,8 +658,8 @@ export type SetupEvent =
       /** A failed step whose git command could not sign in to its remote. */
       auth?: GitAuthHint;
     }
-  | { taskId: string; type: 'log'; line: string }
-  | { taskId: string; type: 'finished'; ok: boolean; failedStep?: number };
+  | { taskId: string; type: "log"; line: string }
+  | { taskId: string; type: "finished"; ok: boolean; failedStep?: number };
 export type SetupState = {
   steps: {
     def: SetupStepDef;
@@ -680,7 +676,7 @@ export type SetupState = {
 
 export type Notice = {
   id: string;
-  level: 'info' | 'warn' | 'error';
+  level: "info" | "warn" | "error";
   message: string;
   /** One thing to do about it (the renderer's own notices only). A notice with one stays until it is dismissed or acted on. */
   action?: {
@@ -701,15 +697,15 @@ export type Notice = {
 
 /** Where a notice from main leads; the window turns it into the notice's button. */
 export type NoticeGo =
-  | { kind: 'setup'; taskId: string }
-  | { kind: 'task'; taskId: string }
-  | { kind: 'settings'; section?: string };
+  | { kind: "setup"; taskId: string }
+  | { kind: "task"; taskId: string }
+  | { kind: "settings"; section?: string };
 
 const ConnectionStatusSchema = z.enum([
-  'unknown',
-  'ok',
-  'unauthorized',
-  'unreachable',
+  "unknown",
+  "ok",
+  "unauthorized",
+  "unreachable",
 ]);
 export type ConnectionStatus = z.infer<typeof ConnectionStatusSchema>;
 
@@ -725,7 +721,7 @@ export type GithubBoard = z.infer<typeof GithubBoardSchema>;
 /** What a GitHub connection adds: the owner (organization or user) and, optionally, a board. */
 const GithubConnectionSchema = z.object({
   owner: z.string().min(1),
-  ownerKind: z.enum(['organization', 'user']),
+  ownerKind: z.enum(["organization", "user"]),
   board: GithubBoardSchema.nullable(),
   /** The name of the repository the project was made from; absent for a project of an owner or a board. */
   repository: z.string().min(1).optional(),
@@ -734,7 +730,7 @@ const GithubConnectionSchema = z.object({
     .array(
       z.object({
         name: z.string().min(1),
-        role: z.enum(['work', 'reference', 'sample']),
+        role: z.enum(["work", "reference", "sample"]),
       }),
     )
     .optional()
@@ -751,7 +747,7 @@ export const ConnectionSchema = z.object({
   status: ConnectionStatusSchema,
   checkedAt: z.string().nullable(),
   userUniqueName: z.string().nullable().default(null),
-  provider: TrackerProviderSchema.default('azure-devops'),
+  provider: TrackerProviderSchema.default("azure-devops"),
   /** The project's on-start options; every linked repo inherits them unless it has its own. */
   workItemOnStart: StartSettingsSchema.default({
     moveToInProgress: true,
@@ -765,7 +761,7 @@ export const ConnectionSchema = z.object({
 });
 export type Connection = z.infer<typeof ConnectionSchema>;
 /** The settings of a connection the user changes in Settings > Project, saved without its token. A null `defaultRepoId` clears it. */
-export type ConnectionPatch = Partial<Pick<Connection, 'workItemOnStart'>> & {
+export type ConnectionPatch = Partial<Pick<Connection, "workItemOnStart">> & {
   defaultRepoId?: string | null;
 };
 
@@ -798,7 +794,7 @@ export type SprintIteration = Iteration & {
   id: string;
   startDate: string | null;
   finishDate: string | null;
-  timeframe?: 'past' | 'current' | 'future';
+  timeframe?: "past" | "current" | "future";
   /** The team the sprint belongs to, set when the list spans several of my teams. */
   team?: { id: string; name: string };
 };
@@ -818,11 +814,18 @@ export type WorkItemSummary = {
   tags: string[];
 };
 
+/** An item found by its number, whatever its state. */
+export type NumberedItem = WorkItemSummary & {
+  /** Done or removed; an item that waits to be accepted is not. */
+  closed: boolean;
+};
+
 export type WorkItemSearch = {
-  scope: 'sprint' | 'mine' | 'open';
+  /** `open`: the open issues of a GitHub project's page (its board's, with one); `all`: everything open, the 50 that changed last. */
+  scope: "sprint" | "mine" | "open" | "all";
   text: string;
   /** Where the search was made, for telemetry: the work item picker, the Sprint page or a GitHub project's Issues page. */
-  screen: 'picker' | 'sprint' | 'issues';
+  screen: "picker" | "sprint" | "issues";
 };
 
 /** A sprint backlog item: the picker's fields plus the estimate fields (hours, null when unset). */
@@ -856,7 +859,7 @@ export type WorkItemTypeMeta = {
 };
 
 /** A Markdown file in a task's worktree; `changed` is relative to the task's base. */
-export type DocFile = { path: string; changed: 'new' | 'modified' | null };
+export type DocFile = { path: string; changed: "new" | "modified" | null };
 
 /**
  * A Markdown file of the task's session: one its Claude Code sessions wrote, or one changed in a worktree.
@@ -865,7 +868,7 @@ export type DocFile = { path: string; changed: 'new' | 'modified' | null };
 export type SessionDoc = {
   path: string;
   workspaceId: string | null;
-  changed: 'new' | 'modified' | null;
+  changed: "new" | "modified" | null;
   /** Written by a Claude Code session of the task (Write, Edit, MultiEdit, NotebookEdit). */
   claude: boolean;
   mtimeMs: number;

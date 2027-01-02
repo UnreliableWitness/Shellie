@@ -1,5 +1,5 @@
-import type { AdoWiki, AdoWikiPage } from '../../shared/brain';
-import type { ItemField } from '../../shared/botAudit';
+import type { AdoWiki, AdoWikiPage } from "../../shared/brain";
+import type { ItemField } from "../../shared/botAudit";
 import type {
   BotBuild,
   BotBuildStep,
@@ -9,8 +9,8 @@ import type {
   BotPrVersion,
   BotWikiPage,
   ItemPullRequest,
-} from '../../shared/botTracker';
-import { buildSprintTree, type SprintRelation } from '../../shared/sprintTree';
+} from "../../shared/botTracker";
+import { buildSprintTree, type SprintRelation } from "../../shared/sprintTree";
 import type {
   Sprint,
   SprintItem,
@@ -18,12 +18,12 @@ import type {
   WorkItemDetails,
   WorkItemSummary,
   WorkItemTypeMeta,
-} from '../../shared/types';
-import { isAnyBotComment } from '../../shared/botImplement';
-import { errorMessage } from '../../shared/errors';
-import { sameName } from '../../shared/text';
-import { sleep } from '../async';
-import { prWebUrl } from './azureRepos';
+} from "../../shared/types";
+import { isAnyBotComment } from "../../shared/botImplement";
+import { errorMessage } from "../../shared/errors";
+import { sameName } from "../../shared/text";
+import { sleep } from "../async";
+import { prWebUrl } from "./azureRepos";
 import {
   BOT_TAGS,
   formatTags,
@@ -32,19 +32,20 @@ import {
   KEEPER_TAGS,
   type KindTags,
   parseTags,
-} from '../../shared/botTags';
+} from "../../shared/botTags";
 import {
   buildBotLookWiql,
   buildKeeperLookWiql,
   buildStaleClaimWiql,
   buildStaleKeeperClaimWiql,
   buildTaggedWiql,
+  buildNumberWiql,
   buildWiql,
   strictTime,
   wiqlString,
   wiqlTime,
-} from '../trackers/azure/wiql';
-import { TrackerError, type TrackerErrorKind } from '../trackers/TrackerError';
+} from "../trackers/azure/wiql";
+import { TrackerError, type TrackerErrorKind } from "../trackers/TrackerError";
 
 export class AdoError extends TrackerError {
   constructor(
@@ -54,67 +55,67 @@ export class AdoError extends TrackerError {
     status?: number,
   ) {
     super(kind, message, status);
-    this.name = 'AdoError';
+    this.name = "AdoError";
   }
 }
 
-const API = 'api-version=7.1';
+const API = "api-version=7.1";
 /** An Azure DevOps id (a project's, a repository's). */
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The most teams of a project whose members are read. */
 const TEAMS_READ = 20;
 const FIELDS = [
-  'System.Id',
-  'System.WorkItemType',
-  'System.Title',
-  'System.State',
-  'System.AreaPath',
-  'System.IterationPath',
-  'System.AssignedTo',
-  'System.Tags',
+  "System.Id",
+  "System.WorkItemType",
+  "System.Title",
+  "System.State",
+  "System.AreaPath",
+  "System.IterationPath",
+  "System.AssignedTo",
+  "System.Tags",
 ];
-const REPRO_STEPS = 'Microsoft.VSTS.TCM.ReproSteps';
+const REPRO_STEPS = "Microsoft.VSTS.TCM.ReproSteps";
 /** Plain text as a rich text field keeps it. */
 const asHtml = (text: string): string =>
   text
-    .replace(/\r\n?/g, '\n')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
+    .replace(/\r\n?/g, "\n")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
     .split(/\n{2,}/)
-    .map((p) => `<p>${p.replace(/\n/g, '<br>')}</p>`)
-    .join('');
-const REMAINING_WORK = 'Microsoft.VSTS.Scheduling.RemainingWork';
-const ORIGINAL_ESTIMATE = 'Microsoft.VSTS.Scheduling.OriginalEstimate';
-const COMPLETED_WORK = 'Microsoft.VSTS.Scheduling.CompletedWork';
+    .map((p) => `<p>${p.replace(/\n/g, "<br>")}</p>`)
+    .join("");
+const REMAINING_WORK = "Microsoft.VSTS.Scheduling.RemainingWork";
+const ORIGINAL_ESTIMATE = "Microsoft.VSTS.Scheduling.OriginalEstimate";
+const COMPLETED_WORK = "Microsoft.VSTS.Scheduling.CompletedWork";
 /** The estimate fields in hours; ADO leaves a field out when it is unset. */
 const ESTIMATE_FIELDS = [ORIGINAL_ESTIMATE, REMAINING_WORK, COMPLETED_WORK];
 const hoursOf = (v: unknown): number | null =>
-  typeof v === 'number' && Number.isFinite(v) ? v : null;
+  typeof v === "number" && Number.isFinite(v) ? v : null;
 const MAX_RESULTS = 50;
 /** The work items batch API takes at most 200 ids per call. */
 const BATCH = 200;
 /** Type icons are small SVGs; anything bigger is not an icon. */
 const MAX_ICON_BYTES = 256 * 1024;
 /** The only icon formats accepted; anything else could be interpolated into a data URL in odd ways. */
-const ICON_TYPES = new Set(['image/svg+xml', 'image/png']);
+const ICON_TYPES = new Set(["image/svg+xml", "image/png"]);
 
 /** ADO sends colors as `rrggbb` without the hash; null for anything else. */
 const hexColor = (c: unknown): string | null =>
-  typeof c === 'string' && /^#?[0-9a-f]{6}$/i.test(c)
-    ? `#${c.replace('#', '').toLowerCase()}`
+  typeof c === "string" && /^#?[0-9a-f]{6}$/i.test(c)
+    ? `#${c.replace("#", "").toLowerCase()}`
     : null;
 
 const BOT_FIELDS = [
-  'System.TeamProject',
-  'System.WorkItemType',
-  'System.Title',
-  'System.State',
-  'System.Tags',
-  'System.CreatedDate',
-  'System.ChangedDate',
-  'System.ChangedBy',
-  'Microsoft.VSTS.Common.ClosedDate',
+  "System.TeamProject",
+  "System.WorkItemType",
+  "System.Title",
+  "System.State",
+  "System.Tags",
+  "System.CreatedDate",
+  "System.ChangedDate",
+  "System.ChangedBy",
+  "Microsoft.VSTS.Common.ClosedDate",
 ];
 /** How many items a bot looks at in one go. */
 const BOT_LOOK = 20;
@@ -126,24 +127,24 @@ function botItem(w: {
   fields?: Json;
 }): BotItem | null {
   const f = w.fields ?? {};
-  if (typeof w.id !== 'number' || typeof w.rev !== 'number') return null;
-  const by = f['System.ChangedBy'] as Json | string | undefined;
-  const name = typeof by === 'string' ? by : by?.displayName;
+  if (typeof w.id !== "number" || typeof w.rev !== "number") return null;
+  const by = f["System.ChangedBy"] as Json | string | undefined;
+  const name = typeof by === "string" ? by : by?.displayName;
   return {
     id: w.id,
     rev: w.rev,
-    project: String(f['System.TeamProject'] ?? ''),
+    project: String(f["System.TeamProject"] ?? ""),
     repo: null,
-    type: String(f['System.WorkItemType'] ?? ''),
-    title: String(f['System.Title'] ?? ''),
-    state: String(f['System.State'] ?? ''),
-    tags: parseTags(f['System.Tags']),
-    createdDate: String(f['System.CreatedDate'] ?? ''),
-    changedDate: String(f['System.ChangedDate'] ?? ''),
-    changedBy: typeof name === 'string' && name ? name : null,
+    type: String(f["System.WorkItemType"] ?? ""),
+    title: String(f["System.Title"] ?? ""),
+    state: String(f["System.State"] ?? ""),
+    tags: parseTags(f["System.Tags"]),
+    createdDate: String(f["System.CreatedDate"] ?? ""),
+    changedDate: String(f["System.ChangedDate"] ?? ""),
+    changedBy: typeof name === "string" && name ? name : null,
     closedDate:
-      typeof f['Microsoft.VSTS.Common.ClosedDate'] === 'string'
-        ? f['Microsoft.VSTS.Common.ClosedDate']
+      typeof f["Microsoft.VSTS.Common.ClosedDate"] === "string"
+        ? f["Microsoft.VSTS.Common.ClosedDate"]
         : null,
   };
 }
@@ -156,24 +157,24 @@ const wikiPagesUrl = (project: string, wikiId: string): string =>
 
 const commitOf = (v: unknown): string | null => {
   const id = (v as { commitId?: unknown } | undefined)?.commitId;
-  return typeof id === 'string' && /^[0-9a-f]{40}$/i.test(id) ? id : null;
+  return typeof id === "string" && /^[0-9a-f]{40}$/i.test(id) ? id : null;
 };
 
 export const WRITE_DENIED =
-  'The token cannot write work items (needs Work Items: Read & write)';
+  "The token cannot write work items (needs Work Items: Read & write)";
 
 export const CODE_READ_DENIED =
-  'The token cannot read repositories or pull requests (needs Code: Read & write)';
+  "The token cannot read repositories or pull requests (needs Code: Read & write)";
 
 export const BUILD_READ_DENIED =
-  'The token cannot read builds (needs Build: Read)';
+  "The token cannot read builds (needs Build: Read)";
 
-const WIKI_READ_DENIED = 'The token cannot read the wiki (needs Wiki: Read)';
+const WIKI_READ_DENIED = "The token cannot read the wiki (needs Wiki: Read)";
 const WIKI_WRITE_DENIED =
-  'The token cannot change the wiki (needs Wiki: Read & write)';
+  "The token cannot change the wiki (needs Wiki: Read & write)";
 
 export const CODE_WRITE_DENIED =
-  'The token cannot create pull requests (needs Code: Read & write)';
+  "The token cannot create pull requests (needs Code: Read & write)";
 
 export type { AdoWiki, AdoWikiPage };
 
@@ -185,14 +186,14 @@ type RawWikiPage = {
 
 type RawPr = {
   pullRequestId: number;
-  status: 'active' | 'completed' | 'abandoned';
+  status: "active" | "completed" | "abandoned";
   isDraft: boolean;
 };
 
 /** A branch's pull request with what the lifecycle pulse reads. */
 export type RawPrDetail = {
   pullRequestId: number;
-  status: 'active' | 'completed' | 'abandoned';
+  status: "active" | "completed" | "abandoned";
   isDraft: boolean;
   creationDate: string;
   closedDate: string | null;
@@ -244,11 +245,11 @@ export type RawPrCommentText = RawPrComment & {
   file: string | null;
 };
 
-const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
 /** Marks an identity that is a build service or an app (service principal), as its descriptor says; nothing for a person. */
 const serviceOf = (identity: unknown): { isService?: true } =>
-  /^(svc|aadsp)\./i.test(str((identity as Json | undefined)?.descriptor) ?? '')
+  /^(svc|aadsp)\./i.test(str((identity as Json | undefined)?.descriptor) ?? "")
     ? { isService: true }
     : {};
 
@@ -275,7 +276,7 @@ type AdoStateMeta = {
   category: string | null;
 };
 /** A work item type as Azure DevOps words it. */
-type AdoTypeMeta = Omit<WorkItemTypeMeta, 'icon' | 'states'> & {
+type AdoTypeMeta = Omit<WorkItemTypeMeta, "icon" | "states"> & {
   iconUrl: string | null;
   states: AdoStateMeta[];
 };
@@ -300,19 +301,19 @@ type RawField = {
 const textField = (fields: RawField[]): string =>
   fields.some((f) => f.referenceName === REPRO_STEPS)
     ? REPRO_STEPS
-    : 'System.Description';
+    : "System.Description";
 /** Azure DevOps' own fields a person can be asked for: it fills in the others itself (the state, the area). */
 const ASKED_SYSTEM = new Set([
-  'System.AssignedTo',
-  'System.Description',
-  'System.Tags',
+  "System.AssignedTo",
+  "System.Description",
+  "System.Tags",
 ]);
 /** The fields a person can fill in beside the title and the text. */
 const askable = (fields: RawField[]): RawField[] =>
   fields.filter(
     ({ referenceName: id }) =>
       id !== textField(fields) &&
-      (!id.startsWith('System.') || ASKED_SYSTEM.has(id)),
+      (!id.startsWith("System.") || ASKED_SYSTEM.has(id)),
   );
 
 /** The team-settings route prefix: the project, or the project and team when the view is a team's. */
@@ -334,33 +335,32 @@ const repoPath = (project: string, repositoryId: string) =>
 /** The line (new side) a thread on a pull request is on; null for a thread on the whole pull request. */
 const lineOf = (context: unknown): number | null => {
   const start = (context as Json | undefined)?.rightFileStart as
-    | Json
-    | undefined;
-  return typeof start?.line === 'number' ? start.line : null;
+    Json | undefined;
+  return typeof start?.line === "number" ? start.line : null;
 };
 const prPath = (project: string, repositoryId: string) =>
   `/${encodeURIComponent(project)}/_apis/git/repositories/${encodeURIComponent(repositoryId)}/pullrequests`;
 
-const PR_STATUSES: readonly RawPr['status'][] = [
-  'active',
-  'completed',
-  'abandoned',
+const PR_STATUSES: readonly RawPr["status"][] = [
+  "active",
+  "completed",
+  "abandoned",
 ];
 
 /** Azure DevOps answers are not trusted as is: an unknown status reads as active, a missing isDraft as false. */
 function toRawPr(data: unknown, path: string): RawPr {
   const d = (data ?? {}) as Json;
-  if (typeof d.pullRequestId !== 'number')
+  if (typeof d.pullRequestId !== "number")
     throw new AdoError(
-      'http',
+      "http",
       path,
-      'Azure DevOps returned a pull request without a pull request id',
+      "Azure DevOps returned a pull request without a pull request id",
     );
   return {
     pullRequestId: d.pullRequestId,
-    status: PR_STATUSES.includes(d.status as RawPr['status'])
-      ? (d.status as RawPr['status'])
-      : 'active',
+    status: PR_STATUSES.includes(d.status as RawPr["status"])
+      ? (d.status as RawPr["status"])
+      : "active",
     isDraft: d.isDraft === true,
   };
 }
@@ -381,9 +381,9 @@ export class AdoClient {
   private unreachable(path: string, e: unknown): AdoError {
     const timedOut =
       e instanceof Error &&
-      (e.name === 'TimeoutError' || e.name === 'AbortError');
+      (e.name === "TimeoutError" || e.name === "AbortError");
     return new AdoError(
-      'unreachable',
+      "unreachable",
       path,
       timedOut
         ? `Azure DevOps did not answer within ${this.timeoutMs / 1000} s`
@@ -406,9 +406,9 @@ export class AdoClient {
     const data = await this.request<{ visibility?: unknown }>(
       `/_apis/projects/${encodeURIComponent(project)}?${API}`,
     );
-    if (data.visibility === 'public') return true;
+    if (data.visibility === "public") return true;
     // Only a visibility we know counts as not public.
-    return data.visibility === 'private' || data.visibility === 'organization'
+    return data.visibility === "private" || data.visibility === "organization"
       ? false
       : null;
   }
@@ -417,13 +417,13 @@ export class AdoClient {
   async whoAmI(): Promise<{ user: string; uniqueName: string | null }> {
     const auth = await this.connectionData();
     const user =
-      (auth?.providerDisplayName as string | undefined) ?? 'unknown user';
+      (auth?.providerDisplayName as string | undefined) ?? "unknown user";
     const account = (
       (auth?.properties as Json | undefined)?.Account as Json | undefined
     )?.$value;
     return {
       user,
-      uniqueName: typeof account === 'string' && account ? account : null,
+      uniqueName: typeof account === "string" && account ? account : null,
     };
   }
 
@@ -433,7 +433,7 @@ export class AdoClient {
       value?: { id?: unknown; name?: unknown }[];
     }>(`/_apis/projects?$top=1000&${API}`);
     return (data.value ?? []).flatMap((p) =>
-      typeof p.id === 'string' && p.id && typeof p.name === 'string' && p.name
+      typeof p.id === "string" && p.id && typeof p.name === "string" && p.name
         ? [{ id: p.id, name: p.name }]
         : [],
     );
@@ -444,14 +444,14 @@ export class AdoClient {
     team?: string,
   ): Promise<SprintIteration | null> {
     return (
-      (await this.teamIterations(project, team, '$timeframe=current&'))[0] ??
+      (await this.teamIterations(project, team, "$timeframe=current&"))[0] ??
       null
     );
   }
 
   /** Every iteration of the team (the project's default team without one), in ADO's order. */
   async iterations(project: string, team?: string): Promise<SprintIteration[]> {
-    return this.teamIterations(project, team, '');
+    return this.teamIterations(project, team, "");
   }
 
   /**
@@ -465,11 +465,11 @@ export class AdoClient {
     const results = await Promise.allSettled(
       teams.map((t) => this.iterations(project, t.name)),
     );
-    if (results.every((r) => r.status === 'rejected'))
+    if (results.every((r) => r.status === "rejected"))
       throw (results[0] as PromiseRejectedResult).reason;
     const seen = new Set<string>();
     const list = results.flatMap((r, n) => {
-      if (r.status === 'rejected') return [];
+      if (r.status === "rejected") return [];
       const team = teams[n];
       return r.value.flatMap((i) => {
         const key = `${team.id}|${i.id}`;
@@ -481,7 +481,7 @@ export class AdoClient {
     return list.sort(
       (a, b) =>
         Number(a.startDate === null) - Number(b.startDate === null) ||
-        (a.startDate ?? '').localeCompare(b.startDate ?? '') ||
+        (a.startDate ?? "").localeCompare(b.startDate ?? "") ||
         a.name.localeCompare(b.name) ||
         a.team.name.localeCompare(b.team.name),
     );
@@ -513,9 +513,9 @@ export class AdoClient {
         name: i.name,
         startDate: i.attributes?.startDate ?? null,
         finishDate: i.attributes?.finishDate ?? null,
-        ...(timeframe === 'past' ||
-        timeframe === 'current' ||
-        timeframe === 'future'
+        ...(timeframe === "past" ||
+        timeframe === "current" ||
+        timeframe === "future"
           ? { timeframe }
           : {}),
       };
@@ -525,11 +525,11 @@ export class AdoClient {
   /** The id of the user the token belongs to. */
   async me(): Promise<string> {
     const id = (await this.connectionData())?.id;
-    if (typeof id !== 'string' || !id)
+    if (typeof id !== "string" || !id)
       throw new AdoError(
-        'http',
-        '/_apis/connectionData',
-        'Azure DevOps did not say who the token belongs to',
+        "http",
+        "/_apis/connectionData",
+        "Azure DevOps did not say who the token belongs to",
       );
     return id;
   }
@@ -537,7 +537,7 @@ export class AdoClient {
   /** The user the token belongs to, as connectionData describes it. */
   private async connectionData(): Promise<Json | undefined> {
     const data = await this.request<Json>(
-      '/_apis/connectionData?api-version=7.1-preview',
+      "/_apis/connectionData?api-version=7.1-preview",
     );
     return data.authenticatedUser as Json | undefined;
   }
@@ -583,7 +583,7 @@ export class AdoClient {
     paths: string[],
   ): Promise<number[]> {
     if (paths.length === 0) return [];
-    const query = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.AssignedTo] = @Me AND [System.IterationPath] IN (${paths.map(wiqlString).join(', ')}) ORDER BY [System.Id]`;
+    const query = `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.AssignedTo] = @Me AND [System.IterationPath] IN (${paths.map(wiqlString).join(", ")}) ORDER BY [System.Id]`;
     return (await this.wiqlIds(project, query)).slice(0, BATCH);
   }
 
@@ -598,9 +598,9 @@ export class AdoClient {
       top?: number;
     } = {},
   ): Promise<number[]> {
-    const params = `${opts.timePrecision ? 'timePrecision=true&' : ''}${opts.top ? `$top=${opts.top}&` : ''}`;
+    const params = `${opts.timePrecision ? "timePrecision=true&" : ""}${opts.top ? `$top=${opts.top}&` : ""}`;
     const result = await this.send<{ workItems?: { id: number }[] }>(
-      'POST',
+      "POST",
       `/${encodeURIComponent(project)}/_apis/wit/wiql?${params}${API}`,
       { query },
     );
@@ -613,7 +613,7 @@ export class AdoClient {
     criteria: { reviewerId: string } | { creatorId: string },
   ): Promise<RawHomePr[]> {
     const filter =
-      'reviewerId' in criteria
+      "reviewerId" in criteria
         ? `searchCriteria.reviewerId=${encodeURIComponent(criteria.reviewerId)}`
         : `searchCriteria.creatorId=${encodeURIComponent(criteria.creatorId)}`;
     const data = await this.request<{ value?: RawHomePr[] }>(
@@ -639,7 +639,7 @@ export class AdoClient {
       `/${scope}/_apis/work/teamsettings/iterations/${encodeURIComponent(iterationId)}/workitems?${API}`,
     );
     return (data.workItemRelations ?? []).filter(
-      (r) => typeof r?.target?.id === 'number',
+      (r) => typeof r?.target?.id === "number",
     );
   }
 
@@ -690,7 +690,7 @@ export class AdoClient {
     for (let i = 0; i < ids.length; i += BATCH) {
       const chunk = ids.slice(i, i + BATCH);
       const batch = await this.request<{ value?: (RawWorkItem | null)[] }>(
-        `/_apis/wit/workitems?ids=${chunk.join(',')}&fields=${fields.join(',')}&errorPolicy=omit&${API}`,
+        `/_apis/wit/workitems?ids=${chunk.join(",")}&fields=${fields.join(",")}&errorPolicy=omit&${API}`,
       );
       const byId = new Map(
         (batch.value ?? []).flatMap((w) => (w ? [[w.id, w] as const] : [])),
@@ -705,18 +705,18 @@ export class AdoClient {
 
   private summary(project: string, w: RawWorkItem): WorkItemSummary {
     const f = w.fields;
-    const assigned = f['System.AssignedTo'] as Json | string | undefined;
+    const assigned = f["System.AssignedTo"] as Json | string | undefined;
     const html = ((w._links as Json | undefined)?.html as Json | undefined)
       ?.href as string | undefined;
     return {
       id: String(w.id),
-      type: String(f['System.WorkItemType'] ?? ''),
-      title: String(f['System.Title'] ?? ''),
-      state: String(f['System.State'] ?? ''),
-      areaPath: String(f['System.AreaPath'] ?? ''),
-      iterationPath: String(f['System.IterationPath'] ?? ''),
+      type: String(f["System.WorkItemType"] ?? ""),
+      title: String(f["System.Title"] ?? ""),
+      state: String(f["System.State"] ?? ""),
+      areaPath: String(f["System.AreaPath"] ?? ""),
+      iterationPath: String(f["System.IterationPath"] ?? ""),
       assignedTo:
-        typeof assigned === 'string'
+        typeof assigned === "string"
           ? assigned
           : ((assigned?.displayName as string | undefined) ?? null),
       url:
@@ -724,22 +724,35 @@ export class AdoClient {
         `${this.organizationUrl}/${encodeURIComponent(project)}/_workitems/edit/${w.id}`,
       // Every query here is scoped to the project (`[System.TeamProject] = @project`).
       project,
-      tags: parseTags(f['System.Tags']),
+      tags: parseTags(f["System.Tags"]),
     };
   }
 
   async searchWorkItems(opts: {
     project: string;
-    scope: 'sprint' | 'mine';
+    scope: "sprint" | "mine" | "all";
     text: string;
     iterationPath: string | null;
   }): Promise<WorkItemSummary[]> {
-    const ids = (await this.wiqlIds(opts.project, buildWiql(opts))).slice(
-      0,
-      MAX_RESULTS,
-    );
+    const ids = (
+      await this.wiqlIds(
+        opts.project,
+        buildWiql(opts),
+        opts.scope === "all" ? { top: MAX_RESULTS } : {},
+      )
+    ).slice(0, MAX_RESULTS);
     const items = await this.fetchWorkItems(ids, FIELDS);
     return items.map((w) => this.summary(opts.project, w));
+  }
+
+  /** The item with this number, whatever its state; [] when the project has none. */
+  async workItemsByNumber(
+    project: string,
+    n: number,
+  ): Promise<WorkItemSummary[]> {
+    const ids = await this.wiqlIds(project, buildNumberWiql(n));
+    const items = await this.fetchWorkItems(ids, FIELDS);
+    return items.map((w) => this.summary(project, w));
   }
 
   /** The project's enabled work item types as the API lists them. */
@@ -792,17 +805,17 @@ export class AdoClient {
       return null;
     }
     const org = new URL(this.organizationUrl);
-    const orgPath = org.pathname.replace(/\/+$/, '');
+    const orgPath = org.pathname.replace(/\/+$/, "");
     const ownOrg =
       url.host === org.host &&
       url.protocol === org.protocol &&
-      (orgPath === '' || url.pathname.startsWith(`${orgPath}/`));
-    if (url.protocol !== 'https:' && !ownOrg) return null;
+      (orgPath === "" || url.pathname.startsWith(`${orgPath}/`));
+    if (url.protocol !== "https:" && !ownOrg) return null;
     const get = async (auth: boolean): Promise<string | null> => {
       const abort = new AbortController();
       try {
         const headers: Record<string, string> = {
-          accept: 'image/svg+xml, image/png',
+          accept: "image/svg+xml, image/png",
         };
         if (auth) headers.authorization = await this.authHeader();
         const res = await this.fetchImpl(url.href, {
@@ -811,14 +824,14 @@ export class AdoClient {
             AbortSignal.timeout(this.timeoutMs),
           ]),
           // Never carry the PAT along a redirect.
-          redirect: auth ? 'manual' : 'follow',
+          redirect: auth ? "manual" : "follow",
           headers,
         });
-        const type = (res.headers.get('content-type') ?? '')
-          .split(';')[0]
+        const type = (res.headers.get("content-type") ?? "")
+          .split(";")[0]
           .trim()
           .toLowerCase();
-        const declared = Number(res.headers.get('content-length') ?? 0);
+        const declared = Number(res.headers.get("content-length") ?? 0);
         if (
           !res.ok ||
           !ICON_TYPES.has(type) ||
@@ -843,7 +856,7 @@ export class AdoClient {
           chunks.push(value);
         }
         if (size === 0) return null;
-        return `data:${type};base64,${Buffer.concat(chunks).toString('base64')}`;
+        return `data:${type};base64,${Buffer.concat(chunks).toString("base64")}`;
       } catch {
         abort.abort();
         return null;
@@ -857,12 +870,12 @@ export class AdoClient {
     try {
       const item = botItem(
         await this.request<{ id?: unknown; rev?: unknown; fields?: Json }>(
-          `/_apis/wit/workitems/${id}?fields=${BOT_FIELDS.join(',')}&${API}`,
+          `/_apis/wit/workitems/${id}?fields=${BOT_FIELDS.join(",")}&${API}`,
         ),
       );
       return item && sameName(item.project, project) ? item : null;
     } catch (e) {
-      if (e instanceof AdoError && e.kind === 'not-found') return null;
+      if (e instanceof AdoError && e.kind === "not-found") return null;
       throw e;
     }
   }
@@ -876,36 +889,36 @@ export class AdoClient {
     id: number,
     rev: number,
     tags: string[],
-  ): Promise<'ok' | 'moved' | 'gone'> {
+  ): Promise<"ok" | "moved" | "gone"> {
     try {
       await this.send<Json>(
-        'PATCH',
+        "PATCH",
         `/_apis/wit/workitems/${id}?${API}`,
         [
-          { op: 'test', path: '/rev', value: rev },
+          { op: "test", path: "/rev", value: rev },
           // `replace`, never `add`: on the real Azure DevOps `add` only ever adds tags to the ones that are there
           // (seen 2026-12-05: `keep; triaged` added over `keep; triaging` left `triaging` on, and an empty value
           // changed nothing), so a claim never came off. `replace` also works on an item without tags.
           {
-            op: 'replace',
-            path: '/fields/System.Tags',
+            op: "replace",
+            path: "/fields/System.Tags",
             value: formatTags(tags),
           },
         ],
         { write: true },
-        'application/json-patch+json',
+        "application/json-patch+json",
       );
-      return 'ok';
+      return "ok";
     } catch (e) {
-      if (e instanceof AdoError && e.kind === 'not-found') return 'gone';
+      if (e instanceof AdoError && e.kind === "not-found") return "gone";
       // VS403351 is the failed revision test; no other 412 means a lost claim. The loser of two patches sent at
       // the same moment is told 409 TF26071 instead (seen on the real Azure DevOps, 2026-12-05).
       if (
         e instanceof AdoError &&
-        ((e.status === 412 && e.message.includes('VS403351')) ||
-          (e.status === 409 && e.message.includes('TF26071')))
+        ((e.status === 412 && e.message.includes("VS403351")) ||
+          (e.status === 409 && e.message.includes("TF26071")))
       )
-        return 'moved';
+        return "moved";
       throw e;
     }
   }
@@ -1055,16 +1068,16 @@ export class AdoClient {
         `/_apis/wit/workitems/${id}?$expand=relations&${API}`,
       );
     } catch (e) {
-      if (e instanceof AdoError && e.kind === 'not-found') return [];
+      if (e instanceof AdoError && e.kind === "not-found") return [];
       throw e;
     }
-    if (!sameName(String(item.fields?.['System.TeamProject'] ?? ''), project))
+    if (!sameName(String(item.fields?.["System.TeamProject"] ?? ""), project))
       return [];
     const seen = new Set<string>();
     const out: ItemPullRequest[] = [];
     for (const r of item.relations ?? []) {
-      const m = PR_LINK.exec(typeof r.url === 'string' ? r.url : '');
-      if (r.rel !== 'ArtifactLink' || !m) continue;
+      const m = PR_LINK.exec(typeof r.url === "string" ? r.url : "");
+      if (r.rel !== "ArtifactLink" || !m) continue;
       const [, projectId, repoId, prId] = m;
       const key = `${repoId.toLowerCase()}/${prId}`;
       if (seen.has(key)) continue;
@@ -1077,20 +1090,20 @@ export class AdoClient {
           { code: true },
         );
       } catch (e) {
-        if (e instanceof AdoError && e.kind === 'not-found') continue;
+        if (e instanceof AdoError && e.kind === "not-found") continue;
         throw e;
       }
       const repo = pr.repository as { name?: unknown } | undefined;
       out.push({
         id: Number(prId),
-        repo: typeof repo?.name === 'string' ? repo.name : '',
+        repo: typeof repo?.name === "string" ? repo.name : "",
         repoId,
-        title: typeof pr.title === 'string' ? pr.title : '',
-        description: typeof pr.description === 'string' ? pr.description : '',
-        merged: pr.status === 'completed',
-        closedDate: typeof pr.closedDate === 'string' ? pr.closedDate : null,
+        title: typeof pr.title === "string" ? pr.title : "",
+        description: typeof pr.description === "string" ? pr.description : "",
+        merged: pr.status === "completed",
+        closedDate: typeof pr.closedDate === "string" ? pr.closedDate : null,
         base: commitOf(pr.lastMergeTargetCommit),
-        head: pr.status === 'completed' ? commitOf(pr.lastMergeCommit) : null,
+        head: pr.status === "completed" ? commitOf(pr.lastMergeCommit) : null,
       });
     }
     return out;
@@ -1102,7 +1115,7 @@ export class AdoClient {
     if (n === 0) return [];
     const ids = await this.wiqlIds(
       project,
-      'SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project ORDER BY [System.ChangedDate] DESC',
+      "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project ORDER BY [System.ChangedDate] DESC",
       { top: n },
     );
     return this.botItems(project, ids.slice(0, n));
@@ -1129,11 +1142,11 @@ export class AdoClient {
       );
       return (c.comments ?? [])
         .flatMap((x) =>
-          typeof x.text === 'string'
+          typeof x.text === "string"
             ? [
                 {
-                  author: String(x.createdBy?.displayName ?? 'Someone'),
-                  createdDate: String(x.createdDate ?? ''),
+                  author: String(x.createdBy?.displayName ?? "Someone"),
+                  createdDate: String(x.createdDate ?? ""),
                   text: x.text,
                 },
               ]
@@ -1152,7 +1165,7 @@ export class AdoClient {
     markdown: string,
   ): Promise<{ id: number }> {
     const data = await this.send<{ id: number }>(
-      'POST',
+      "POST",
       `/${encodeURIComponent(project)}/_apis/wit/workItems/${id}/comments?format=markdown&api-version=7.1-preview.4`,
       { text: markdown },
       { write: true },
@@ -1173,15 +1186,15 @@ export class AdoClient {
     const fields = data.fields ?? {};
     const href = data._links?.html?.href;
     const links = (data.relations ?? []).flatMap((r) => {
-      const linked = /\/workItems\/(\d+)$/i.exec(r.url ?? '');
+      const linked = /\/workItems\/(\d+)$/i.exec(r.url ?? "");
       const name = r.attributes?.name;
-      return linked && typeof name === 'string'
+      return linked && typeof name === "string"
         ? [{ name, id: linked[1] }]
         : [];
     });
-    const project = fields['System.TeamProject'];
-    let comments: WorkItemDetails['comments'] = [];
-    if (typeof project === 'string' && project)
+    const project = fields["System.TeamProject"];
+    let comments: WorkItemDetails["comments"] = [];
+    if (typeof project === "string" && project)
       try {
         const c = await this.request<{
           comments?: {
@@ -1195,13 +1208,13 @@ export class AdoClient {
         );
         comments = (c.comments ?? [])
           .flatMap((x) =>
-            typeof x.text === 'string'
+            typeof x.text === "string"
               ? [
                   {
-                    author: String(x.createdBy?.displayName ?? 'Someone'),
-                    createdDate: String(x.createdDate ?? ''),
+                    author: String(x.createdBy?.displayName ?? "Someone"),
+                    createdDate: String(x.createdDate ?? ""),
                     text: x.text,
-                    html: x.format !== 'markdown',
+                    html: x.format !== "markdown",
                   },
                 ]
               : [],
@@ -1212,7 +1225,7 @@ export class AdoClient {
       }
     return {
       fields,
-      url: typeof href === 'string' ? href : null,
+      url: typeof href === "string" ? href : null,
       links,
       comments,
     };
@@ -1226,10 +1239,10 @@ export class AdoClient {
     completedWork: number | null;
   }> {
     const data = await this.request<{ fields?: Json }>(
-      `/_apis/wit/workitems/${id}?fields=${['System.WorkItemType', ...ESTIMATE_FIELDS].join(',')}&${API}`,
+      `/_apis/wit/workitems/${id}?fields=${["System.WorkItemType", ...ESTIMATE_FIELDS].join(",")}&${API}`,
     );
     const f = data.fields ?? {};
-    return { type: String(f['System.WorkItemType'] ?? ''), ...estimatesOf(f) };
+    return { type: String(f["System.WorkItemType"] ?? ""), ...estimatesOf(f) };
   }
 
   /** Type, state and assignee (unique name, else display name) of a work item. */
@@ -1240,13 +1253,13 @@ export class AdoClient {
       `/_apis/wit/workitems/${id}?fields=System.WorkItemType,System.State,System.AssignedTo&${API}`,
     );
     const f = data.fields ?? {};
-    const a = f['System.AssignedTo'] as Json | string | undefined;
+    const a = f["System.AssignedTo"] as Json | string | undefined;
     const name =
-      typeof a === 'string' ? a : (a?.uniqueName ?? a?.displayName ?? null);
+      typeof a === "string" ? a : (a?.uniqueName ?? a?.displayName ?? null);
     return {
-      type: String(f['System.WorkItemType'] ?? ''),
-      state: String(f['System.State'] ?? ''),
-      assignedTo: typeof name === 'string' && name ? name : null,
+      type: String(f["System.WorkItemType"] ?? ""),
+      state: String(f["System.State"] ?? ""),
+      assignedTo: typeof name === "string" && name ? name : null,
     };
   }
 
@@ -1281,7 +1294,7 @@ export class AdoClient {
     return askable(await this.rawFields(project, type)).map((f) => ({
       id: f.referenceName,
       name: f.name ?? f.referenceName,
-      required: f.alwaysRequired === true && (f.defaultValue ?? '') === '',
+      required: f.alwaysRequired === true && (f.defaultValue ?? "") === "",
       values: (f.allowedValues ?? []).map(String),
     }));
   }
@@ -1302,19 +1315,19 @@ export class AdoClient {
     const field = textField(raw);
     const more = askable(raw).flatMap(({ referenceName: id }) =>
       o.fields?.[id]
-        ? [{ op: 'add', path: `/fields/${id}`, value: o.fields[id] }]
+        ? [{ op: "add", path: `/fields/${id}`, value: o.fields[id] }]
         : [],
     );
     const { id } = await this.send<{ id: number }>(
-      'POST',
+      "POST",
       `${wit}/workitems/$${type}?${API}`,
       [
-        { op: 'add', path: '/fields/System.Title', value: o.title },
-        { op: 'add', path: `/fields/${field}`, value: asHtml(o.text) },
+        { op: "add", path: "/fields/System.Title", value: o.title },
+        { op: "add", path: `/fields/${field}`, value: asHtml(o.text) },
         ...more,
       ],
       { write: true },
-      'application/json-patch+json',
+      "application/json-patch+json",
     );
     return { id };
   }
@@ -1330,34 +1343,34 @@ export class AdoClient {
   ): Promise<void> {
     const ops = [
       ...(change.state
-        ? [{ op: 'add', path: '/fields/System.State', value: change.state }]
+        ? [{ op: "add", path: "/fields/System.State", value: change.state }]
         : []),
       ...(change.assignedTo
         ? [
             {
-              op: 'add',
-              path: '/fields/System.AssignedTo',
+              op: "add",
+              path: "/fields/System.AssignedTo",
               value: change.assignedTo,
             },
           ]
         : []),
       // The item has one assignee; `rev` keeps this off one that was given to somebody else since.
       ...(change.unassign
-        ? [{ op: 'add', path: '/fields/System.AssignedTo', value: '' }]
+        ? [{ op: "add", path: "/fields/System.AssignedTo", value: "" }]
         : []),
     ];
     if (ops.length === 0) return;
     await this.send<Json>(
-      'PATCH',
+      "PATCH",
       `/_apis/wit/workitems/${id}?${API}`,
       [
         ...(change.rev !== undefined
-          ? [{ op: 'test', path: '/rev', value: change.rev }]
+          ? [{ op: "test", path: "/rev", value: change.rev }]
           : []),
         ...ops,
       ],
       { write: true },
-      'application/json-patch+json',
+      "application/json-patch+json",
     );
   }
 
@@ -1376,9 +1389,9 @@ export class AdoClient {
     const data = await this.request<{ id?: unknown }>(
       `/_apis/projects/${encodeURIComponent(project)}?${API}`,
     );
-    if (typeof data.id !== 'string' || !GUID.test(data.id))
+    if (typeof data.id !== "string" || !GUID.test(data.id))
       throw new AdoError(
-        'not-found',
+        "not-found",
         `/_apis/projects/${project}`,
         `Azure DevOps did not give the id of ${project}`,
       );
@@ -1396,7 +1409,7 @@ export class AdoClient {
     const id = await this.projectId(project);
     try {
       const data = await this.send<{ id: string; remoteUrl: string }>(
-        'POST',
+        "POST",
         `/${encodeURIComponent(id)}/_apis/git/repositories?${API}`,
         { name, project: { id } },
         { write: true, code: true },
@@ -1405,7 +1418,7 @@ export class AdoClient {
     } catch (e) {
       if (e instanceof AdoError && e.status === 409)
         throw new AdoError(
-          'conflict',
+          "conflict",
           e.path,
           `A repo with that name already exists in ${project}`,
           409,
@@ -1483,7 +1496,7 @@ export class AdoClient {
       );
       return data.content ?? null;
     } catch (e) {
-      if (e instanceof AdoError && e.kind === 'not-found') return null;
+      if (e instanceof AdoError && e.kind === "not-found") return null;
       throw e;
     }
   }
@@ -1494,7 +1507,7 @@ export class AdoClient {
       value: {
         id: string;
         name: string;
-        type: AdoWiki['type'];
+        type: AdoWiki["type"];
         repositoryId: string;
         mappedPath?: string;
         versions?: { version: string }[];
@@ -1513,7 +1526,7 @@ export class AdoClient {
       } catch (e) {
         if (
           e instanceof AdoError &&
-          (e.kind === 'not-found' || e.kind === 'http')
+          (e.kind === "not-found" || e.kind === "http")
         )
           continue;
         throw e;
@@ -1525,8 +1538,8 @@ export class AdoClient {
         repositoryId: w.repositoryId,
         version:
           w.versions?.[0]?.version ??
-          (w.type === 'projectWiki' ? 'wikiMaster' : 'main'),
-        mappedPath: w.mappedPath ?? '/',
+          (w.type === "projectWiki" ? "wikiMaster" : "main"),
+        mappedPath: w.mappedPath ?? "/",
         gitUrl,
       });
     }
@@ -1609,13 +1622,13 @@ export class AdoClient {
     const reviewers = Array.isArray(d.reviewers) ? (d.reviewers as Json[]) : [];
     return {
       ...base,
-      creationDate: str(d.creationDate) ?? '',
+      creationDate: str(d.creationDate) ?? "",
       closedDate: str(d.closedDate),
       mergeStatus: str(d.mergeStatus),
       projectId:
         str(
           ((d.repository as Json | undefined)?.project as Json | undefined)?.id,
-        ) ?? '',
+        ) ?? "",
       createdById: str((d.createdBy as Json | undefined)?.id),
       ...(str((d.closedBy as Json | undefined)?.id) !== null &&
       !serviceOf(d.closedBy).isService
@@ -1630,11 +1643,11 @@ export class AdoClient {
           base.pullRequestId,
         ),
       reviewers: reviewers.flatMap((r) =>
-        typeof r.id === 'string'
+        typeof r.id === "string"
           ? [
               {
                 id: r.id,
-                vote: typeof r.vote === 'number' ? r.vote : 0,
+                vote: typeof r.vote === "number" ? r.vote : 0,
                 isContainer: r.isContainer === true,
                 ...serviceOf(r),
               },
@@ -1681,16 +1694,16 @@ export class AdoClient {
       );
       return this.botPr(project, d)[0] ?? null;
     } catch (e) {
-      if (e instanceof AdoError && e.kind === 'not-found') return null;
+      if (e instanceof AdoError && e.kind === "not-found") return null;
       throw e;
     }
   }
 
   private botPr(project: string, d: Json): BotPr[] {
-    const branch = (v: unknown) => (str(v) ?? '').replace(/^refs\/heads\//, '');
+    const branch = (v: unknown) => (str(v) ?? "").replace(/^refs\/heads\//, "");
     const repo = (d.repository ?? {}) as Json;
     const repoId = str(repo.id);
-    if (typeof d.pullRequestId !== 'number' || !repoId) return [];
+    if (typeof d.pullRequestId !== "number" || !repoId) return [];
     const name = str(repo.name) ?? repoId;
     const closed = str(d.closedDate);
     return [
@@ -1699,16 +1712,16 @@ export class AdoClient {
         repo: name,
         repoId,
         keyRepo: null,
-        title: str(d.title) ?? '',
-        description: str(d.description) ?? '',
-        author: str((d.createdBy as Json | undefined)?.displayName) ?? '',
+        title: str(d.title) ?? "",
+        description: str(d.description) ?? "",
+        author: str((d.createdBy as Json | undefined)?.displayName) ?? "",
         source: branch(d.sourceRefName),
         target: branch(d.targetRefName),
         isDraft: d.isDraft === true,
-        createdAt: str(d.creationDate) ?? '',
+        createdAt: str(d.creationDate) ?? "",
         head: commitOf(d.lastMergeSourceCommit),
-        ...(closed && str(d.status) !== 'active' ? { closedAt: closed } : {}),
-        ...(str(d.status) === 'completed'
+        ...(closed && str(d.status) !== "active" ? { closedAt: closed } : {}),
+        ...(str(d.status) === "completed"
           ? {
               merged: {
                 commit: commitOf(d.lastMergeCommit),
@@ -1727,21 +1740,21 @@ export class AdoClient {
     wikiId: string,
     path: string,
   ): Promise<BotWikiPage | null> {
-    let etag = '';
+    let etag = "";
     try {
       const page = await this.request<Json>(
         `${wikiPagesUrl(project, wikiId)}?path=${encodeURIComponent(path)}&includeContent=true&${API}`,
         {},
-        { wiki: true, headers: (h) => (etag = h.get('etag') ?? '') },
+        { wiki: true, headers: (h) => (etag = h.get("etag") ?? "") },
       );
       return {
         path: str(page.path) ?? path,
-        content: str(page.content) ?? '',
+        content: str(page.content) ?? "",
         etag,
         url: str(page.remoteUrl) ?? null,
       };
     } catch (e) {
-      if (e instanceof AdoError && e.kind === 'not-found') return null;
+      if (e instanceof AdoError && e.kind === "not-found") return null;
       throw e;
     }
   }
@@ -1764,10 +1777,10 @@ export class AdoClient {
       const page = await this.request<Json>(
         `${wikiPagesUrl(project, wikiId)}?path=${encodeURIComponent(path)}&comment=${encodeURIComponent(o.comment.slice(0, 300))}&${API}`,
         {
-          method: 'PUT',
+          method: "PUT",
           headers: {
-            'content-type': 'application/json',
-            ...(o.etag ? { 'if-match': o.etag } : {}),
+            "content-type": "application/json",
+            ...(o.etag ? { "if-match": o.etag } : {}),
           },
           body: JSON.stringify({ content }),
         },
@@ -1777,7 +1790,7 @@ export class AdoClient {
     } catch (e) {
       if (
         e instanceof AdoError &&
-        e.kind === 'http' &&
+        e.kind === "http" &&
         (e.status === 412 ||
           e.status === 409 ||
           (e.status === 400 && o.etag !== null) ||
@@ -1800,11 +1813,11 @@ export class AdoClient {
       { code: true },
     );
     return (data.value ?? []).flatMap((i) =>
-      typeof i.id === 'number'
+      typeof i.id === "number"
         ? [
             {
               id: i.id,
-              createdAt: str(i.createdDate) ?? '',
+              createdAt: str(i.createdDate) ?? "",
               head: commitOf(i.sourceRefCommit),
               base: commitOf(i.commonRefCommit),
             },
@@ -1842,16 +1855,16 @@ export class AdoClient {
     );
     return (data.value ?? []).flatMap((s) => {
       const c = (s.context ?? {}) as Json;
-      return typeof s.id === 'number'
+      return typeof s.id === "number"
         ? [
             {
               id: s.id,
-              genre: str(c.genre) ?? '',
-              name: str(c.name) ?? '',
-              state: str(s.state) ?? '',
-              description: str(s.description) ?? '',
-              version: typeof s.iterationId === 'number' ? s.iterationId : null,
-              createdAt: str(s.creationDate) ?? '',
+              genre: str(c.genre) ?? "",
+              name: str(c.name) ?? "",
+              state: str(s.state) ?? "",
+              description: str(s.description) ?? "",
+              version: typeof s.iterationId === "number" ? s.iterationId : null,
+              createdAt: str(s.creationDate) ?? "",
             },
           ]
         : [];
@@ -1866,13 +1879,13 @@ export class AdoClient {
     status: {
       genre: string;
       name: string;
-      state: 'pending' | 'succeeded' | 'notApplicable';
+      state: "pending" | "succeeded" | "notApplicable";
       description: string;
       version: number;
     },
   ): Promise<number> {
     const data = await this.send<Json>(
-      'POST',
+      "POST",
       `${prPath(project, repositoryId)}/${prId}/statuses?${API}`,
       {
         state: status.state,
@@ -1882,8 +1895,8 @@ export class AdoClient {
       },
       { write: true, code: true },
     );
-    if (typeof data.id !== 'number')
-      throw new Error('Azure DevOps gave the status no id');
+    if (typeof data.id !== "number")
+      throw new Error("Azure DevOps gave the status no id");
     return data.id;
   }
 
@@ -1895,7 +1908,7 @@ export class AdoClient {
   ): Promise<void> {
     await this.request<unknown>(
       `${prPath(project, repositoryId)}/${prId}/statuses/${statusId}?${API}`,
-      { method: 'DELETE' },
+      { method: "DELETE" },
       { write: true, code: true },
     );
   }
@@ -1910,7 +1923,7 @@ export class AdoClient {
       {},
       { build: true },
     );
-    const branch = (v: unknown) => (str(v) ?? '').replace(/^refs\/heads\//, '');
+    const branch = (v: unknown) => (str(v) ?? "").replace(/^refs\/heads\//, "");
     const out: BotBuild[] = [];
     // An older failed build of the same pipeline on the same branch is never the one to fix.
     const seen = new Set<string>();
@@ -1918,12 +1931,12 @@ export class AdoClient {
       const repo = (b.repository ?? {}) as Json;
       const def = (b.definition ?? {}) as Json;
       const repoId = str(repo.id);
-      const ref = str(b.sourceBranch) ?? '';
+      const ref = str(b.sourceBranch) ?? "";
       const built = str(b.sourceVersion);
-      if (typeof b.id !== 'number' || typeof def.id !== 'number' || !repoId)
+      if (typeof b.id !== "number" || typeof def.id !== "number" || !repoId)
         continue;
       // Only Azure Repos: a build of a repository elsewhere has no clone Shellie can match.
-      if (str(repo.type) !== 'TfsGit' || !built) continue;
+      if (str(repo.type) !== "TfsGit" || !built) continue;
       if (seen.has(`${def.id} ${ref}`)) continue;
       seen.add(`${def.id} ${ref}`);
       const pr = /^refs\/pull\/(\d+)\/merge$/.exec(ref);
@@ -1932,19 +1945,19 @@ export class AdoClient {
         ? await this.prBuildSource(project, repoId, Number(pr[1]), built)
         : { branch: branch(ref), commit: built, author: null };
       // A tag's build, or another ref's: there is no branch to put a fix on.
-      if (!from || !from.branch || from.branch.startsWith('refs/')) continue;
+      if (!from || !from.branch || from.branch.startsWith("refs/")) continue;
       out.push({
         id: b.id,
         number: str(b.buildNumber) ?? String(b.id),
         pipelineId: def.id,
-        pipeline: str(def.name) ?? '',
+        pipeline: str(def.name) ?? "",
         repo: str(repo.name) ?? repoId,
         repoId,
         branch: from.branch,
         commit: from.commit,
         prId: pr ? Number(pr[1]) : null,
         prAuthorId: from.author,
-        finishedAt: str(b.finishTime) ?? '',
+        finishedAt: str(b.finishTime) ?? "",
         url:
           str(
             ((b._links as Json | undefined)?.web as Json | undefined)?.href,
@@ -1973,7 +1986,7 @@ export class AdoClient {
         { code: true },
       );
       // A fork's branch is not in this repository: there is nowhere here to put a fix.
-      if (str(pr.status) !== 'active' || pr.forkSource) return null;
+      if (str(pr.status) !== "active" || pr.forkSource) return null;
       const made = await this.request<{ parents?: unknown }>(
         `${base}/commits/${encodeURIComponent(merge)}?${API}`,
         {},
@@ -1981,9 +1994,9 @@ export class AdoClient {
       );
       const parents = Array.isArray(made.parents) ? made.parents : [];
       const commit = str(parents[1]);
-      const source = (str(pr.sourceRefName) ?? '').replace(
+      const source = (str(pr.sourceRefName) ?? "").replace(
         /^refs\/heads\//,
-        '',
+        "",
       );
       return commit && parents.length === 2 && source
         ? {
@@ -2034,12 +2047,12 @@ export class AdoClient {
       { build: true },
     );
     return (data.records ?? [])
-      .filter((r) => r.type === 'Task' && r.result === 'failed')
+      .filter((r) => r.type === "Task" && r.result === "failed")
       .sort((a, b) => Number(a.order ?? 0) - Number(b.order ?? 0))
       .map((r) => ({
-        name: str(r.name) ?? 'A step',
+        name: str(r.name) ?? "A step",
         logId:
-          typeof (r.log as Json | undefined)?.id === 'number'
+          typeof (r.log as Json | undefined)?.id === "number"
             ? ((r.log as Json).id as number)
             : null,
         issues: (Array.isArray(r.issues) ? (r.issues as Json[]) : []).flatMap(
@@ -2059,7 +2072,7 @@ export class AdoClient {
       {},
       { build: true },
     );
-    return (data.value ?? []).filter((l): l is string => typeof l === 'string');
+    return (data.value ?? []).filter((l): l is string => typeof l === "string");
   }
 
   /**
@@ -2075,19 +2088,19 @@ export class AdoClient {
     const data = await this.request<{ value?: Json[] }>(
       `${repoPath(project, repositoryId)}/refs?${API}`,
       {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        method: "POST",
+        headers: { "content-type": "application/json" },
         body: JSON.stringify([
-          { name, oldObjectId: '0'.repeat(40), newObjectId: commit },
+          { name, oldObjectId: "0".repeat(40), newObjectId: commit },
         ]),
       },
       { write: true, code: true },
     );
     const status = str(data.value?.[0]?.updateStatus);
-    if (status === 'succeeded') return true;
-    if (status === 'staleOldObjectId') return false;
+    if (status === "succeeded") return true;
+    if (status === "staleOldObjectId") return false;
     throw new Error(
-      `Azure DevOps did not make the mark (${status ?? 'no answer'})`,
+      `Azure DevOps did not make the mark (${status ?? "no answer"})`,
     );
   }
 
@@ -2104,19 +2117,19 @@ export class AdoClient {
     const data = await this.request<{ value?: Json[] }>(
       `${repoPath(project, repositoryId)}/refs?${API}`,
       {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        method: "POST",
+        headers: { "content-type": "application/json" },
         body: JSON.stringify([
-          { name, oldObjectId: commit, newObjectId: '0'.repeat(40) },
+          { name, oldObjectId: commit, newObjectId: "0".repeat(40) },
         ]),
       },
       { write: true, code: true },
     );
     const status = str(data.value?.[0]?.updateStatus);
-    if (status === 'succeeded') return true;
-    if (status === 'staleOldObjectId') return false;
+    if (status === "succeeded") return true;
+    if (status === "staleOldObjectId") return false;
     throw new Error(
-      `Azure DevOps did not take the mark back (${status ?? 'no answer'})`,
+      `Azure DevOps did not take the mark back (${status ?? "no answer"})`,
     );
   }
 
@@ -2139,7 +2152,7 @@ export class AdoClient {
       return name
         ? [
             {
-              name: name.replace(/^refs\//, ''),
+              name: name.replace(/^refs\//, ""),
               creator:
                 str((r.creator as Json | undefined)?.displayName) ?? null,
             },
@@ -2164,18 +2177,18 @@ export class AdoClient {
     const wanted = ids.filter((n) => Number.isSafeInteger(n) && n > 0);
     if (wanted.length === 0) return [];
     const data = await this.request<{ value?: Json[] }>(
-      `/${encodeURIComponent(project)}/_apis/build/builds?buildIds=${wanted.slice(0, 100).join(',')}&${API}`,
+      `/${encodeURIComponent(project)}/_apis/build/builds?buildIds=${wanted.slice(0, 100).join(",")}&${API}`,
       {},
       { build: true },
     );
     return (data.value ?? []).flatMap((b) =>
-      typeof b.id === 'number'
+      typeof b.id === "number"
         ? [
             {
               id: b.id,
               number: str(b.buildNumber) ?? String(b.id),
-              pipeline: str((b.definition as Json | undefined)?.name) ?? '',
-              finishedAt: str(b.finishTime) ?? '',
+              pipeline: str((b.definition as Json | undefined)?.name) ?? "",
+              finishedAt: str(b.finishTime) ?? "",
               url:
                 str(
                   ((b._links as Json | undefined)?.web as Json | undefined)
@@ -2200,7 +2213,7 @@ export class AdoClient {
     if (tags.length === 0) return [];
     const any = tags
       .map((t) => `[System.Tags] CONTAINS ${wiqlString(t)}`)
-      .join(' OR ');
+      .join(" OR ");
     const ids = await this.wiqlIds(
       project,
       `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.ChangedDate] >= ${wiqlTime(since)} AND (${any}) ORDER BY [System.ChangedDate] DESC`,
@@ -2226,11 +2239,11 @@ export class AdoClient {
       const first = (
         Array.isArray(t.comments) ? (t.comments as Json[]) : []
       )[0];
-      if (typeof t.id !== 'number' || t.isDeleted === true || !first) return [];
+      if (typeof t.id !== "number" || t.isDeleted === true || !first) return [];
       return [
         {
           id: t.id,
-          text: str(first.content) ?? '',
+          text: str(first.content) ?? "",
           file: str((t.threadContext as Json | undefined)?.filePath),
           line: lineOf(t.threadContext),
         },
@@ -2255,7 +2268,7 @@ export class AdoClient {
     },
   ): Promise<number> {
     const data = await this.send<Json>(
-      'POST',
+      "POST",
       `${prPath(project, repositoryId)}/${prId}/threads?${API}`,
       {
         comments: [
@@ -2265,7 +2278,7 @@ export class AdoClient {
         ...(thread.at
           ? {
               threadContext: {
-                filePath: `/${thread.at.file.replace(/^\/+/, '')}`,
+                filePath: `/${thread.at.file.replace(/^\/+/, "")}`,
                 rightFileStart: { line: thread.at.line, offset: 1 },
                 rightFileEnd: { line: thread.at.line, offset: 1 },
               },
@@ -2280,8 +2293,8 @@ export class AdoClient {
       },
       { write: true, code: true },
     );
-    if (typeof data.id !== 'number')
-      throw new Error('Azure DevOps gave the thread no id');
+    if (typeof data.id !== "number")
+      throw new Error("Azure DevOps gave the thread no id");
     return data.id;
   }
 
@@ -2304,20 +2317,20 @@ export class AdoClient {
       { code: true },
     );
     return (data.value ?? []).flatMap((t) => {
-      if (typeof t.id !== 'number' || t.isDeleted === true) return [];
-      if (/^(fixed|wontFix|closed|byDesign)$/.test(str(t.status) ?? ''))
+      if (typeof t.id !== "number" || t.isDeleted === true) return [];
+      if (/^(fixed|wontFix|closed|byDesign)$/.test(str(t.status) ?? ""))
         return [];
       const comments = (
         Array.isArray(t.comments) ? (t.comments as Json[]) : []
       ).flatMap((c) => {
-        if (typeof c.id !== 'number' || c.isDeleted === true) return [];
-        if (c.commentType === 'system') return [];
-        const text = str(c.content) ?? '';
+        if (typeof c.id !== "number" || c.isDeleted === true) return [];
+        if (c.commentType === "system") return [];
+        const text = str(c.content) ?? "";
         return [
           {
             id: c.id,
-            authorId: str((c.author as Json | undefined)?.id) ?? '',
-            publishedAt: str(c.publishedDate) ?? '',
+            authorId: str((c.author as Json | undefined)?.id) ?? "",
+            publishedAt: str(c.publishedDate) ?? "",
             byShellie: isAnyBotComment(text),
             ...serviceOf(c.author),
             text,
@@ -2363,7 +2376,7 @@ export class AdoClient {
     content: string,
   ): Promise<void> {
     await this.send<Json>(
-      'POST',
+      "POST",
       `${prPath(project, repositoryId)}/${prId}/threads/${threadId}/comments?${API}`,
       { parentCommentId: 1, content, commentType: 1 },
       { write: true, code: true },
@@ -2388,12 +2401,12 @@ export class AdoClient {
       const settings = (cfg.settings ?? {}) as Json;
       const min = settings.minimumApproverCount;
       return {
-        status: str(e.status) ?? '',
-        typeName: str((cfg.type as Json | undefined)?.displayName) ?? '',
+        status: str(e.status) ?? "",
+        typeName: str((cfg.type as Json | undefined)?.displayName) ?? "",
         displayName:
           str((e.context as Json | undefined)?.buildDefinitionName) ??
           str(settings.displayName),
-        minimumApproverCount: typeof min === 'number' ? min : null,
+        minimumApproverCount: typeof min === "number" ? min : null,
       };
     });
   }
@@ -2410,13 +2423,13 @@ export class AdoClient {
     );
     return (data.value ?? []).map((s) => {
       const c = (s.context ?? {}) as Json;
-      const name = str(c.name) ?? '';
+      const name = str(c.name) ?? "";
       const genre = str(c.genre);
       return {
-        state: str(s.state) ?? '',
+        state: str(s.state) ?? "",
         context: genre ? `${genre}/${name}` : name,
         description: str(s.description),
-        creationDate: str(s.creationDate) ?? '',
+        creationDate: str(s.creationDate) ?? "",
       };
     });
   }
@@ -2436,8 +2449,8 @@ export class AdoClient {
       isDeleted: t.isDeleted === true,
       comments: (Array.isArray(t.comments) ? (t.comments as Json[]) : []).map(
         (c) => ({
-          authorId: str((c.author as Json | undefined)?.id) ?? '',
-          commentType: str(c.commentType) ?? 'text',
+          authorId: str((c.author as Json | undefined)?.id) ?? "",
+          commentType: str(c.commentType) ?? "text",
           isDeleted: c.isDeleted === true,
         }),
       ),
@@ -2470,12 +2483,12 @@ export class AdoClient {
       .flatMap((t) => {
         const file = str((t.threadContext as Json | undefined)?.filePath);
         return (Array.isArray(t.comments) ? (t.comments as Json[]) : [])
-          .filter((c) => c.isDeleted !== true && c.commentType !== 'system')
+          .filter((c) => c.isDeleted !== true && c.commentType !== "system")
           .map((c) => {
-            const text = str(c.content) ?? '';
+            const text = str(c.content) ?? "";
             return {
-              authorId: str((c.author as Json | undefined)?.id) ?? '',
-              publishedAt: str(c.publishedDate) ?? '',
+              authorId: str((c.author as Json | undefined)?.id) ?? "",
+              publishedAt: str(c.publishedDate) ?? "",
               byShellie: isAnyBotComment(text),
               ...serviceOf(c.author),
               text,
@@ -2500,7 +2513,7 @@ export class AdoClient {
   ): Promise<RawPr> {
     const path = prPath(project, repositoryId);
     const data = await this.send<unknown>(
-      'POST',
+      "POST",
       `${path}?${API}`,
       {
         sourceRefName: `refs/heads/${input.source}`,
@@ -2525,7 +2538,7 @@ export class AdoClient {
     description: string,
   ): Promise<void> {
     await this.send<unknown>(
-      'PATCH',
+      "PATCH",
       `${prPath(project, repositoryId)}/${id}?${API}`,
       { description },
       { write: true, code: true },
@@ -2547,7 +2560,7 @@ export class AdoClient {
   }
 
   private async authHeader(): Promise<string> {
-    return `Basic ${Buffer.from(`:${await this.token()}`).toString('base64')}`;
+    return `Basic ${Buffer.from(`:${await this.token()}`).toString("base64")}`;
   }
 
   /** A request with a JSON body. */
@@ -2556,13 +2569,13 @@ export class AdoClient {
     path: string,
     body: unknown,
     opts: { write?: boolean; code?: boolean } = {},
-    contentType = 'application/json',
+    contentType = "application/json",
   ): Promise<T> {
     return this.request<T>(
       path,
       {
         method,
-        headers: { 'content-type': contentType },
+        headers: { "content-type": contentType },
         body: JSON.stringify(body),
       },
       opts,
@@ -2589,9 +2602,9 @@ export class AdoClient {
       res = await this.fetchImpl(url, {
         ...init,
         signal: AbortSignal.timeout(this.timeoutMs),
-        redirect: 'manual',
+        redirect: "manual",
         headers: {
-          accept: 'application/json',
+          accept: "application/json",
           ...init.headers,
           authorization,
         },
@@ -2600,15 +2613,15 @@ export class AdoClient {
       throw this.unreachable(path, e);
     }
     if (res.status === 429 && !opts.retried) {
-      const header = Number(res.headers.get('retry-after') ?? '1');
+      const header = Number(res.headers.get("retry-after") ?? "1");
       const wait = Math.min(10, Math.max(0, Number.isNaN(header) ? 1 : header));
       await sleep(wait * 1000);
       return this.request<T>(path, init, { ...opts, retried: true });
     }
     const redirected =
-      (res.status >= 300 && res.status < 400) || res.type === 'opaqueredirect';
+      (res.status >= 300 && res.status < 400) || res.type === "opaqueredirect";
     const html =
-      res.ok && (res.headers.get('content-type') ?? '').startsWith('text/html');
+      res.ok && (res.headers.get("content-type") ?? "").startsWith("text/html");
     if (
       res.status === 401 ||
       res.status === 203 ||
@@ -2617,7 +2630,7 @@ export class AdoClient {
       html
     ) {
       throw new AdoError(
-        'unauthorized',
+        "unauthorized",
         path,
         (res.status === 401 || res.status === 403) &&
           (opts.code || opts.write || opts.build || opts.wiki)
@@ -2632,15 +2645,15 @@ export class AdoClient {
                   ? CODE_WRITE_DENIED
                   : CODE_READ_DENIED
                 : WRITE_DENIED
-          : 'Azure DevOps rejected the token (check that it is valid and has Work Items read scope)',
+          : "Azure DevOps rejected the token (check that it is valid and has Work Items read scope)",
         res.status,
       );
     }
     if (res.status === 404)
       throw new AdoError(
-        'not-found',
+        "not-found",
         path,
-        `Not found: ${path.split('?')[0]}`,
+        `Not found: ${path.split("?")[0]}`,
         404,
       );
     let raw: string;
@@ -2658,11 +2671,11 @@ export class AdoClient {
         message = undefined;
       }
       throw new AdoError(
-        'http',
+        "http",
         path,
-        typeof message === 'string' && message
+        typeof message === "string" && message
           ? `Azure DevOps returned ${res.status}: ${message}`
-          : `Azure DevOps returned ${res.status} for ${path.split('?')[0]}`,
+          : `Azure DevOps returned ${res.status} for ${path.split("?")[0]}`,
         res.status,
       );
     }
@@ -2673,9 +2686,9 @@ export class AdoClient {
       return JSON.parse(text) as T;
     } catch {
       throw new AdoError(
-        'http',
+        "http",
         path,
-        `Azure DevOps returned an unreadable response for ${path.split('?')[0]}`,
+        `Azure DevOps returned an unreadable response for ${path.split("?")[0]}`,
         res.status,
       );
     }

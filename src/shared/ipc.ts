@@ -1,17 +1,17 @@
-import type { ServicesView } from './running';
-import type { RoomToday } from './roomToday';
-import type { LineView } from './line';
-import type { LiveBranch, LiveFacts } from './liveView';
-import type { LivePulse, LiveRunning } from './liveRunning';
-import type { LiveDesign } from './liveSteps';
-import type { BrainWork } from './brainWork';
-import type { LimitRow } from './limitsView';
-import type { DayLimit } from './dayLimit';
-import type { Lesson, LessonWords } from './lessons';
-import type { ProjectRepository } from './proposedRepository';
-import type { CostExport, CostReport, CostReportQuery } from './costReport';
-import type { GithubSignInState } from './githubApp';
-import type { AskProgress, DreamAskEnded } from './askProgress';
+import type { ServicesView } from "./running";
+import type { RoomToday } from "./roomToday";
+import type { LineView } from "./line";
+import type { LiveBranch, LiveFacts } from "./liveView";
+import type { LivePulse, LiveRunning } from "./liveRunning";
+import type { LiveDesign } from "./liveSteps";
+import type { BrainWork } from "./brainWork";
+import type { LimitRow } from "./limitsView";
+import type { DayLimit } from "./dayLimit";
+import type { Lesson, LessonWords } from "./lessons";
+import type { ProjectRepository } from "./proposedRepository";
+import type { CostExport, CostReport, CostReportQuery } from "./costReport";
+import type { GithubSignInState } from "./githubApp";
+import type { AskProgress, DreamAskEnded } from "./askProgress";
 import type {
   AddSourceResult,
   AdoWiki,
@@ -33,36 +33,36 @@ import type {
   SettleDecision,
   SourcePictures,
   SourceType,
-} from './brain';
-import type { BrainUse } from './brainUse';
+} from "./brain";
+import type { BrainUse } from "./brainUse";
 import type {
   AddedRepository,
   PickedRepository,
   BlockedOwner,
   RepositoryChoice,
   TeamBrains,
-} from './addProject';
-import type { FetchState } from './projectFetch';
-import type { KeptEntry, ProjectReport } from './projectReport';
-import type { KeepCheck, RemovalCheck } from './workAtRisk';
-import type { AskOutcome, AskThread } from './brainAsk';
+} from "./addProject";
+import type { FetchState } from "./projectFetch";
+import type { KeptEntry, ProjectReport } from "./projectReport";
+import type { KeepCheck, RemovalCheck } from "./workAtRisk";
+import type { AskOutcome, AskThread } from "./brainAsk";
 import type {
   AzureConfig,
   AzureProgress,
   AzureReadResult,
   AzureStatus,
-} from './brainAzure';
+} from "./brainAzure";
 import type {
   OntologyMap,
   OntologyStatus,
   OntologyText,
-} from './brainOntologyMap';
-import type { SentenceProblem } from './ontologySentences';
-import type { ProjectSave, ProjectView } from './projectView';
-import type { RelateStatus } from './projectRelations';
-import type { PageLinksView } from './pageLinks';
-import type { Taught } from './taught';
-import type { TrainingSurvey, WaysView, WayWords } from './ways';
+} from "./brainOntologyMap";
+import type { SentenceProblem } from "./ontologySentences";
+import type { ProjectSave, ProjectView } from "./projectView";
+import type { RelateStatus } from "./projectRelations";
+import type { PageLinksView } from "./pageLinks";
+import type { Taught } from "./taught";
+import type { TrainingSurvey, WaysView, WayWords } from "./ways";
 import type {
   AccessGiven,
   AccessList,
@@ -77,27 +77,27 @@ import type {
   JoinProjectChoice,
   ShareStep,
   TeamsLook,
-} from './brainShare';
-import type { SignInForProject } from './projectConnection';
-import type { BrainRunsView } from './brainRuns';
-import type { ColorScheme } from './theme';
+} from "./brainShare";
+import type { SignInForProject } from "./projectConnection";
+import type { BrainRunsView } from "./brainRuns";
+import type { ColorScheme } from "./theme";
 import type {
   DreamFileDiff,
   DreamFileTexts,
   DreamingSettings,
   DreamView,
   DreamWait,
-} from './dreams';
-import type { BotText } from './botAsk';
-import type { Every, ItemField, Weight } from './botAudit';
-import type { BotsSettings } from './bots';
-import type { BuildLive, BuildLiveChange } from './buildLive';
+} from "./dreams";
+import type { BotText } from "./botAsk";
+import type { Every, ItemField, Weight } from "./botAudit";
+import type { BotsSettings } from "./bots";
+import type { BuildLive, BuildLiveChange } from "./buildLive";
 import type {
   BotWork,
   BuildActed,
   BuildTakenOver,
   BuildView,
-} from './buildView';
+} from "./buildView";
 import type {
   AuditItemForm,
   AuditView,
@@ -112,9 +112,9 @@ import type {
   KeeperQuestionAnswer,
   BotTeamRun,
   BotTeamWeek,
-} from './botView';
-import type { BotOnItem, StartableBot } from './botStart';
-import type { BotTarget } from './botTracker';
+} from "./botView";
+import type { BotOnItem, StartableBot } from "./botStart";
+import type { BotTarget } from "./botTracker";
 import type {
   Environment,
   EnvironmentInfo,
@@ -126,19 +126,20 @@ import type {
   SecretInput,
   SecretView,
   SecretsStatus,
-} from './secrets';
-import type { TrackerProvider } from './trackers';
-import type { TerminalFailure } from './terminalFailure';
+} from "./secrets";
+import type { TrackerProvider } from "./trackers";
+import type { TerminalFailure } from "./terminalFailure";
 import type {
   CommandsReview,
   RepositorySettings,
   AcceptResult,
   ShownCommands,
-} from './commandsReview';
-import type { ConfigSource, OverrideKey, PageCommands } from './repoConfig';
-import type { PageSettings } from './projectPages';
-import type { GitAuthHint } from './gitAuth';
+} from "./commandsReview";
+import type { ConfigSource, OverrideKey, PageCommands } from "./repoConfig";
+import type { PageSettings } from "./projectPages";
+import type { GitAuthHint } from "./gitAuth";
 import type {
+  NumberedItem,
   AgentCommands,
   Connection,
   ConnectionInput,
@@ -172,7 +173,7 @@ import type {
   WorkItemSummary,
   WorkItemTypeMeta,
   Workspace,
-} from './types';
+} from "./types";
 import type {
   AppSettings,
   Rate,
@@ -180,33 +181,33 @@ import type {
   ReceiverStatus,
   TaskUsage,
   UsageTool,
-} from './usage';
-import type { AgentId, AgentsDetected } from './agents';
+} from "./usage";
+import type { AgentId, AgentsDetected } from "./agents";
 import type {
   SetupFix,
   SetupFixState,
   SetupFixStatus,
   SetupReport,
   SetupStep,
-} from './setup';
-import type { RepoInspection } from './repoInspection';
-import type { EditorChoice, EditorId, EditorOptions } from './editors';
-import type { RendererTelemetry } from './telemetry';
-import type { Look } from './look';
-import type { TitleBarKind } from './titleBar';
-import type { DropLogRecord } from './dropLog';
-import type { LocalItemTime, TaskTime, WeekTime } from './time';
-import type { AttentionSnapshot, AttentionView } from './attention';
-import type { Vendor } from './budget';
-import type { BudgetToday } from './budgetToday';
-import type { BudgetView } from './budgetView';
-import type { UnattendedView } from './unattended';
-import type { CostServerStatus } from './costServer';
-import type { ReaderMarkSet, ReaderStatus } from './reader';
-import type { ReadingBrain } from './reading';
-import type { PrDraft } from './prDraft';
-import type { HomePeriod, HomeSnapshot, HomeStats } from './home';
-import type { PulseSnapshot } from './pulse';
+} from "./setup";
+import type { RepoInspection } from "./repoInspection";
+import type { EditorChoice, EditorId, EditorOptions } from "./editors";
+import type { RendererTelemetry } from "./telemetry";
+import type { Look } from "./look";
+import type { TitleBarKind } from "./titleBar";
+import type { DropLogRecord } from "./dropLog";
+import type { LocalItemTime, TaskTime, WeekTime } from "./time";
+import type { AttentionSnapshot, AttentionView } from "./attention";
+import type { Vendor } from "./budget";
+import type { BudgetToday } from "./budgetToday";
+import type { BudgetView } from "./budgetView";
+import type { UnattendedView } from "./unattended";
+import type { CostServerStatus } from "./costServer";
+import type { ReaderMarkSet, ReaderStatus } from "./reader";
+import type { ReadingBrain } from "./reading";
+import type { PrDraft } from "./prDraft";
+import type { HomePeriod, HomeSnapshot, HomeStats } from "./home";
+import type { PulseSnapshot } from "./pulse";
 import type {
   FileContent,
   NewReviewComment,
@@ -215,7 +216,7 @@ import type {
   ReviewFiles,
   ReviewScope,
   ReviewState,
-} from './review';
+} from "./review";
 
 export type RestartOptions = { withoutProjectConfig?: boolean };
 
@@ -230,25 +231,23 @@ export type TrackerSignIn = SignInForProject | { signIn: true };
  * connection's.
  */
 export type GithubAuth =
-  | { signIn: true }
-  | { pat: string }
-  | { connectionId: string };
+  { signIn: true } | { pat: string } | { connectionId: string };
 
 /** One permission of a token. `read-only-checked`: it reads; whether it writes shows only when it is used. */
 export type TokenLine = {
   permission: string;
-  state: 'ok' | 'read-only-checked' | 'missing' | 'unknown';
+  state: "ok" | "read-only-checked" | "missing" | "unknown";
   /** What to add after its name; empty when all is well. */
   say: string;
 };
 export type TokenCheckInput =
   | {
-      host: 'azure-devops';
+      host: "azure-devops";
       organizationUrl: string;
       pat: string;
       project?: string;
     }
-  | { host: 'github'; pat: string; owner?: string };
+  | { host: "github"; pat: string; owner?: string };
 export type TokenCheck = {
   user: string | null;
   lines: TokenLine[];
@@ -262,42 +261,42 @@ export type FixedSignIns =
   | { fixed: string[]; skipped: { name: string; why: string }[] }
   | { otherAccount: { was: string; now: string } };
 
-export type GithubOwner = { login: string; kind: 'organization' | 'user' };
+export type GithubOwner = { login: string; kind: "organization" | "user" };
 
 /** How the connect screen's sign-in stands. Never carries the token. */
 export type GithubConnectState = {
-  state: 'idle' | 'waiting' | 'signed-in' | 'expired' | 'denied' | 'failed';
+  state: "idle" | "waiting" | "signed-in" | "expired" | "denied" | "failed";
   login: string | null;
   message: string | null;
 };
 
 /** Where a repository's settings are: on its page in the project (with the base branch it sets), or not. */
 export type PageState =
-  | { state: 'none' }
-  | { state: 'settings'; base: string | null }
-  | { state: 'unreadable'; reason: string };
+  | { state: "none" }
+  | { state: "settings"; base: string | null }
+  | { state: "unreadable"; reason: string };
 
 /** Request/response channels. `args` is the tuple the renderer passes; `result` is what main resolves. */
 export type Channels = {
-  'repos:list': { args: []; result: Repo[] };
+  "repos:list": { args: []; result: Repo[] };
   /** What Shellie finds in a folder and the `.shellie.yml` it would write; throws when it is not a git repository. */
-  'repos:inspect': { args: [folder: string]; result: RepoInspection };
+  "repos:inspect": { args: [folder: string]; result: RepoInspection };
   /**
    * Whether the settings of the repository in `folder` would come from its page in the project of `connectionId`;
    * `unreadable`: that could not be read, with a sentence that says why. For Add a repository, before it is added.
    */
-  'repos:pageState': {
+  "repos:pageState": {
     args: [folder: string, connectionId: string | null];
     result: PageState;
   };
   /** The added repositories whose settings are in their project, or may be there and cannot be read, by id. */
-  'repos:pageStates': { args: []; result: Record<string, PageState> };
+  "repos:pageStates": { args: []; result: Record<string, PageState> };
   /** The repositories added for a GitHub project, with their names on GitHub (what an issue's `project` names); empty for Azure DevOps. */
-  'repos:githubNames': {
+  "repos:githubNames": {
     args: [connectionId: string];
     result: { repoId: string; name: string }[];
   };
-  'repos:add': {
+  "repos:add": {
     args: [
       folder: string,
       options?: {
@@ -314,7 +313,7 @@ export type Channels = {
    * `repos:removeCheck` showed); without it such a removal is refused. Open tasks, or a terminal or unfinished task in
    * the folder, refuse it.
    */
-  'repos:remove': {
+  "repos:remove": {
     args: [
       id: string,
       /** `seen`: the `RemovalCheck.seen` of the question the person confirmed. */
@@ -323,13 +322,13 @@ export type Channels = {
     result: void;
   };
   /** The person read where their old folder is after "Let Shellie keep it": the Project view no longer names it. */
-  'repos:dismissKept': { args: [id: string]; result: void };
+  "repos:dismissKept": { args: [id: string]; result: void };
   /**
    * The person confirmed that their own folder's remote, which differs from the project's repository page (a fork, a
    * moved repository), is right (`identity`: the remote's identity the report showed); null takes it back. The
    * project report then says so quietly while the folder's remote is still that one.
    */
-  'repos:acceptRemote': {
+  "repos:acceptRemote": {
     args: [id: string, identity: string | null];
     result: Repo;
   };
@@ -337,7 +336,7 @@ export type Channels = {
    * "Use another folder": the repository's record (same id) now points at `folder`. Refused, with a sentence, while
    * an open task has a workspace of it, and when the folder's address is not the repository's. The old folder stays.
    */
-  'repos:usePath': {
+  "repos:usePath": {
     args: [repoId: string, folder: string, o?: { acceptFork?: string }];
     /**
      * `fork`: the folder's address, when it looks like a fork of the repository; call again with `acceptFork` set to
@@ -352,16 +351,16 @@ export type Channels = {
       | { ok: false; reason: string; fork?: string };
   };
   /** What `repos:remove` would do with a repository and lose, and what refuses it now. Reads only. */
-  'repos:removeCheck': { args: [id: string]; result: RemovalCheck };
-  'repos:pickFolder': { args: []; result: string | null };
+  "repos:removeCheck": { args: [id: string]; result: RemovalCheck };
+  "repos:pickFolder": { args: []; result: string | null };
   /** The agent CLIs on this machine; cached per launch unless `force`. */
-  'agents:detect': { args: [force?: boolean]; result: AgentsDetected };
+  "agents:detect": { args: [force?: boolean]; result: AgentsDetected };
   /** The setup check: the cached report, or a fresh one with `force` (or when there is none). */
-  'setup:check': { args: [force?: boolean]; result: SetupReport };
+  "setup:check": { args: [force?: boolean]; result: SetupReport };
   /** The last setup report, or null before the first check; never starts one (Home and the Get started cards). */
-  'setup:cached': { args: []; result: SetupReport | null };
+  "setup:cached": { args: []; result: SetupReport | null };
   /** What can be fixed on this computer now: per problem line, the ways that can run here (installers probed). */
-  'setup:fixes': { args: []; result: SetupFix[] };
+  "setup:fixes": { args: []; result: SetupFix[] };
   /**
    * Runs the ways in order in the setup terminal (one at a time: a second run rejects), stopping at the first that
    * does not fix its line; resolves when started. Progress comes as `setup:fixState`. It resolves with the terminal
@@ -370,35 +369,35 @@ export type Channels = {
    * here any more). Kill or stop of the setup terminal stops the run; restart is refused (run it again instead).
    * Rejects "Nothing to run" when `steps` is not a non-empty list of `{ checkId, wayId }` strings.
    */
-  'setup:run': {
+  "setup:run": {
     args: [steps: SetupStep[]];
     result: TerminalDef;
   };
   /** Stops a run: its process tree is killed, the run reports cancelled. */
-  'setup:stop': { args: []; result: void };
+  "setup:stop": { args: []; result: void };
   /**
    * The runner's current run, or the last run's end until a new run or `setup:fixClear`: a page opened mid-run (or
    * after it) shows it. A run keeps going when its page is left.
    */
-  'setup:fixStatus': { args: []; result: SetupFixStatus | null };
+  "setup:fixStatus": { args: []; result: SetupFixStatus | null };
   /** Forgets the last run's end (the panel was closed); a running run is kept. */
-  'setup:fixClear': { args: []; result: void };
+  "setup:fixClear": { args: []; result: void };
   /** Saves git's global name and email (rejects empty or malformed input), then probes the line again. */
-  'setup:identity': {
+  "setup:identity": {
     args: [name: string, email: string];
     result: SetupReport;
   };
   /** OpenCode's `provider/model` ids from `opencode models` (no model call); cached per launch; null when it cannot be read. */
-  'agents:opencodeModels': { args: []; result: string[] | null };
+  "agents:opencodeModels": { args: []; result: string[] | null };
   /** The models Codex offers, from the list it keeps itself; null when it has none yet. */
-  'agents:codexModels': { args: []; result: string[] | null };
+  "agents:codexModels": { args: []; result: string[] | null };
   /** One short question to an agent's model, from an empty folder. Nothing is saved. */
-  'agents:testModel': {
+  "agents:testModel": {
     args: [agent: AgentId, model: string];
     result: { ok: true } | { ok: false; message: string };
   };
   /** The repo's config with its overrides on top; `sources` per key, `file` the values the file alone gives. */
-  'repos:config': {
+  "repos:config": {
     args: [repoId: string];
     result: {
       config: ShellieConfig;
@@ -423,47 +422,47 @@ export type Channels = {
     };
   };
   /** Masked views only; a repo id also returns the All repositories ones. */
-  'secrets:list': { args: [scope: string]; result: SecretView[] };
-  'secrets:save': { args: [input: SecretInput]; result: SecretView };
-  'secrets:delete': { args: [id: string]; result: void };
+  "secrets:list": { args: [scope: string]; result: SecretView[] };
+  "secrets:save": { args: [input: SecretInput]; result: SecretView };
+  "secrets:delete": { args: [id: string]; result: void };
   /** The plain value of one environment, for a held reveal; main logs the reveal (never the value). */
-  'secrets:reveal': { args: [id: string, env: Environment]; result: string };
+  "secrets:reveal": { args: [id: string, env: Environment]; result: string };
   /**
    * Looks in the repo's known places and .NET user secrets and compares with what the repo has stored: masks and keys
    * only; main keeps the values by key for the import.
    */
-  'secrets:importPlan': { args: [repoId: string]; result: ImportPlan };
+  "secrets:importPlan": { args: [repoId: string]; result: ImportPlan };
   /** Saves the picked keys' values (resolved in main), then the chosen file rewrites; forgets the held values. */
-  'secrets:import': { args: [request: ImportRequest]; result: ImportResult };
+  "secrets:import": { args: [request: ImportRequest]; result: ImportResult };
   /** Forgets the values the last discovery of the repo holds in main (the import page closed). */
-  'secrets:forget': { args: [repoId: string]; result: void };
+  "secrets:forget": { args: [repoId: string]; result: void };
   /** The repo's secrets status for the manager's panel. */
-  'secrets:status': { args: [repoId: string]; result: SecretsStatus };
+  "secrets:status": { args: [repoId: string]; result: SecretsStatus };
   /**
    * Rewrites the copied env files of the repo's open tasks (one task with `taskId`) without the stored keys and
    * starts their secret-holding tabs again; agent tabs are never touched. Returns the cleaned task ids.
    */
-  'secrets:cleanWorktrees': {
+  "secrets:cleanWorktrees": {
     args: [repoId: string, taskId?: string];
     result: string[];
   };
   /** The environment Start uses for the repo: Development or Test, never UAT or Production. */
-  'secrets:repoDefault': { args: [repoId: string]; result: Environment };
-  'secrets:setRepoDefault': {
+  "secrets:repoDefault": { args: [repoId: string]; result: Environment };
+  "secrets:setRepoDefault": {
     args: [repoId: string, env: Environment];
     result: void;
   };
-  'connections:list': { args: []; result: Connection[] };
-  'connections:save': { args: [input: ConnectionInput]; result: Connection };
+  "connections:list": { args: []; result: Connection[] };
+  "connections:save": { args: [input: ConnectionInput]; result: Connection };
   /** Changes a connection's name or settings without its token; no sign-in, status kept. */
-  'connections:update': {
+  "connections:update": {
     args: [id: string, patch: ConnectionPatch];
     result: Connection;
   };
-  'connections:remove': { args: [id: string]; result: void };
-  'connections:verify': { args: [id: string]; result: Connection };
+  "connections:remove": { args: [id: string]; result: void };
+  "connections:verify": { args: [id: string]; result: Connection };
   /** Signs in with a new token (`pat`) or a connection's stored one (`connectionId`, its own organization) and lists the projects; saves nothing. */
-  'connections:probe': {
+  "connections:probe": {
     args: [
       input: { organizationUrl: string; pat?: string; connectionId?: string },
     ];
@@ -476,7 +475,7 @@ export type Channels = {
     };
   };
   /** One `connections:save` per project (named `<org>/<project>`), skipping projects the organization already has a connection for. */
-  'connections:saveMany': {
+  "connections:saveMany": {
     args: [
       input: {
         organizationUrl: string;
@@ -494,12 +493,12 @@ export type Channels = {
    * and opens nothing; how it goes arrives as `github:connect:state` events. The token stays in main.
    */
   /** What a pasted token can do, before anything is saved. */
-  'token:check': { args: [input: TokenCheckInput]; result: TokenCheck };
+  "token:check": { args: [input: TokenCheckInput]; result: TokenCheck };
   /**
    * A new sign-in for this project and every other rejected one of the same account. Another account answers
    * `otherAccount` and saves nothing until told to; it then repairs only this project.
    */
-  'connections:fixSignIn': {
+  "connections:fixSignIn": {
     args: [
       connectionId: string,
       auth: GithubAuth,
@@ -508,12 +507,12 @@ export type Channels = {
     result: FixedSignIns;
   };
   /** One stored GitHub sign-in per account, for the Add project page's list. Only the id of a project that has it. */
-  'addProject:sources': {
+  "addProject:sources": {
     args: [];
-    result: { connectionId: string; login: string | null; host: 'github' }[];
+    result: { connectionId: string; login: string | null; host: "github" }[];
   };
   /** The repositories a sign-in reaches, last pushed first; `more`: GitHub has others. */
-  'addProject:repositories': {
+  "addProject:repositories": {
     args: [auth: GithubAuth];
     result: {
       login: string;
@@ -525,27 +524,27 @@ export type Channels = {
     };
   };
   /** One repository by its owner and name (a pasted link), or why its owner hides it. */
-  'addProject:find': {
+  "addProject:find": {
     args: [auth: GithubAuth, owner: string, name: string];
     result: RepositoryChoice | BlockedOwner;
   };
   /** The brains a team shared under an owner; kept for some minutes unless `fresh`. */
-  'addProject:brains': {
+  "addProject:brains": {
     args: [
       auth: GithubAuth,
       owner: string,
-      ownerKind: 'organization' | 'user',
+      ownerKind: "organization" | "user",
       fresh?: boolean,
     ];
     result: TeamBrains;
   };
   /** The name and email of a GitHub project's sign-in, to put on commits; null for another project. */
-  'addProject:person': {
+  "addProject:person": {
     args: [connectionId: string];
     result: { name: string; email: string } | null;
   };
   /** The project each repository has here already, and its folder on this computer; in the order of the names. */
-  'addProject:states': {
+  "addProject:states": {
     args: [owner: string, names: string[]];
     result: {
       projectId: string | null;
@@ -556,7 +555,7 @@ export type Channels = {
    * Makes a project of one or several repositories of one owner: saves it with the sign-in, then links the folders that
    * are here and downloads the others. What is wrong with one of them is said before anything is saved.
    */
-  'addProject:add': {
+  "addProject:add": {
     args: [
       input: {
         auth: GithubAuth;
@@ -573,7 +572,7 @@ export type Channels = {
    * Adds repositories to a GitHub project that is there. `everyone`: to its brain first, so the team gets them too;
    * `note`: why they are on this computer only.
    */
-  'addProject:into': {
+  "addProject:into": {
     args: [
       input: {
         connectionId: string;
@@ -584,18 +583,18 @@ export type Channels = {
     ];
     result: { repositories: AddedRepository[]; note: string | null };
   };
-  'github:connect:start': {
+  "github:connect:start": {
     args: [];
     result: { userCode: string; verificationUri: string };
   };
   /** Stops the sign-in and drops its token. */
-  'github:connect:cancel': { args: []; result: void };
+  "github:connect:cancel": { args: []; result: void };
   /** Who signed in with it and made no project yet; null without one. */
-  'github:connect:held': { args: []; result: string | null };
+  "github:connect:held": { args: []; result: string | null };
   /** Opens GitHub's device page (https://github.com/login/device). */
-  'github:connect:openPage': { args: []; result: void };
+  "github:connect:openPage": { args: []; result: void };
   /** Who the token is, the owners it can connect (the user first) and the scopes it lacks. */
-  'github:connect:probe': {
+  "github:connect:probe": {
     args: [auth: GithubAuth];
     result: {
       login: string;
@@ -604,7 +603,7 @@ export type Channels = {
     };
   };
   /** The owner's open boards; `note` says why there are none GitHub would show (single sign-on, a refusal). */
-  'github:connect:boards': {
+  "github:connect:boards": {
     args: [auth: GithubAuth, owner: string];
     result: { boards: GithubBoard[]; note: string | null };
   };
@@ -613,62 +612,62 @@ export type Channels = {
    * with `tokenFor` the new token replaces that project's (Update token). Otherwise a new project, refused for an
    * owner and board another project already has.
    */
-  'github:connect:save': {
+  "github:connect:save": {
     args: [
       input: {
         auth: GithubAuth;
         /** Update token: the project whose token this replaces. */
         tokenFor?: string;
         owner: string;
-        ownerKind: 'organization' | 'user';
+        ownerKind: "organization" | "user";
         board: GithubBoard | null;
         workItemOnStart: StartSettings;
       },
     ];
     result: Connection;
   };
-  'repos:setConnection': {
+  "repos:setConnection": {
     args: [repoId: string, connectionId: string | null];
     result: Repo;
   };
-  'repos:setWorkItemOnStart': {
+  "repos:setWorkItemOnStart": {
     args: [repoId: string, settings: StartSettings];
     result: Repo;
   };
   /** Drops the repo's own value, so it inherits its project's again. */
-  'repos:clearWorkItemOnStart': {
+  "repos:clearWorkItemOnStart": {
     args: [repoId: string];
     result: Repo;
   };
   /** The repo's own Claude Code and OpenCode start commands; an empty one means the default. */
-  'repos:setAgentCommands': {
+  "repos:setAgentCommands": {
     args: [repoId: string, commands: AgentCommands];
     result: Repo;
   };
   /** One setting that wins over `.shellie.yml`; null removes it. */
-  'repos:setOverride': {
+  "repos:setOverride": {
     args: [repoId: string, key: OverrideKey, value: unknown];
     result: Repo;
   };
   /** The state of each `copy:` entry, and ignored env files not listed (Settings). */
-  'repos:copyEntries': {
+  "repos:copyEntries": {
     args: [repoId: string];
     result: { entries: CopyEntry[]; suggestions: string[] };
   };
   /** Shows a file inside the repo (or, with null, the repo folder) in the file manager. */
-  'repos:reveal': { args: [repoId: string, rel: string | null]; result: void };
+  "repos:reveal": { args: [repoId: string, rel: string | null]; result: void };
   /** A file picked inside the repo, repo-relative with forward slashes; null when cancelled. Refuses a file outside. */
-  'repos:pickFile': { args: [repoId: string]; result: string | null };
+  "repos:pickFile": { args: [repoId: string]; result: string | null };
   /** Opens `.shellie.yml` (or `.miac.yml`) in the repo's editor. */
-  'repos:openConfigFile': { args: [repoId: string]; result: void };
+  "repos:openConfigFile": { args: [repoId: string]; result: void };
   /** Writes `.shellie.yml` with the settings that differ from the defaults, then drops the overrides. */
-  'repos:createConfigFile': { args: [repoId: string]; result: Repo };
+  "repos:createConfigFile": { args: [repoId: string]; result: Repo };
   /** Clearing the mark makes a repo found in a task a normal repo. */
-  'repos:setDiscovered': {
+  "repos:setDiscovered": {
     args: [repoId: string, discovered: boolean];
     result: Repo;
   };
-  'tasks:prAvailability': {
+  "tasks:prAvailability": {
     args: [taskId: string, workspaceId?: string];
     result: {
       available: boolean;
@@ -676,23 +675,28 @@ export type Channels = {
       target: string | null;
     };
   };
-  'tasks:prStatus': {
+  "tasks:prStatus": {
     args: [taskId: string, workspaceId?: string];
     result: PullRequestRef | null;
   };
-  'workItems:currentIteration': {
+  "workItems:currentIteration": {
     args: [connectionId: string];
     result: Iteration | null;
   };
-  'workItems:search': {
+  "workItems:search": {
     args: [connectionId: string, search: WorkItemSearch];
     result: WorkItemSummary[];
+  };
+  /** The items with this number, closed ones too: at most one, or on GitHub one per repository of the project. */
+  "workItems:byNumber": {
+    args: [connectionId: string, n: number];
+    result: NumberedItem[];
   };
   /**
    * A sprint in backlog order: the chosen iteration of `team` (a name; the default team without one), else the
    * current one. `iteration: null` when the project has no current sprint or the chosen one is gone.
    */
-  'workItems:sprint': {
+  "workItems:sprint": {
     args: [connectionId: string, iterationId?: string, team?: string];
     result: Sprint;
   };
@@ -700,42 +704,42 @@ export type Channels = {
    * Every sprint, past, current and future, of each of my teams in the project, tagged with the team; with fewer than
    * two teams, the default team's sprints untagged.
    */
-  'workItems:iterations': {
+  "workItems:iterations": {
     args: [connectionId: string];
     result: SprintIteration[];
   };
   /** The project's work item types with icons as data URLs and state colors; cached in main for the session. */
-  'workItems:types': {
+  "workItems:types": {
     args: [connectionId: string];
     result: WorkItemTypeMeta[];
   };
   /** One work item, live; null when it is gone or unreadable. */
-  'workItems:get': {
+  "workItems:get": {
     /** `project` is the item's place (its Azure DevOps project or GitHub repository); the connection's own when null. */
     args: [connectionId: string, id: string, project?: string | null];
     result: SprintItem | null;
   };
-  'shell:openExternal': { args: [url: string]; result: void };
+  "shell:openExternal": { args: [url: string]; result: void };
   /** Saves text as a CSV (with a byte order mark) through a save dialog; the path, or null when cancelled. */
-  'file:saveCsv': {
+  "file:saveCsv": {
     args: [name: string, text: string];
     result: { path: string } | null;
   };
   /** Shows a file in Finder or Explorer. */
-  'shell:showInFolder': { args: [path: string]; result: void };
-  'docs:list': { args: [taskId: string]; result: { files: DocFile[] } };
+  "shell:showInFolder": { args: [path: string]; result: void };
+  "docs:list": { args: [taskId: string]; result: { files: DocFile[] } };
   /** The task's session docs (every workspace, plus files outside them); the target names the task. */
-  'docs:session': { args: [taskId: string]; result: { files: SessionDoc[] } };
-  'docs:read': {
+  "docs:session": { args: [taskId: string]; result: { files: SessionDoc[] } };
+  "docs:read": {
     args: [taskId: string, path: string];
     result: { text: string; mtimeMs: number };
   };
-  'docs:asset': { args: [taskId: string, path: string]; result: string };
-  'docs:resolve': {
+  "docs:asset": { args: [taskId: string, path: string]; result: string };
+  "docs:resolve": {
     args: [taskId: string, path: string];
     result: {
       path: string;
-      kind: 'md' | 'html' | 'file';
+      kind: "md" | "html" | "file";
       workspaceId?: string;
     } | null;
   };
@@ -743,20 +747,20 @@ export type Channels = {
    * A `shellie-view:` URL for an HTML file to show in a tab: worktree-relative, or an absolute path outside the
    * worktrees (any `.html`/`.htm` file the developer clicked).
    */
-  'html:open': {
+  "html:open": {
     args: [taskId: string, path: string];
     result: { url: string; name: string };
   };
   /** Opens the same HTML file in the default browser. */
-  'html:openExternal': { args: [taskId: string, path: string]; result: void };
+  "html:openExternal": { args: [taskId: string, path: string]; result: void };
   /** Installed editors; `refresh` looks again instead of using this launch's cached detection. */
-  'editor:installed': { args: [refresh?: boolean]; result: EditorChoice[] };
+  "editor:installed": { args: [refresh?: boolean]; result: EditorChoice[] };
   /** `refresh` detects the installed editors again (the menu opening). */
-  'editor:options': {
+  "editor:options": {
     args: [taskId: string, workspaceId?: string, refresh?: boolean];
     result: EditorOptions;
   };
-  'editor:openFolder': {
+  "editor:openFolder": {
     args: [
       taskId: string,
       workspaceId: string | undefined,
@@ -765,12 +769,12 @@ export type Channels = {
     result: void;
   };
   /** Opens the workspace's worktree folder in Explorer or Finder. */
-  'editor:showFolder': {
+  "editor:showFolder": {
     args: [taskId: string, workspaceId?: string];
     result: void;
   };
   /** Opens a worktree file (root-relative) at a line in the chosen editor, or in `editorId`. */
-  'editor:openFile': {
+  "editor:openFile": {
     args: [
       taskId: string,
       workspaceId: string | undefined,
@@ -780,26 +784,26 @@ export type Channels = {
     ];
     result: void;
   };
-  'docs:openInEditor': {
+  "docs:openInEditor": {
     args: [taskId: string, path: string, line?: number, col?: number];
     result: void;
   };
-  'docs:reveal': { args: [taskId: string, path: string]; result: void };
-  'docs:watch': {
+  "docs:reveal": { args: [taskId: string, path: string]; result: void };
+  "docs:watch": {
     args: [taskId: string, on: boolean];
     result: { live: boolean };
   };
-  'links:open': { args: [url: string]; result: void };
+  "links:open": { args: [url: string]; result: void };
   /** Everything the task changed in the scope, per repo; a repo that fails carries `error`. */
-  'review:files': {
+  "review:files": {
     args: [taskId: string, scope: ReviewScope];
     result: ReviewFiles;
   };
   /** How many files All changes lists across the task's repos, for the Changes badge; a failing repo counts none. */
-  'review:count': { args: [taskId: string]; result: number };
+  "review:count": { args: [taskId: string]; result: number };
   /** The files and lines All changes holds, per repo, for the Build page; a failing repo is left out. */
-  'review:counts': { args: [taskId: string]; result: ReviewCount[] };
-  'review:file': {
+  "review:counts": { args: [taskId: string]; result: ReviewCount[] };
+  "review:file": {
     args: [
       taskId: string,
       workspaceId: string,
@@ -809,29 +813,29 @@ export type Channels = {
     result: FileContent;
   };
   /** The comments, located again in the current files. */
-  'review:state': { args: [taskId: string]; result: ReviewState };
-  'review:addComment': {
+  "review:state": { args: [taskId: string]; result: ReviewState };
+  "review:addComment": {
     args: [taskId: string, input: NewReviewComment];
     result: ReviewState;
   };
-  'review:updateComment': {
+  "review:updateComment": {
     args: [
       taskId: string,
       id: string,
-      patch: { text?: string; status?: 'open' | 'resolved' },
+      patch: { text?: string; status?: "open" | "resolved" },
     ];
     result: ReviewState;
   };
-  'review:deleteComment': {
+  "review:deleteComment": {
     args: [taskId: string, id: string];
     result: ReviewState;
   };
-  'review:markSent': {
+  "review:markSent": {
     args: [taskId: string, ids: string[]];
     result: ReviewState;
   };
   /** Discards one listed file's changes in the scope (`all` or `uncommitted`): restored to the scope's base side, or deleted when new there. */
-  'review:discard': {
+  "review:discard": {
     args: [
       taskId: string,
       workspaceId: string,
@@ -841,45 +845,45 @@ export type Channels = {
     result: void;
   };
   /** Holds the file and git-dir watchers of one worktree (a docs target); `live` false means poll. */
-  'review:watch': {
+  "review:watch": {
     args: [target: string, on: boolean];
     result: { live: boolean };
   };
-  'tasks:list': { args: []; result: TaskView[] };
-  'tasks:create': { args: [input: CreateTaskInput]; result: Task };
+  "tasks:list": { args: []; result: TaskView[] };
+  "tasks:create": { args: [input: CreateTaskInput]; result: Task };
   /**
    * Switches the task's secrets to another environment and restarts the tabs that hold secrets (never agent tabs).
    * UAT and Production are refused unless `confirmed` is true; Production lasts the productionMinutes setting.
    */
-  'tasks:setEnvironment': {
+  "tasks:setEnvironment": {
     args: [taskId: string, env: Environment, confirmed?: boolean];
     result: Task;
   };
   /** What the environment chip and its confirm show: value counts, the tabs a switch restarts, key names. */
-  'tasks:environmentInfo': { args: [taskId: string]; result: EnvironmentInfo };
-  'tasks:setupState': { args: [taskId: string]; result: SetupState | null };
-  'tasks:retrySetup': { args: [taskId: string]; result: void };
-  'tasks:cancelSetup': { args: [taskId: string]; result: void };
-  'tasks:gitSummary': {
+  "tasks:environmentInfo": { args: [taskId: string]; result: EnvironmentInfo };
+  "tasks:setupState": { args: [taskId: string]; result: SetupState | null };
+  "tasks:retrySetup": { args: [taskId: string]; result: void };
+  "tasks:cancelSetup": { args: [taskId: string]; result: void };
+  "tasks:gitSummary": {
     args: [taskId: string, workspaceId?: string];
     result: GitSummary;
   };
-  'tasks:finishChecks': { args: [taskId: string]; result: FinishChecks };
+  "tasks:finishChecks": { args: [taskId: string]; result: FinishChecks };
   /**
    * Finish's Push button: pushes one workspace's branch (the home's when no workspace is named) with the project's
    * token, as the pull request push does. A failure is the result, not a throw, so the page can show git's own text.
    */
-  'tasks:pushBranch': {
+  "tasks:pushBranch": {
     args: [taskId: string, workspaceId?: string, confirmLeak?: boolean];
     result: {
       error: string | null;
       auth?: GitAuthHint;
       /** Main refused the push for a stored secret (`found`) or because it could not look (`unchecked`). */
-      leak?: 'found' | 'unchecked';
+      leak?: "found" | "unchecked";
     };
   };
   /** The task's PR drafts (the "what changed and why" of each PR, #111) by workspace id; kept in main for the app session. */
-  'prDrafts:get': {
+  "prDrafts:get": {
     args: [taskId: string];
     result: Record<string, PrDraft>;
   };
@@ -887,22 +891,22 @@ export type Channels = {
    * Writes (or writes again) a workspace's PR draft: the task's idle agent tab is asked, else a headless Claude Code
    * or OpenCode run writes it. Resolves with the draft once written, skipped or failed; progress is `prDrafts:changed`.
    */
-  'prDrafts:write': {
+  "prDrafts:write": {
     args: [taskId: string, workspaceId: string];
     result: PrDraft;
   };
   /** Stops a draft being written; a late answer is ignored. */
-  'prDrafts:skip': {
+  "prDrafts:skip": {
     args: [taskId: string, workspaceId: string];
     result: void;
   };
   /** The developer's own text for a draft, so it outlives the page. */
-  'prDrafts:edit': {
+  "prDrafts:edit": {
     args: [taskId: string, workspaceId: string, text: string];
     result: void;
   };
   /** Each row's outcome of the last Finish with workspaces (null before one ran); read after a failed Finish. */
-  'tasks:finishResults': {
+  "tasks:finishResults": {
     args: [taskId: string];
     result: FinishRowResult[] | null;
   };
@@ -910,36 +914,36 @@ export type Channels = {
    * Brings a finished task back: `setup` is true when its worktree is being made again (Setup page). An `agent`
    * makes that agent the task's only agent tab instead of the agent tabs it had.
    */
-  'tasks:reopen': {
+  "tasks:reopen": {
     args: [taskId: string, agent?: AgentId];
     result: { setup: boolean };
   };
   /** Retries a done task's leftover worktree folders now (#115); true when nothing is left. */
-  'tasks:retryCleanup': { args: [taskId: string]; result: boolean };
-  'tasks:finish': {
+  "tasks:retryCleanup": { args: [taskId: string]; result: boolean };
+  "tasks:finish": {
     args: [taskId: string, options: FinishOptions];
     /** Finish of several workspaces says what it could not do beyond the Finish itself (no failure). */
     result: { warnings: string[] } | void;
   };
   /** What Discard would lose (#124): per workspace its commits no remote has and its uncommitted files. */
-  'tasks:discardChecks': { args: [taskId: string]; result: DiscardChecks };
+  "tasks:discardChecks": { args: [taskId: string]; result: DiscardChecks };
   /**
    * Throws a ready task away (#124): closes its terminals, removes its worktrees and branches (a held folder is
    * retried in the background) and removes the task. Nothing is pushed, booked or written to the work item.
    * Refused when that loses uncommitted files or commits no remote has, unless `confirmDiscardUnsaved` (#244).
    */
-  'tasks:discard': {
+  "tasks:discard": {
     args: [taskId: string, confirmDiscardUnsaved?: boolean];
     result: void;
   };
-  'tasks:openInEditor': {
+  "tasks:openInEditor": {
     args: [taskId: string, workspaceId?: string];
     result: void;
   };
   /** Looks for other repos' worktrees the task worked in and joins them; returns the ones added. */
-  'tasks:scanWorkspaces': { args: [taskId: string]; result: Workspace[] };
+  "tasks:scanWorkspaces": { args: [taskId: string]; result: Workspace[] };
   /** Joins the worktree containing a folder by hand. */
-  'tasks:addWorkspace': {
+  "tasks:addWorkspace": {
     args: [taskId: string, folder: string];
     result: Workspace;
   };
@@ -947,7 +951,7 @@ export type Channels = {
    * `shellie use` from a button: makes a worktree of the project's repository `repoId` in the task folder, on the
    * task's branch, with its setup; `already` when the task has it. Refused with one sentence (see useRepository.ts).
    */
-  'tasks:useRepository': {
+  "tasks:useRepository": {
     args: [taskId: string, repoId: string];
     /** `setupTab`: the run tab its setup commands run in, when they were started. */
     result: { path: string; already: boolean; setupTab?: string };
@@ -956,7 +960,7 @@ export type Channels = {
    * Where a new task would be made now, for New task's Folder line: the home worktree in a new task folder for a
    * task of a project, else beside the repository (or the scratch folder for no repository). Writes and reserves nothing.
    */
-  'tasks:folderPreview': {
+  "tasks:folderPreview": {
     args: [repoId: string | null, connectionId: string | null, slug: string];
     result: string;
   };
@@ -964,90 +968,90 @@ export type Channels = {
    * The project's repositories for "Use another repository" on a task: role from the brain's pages, whether it is on
    * this computer, and whether the task has it. Empty for a task with no project. Reads only.
    */
-  'tasks:projectRepositories': {
+  "tasks:projectRepositories": {
     args: [taskId: string];
     result: (ProjectRepository & { inTask: boolean })[];
   };
   /** Drops an extra workspace from the task; its worktree and branch stay on disk. */
-  'tasks:removeWorkspace': {
+  "tasks:removeWorkspace": {
     args: [taskId: string, workspaceId: string];
     result: void;
   };
-  'terminals:open': {
+  "terminals:open": {
     args: [taskId: string, def: NewTerminal];
     result: TerminalDef;
   };
-  'terminals:write': { args: [id: string, data: string]; result: void };
-  'terminals:resize': {
+  "terminals:write": { args: [id: string, data: string]; result: void };
+  "terminals:resize": {
     args: [id: string, cols: number, rows: number];
     result: void;
   };
-  'terminals:kill': { args: [id: string]; result: void };
+  "terminals:kill": { args: [id: string]; result: void };
   /** Ends the tab's process and keeps the tab (its exit bar offers Restart or Resume session). */
-  'terminals:stop': { args: [id: string]; result: void };
+  "terminals:stop": { args: [id: string]; result: void };
   /** Leak watch: the names that showed up in this agent tab and whether its input is paused; null when none. */
-  'terminals:leak': { args: [id: string]; result: LeakState | null };
+  "terminals:leak": { args: [id: string]; result: LeakState | null };
   /** Forwards input again to a tab paused because a Production value showed up. */
-  'terminals:resume': { args: [id: string]; result: void };
+  "terminals:resume": { args: [id: string]; result: void };
   /** `shellie run` requests on UAT or Production that wait for the developer's approve. */
-  'runs:pending': { args: []; result: PendingRun[] };
+  "runs:pending": { args: []; result: PendingRun[] };
   /** Approves (true) or refuses a waiting `shellie run`. */
-  'runs:approve': { args: [id: string, ok: boolean]; result: void };
+  "runs:approve": { args: [id: string, ok: boolean]; result: void };
   /** `withoutProjectConfig`: OpenCode starts without the repo's own config (#109). */
-  'terminals:restart': {
+  "terminals:restart": {
     args: [id: string, options?: RestartOptions];
     result: void;
   };
   /** Why an agent tab stopped, when its exit needs explaining (#109); null otherwise. */
-  'terminals:failure': { args: [id: string]; result: TerminalFailure | null };
+  "terminals:failure": { args: [id: string]; result: TerminalFailure | null };
   /** null for a terminal main does not know: the app was relaunched since it started (#180). */
-  'terminals:buffer': { args: [id: string]; result: string | null };
-  'terminals:isRunning': { args: [id: string]; result: boolean };
+  "terminals:buffer": { args: [id: string]; result: string | null };
+  "terminals:isRunning": { args: [id: string]; result: boolean };
   /** How an exited terminal ended (-1: code unknown); null while it runs or when main does not know it (#288). */
-  'terminals:exitCode': { args: [id: string]; result: number | null };
+  "terminals:exitCode": { args: [id: string]; result: number | null };
   /** The renderer re-coloured this terminal; programs that asked (mode 2031) are told the scheme changed. */
-  'terminals:reportScheme': {
+  "terminals:reportScheme": {
     args: [id: string, scheme: ColorScheme];
     result: void;
   };
   /** The last Home snapshot (from disk at launch), null before the first build. */
-  'home:get': { args: []; result: HomeSnapshot | null };
+  "home:get": { args: []; result: HomeSnapshot | null };
   /** Rebuilds the Home snapshot over every connection, or joins the rebuild already running. */
-  'home:refresh': { args: []; result: HomeSnapshot };
+  "home:refresh": { args: []; result: HomeSnapshot };
   /** The last PR, CI and review status per task workspace (from disk at launch). */
-  'pulse:get': { args: []; result: PulseSnapshot };
+  "pulse:get": { args: []; result: PulseSnapshot };
   /** Checks Azure DevOps for every open task now, or joins the check already running. */
-  'pulse:refresh': { args: []; result: PulseSnapshot };
+  "pulse:refresh": { args: []; result: PulseSnapshot };
   /** The developer's own totals for this week or month, from local data. */
-  'home:stats': { args: [period: HomePeriod]; result: HomeStats };
+  "home:stats": { args: [period: HomePeriod]; result: HomeStats };
   /** A budget for a month: 0 is this one, -1 the one before. */
-  'budget:get': {
+  "budget:get": {
     args: [vendor: Vendor, monthOffset: number];
     result: BudgetView;
   };
   /** Every budget with an amount, with what is left of today's share. */
-  'budget:today': { args: []; result: BudgetToday[] };
+  "budget:today": { args: []; result: BudgetToday[] };
   /** The agents of this computer, with what the budget of each has left today: which one a new task starts on. */
-  'agents:room': { args: []; result: RoomToday };
+  "agents:room": { args: []; result: RoomToday };
   /** What unattended work cost and may cost until the budget's period ends, and which used-up budgets stop it. */
-  'budget:unattended': { args: []; result: UnattendedView };
+  "budget:unattended": { args: []; result: UnattendedView };
   /** Every daily limit of this computer, with what each counted today. */
-  'limits:get': { args: []; result: LimitRow[] };
+  "limits:get": { args: []; result: LimitRow[] };
   /** Lets unattended work go on past a used-up budget until its period ends, or stops it again. */
-  'budget:goOn': { args: [vendor: Vendor, on: boolean]; result: void };
+  "budget:goOn": { args: [vendor: Vendor, on: boolean]; result: void };
   /** The cost server connection, what was last sent and what waits. Never carries the key. */
-  'costServer:status': { args: []; result: CostServerStatus };
+  "costServer:status": { args: []; result: CostServerStatus };
   /** Checks the server with `hello` and saves the connection only when it answers; `error` says what went wrong. */
-  'costServer:connect': {
+  "costServer:connect": {
     args: [c: { url: string; email: string; key: string }];
     result: CostServerStatus;
   };
   /** Forgets the server and its key and stops sending; the ledger stays. */
-  'costServer:disconnect': { args: []; result: CostServerStatus };
+  "costServer:disconnect": { args: []; result: CostServerStatus };
   /** The phone reading site's connection and what was last sent. Never carries the secret. */
-  'reader:status': { args: []; result: ReaderStatus };
+  "reader:status": { args: []; result: ReaderStatus };
   /** Makes this install's account on a reader server and saves the connection; `error` says what went wrong. */
-  'reader:connect': {
+  "reader:connect": {
     args: [address: string, invite: string];
     result: ReaderStatus;
   };
@@ -1055,24 +1059,24 @@ export type Channels = {
    * Removes the account and everything on the server, then forgets the connection. A server that cannot be reached
    * answers with `error` and keeps the connection, unless `anyway`.
    */
-  'reader:disconnect': { args: [anyway: boolean]; result: ReaderStatus };
+  "reader:disconnect": { args: [anyway: boolean]; result: ReaderStatus };
   /** The link the phone opens (the QR code's content); it holds the secret, so it is asked for only when shown. */
-  'reader:link': { args: []; result: string | null };
+  "reader:link": { args: []; result: string | null };
   /** Pushes now and answers when it is done. */
-  'reader:send': { args: []; result: ReaderStatus };
+  "reader:send": { args: []; result: ReaderStatus };
   /**
    * The Read view's marks for a brain, merged with what main keeps and, for a brain that goes to the phone, with the
    * phone's. Answers with the merged set.
    */
-  'reader:marks': {
+  "reader:marks": {
     args: [brainId: string, marks: ReaderMarkSet];
     result: ReaderMarkSet;
   };
   /** The reading list's data: every brain with a long read or a letter, the reader's marks and the work links. */
-  'reading:get': { args: []; result: ReadingBrain[] };
-  'usage:task': { args: [taskId: string]; result: TaskUsage };
+  "reading:get": { args: []; result: ReadingBrain[] };
+  "usage:task": { args: [taskId: string]; result: TaskUsage };
   /** Billable EUR per task id (the ledger), in a range (ISO, `to` exclusive) when given; tasks without usage are absent. */
-  'usage:costs': {
+  "usage:costs": {
     args: [taskIds: string[], range?: { from: string; to: string }];
     result: Record<string, number>;
   };
@@ -1080,21 +1084,21 @@ export type Channels = {
    * One task's billable EUR per tool from the ledger, so a split shown under the task's total adds up to it; null
    * when the ledger has nothing for the task (the usage store's split is shown then).
    */
-  'usage:costByTool': {
+  "usage:costByTool": {
     args: [taskId: string];
     result: Record<UsageTool, number> | null;
   };
-  'usage:setBillable': {
+  "usage:setBillable": {
     args: [taskId: string, sessionId: string, billable: boolean];
     result: TaskUsage;
   };
-  'usage:exportCsv': { args: [taskId: string]; result: string };
-  'usage:receiverStatus': { args: []; result: ReceiverStatus };
-  'rates:list': { args: []; result: { rates: Rate[]; officialAsOf: string } };
+  "usage:exportCsv": { args: [taskId: string]; result: string };
+  "usage:receiverStatus": { args: []; result: ReceiverStatus };
+  "rates:list": { args: []; result: { rates: Rate[]; officialAsOf: string } };
   /**
    * The project's line, from item to merged. What the tracker said is kept a few minutes; `fresh` asks it again.
    */
-  'line:get': {
+  "line:get": {
     args: [connectionId: string, fresh?: boolean];
     result: LineView;
   };
@@ -1102,7 +1106,7 @@ export type Channels = {
    * What the live view of a project is made of. The tracker's part is kept a few minutes; `fresh` asks it again.
    * `have`: the stamp of what the window has; null when that is still all there is to say, for it is some megabytes.
    */
-  'live:facts': {
+  "live:facts": {
     args: [connectionId: string, fresh?: boolean, have?: string | null];
     result: LiveFacts | null;
   };
@@ -1110,39 +1114,39 @@ export type Channels = {
    * What runs in an environment (`slug`; null: the one people use) as the project's brain knows it; null when it knows
    * nothing that runs. Files only.
    */
-  'live:running': {
+  "live:running": {
     args: [connectionId: string, slug: string | null];
     result: LiveRunning | null;
   };
   /** What goes on there now, asked of Application Insights; null when nobody said yes to that. Never stored. */
-  'live:pulse': {
+  "live:pulse": {
     args: [connectionId: string, slug: string];
     result: LivePulse | null;
   };
   /** The steps above what runs, and the agent that designs them; null for a project without a brain. */
-  'live:design': { args: [connectionId: string]; result: LiveDesign | null };
+  "live:design": { args: [connectionId: string]; result: LiveDesign | null };
   /** Asks an agent, once; `wish`: what should be different. */
-  'live:design:start': {
+  "live:design:start": {
     args: [connectionId: string, wish: string];
     result: void;
   };
-  'live:design:stop': { args: [connectionId: string]; result: void };
+  "live:design:stop": { args: [connectionId: string]; result: void };
   /** The design that waits goes in the brain; `at`: which one was looked at. */
-  'live:design:keep': {
+  "live:design:keep": {
     args: [connectionId: string, at: string];
     result: void;
   };
   /** The design that waits goes. */
-  'live:design:drop': { args: [connectionId: string]; result: void };
+  "live:design:drop": { args: [connectionId: string]; result: void };
   /** The kept one goes. */
-  'live:design:off': { args: [connectionId: string]; result: void };
+  "live:design:off": { args: [connectionId: string]; result: void };
   /** What the project's open tasks changed so far; asked every few seconds while the view is on screen. */
-  'live:branches': { args: [connectionId: string]; result: LiveBranch[] };
+  "live:branches": { args: [connectionId: string]; result: LiveBranch[] };
   /**
    * The lines of one file of the view, as the default branch has it, or a task's worktree (`branch`, a `LiveBranch.key`);
    * null for one it does not show.
    */
-  'live:text': {
+  "live:text": {
     args: [
       connectionId: string,
       repoId: string,
@@ -1152,92 +1156,92 @@ export type Channels = {
     result: string[] | null;
   };
   /** The Cost page's report from the ledger. */
-  'cost:report': { args: [query: CostReportQuery]; result: CostReport };
+  "cost:report": { args: [query: CostReportQuery]; result: CostReport };
   /**
    * Saves the report as CSV through a save dialog; the path, or null when cancelled. `workItems` is the file a
    * business calculates from: a line per work item with person time, agent time and AI cost by kind.
    */
-  'cost:saveCsv': {
+  "cost:saveCsv": {
     args: [query: CostReportQuery, kind: CostExport];
     result: { path: string } | null;
   };
   /** The models the ledger holds requests of without a price, most first. */
-  'prices:unpriced': { args: []; result: UnpricedModel[] };
+  "prices:unpriced": { args: []; result: UnpricedModel[] };
   /** A downloaded update waiting for a restart; null when there is none (always in dev and on macOS). */
-  'update:status': { args: []; result: PendingUpdate | null };
+  "update:status": { args: []; result: PendingUpdate | null };
   /** Quits Shellie and starts the downloaded update. */
-  'update:install': { args: []; result: void };
+  "update:install": { args: []; result: void };
   /** True when a packaged macOS build runs outside /Applications and so cannot update itself. */
-  'update:needsMove': { args: []; result: boolean };
+  "update:needsMove": { args: []; result: boolean };
   /** Moves Shellie to /Applications; true when the move started (Electron relaunches from there), false on refusal or error. */
-  'update:moveToApplications': { args: []; result: boolean };
+  "update:moveToApplications": { args: []; result: boolean };
   /** Home's What's new card for the releases since the last dismissed one; null when none is due (always in dev). */
-  'app:whatsNew': { args: []; result: WhatsNew | null };
-  'app:info': {
+  "app:whatsNew": { args: []; result: WhatsNew | null };
+  "app:info": {
     args: [];
     /** windowsBuild: the OS build number on Windows (for xterm's ConPTY handling), else null. */
     result: { version: string; windowsBuild: number | null };
   };
-  'settings:get': { args: []; result: AppSettings };
-  'settings:save': { args: [settings: AppSettings]; result: AppSettings };
+  "settings:get": { args: []; result: AppSettings };
+  "settings:save": { args: [settings: AppSettings]; result: AppSettings };
   /** The task on screen, for active time (null: no task page is showing). */
-  'time:focus': { args: [taskId: string | null]; result: void };
-  'time:task': { args: [taskId: string]; result: TaskTime };
+  "time:focus": { args: [taskId: string | null]; result: void };
+  "time:task": { args: [taskId: string]; result: TaskTime };
   /** The task's time as CSV text. */
-  'time:exportCsv': { args: [taskId: string]; result: string };
+  "time:exportCsv": { args: [taskId: string]; result: string };
   /** Local time per work item id, over every task of the item on repos linked to the connection. */
-  'time:sprint': {
+  "time:sprint": {
     args: [connectionId: string];
     result: Record<string, LocalItemTime>;
   };
   /** Realistic time per task and local day of the week from `weekStart` (YYYY-MM-DD, a Monday), over every task. */
-  'time:week': { args: [weekStart: string]; result: WeekTime };
+  "time:week": { args: [weekStart: string]; result: WeekTime };
   /** The terminal tab on screen (null: no task page), so main does not flag what the developer is looking at. */
-  'attention:view': { args: [view: AttentionView]; result: void };
-  'attention:get': { args: []; result: AttentionSnapshot };
+  "attention:view": { args: [view: AttentionView]; result: void };
+  "attention:get": { args: []; result: AttentionSnapshot };
   /** Terminal ids whose agent last said it is working. */
-  'activity:working': { args: []; result: string[] };
+  "activity:working": { args: []; result: string[] };
   /** The company's organization and project shared brains live in (no token); null until set. */
-  'brainHome:get': { args: []; result: BrainHome | null };
+  "brainHome:get": { args: []; result: BrainHome | null };
   /** Checks the token and the project, then stores both (the token encrypted). */
-  'brainHome:save': { args: [input: BrainHomeInput]; result: BrainHome };
-  'brainHome:remove': { args: []; result: void };
+  "brainHome:save": { args: [input: BrainHomeInput]; result: BrainHome };
+  "brainHome:remove": { args: []; result: void };
   /** The Confluence sites this computer is signed in to; a token never comes back. */
-  'confluence:sites': {
+  "confluence:sites": {
     args: [];
     result: { siteUrl: string; email: string }[];
   };
   /** Tries the sign-in and keeps it when it works, in place of the one there. */
-  'confluence:connect': {
+  "confluence:connect": {
     args: [input: { siteUrl: string; email: string; token: string }];
     result: { siteUrl: string; email: string };
   };
-  'confluence:signOut': { args: [siteUrl: string]; result: void };
-  'confluence:spaces': {
+  "confluence:signOut": { args: [siteUrl: string]; result: void };
+  "confluence:spaces": {
     args: [siteUrl: string];
     result: { id: string; key: string; name: string }[];
   };
   /** A space's pages in the order of its tree, titles only. */
-  'confluence:pages': {
+  "confluence:pages": {
     args: [siteUrl: string, spaceId: string];
     result: { id: string; title: string; depth: number }[];
   };
-  'brain:list': { args: []; result: BrainView[] };
-  'brain:get': { args: [brainId: string]; result: BrainView };
+  "brain:list": { args: []; result: BrainView[] };
+  "brain:get": { args: [brainId: string]; result: BrainView };
   /** The brain of the task's connection and work item project, null when there is none. */
-  'brain:forTask': { args: [taskId: string]; result: BrainView | null };
+  "brain:forTask": { args: [taskId: string]; result: BrainView | null };
   /** What a finished task taught the brain of its project; null when Shellie did not look back at it. */
-  'brain:taught': { args: [taskId: string]; result: Taught | null };
+  "brain:taught": { args: [taskId: string]; result: Taught | null };
   /**
    * The name of the brain whose context a task being made gets: of the work item's project, else the connection's
    * (a blank task); null when there is none or it adds no context.
    */
-  'brain:forNewTask': {
+  "brain:forNewTask": {
     args: [connectionId: string | null, project: string | null];
     result: string | null;
   };
   /** `path` null: `<userData>/brains/<id>`; an existing brain folder is adopted (its skills show as changed). */
-  'brain:create': {
+  "brain:create": {
     args: [
       input: {
         name: string;
@@ -1255,18 +1259,18 @@ export type Channels = {
    * Tests the model with one real call and, when it answers, keeps it: for one kind of the brain's work, or (`work`
    * null) as the brain's own agent and model. `model` null: the work runs on its standard again, nothing is tested.
    */
-  'brain:model': {
+  "brain:model": {
     args: [brainId: string, work: BrainWork | null, model: string | null];
     result: { ok: true } | { ok: false; message: string };
   };
   /** The brain's second model becomes its first, and the other way round. Both were tested when chosen. */
-  'brain:swap': { args: [brainId: string]; result: void };
+  "brain:swap": { args: [brainId: string]; result: void };
   /** Tests and keeps the brain's second model, for when a budget holds the first; null: it has none, and waits. */
-  'brain:second': {
+  "brain:second": {
     args: [brainId: string, model: string | null];
     result: { ok: true } | { ok: false; message: string };
   };
-  'brain:update': {
+  "brain:update": {
     args: [
       brainId: string,
       patch: {
@@ -1284,13 +1288,13 @@ export type Channels = {
    * Deletes a source (its original and assets too), forgets its capture, commits, and queues `/retract` to take
    * its claims out of the pages. Not a wiki mirror page. The file stays in the brain's git history.
    */
-  'brain:removeSource': { args: [brainId: string, path: string]; result: void };
+  "brain:removeSource": { args: [brainId: string, path: string]; result: void };
   /**
    * Replaces every occurrence of a value (and its URL-encoded and base64 forms) in the brain's text files with
    * `[REDACTED]`, renames files named after it, and commits; the value never leaves the call. `files`: how many
    * changed. History keeps the old text.
    */
-  'brain:scrub': {
+  "brain:scrub": {
     args: [brainId: string, value: string];
     /**
      * `files` changed; `skipped`: too large to scan. `sentBefore`: a Teams folder holds the value already, and `note`
@@ -1306,7 +1310,7 @@ export type Channels = {
     };
   };
   /** Redacts what the secret scan flags in these brain files, everywhere in the brain; the values never leave main. */
-  'brain:scrubFound': {
+  "brain:scrubFound": {
     args: [brainId: string, files: string[]];
     /** `values` found and scrubbed; `files` changed by them. */
     result: {
@@ -1317,23 +1321,23 @@ export type Channels = {
     };
   };
   /** Every wiki page as the front page shows it, in its order. */
-  'brain:pages': { args: [brainId: string]; result: BrainPageRow[] };
+  "brain:pages": { args: [brainId: string]; result: BrainPageRow[] };
   /** The brain's book (`brain/book.json`) read against its pages, or null without a usable one. */
-  'brain:book': { args: [brainId: string]; result: BrainBook | null };
+  "brain:book": { args: [brainId: string]; result: BrainBook | null };
   /** The brain's long reads and letters; each long read with the pages that made it out of date. */
-  'brain:reads': { args: [brainId: string]; result: BrainReads };
+  "brain:reads": { args: [brainId: string]; result: BrainReads };
   /**
    * Queues a long read: `chapter:<title>`, `topic:<text>`, or the path of a long read to bring up to date. One per
    * target at a time: the job already waiting is returned.
    */
-  'brain:write': { args: [brainId: string, target: string]; result: BrainJob };
+  "brain:write": { args: [brainId: string, target: string]; result: BrainJob };
   /** Lines of pages then sources holding the query (2+ characters), capped. */
-  'brain:search': {
+  "brain:search": {
     args: [brainId: string, query: string];
     result: BrainSearchHit[];
   };
   /** The pages that mention the task's words, best first (at most 5). */
-  'brain:relevant': {
+  "brain:relevant": {
     args: [brainId: string, taskId: string];
     result: string[];
   };
@@ -1341,7 +1345,7 @@ export type Channels = {
    * How much the task's agent used the brain so far, counted from the task's Claude Code sessions (files it read
    * itself, searches in the brain's folder, questions to the brain agent). OpenCode sessions are not counted.
    */
-  'brain:taskUse': {
+  "brain:taskUse": {
     args: [brainId: string, taskId: string];
     result: BrainUse;
   };
@@ -1350,7 +1354,7 @@ export type Channels = {
    * continues that session (a follow-up). A refusal (the daily cap, held jobs) and a failed, timed-out or stopped run
    * resolve with `ok: false`; one question per task at a time.
    */
-  'brain:ask': {
+  "brain:ask": {
     args: [
       brainId: string,
       /** The task that asks, for what "this" means; null from the brain's own page. */
@@ -1365,47 +1369,47 @@ export type Channels = {
     result: AskOutcome;
   };
   /** Stops the asker's running question; nothing when none runs. */
-  'brain:askStop': { args: [key: string]; result: void };
+  "brain:askStop": { args: [key: string]; result: void };
   /** What was asked of the brains and answered, as last saved (`AskThreadStore`). */
-  'brainAsk:load': { args: []; result: AskThread[] };
+  "brainAsk:load": { args: []; result: AskThread[] };
   /** Replaces what is kept by `threads`; main applies the limits. */
-  'brainAsk:save': { args: [threads: AskThread[]]; result: void };
+  "brainAsk:save": { args: [threads: AskThread[]]; result: void };
   /**
    * Hands a brain's answer to the task's agent: written to `.shellie/brain-answer-<n>.md` in the agent tab's folder,
    * and one line naming it typed into the tab's prompt, not sent. Only into a running, unpaused agent tab that waits
    * at an empty prompt; else the reason, and nothing is written or typed.
    */
-  'brain:sendAnswer': {
+  "brain:sendAnswer": {
     args: [taskId: string, question: string, answer: string];
     result: SendAnswerResult;
   };
   /** Opens a file under sources/ (an original, a picture) with the system. */
-  'brain:openSource': { args: [brainId: string, path: string]; result: void };
+  "brain:openSource": { args: [brainId: string, path: string]; result: void };
   /** A source's pictures with their status (`sources/wiki`: the mirror's attachments); none is zero counts. */
-  'brain:pictures': {
+  "brain:pictures": {
     args: [brainId: string, source: string];
     result: SourcePictures;
   };
   /** "Fine, I know": marks the source's drop at `where` accepted and commits that alone. */
-  'brain:acceptDrop': {
+  "brain:acceptDrop": {
     args: [brainId: string, source: string, where: string];
     result: void;
   };
-  'brain:delete': {
+  "brain:delete": {
     args: [brainId: string, deleteFolder: boolean];
     result: void;
   };
-  'brain:pickFolder': { args: []; result: string | null };
-  'brain:wikis': {
+  "brain:pickFolder": { args: []; result: string | null };
+  "brain:wikis": {
     args: [connectionId: string, project: string];
     result: AdoWiki[];
   };
-  'brain:wikiPages': {
+  "brain:wikiPages": {
     args: [connectionId: string, project: string, wikiId: string];
     result: AdoWikiPage[];
   };
   /** Each file that is added is queued as a capture; `note` is what the person says about the file. */
-  'brain:addFiles': {
+  "brain:addFiles": {
     args: [
       brainId: string,
       files: {
@@ -1423,7 +1427,7 @@ export type Channels = {
     result: AddSourceResult[];
   };
   /** A mail file's header and the attachments worth offering (signature pictures left out); nothing is added. */
-  'brain:mailPeek': {
+  "brain:mailPeek": {
     args: [path: string];
     result:
       | {
@@ -1442,7 +1446,7 @@ export type Channels = {
         }
       | { ok: false; message: string };
   };
-  'brain:addText': {
+  "brain:addText": {
     args: [
       brainId: string,
       text: string,
@@ -1456,21 +1460,21 @@ export type Channels = {
     result: AddSourceResult;
   };
   /** The brain's contradictions and scope changes: open, parked and settled (Settle view). */
-  'brain:conflicts': { args: [brainId: string]; result: BrainConflicts };
+  "brain:conflicts": { args: [brainId: string]; result: BrainConflicts };
   /** Records the decision (pending) and queues `/settle` for it; skills v9 only. */
-  'brain:settle': {
+  "brain:settle": {
     args: [brainId: string, decision: SettleDecision];
     result: void;
   };
   /** Queues a failed settle again from the decision it kept. */
-  'brain:settleRetry': { args: [brainId: string, id: string]; result: void };
+  "brain:settleRetry": { args: [brainId: string, id: string]; result: void };
   /** Parks a conflict while someone is asked; the question is kept, the name never. */
-  'brain:park': {
+  "brain:park": {
     args: [brainId: string, id: string, question: string];
     result: void;
   };
   /** Someone's reply: added as a source (no capture), kept with the conflict, which is open again. */
-  'brain:answer': {
+  "brain:answer": {
     args: [brainId: string, id: string, text: string];
     result: { path: string };
   };
@@ -1479,7 +1483,7 @@ export type Channels = {
    * `background`: the scheduler or a task being set up, not the Refresh button (the run log tells them apart).
    * `acceptLost`: the person agreed that this many pages Confluence no longer shows are removed.
    */
-  'brain:refresh': {
+  "brain:refresh": {
     args: [brainId: string, background?: boolean, acceptLost?: number];
     result: RefreshResult;
   };
@@ -1487,16 +1491,16 @@ export type Channels = {
    * The Azure section: `az` here and signed in (asked at most once a minute; for a brain with no environments only when
    * `askAz`), the environments, the last read, a read's progress.
    */
-  'brain:azure:status': {
+  "brain:azure:status": {
     args: [brainId: string, askAz?: boolean];
     result: AzureStatus;
   };
   /** What the Ontology tab draws: the modules, the validator's result, a waiting proposal, the back-fill, Take back. */
-  'brain:ontology:map': { args: [brainId: string]; result: OntologyMap };
+  "brain:ontology:map": { args: [brainId: string]; result: OntologyMap };
   /** The ontology as text: the brain's own module as sentences, the others to read, and the own file as it is. */
-  'brain:ontology:text': { args: [brainId: string]; result: OntologyText };
+  "brain:ontology:text": { args: [brainId: string]; result: OntologyText };
   /** A draft of the own text judged against the pages, nothing written: its problems, or the tab's data for it. */
-  'brain:ontology:check': {
+  "brain:ontology:check": {
     args: [brainId: string, text: string, asYaml: boolean];
     result:
       | { problems: SentenceProblem[] }
@@ -1506,57 +1510,57 @@ export type Channels = {
    * Saves the own text (or, with `asYaml`, the file itself) in one commit that Take back can put back. `version` is
    * the module's version the edit started from (`OntologyText.version`): a module changed since is not overwritten.
    */
-  'brain:ontology:save': {
+  "brain:ontology:save": {
     args: [brainId: string, text: string, asYaml: boolean, version: number];
     result: void;
   };
   /** Tags pages against the ontology on a person's word: those that do not fit, or all of them. */
-  'brain:ontology:tag': {
-    args: [brainId: string, which: 'unfit' | 'all'];
+  "brain:ontology:tag": {
+    args: [brainId: string, which: "unfit" | "all"];
     result: void;
   };
   /** The ontology's state without reading pages: a waiting proposal, Take back, the back-fill's unsure pages. */
-  'brain:ontology:status': { args: [brainId: string]; result: OntologyStatus };
+  "brain:ontology:status": { args: [brainId: string]; result: OntologyStatus };
   /**
    * Accepts the waiting proposal (the one made at `at`) with a choice per candidate: Shellie writes or extends the brain's own module, removes
    * the proposal and starts tagging the pages. `skipped`: what was kept but could not be added, with why. Throws with
    * one sentence when nothing kept can be added.
    */
-  'brain:ontology:accept': {
+  "brain:ontology:accept": {
     args: [
       brainId: string,
-      decisions: Record<string, 'keep' | 'drop' | 'same'>,
+      decisions: Record<string, "keep" | "drop" | "same">,
       /** The id of the proposal decided on (the map's `proposal.id`): refused when the one waiting is another. */
       id: string,
     ];
     result: { skipped: { name: string; reason: string }[] };
   };
   /** Dismisses the waiting proposal. */
-  'brain:ontology:dismiss': { args: [brainId: string]; result: void };
+  "brain:ontology:dismiss": { args: [brainId: string]; result: void };
   /**
    * Removes the waiting proposal and asks for another, with the person's questions (at most 5, 200 characters each);
    * on a shared brain only on the computer that keeps it.
    */
-  'brain:ontology:proposeAgain': {
+  "brain:ontology:proposeAgain": {
     args: [brainId: string, questions: string[]];
     result: void;
   };
   /** Puts back the latest accepted ontology and the pages tagged after it; throws with the reason when it cannot. */
-  'brain:ontology:takeBack': { args: [brainId: string]; result: void };
+  "brain:ontology:takeBack": { args: [brainId: string]; result: void };
   /** Continues tagging the pages against the brain's own module after it was stopped. */
-  'brain:ontology:continue': { args: [brainId: string]; result: void };
+  "brain:ontology:continue": { args: [brainId: string]; result: void };
   /**
    * The Project view: the brain's project and repository pages, and Shellie's proposal for what they lack (worked out
    * now from the connection and this computer's repositories; never stored).
    */
-  'brain:project:get': { args: [brainId: string]; result: ProjectView };
+  "brain:project:get": { args: [brainId: string]; result: ProjectView };
   /**
    * Writes the project page and the given repositories' pages in one commit (`Brain: project pages`), keeping what
    * others wrote in them; `saved`: the pages that changed; `note`: one sentence when the save left something undone
    * (the brain's index not brought up to date), else null. Throws with one sentence, nothing written, when a page
    * cannot be saved.
    */
-  'brain:project:save': {
+  "brain:project:save": {
     args: [brainId: string, save: ProjectSave];
     result: { saved: string[]; note: string | null };
   };
@@ -1565,7 +1569,7 @@ export type Channels = {
    * this computer and writes suggestions (`brain/project-relations.json`). Throws with one sentence when it cannot run
    * here (old skills, a shared brain another computer keeps, one already running, nothing to read).
    */
-  'brain:project:relate': {
+  "brain:project:relate": {
     /** `leftOut`: the identities left out on this computer; the pass skips them. */
     args: [brainId: string, leftOut?: string[]];
     result: void;
@@ -1574,17 +1578,17 @@ export type Channels = {
    * The repositories (by identity) left out of the brain's project on this computer. `fromWindow`: the list the
    * window kept before (localStorage), taken in only when this computer has none for the brain yet.
    */
-  'brain:project:leftOut': {
+  "brain:project:leftOut": {
     args: [brainId: string, fromWindow?: string[]];
     result: string[];
   };
   /** Leaves a repository out on this computer (`out`), or proposes it again; the list as it is now. */
-  'brain:project:setLeftOut': {
+  "brain:project:setLeftOut": {
     args: [brainId: string, identity: string, out: boolean];
     result: string[];
   };
   /** The suggestions waiting for the Project view's cards, and what the last pass on this brain cost here. */
-  'brain:project:suggestions': {
+  "brain:project:suggestions": {
     args: [brainId: string];
     result: RelateStatus;
   };
@@ -1592,7 +1596,7 @@ export type Channels = {
    * Dismisses the suggestions made at `at` for the repositories given (by identity), or all of them (null): taken out
    * of the file, removed with the last, committed alone. Nothing happens when the file is another pass's.
    */
-  'brain:project:dismissSuggestions': {
+  "brain:project:dismissSuggestions": {
     args: [brainId: string, at: string, repositories: string[] | null];
     result: void;
   };
@@ -1600,63 +1604,63 @@ export type Channels = {
    * Connecting pages to the parts: the offer, the pass running, the last pass, the questions Shellie was unsure about
    * and why each page was linked (`brain/page-links.json`; the links themselves are on the pages).
    */
-  'brain:links:view': { args: [brainId: string]; result: PageLinksView };
+  "brain:links:view": { args: [brainId: string]; result: PageLinksView };
   /**
    * "Connect them": one `link` job per batch of pages, on this computer (a member of a shared brain may start it).
    * Throws with one sentence when it cannot start (old skills, one already waiting or running, nothing to ask).
    */
-  'brain:links:start': {
+  "brain:links:start": {
     args: [brainId: string];
     result: { pages: number; batches: number; repositories: number };
   };
   /** Stops the pass: what earlier batches wrote stays; how far it got in pages, null when none ran. */
-  'brain:links:stop': {
+  "brain:links:stop": {
     args: [brainId: string];
     result: { done: number; total: number } | null;
   };
   /** Undo: takes the values the pass added out of its pages, nothing else; how many links were taken out. */
-  'brain:links:undo': {
+  "brain:links:undo": {
     args: [brainId: string, passId: string];
     result: number;
   };
   /** Takes one page's link to one repository page out, and remembers it so no pass links them again. */
-  'brain:links:remove': {
+  "brain:links:remove": {
     args: [brainId: string, page: string, repository: string];
     result: void;
   };
   /** Answers a question Shellie was unsure about: yes links the pair ("You said so"), no remembers it. */
-  'brain:links:answer': {
+  "brain:links:answer": {
     args: [brainId: string, page: string, repository: string, yes: boolean];
     result: void;
   };
   /** The brain's ways of working, how its training goes, and the ways that wait for a person's look. */
-  'brain:ways:view': { args: [brainId: string]; result: WaysView };
+  "brain:ways:view": { args: [brainId: string]; result: WaysView };
   /** How many ways `brain:ways:view` would list for a person's look: the number on the tab, without the pages. */
-  'brain:ways:count': { args: [brainId: string]; result: number };
+  "brain:ways:count": { args: [brainId: string]; result: number };
   /** Pins or removes a way, or takes that back (null). */
-  'brain:ways:set': {
-    args: [brainId: string, page: string, set: 'pinned' | 'removed' | null];
+  "brain:ways:set": {
+    args: [brainId: string, page: string, set: "pinned" | "removed" | null];
     result: void;
   };
   /** Changes a way's words, each within its limit (`WAY_LIMITS`); Shellie never rewrites them after. */
-  'brain:ways:save': {
+  "brain:ways:save": {
     args: [brainId: string, page: string, way: WayWords];
     result: void;
   };
   /** What the training would read of the sessions on this computer. Nothing is read of what was said. */
-  'brain:ways:survey': { args: [brainId: string]; result: TrainingSurvey };
+  "brain:ways:survey": { args: [brainId: string]; result: TrainingSurvey };
   /** Starts the training, or goes on with a paused one: a background job per piece of work; how many were queued. */
-  'brain:ways:train': { args: [brainId: string]; result: { work: number } };
+  "brain:ways:train": { args: [brainId: string]; result: { work: number } };
   /**
    * Says that a folder the last survey listed as `assignable` is this brain's project's, or takes that back: its work
    * that waits is not read then.
    */
-  'brain:ways:place': {
+  "brain:ways:place": {
     args: [brainId: string, folder: string, mine: boolean];
     result: void;
   };
   /** Stops the training; what waits for a look stays. */
-  'brain:ways:stop': { args: [brainId: string]; result: void };
+  "brain:ways:stop": { args: [brainId: string]; result: void };
   /**
    * The person's look, whatever the training does: the staged ways (by their own ids, not their work's) to put in the
    * brain, `way` with the words the person made of one (of the way itself, not of one that repeats it), and those to
@@ -1665,7 +1669,7 @@ export type Channels = {
    * a merge whose pages changed so that it cannot be done). `pin`: it goes in as a rule on this project, as a person
    * said it is right and the rule of a repository that says the opposite is not.
    */
-  'brain:ways:accept': {
+  "brain:ways:accept": {
     args: [
       brainId: string,
       keep: { id: string; way?: WayWords; pin?: true }[],
@@ -1674,18 +1678,18 @@ export type Channels = {
     result: { ways: number; changes: number; left: number };
   };
   /** Puts in what needs no yes (`WaysView.byItself`), when the brain does that; how many ways and changes went in. */
-  'brain:ways:settle': { args: [brainId: string]; result: number };
+  "brain:ways:settle": { args: [brainId: string]; result: number };
   /** Takes back one of `WaysView.byItself`; it is not proposed again. Throws when the way was changed since. */
-  'brain:ways:undo': { args: [brainId: string, id: string]; result: void };
+  "brain:ways:undo": { args: [brainId: string, id: string]; result: void };
   /** What finished work taught and waits for a person's yes, on this computer, the oldest first. */
-  'brain:lessons:list': { args: [brainId: string]; result: Lesson[] };
+  "brain:lessons:list": { args: [brainId: string]; result: Lesson[] };
   /** The person's answer to one: these words become a page of the brain; null: left out, and not proposed again. */
-  'brain:lessons:answer': {
+  "brain:lessons:answer": {
     args: [brainId: string, id: string, keep: LessonWords | null];
     result: void;
   };
   /** Ways may be proposed again for the situations whose way a person left out on this computer (`WaysView.notWanted`). */
-  'brain:ways:forget': { args: [brainId: string]; result: void };
+  "brain:ways:forget": { args: [brainId: string]; result: void };
   /**
    * Fetches the connection's repositories, by identity, into its project's folder
    * (`<data>/workspaces/<project>/repos/<repo>`), at most three at once over all projects, each registered as a
@@ -1694,7 +1698,7 @@ export type Channels = {
    * asked). One already on this computer (by its remote, under any project or none) is `done` at once; one that
    * waits or is being fetched is not asked again. How each goes arrives as `project:fetchChanged` events.
    */
-  'project:fetch': {
+  "project:fetch": {
     args: [connectionId: string, identities: string[]];
     result: void;
   };
@@ -1704,7 +1708,7 @@ export type Channels = {
    * pushed meanwhile: only the fetch. The server did not take it: the fetch ends `failed` with the reason
    * `no-first-commit`. Refused as `project:fetch` refuses.
    */
-  'project:firstCommit': {
+  "project:firstCommit": {
     args: [connectionId: string, identity: string];
     result: void;
   };
@@ -1712,7 +1716,7 @@ export type Channels = {
    * Stops a repository's fetch that waits or runs: it ends `cancelled` and leaves no folder. A fetch already being
    * registered (git is done) is not stopped: it ends `done`.
    */
-  'project:fetchCancel': {
+  "project:fetchCancel": {
     args: [connectionId: string, identity: string];
     result: void;
   };
@@ -1721,7 +1725,7 @@ export type Channels = {
    * cannot now (Shellie's copy already, an open task, no page in the brain names it), where the folder is, and what is
    * in it that Shellie's copy will not have. Reads only.
    */
-  'project:keepCheck': {
+  "project:keepCheck": {
     args: [connectionId: string, repoId: string];
     result: KeepCheck;
   };
@@ -1731,7 +1735,7 @@ export type Channels = {
    * copy, keeping every setting; the old folder is left alone, and the fetch's `note` says where it is. Refused as
    * `project:keepCheck` refuses.
    */
-  'project:keep': {
+  "project:keep": {
     /** `seen`: the `KeepCheck.seen` of the question the person confirmed. */
     args: [connectionId: string, repoId: string, seen: string];
     result: void;
@@ -1743,7 +1747,7 @@ export type Channels = {
    * does not parse (its error) or sets nothing, or no longer sets `seen` (the fields the preview showed). Never
    * deletes the file.
    */
-  'project:moveSettings': {
+  "project:moveSettings": {
     args: [connectionId: string, repoId: string, seen?: PageSettings];
     result: { ok: true } | { ok: false; reason: string };
   };
@@ -1752,7 +1756,7 @@ export type Channels = {
    * the person left them (empty: none). Merged per field with the page now (run commands per run); a field both
    * changed differently refuses with a sentence. Accepts on this computer only the commands `next` changed.
    */
-  'project:saveSettings': {
+  "project:saveSettings": {
     args: [
       connectionId: string,
       repoId: string,
@@ -1765,12 +1769,12 @@ export type Channels = {
    * What a repository's card shows of its settings: the page's, what its `.shellie.yml` here sets, and the fields
    * that differ. Null without a page, or when `brainId` is not the brain this computer reads the settings from.
    */
-  'project:settings': {
+  "project:settings": {
     args: [connectionId: string, repoId: string, brainId: string];
     result: RepositorySettings | null;
   };
   /** The commands of a repository's page that wait for a yes on this computer; null when nothing waits. */
-  'project:commands': {
+  "project:commands": {
     args: [repoId: string];
     result: CommandsReview | null;
   };
@@ -1779,7 +1783,7 @@ export type Channels = {
    * `packages` its `packages`.
    * Refused with a sentence when the page no longer says that. Broadcasts `repos:changed`. `note`: what is left to do.
    */
-  'project:acceptCommands': {
+  "project:acceptCommands": {
     args: [repoId: string, seen: ShownCommands, packages?: boolean];
     result: AcceptResult;
   };
@@ -1788,19 +1792,19 @@ export type Channels = {
    * it on this computer for the repository's tasks. Main opens the picker and reads the choice: no path or content
    * reaches the window. `replace`: another one takes the place of the one that is kept. Null when cancelled; `links`: the links inside a chosen folder that were left out.
    */
-  'project:chooseLocalFile': {
+  "project:chooseLocalFile": {
     args: [
       repoId: string,
       entry: string,
-      kind: 'file' | 'folder',
+      kind: "file" | "folder",
       replace?: boolean,
     ];
     result: { ok: true; links: number } | { ok: false; reason: string } | null;
   };
   /** The `copy` entries of a repository Shellie keeps whose file or folder it holds on this computer. Names only. */
-  'project:keptFiles': { args: [repoId: string]; result: KeptEntry[] };
+  "project:keptFiles": { args: [repoId: string]; result: KeptEntry[] };
   /** Where each repository asked for since the app started is, by identity. */
-  'project:fetchStates': {
+  "project:fetchStates": {
     args: [connectionId: string];
     result: Record<string, FetchState>;
   };
@@ -1814,7 +1818,7 @@ export type Channels = {
    * join); absent: of the connection's project brain (`projectBrainOf`, the New task screen). The report names its
    * brain.
    */
-  'project:report': {
+  "project:report": {
     args: [
       connectionId: string,
       o?: { fresh?: boolean; kept?: boolean; brainId?: string },
@@ -1825,7 +1829,7 @@ export type Channels = {
    * The repositories of the connection's project with their role from its brain's pages, so New task can propose the
    * one a work item belongs to. Reads only; empty when the connection has none.
    */
-  'project:repositories': {
+  "project:repositories": {
     args: [connectionId: string];
     result: ProjectRepository[];
   };
@@ -1833,19 +1837,19 @@ export type Channels = {
    * The services that run, with the repository a person said each comes from and the one Shellie would say. Files only:
    * never runs `az`.
    */
-  'brain:services:list': { args: [brainId: string]; result: ServicesView };
+  "brain:services:list": { args: [brainId: string]; result: ServicesView };
   /** Keeps what a person said: a repository's page or `not-ours`, by the service's page. One commit. */
-  'brain:services:answer': {
+  "brain:services:answer": {
     args: [brainId: string, answers: Record<string, string>];
     result: ServicesView;
   };
   /** What the signed-in `az` can see: its subscriptions, and the resource groups of one when given. */
-  'brain:azure:choices': {
+  "brain:azure:choices": {
     args: [brainId: string, subscriptionId: string | null];
     result: { subscriptions: { id: string; name: string }[]; groups: string[] };
   };
   /** Saves the environments to `brain/azure.json` and commits it alone (`Brain: Azure environments`). */
-  'brain:azure:save': {
+  "brain:azure:save": {
     args: [brainId: string, config: AzureConfig];
     result: AzureStatus;
   };
@@ -1854,42 +1858,42 @@ export type Channels = {
    * after it). One read per brain at a time: a second call gets the running one. A stopped read answers not ok with
    * no problem, and is not kept as the last read.
    */
-  'brain:azure:read': { args: [brainId: string]; result: AzureReadResult };
+  "brain:azure:read": { args: [brainId: string]; result: AzureReadResult };
   /** Stops the brain's running Azure read; nothing of it is written. */
-  'brain:azure:stop': { args: [brainId: string]; result: void };
-  'brain:run': {
+  "brain:azure:stop": { args: [brainId: string]; result: void };
+  "brain:run": {
     args: [
       brainId: string,
       kind:
-        | 'lint'
-        | 'digest'
-        | 'sync'
-        | 'capture'
-        | 'retract'
-        | 'lessons'
-        | 'pictures'
-        | 'tidy',
+        | "lint"
+        | "digest"
+        | "sync"
+        | "capture"
+        | "retract"
+        | "lessons"
+        | "pictures"
+        | "tidy",
       source?: string,
       /** A capture's own model (a Retry keeps it); ignored for the other kinds. */
       model?: string,
     ];
     result: BrainJob;
   };
-  'brain:resumeQueue': { args: [brainId: string]; result: void };
+  "brain:resumeQueue": { args: [brainId: string]; result: void };
   /** Stops a waiting or running job of the brain (Stop); false when it is neither any more. */
-  'brain:stopJob': { args: [brainId: string, jobId: string]; result: boolean };
+  "brain:stopJob": { args: [brainId: string, jobId: string]; result: boolean };
   /** A shared brain pulls the server's changes and sends its own now; a sync error shows in its status, never throws. */
-  'brain:syncNow': { args: [brainId: string]; result: void };
+  "brain:syncNow": { args: [brainId: string]; result: void };
   /**
    * Shares a local brain: a repo in the home, one fresh commit pushed. `syncing`: a /sync was queued first, ask again
    * when it is done; `secrets`: the files that may hold one.
    */
-  'brain:share': {
+  "brain:share": {
     args: [
       input: {
         brainId: string;
         /** `repo`: an empty repo the person made themselves (GitHub or any git host), named by `repoUrl`. */
-        home: 'customer' | 'company' | 'repo';
+        home: "customer" | "company" | "repo";
         repoName: string;
         repoUrl?: string;
         /** A token typed for that repo, after `needsToken`; kept encrypted in main, for this brain. */
@@ -1899,81 +1903,81 @@ export type Channels = {
       },
     ];
     result:
-      | { status: 'shared'; joinLink: string }
-      | { status: 'secrets'; files: string[] }
-      | { status: 'syncing' }
-      | { status: 'changed' }
+      | { status: "shared"; joinLink: string }
+      | { status: "secrets"; files: string[] }
+      | { status: "syncing" }
+      | { status: "changed" }
       /** Nothing on this machine opens the repo: ask again with a token for `host`. */
-      | { status: 'needsToken'; host: string; tried: string[] }
+      | { status: "needsToken"; host: string; tried: string[] }
       /** This person cannot have the repo made in the GitHub project (`message` says why); nothing was changed. */
-      | { status: 'cannotCreate'; message: string };
+      | { status: "cannotCreate"; message: string };
   };
   /** The `shellie://join?…` link of a shared brain (no token in it); for a repo home and GitHub it carries the repo's address. */
-  'brain:joinLink': { args: [brainId: string]; result: string | null };
+  "brain:joinLink": { args: [brainId: string]; result: string | null };
   /** The brain's history, newest first: who added, wrote or changed what (read from its git log). */
-  'brain:activity': { args: [brainId: string]; result: BrainActivityEntry[] };
+  "brain:activity": { args: [brainId: string]; result: BrainActivityEntry[] };
   /** The brain's runs on this computer (its run log, 90 days), oldest first, with what each cost; `since`: the first run's time. */
-  'brain:runs': { args: [brainId: string]; result: BrainRunsView };
+  "brain:runs": { args: [brainId: string]; result: BrainRunsView };
   /**
    * What the Teams guides check: OneDrive, git, the channel folders and the brains found in them. Asked again every few
    * seconds while a guide waits.
    */
-  'brain:teams:look': { args: []; result: TeamsLook };
+  "brain:teams:look": { args: []; result: TeamsLook };
   /** A folder picked by hand, to share into or to join from. */
-  'brain:teams:inspect': { args: [path: string]; result: FolderInspect };
+  "brain:teams:inspect": { args: [path: string]; result: FolderInspect };
   /** Opens the Teams or the OneDrive app. */
-  'brain:teams:open': { args: [what: 'teams' | 'onedrive']; result: void };
+  "brain:teams:open": { args: [what: "teams" | "onedrive"]; result: void };
   /** Shares a local brain through a folder of its own in `parent`, a Teams channel's folder; results as `brain:share`. */
-  'brain:shareFolder': {
+  "brain:shareFolder": {
     args: [input: { brainId: string; parent: string; afterSync?: true }];
     result: FolderShareResult;
   };
   /** Joins the brain in a Teams folder; `via` (telemetry only): the folder in the guide, or the "Your team has a brain" card. */
-  'brain:joinFolder': {
-    args: [input: { folder: string; via: 'folder' | 'card' }];
+  "brain:joinFolder": {
+    args: [input: { folder: string; via: "folder" | "card" }];
     result: Brain;
   };
   /** Puts the whole brain in its Teams folder again after somebody emptied it, its lost marker too. */
-  'brain:fillFolderAgain': { args: [brainId: string]; result: void };
+  "brain:fillFolderAgain": { args: [brainId: string]; result: void };
   /**
    * The Teams folder of the brain is elsewhere now: the brain's folder, or the channel's it is in. Stored when it is
    * this brain's, then synced; rejects with why it is not.
    */
-  'brain:relinkFolder': {
+  "brain:relinkFolder": {
     args: [brainId: string, folder: string];
     result: void;
   };
   /** The person saw that lost jobs were not run again: they are no longer counted. */
-  'brain:dismissLeft': { args: [brainId: string]; result: void };
+  "brain:dismissLeft": { args: [brainId: string]; result: void };
   /**
    * Ends the hold of a secret's removal that did not finish (`heldReason: 'scrub'`) without doing it again, then syncs:
    * what waits is sent, that secret too if it is still in it. Rejects when the brain has no such hold.
    */
-  'brain:releaseHold': { args: [brainId: string]; result: void };
+  "brain:releaseHold": { args: [brainId: string]; result: void };
   /** Makes a shared brain local again; its folder, history and origin.json stay. */
-  'brain:stopSharing': { args: [brainId: string]; result: void };
+  "brain:stopSharing": { args: [brainId: string]; result: void };
   /**
    * A member leaves a shared brain: their members.json line is taken out by a last push when the server is reachable,
    * the brain becomes local, then it is archived or deleted (`deleteFolder` as for brain:delete). Refused for the keeper.
    */
-  'brain:leave': {
-    args: [brainId: string, then: 'archive' | 'delete', deleteFolder?: boolean];
+  "brain:leave": {
+    args: [brainId: string, then: "archive" | "delete", deleteFolder?: boolean];
     result: void;
   };
   /** The keeper names a member (by install id, from `BrainView.keeper.members`) as the new keeper. */
-  'brain:handOver': {
+  "brain:handOver": {
     args: [brainId: string, installId: string];
     result: void;
   };
   /** A member becomes the keeper; refused while the keeper's Shellie sent changes in the last 14 days. */
-  'brain:takeOver': { args: [brainId: string]; result: void };
+  "brain:takeOver": { args: [brainId: string]; result: void };
   /**
    * What a `shellie://join?…` link, or a pasted repo address, leads to; `pat` is a token typed for the link's
    * organization (never stored here). Once the brain opens it is cloned to a waiting place and its project page read
    * (`projectPage`), with the tracker connection as `signInForTracker` (or the link's token) would find or make it;
    * nothing is made. `joinKey`: the clone this screen's last preview left waiting, used again when it is of this link.
    */
-  'brain:previewJoin': {
+  "brain:previewJoin": {
     args: [
       link: string,
       pat?: string,
@@ -1990,44 +1994,44 @@ export type Channels = {
    * tracker's sign-in or the connection picked, the repositories to fetch and those left out. The page's connection
    * is found or made first; a failure at any step leaves nothing made.
    */
-  'brain:join': {
+  "brain:join": {
     args: [
       link: string,
       pat?: string,
-      via?: 'link' | 'card',
-      project?: Omit<JoinProjectChoice, 'signInForTracker'> & {
+      via?: "link" | "card",
+      project?: Omit<JoinProjectChoice, "signInForTracker"> & {
         signInForTracker?: TrackerSignIn;
       },
     ];
     result: BrainView;
   };
   /** The join screen closed: the brain's clone its preview left waiting (`JoinPreview.joinKey`) is removed, no other. */
-  'brain:abandonJoin': { args: [joinKey: string]; result: void };
+  "brain:abandonJoin": { args: [joinKey: string]; result: void };
   /**
    * Shellie's own sign-in to GitHub (the device flow): asks GitHub a code, opens its page in the browser and
    * follows it; how it goes arrives as `brain:githubSignIn` events. The token never leaves main.
    */
-  'brain:githubSignIn:start': {
+  "brain:githubSignIn:start": {
     args: [];
     result: { userCode: string; verificationUri: string };
   };
-  'brain:githubSignIn:cancel': { args: []; result: void };
+  "brain:githubSignIn:cancel": { args: []; result: void };
   /** The waiting sign-in's GitHub page once more. */
-  'brain:githubSignIn:openPage': { args: []; result: void };
+  "brain:githubSignIn:openPage": { args: []; result: void };
   /** Forgets the GitHub sign-in on this machine. */
-  'brain:githubSignIn:signOut': { args: []; result: void };
+  "brain:githubSignIn:signOut": { args: []; result: void };
   /** Accepts a waiting invitation to a repo (from a join preview's `github.problem`) as the signed-in account. */
-  'brain:githubSignIn:acceptInvitation': {
+  "brain:githubSignIn:acceptInvitation": {
     args: [invitationId: number];
     result: void;
   };
   /** The join link opened before the renderer was listening (a cold start), cleared once returned; null when none. */
-  'brain:pendingJoin': { args: []; result: string | null };
+  "brain:pendingJoin": { args: []; result: string | null };
   /**
    * Whether main is joining the brain of this link now (a join screen opened again while it runs); `project`: the join
    * sets up a project page's project. Null when no join of it runs.
    */
-  'brain:joinRunning': {
+  "brain:joinRunning": {
     args: [link: string];
     result: { project: boolean } | null;
   };
@@ -2035,41 +2039,41 @@ export type Channels = {
    * The shared brains in a connection's project (the Join card), kept for the app session; none found is looked up again
    * after some minutes, and `refresh` looks again at once.
    */
-  'brain:discover': {
+  "brain:discover": {
     args: [connectionId: string, refresh?: boolean];
     result: DiscoveredBrain[];
   };
   /** Who can open a brain shared with this connection's project without being given access; before a share. */
-  'brain:readers': { args: [connectionId: string]; result: BrainReaders };
+  "brain:readers": { args: [connectionId: string]; result: BrainReaders };
   /**
    * The teams and people of a GitHub project's repos, and what each has on the brain's repo. For the keeper of a brain
    * that lives with a GitHub project; refused for any other.
    */
-  'brain:access': { args: [brainId: string]; result: AccessList };
+  "brain:access": { args: [brainId: string]; result: AccessList };
   /**
    * Gives these of `brain:access`'s rows (`AccessRow.id`) the right to write in the brain's repo, one result each.
    * Main reads the list anew: an id that is not in it gets nothing.
    */
-  'brain:giveAccess': {
+  "brain:giveAccess": {
     args: [brainId: string, ids: string[]];
     result: AccessGiven[];
   };
   /** The brain's sources (the wiki mirror's pages included), newest first, with whether each was captured. */
-  'brain:sources': { args: [brainId: string]; result: BrainSourceRow[] };
+  "brain:sources": { args: [brainId: string]; result: BrainSourceRow[] };
   /** How many wiki pages and sources a brain has, without the health check's git and lint work. */
-  'brain:counts': { args: [brainId: string]; result: BrainCounts };
-  'brain:read': {
+  "brain:counts": { args: [brainId: string]; result: BrainCounts };
+  "brain:read": {
     args: [brainId: string, rel: string];
     result: { text: string };
   };
   /** An image of the brain as a data URL. */
-  'brain:asset': { args: [brainId: string, rel: string]; result: string };
+  "brain:asset": { args: [brainId: string, rel: string]; result: string };
   /**
    * Shows the brain's terminal on `agent` (default the brain's). `resumeSession` other than the running one, or another
    * agent, restarts it on that session; `prompt` is sent: as the first message of a new process, or typed and
    * submitted into a running one.
    */
-  'brain:terminal': {
+  "brain:terminal": {
     args: [
       brainId: string,
       resumeSession?: string | null,
@@ -2079,60 +2083,60 @@ export type Channels = {
     result: TerminalDef;
   };
   /** A person checked a wiki page: writes today's local date as its `verified` and commits. */
-  'brain:verify': {
+  "brain:verify": {
     args: [brainId: string, page: string];
     result: { verified: string };
   };
-  'brain:templateDiff': {
+  "brain:templateDiff": {
     args: [brainId: string];
-    result: { path: string; status: 'same' | 'changed' | 'missing' }[];
+    result: { path: string; status: "same" | "changed" | "missing" }[];
   };
-  'brain:updateTemplates': {
+  "brain:updateTemplates": {
     args: [brainId: string, paths: string[]];
     result: void;
   };
   /** Tidy now: queues a tidy; on skills older than v11 it updates the skills first. */
-  'brain:tidy': { args: [brainId: string]; result: void };
+  "brain:tidy": { args: [brainId: string]; result: void };
   /** Gives the findings Shellie left as they are back to the next tidy. */
-  'brain:tidyRetry': { args: [brainId: string]; result: void };
+  "brain:tidyRetry": { args: [brainId: string]; result: void };
   /** Puts the pages a tidy changed back as they were; throws with the reason when it cannot. */
-  'brain:tidyTakeBack': {
+  "brain:tidyTakeBack": {
     args: [brainId: string, commit: string];
     result: void;
   };
-  'brain:openFolder': { args: [brainId: string]; result: void };
+  "brain:openFolder": { args: [brainId: string]; result: void };
   /** A project's bots as this computer knows them: the pages in its brain, the settings, what runs, the runs. */
-  'bot:get': { args: [connectionId: string]; result: BotsView };
+  "bot:get": { args: [connectionId: string]; result: BotsView };
   /** What every computer's bots did, from Azure DevOps; fails when Azure DevOps cannot be asked. */
-  'bot:team': { args: [connectionId: string]; result: BotTeam };
+  "bot:team": { args: [connectionId: string]; result: BotTeam };
   /**
    * What the bots did on every computer in the last seven days, read from Azure DevOps when a person opens the view
    * (a bounded number of requests, kept for five minutes); fails when none of it can be read.
    */
-  'bot:teamWeek': { args: [connectionId: string]; result: BotTeamWeek };
+  "bot:teamWeek": { args: [connectionId: string]; result: BotTeamWeek };
   /** Adds a ready-made bot (`READY_BOTS`) to the project's brain, by its id (Triage when left out). */
-  'bot:add': { args: [connectionId: string, ready?: string]; result: void };
+  "bot:add": { args: [connectionId: string, ready?: string]; result: void };
   /**
    * Takes a bot out of the project for the whole team: its page leaves the brain, and this computer drops its draft,
    * agent, limit and OK and stops its run. Its past runs, their cost, the fixes it left waiting and the marks on
    * items stay. `expected`: the project's page in the brain still lists it, which a person changes there.
    */
-  'bot:remove': {
+  "bot:remove": {
     args: [connectionId: string, botId: string];
     result: { expected: boolean };
   };
   /** A colleague's answer to a Brain keeper's proposal: accepting changes the brain page. */
-  'bot:proposal': {
+  "bot:proposal": {
     args: [connectionId: string, id: string, answer: KeeperAnswer];
-    result: 'ok' | 'answered' | 'stale';
+    result: "ok" | "answered" | "stale";
   };
   /** An answer to a Brain keeper's question, or setting it aside. */
-  'bot:question': {
+  "bot:question": {
     args: [connectionId: string, id: string, answer: KeeperQuestionAnswer];
-    result: 'ok' | 'answered';
+    result: "ok" | "answered";
   };
   /** The job as written by hand. `from`: the job the edit began from; refused when the page has another one by now. */
-  'bot:saveJob': {
+  "bot:saveJob": {
     args: [connectionId: string, botId: string, job: string, from: string];
     result: void;
   };
@@ -2141,29 +2145,29 @@ export type Channels = {
    * that bot's own, and as the default too when there is no tested one; without a bot as the default. A test that
    * fails changes nothing, and of two for the same bot the one asked for last wins.
    */
-  'bot:test': {
+  "bot:test": {
     args: [connectionId: string, model: string, botId?: string];
     result: { ok: true } | { ok: false; message: string };
   };
   /** Tests and keeps the bot's second model, for when a budget holds the first; null: it has none, and waits. */
-  'bot:second': {
+  "bot:second": {
     args: [connectionId: string, botId: string, model: string | null];
     result: { ok: true } | { ok: false; message: string };
   };
   /** The bot's second model becomes its first, and the other way round. Both were tested when chosen. */
-  'bot:swap': { args: [connectionId: string, botId: string]; result: void };
+  "bot:swap": { args: [connectionId: string, botId: string]; result: void };
   /** The bot follows this computer's default model again. */
-  'bot:useDefault': {
+  "bot:useDefault": {
     args: [connectionId: string, botId: string];
     result: void;
   };
   /** What the bot may use a day on this computer, on top of the other limits; null: no limit of its own. */
-  'bot:limitOf': {
+  "bot:limitOf": {
     args: [connectionId: string, botId: string, limit: DayLimit | null];
     result: void;
   };
   /** Saves the limit and when to run; never `enabled`, the model or what was accepted. */
-  'bot:save': {
+  "bot:save": {
     args: [connectionId: string, next: BotSaved];
     result: BotsSettings;
   };
@@ -2172,19 +2176,19 @@ export type Channels = {
    * `botSeen` of every bot the colleague allows, each with a model to run with; when one of them changed since or is
    * gone, all of it is refused and nothing is written. What was accepted earlier stays so: with `{}` those bots run again.
    */
-  'bot:switchOn': {
+  "bot:switchOn": {
     args: [connectionId: string, seen: Record<string, string>];
     result: BotsSettings;
   };
   /** The tick for a bot that is new, or that may do more than was agreed: `seen` is `botSeen` as the page showed it, with the model. */
-  'bot:accept': {
+  "bot:accept": {
     args: [connectionId: string, botId: string, seen: string];
     result: BotsSettings;
   };
   /** This computer's daily limit for all projects' bots together; gives it back as saved. */
-  'bot:computerLimit': { args: [limit: DayLimit]; result: DayLimit };
-  'bot:switchOff': { args: [connectionId: string]; result: BotsSettings };
-  'bot:pause': {
+  "bot:computerLimit": { args: [limit: DayLimit]; result: DayLimit };
+  "bot:switchOff": { args: [connectionId: string]; result: BotsSettings };
+  "bot:pause": {
     args: [connectionId: string, paused: boolean];
     result: BotsSettings;
   };
@@ -2192,7 +2196,7 @@ export type Channels = {
    * Pauses the project's bots for the whole team, with an optional one-line reason, or resumes them for everyone
    * (null): a commit to the brain, which its sync takes to every colleague. Tries by a person still work.
    */
-  'bot:teamPause': {
+  "bot:teamPause": {
     args: [connectionId: string, pause: { reason: string | null } | null];
     result: void;
   };
@@ -2200,22 +2204,22 @@ export type Channels = {
    * Puts a bot in shadow (it runs and posts nothing) or makes it live, for the whole team: a change to its page in
    * the brain like any bot edit. No colleague ticks again for it.
    */
-  'bot:shadow': {
+  "bot:shadow": {
     args: [connectionId: string, botId: string, shadow: boolean];
     result: void;
   };
   /** "Switch off here" for one bot, and on again. */
-  'bot:botOff': {
+  "bot:botOff": {
     args: [connectionId: string, botId: string, off: boolean];
     result: BotsSettings;
   };
   /** The Security auditor's plan and findings, on the computer that runs it; elsewhere only who does. */
-  'bot:audit': {
+  "bot:audit": {
     args: [connectionId: string, botId: string];
     result: AuditView;
   };
   /** Changes how often it looks, how much a part matters, or whether a part is left out. */
-  'bot:auditSet': {
+  "bot:auditSet": {
     args: [
       connectionId: string,
       botId: string,
@@ -2227,7 +2231,7 @@ export type Channels = {
     result: void;
   };
   /** Lets it look now, not at its time. */
-  'bot:auditNow': {
+  "bot:auditNow": {
     args: [connectionId: string, botId: string];
     result: { ok: true } | { ok: false; reason: string };
   };
@@ -2235,7 +2239,7 @@ export type Channels = {
    * A person says that an open finding is fine. `inBrain`: the page to keep in the brain first (`decisionDraft`), which
    * everyone who has the brain can read; null keeps the reason on this computer.
    */
-  'bot:auditFine': {
+  "bot:auditFine": {
     args: [
       connectionId: string,
       botId: string,
@@ -2245,12 +2249,12 @@ export type Channels = {
     result: void;
   };
   /** What a work item of a finding can be, and who can read it there. Asks the tracker. */
-  'bot:auditItemForm': {
+  "bot:auditItemForm": {
     args: [connectionId: string, botId: string, findingId: string];
     result: AuditItemForm;
   };
   /** What the project asks of a new item of this type, beside its title and text. Asks the tracker. */
-  'bot:auditItemFields': {
+  "bot:auditItemFields": {
     args: [
       connectionId: string,
       botId: string,
@@ -2263,7 +2267,7 @@ export type Channels = {
    * Makes a work item of an open finding, with the text the person saw. `publicOk`: they know that everyone can read it;
    * `instead`: the item it has already, to make another one.
    */
-  'bot:auditItem': {
+  "bot:auditItem": {
     args: [
       connectionId: string,
       botId: string,
@@ -2282,23 +2286,23 @@ export type Channels = {
     result: BotTarget & { title: string };
   };
   /** Opens a fine finding again; its page in the brain stays. */
-  'bot:auditReopen': {
+  "bot:auditReopen": {
     args: [connectionId: string, botId: string, findingId: string];
     result: void;
   };
   /** Makes this the computer that runs the Security auditor, for the whole team. It then needs this person's OK. */
-  'bot:takeOver': {
+  "bot:takeOver": {
     args: [connectionId: string, botId: string];
     result: void;
   };
   /** Work items to try a bot on: the recently changed ones, or those matching a number or words. */
-  'bot:items': {
+  "bot:items": {
     /** `botId`: whose marks say what was done with an item; Triage's when left out. */
     args: [connectionId: string, query: string, botId?: string];
     result: BotPick[];
   };
   /** Runs the bot on an item and posts nothing. It answers at once; the view tells how it goes. */
-  'bot:try': {
+  "bot:try": {
     args: [
       connectionId: string,
       botId: string,
@@ -2314,7 +2318,7 @@ export type Channels = {
    * The bots a person can start on an item of the project (the Implementer, Triage). With the item: also why one
    * cannot now, which asks the tracker; without it only their names, for a menu that is not open.
    */
-  'bot:startable': {
+  "bot:startable": {
     args: [connectionId: string, item?: BotTarget];
     result: StartableBot[];
   };
@@ -2322,7 +2326,7 @@ export type Channels = {
    * Starts a bot on an item: after what runs now, before what the bots found themselves. The bot's own limits (triaged,
    * size, risk, type, who has it) do not count; what still does comes back as the reason.
    */
-  'bot:start': {
+  "bot:start": {
     args: [
       connectionId: string,
       botId: string,
@@ -2331,14 +2335,14 @@ export type Channels = {
     result: { ok: true } | { ok: false; reason: string };
   };
   /** Takes an item a person started a bot on out of the line, or puts away how that went. */
-  'bot:startOff': {
+  "bot:startOff": {
     args: [connectionId: string, item: BotTarget];
     result: void;
   };
   /** What bots do with items that have no task here, over all projects; later changes come as the event. */
-  'bot:onItems': { args: []; result: BotOnItem[] };
+  "bot:onItems": { args: []; result: BotOnItem[] };
   /** Asks the bots' agent for a change to a bot. It answers at once; the view tells how it goes. */
-  'bot:ask': {
+  "bot:ask": {
     args: [
       connectionId: string,
       botId: string,
@@ -2349,31 +2353,31 @@ export type Channels = {
     ];
     result: void;
   };
-  'bot:askStop': { args: [connectionId: string]; result: void };
-  'bot:askUndo': { args: [connectionId: string, botId: string]; result: void };
-  'bot:askRedo': { args: [connectionId: string, botId: string]; result: void };
+  "bot:askStop": { args: [connectionId: string]; result: void };
+  "bot:askUndo": { args: [connectionId: string, botId: string]; result: void };
+  "bot:askRedo": { args: [connectionId: string, botId: string]; result: void };
   /**
    * Keeps what a person changed by hand on a bot's form as the bot's draft on this computer, like an ask's change.
    * Only for a bot made of blocks (also the one being made, `NEW_BOT`).
    */
-  'bot:draftEdit': {
+  "bot:draftEdit": {
     args: [connectionId: string, botId: string, text: BotText];
     result: void;
   };
   /** Writes the draft to the bot's page in the brain: the team has it from then on. */
-  'bot:draftSave': {
+  "bot:draftSave": {
     args: [connectionId: string, botId: string];
     result: void;
   };
   /** Writes the bot that was made here (the draft under `NEW_BOT`) to the brain as a new bot; gives its id. */
-  'bot:addMade': { args: [connectionId: string]; result: string };
-  'bot:draftDrop': {
+  "bot:addMade": { args: [connectionId: string]; result: string };
+  "bot:draftDrop": {
     args: [connectionId: string, botId: string];
     result: void;
   };
-  'bot:stop': { args: [connectionId: string]; result: void };
+  "bot:stop": { args: [connectionId: string]; result: void };
   /** One bot's runs on this computer, newest first, 50 at a time from `skip` on; `failed`: only those that failed, tries left out. */
-  'bot:runs': {
+  "bot:runs": {
     args: [
       connectionId: string,
       botId: string,
@@ -2381,34 +2385,34 @@ export type Channels = {
     ];
     result: { rows: BotRunRow[]; more: boolean };
   };
-  'bot:run': {
+  "bot:run": {
     args: [connectionId: string, runId: string];
     result: BotRunView | null;
   };
   /** What a run of this computer printed and wrote, for the person who wants to see why. */
-  'bot:log': { args: [connectionId: string, runId: string]; result: BotRunLog };
-  'bot:teamRun': {
+  "bot:log": { args: [connectionId: string, runId: string]; result: BotRunLog };
+  "bot:teamRun": {
     /** `repo`: the repository the item's number counts in (GitHub); left out on Azure DevOps. */
     args: [connectionId: string, itemId: number, repo?: string | null];
     result: BotTeamRun;
   };
-  'bot:postTry': {
+  "bot:postTry": {
     args: [connectionId: string, runId: string];
     result: { ok: true } | { ok: false; reason: string };
   };
   /** What the colleague does with a fix that waits on this computer. */
-  'bot:fix': {
+  "bot:fix": {
     args: [
       connectionId: string,
       runId: string,
-      what: 'push' | 'open' | 'discard',
+      what: "push" | "open" | "discard",
     ];
     result: { ok: true } | { ok: false; reason: string };
   };
   /** Throws a try away. */
-  'bot:dropTry': { args: [connectionId: string, runId: string]; result: void };
+  "bot:dropTry": { args: [connectionId: string, runId: string]; result: void };
   /** "Was this right?" Kept on this computer. */
-  'bot:feedback': {
+  "bot:feedback": {
     args: [connectionId: string, runId: string, right: boolean, note: string];
     result: void;
   };
@@ -2416,12 +2420,12 @@ export type Channels = {
    * What the bot's builds may use a day in this project on this computer, between `BUILD_LIMIT_MIN` and
    * `BUILD_LIMIT_MAX` tokens, or the euros of `BUILD_LIMIT_EUR`; null: the default. The other limits do not count builds.
    */
-  'bot:buildLimitOf': {
+  "bot:buildLimitOf": {
     args: [connectionId: string, botId: string, limit: DayLimit | null];
     result: void;
   };
   /** Makes tidying up a change before its review a rule in the project's brain, or an idea again (`BotsView.beforeReview`). */
-  'bot:tidyOf': {
+  "bot:tidyOf": {
     args: [connectionId: string, botId: string, on: boolean];
     result: void;
   };
@@ -2429,30 +2433,30 @@ export type Channels = {
    * Tests the Implementer on items people finished (`BotsView.past`): it writes its approach, and a second agent holds
    * it beside what was merged. `again`: the items of the last test. It goes on after this answers.
    */
-  'bot:pastTest': {
+  "bot:pastTest": {
     args: [connectionId: string, botId: string, again: boolean];
     result: void;
   };
-  'bot:pastStop': { args: [connectionId: string]; result: void };
+  "bot:pastStop": { args: [connectionId: string]; result: void };
   /** What the Implementer does in the tasks of this computer, over all projects; later changes come as `bot:work`. */
-  'bot:work': { args: []; result: BotWork };
+  "bot:work": { args: []; result: BotWork };
   /** A person's word on a kind of work: whether the bot opens its pull requests by itself. On only when its record is ready. */
-  'bot:opensOf': {
+  "bot:opensOf": {
     args: [connectionId: string, botId: string, kind: string, on: boolean];
     result: void;
   };
   /** A person's word: whether the bot changes its open pull requests after a comment, on this computer. */
-  'bot:answersOf': {
+  "bot:answersOf": {
     args: [connectionId: string, botId: string, on: boolean];
     result: void;
   };
   /** A person's word on an Azure environment (`lookKey`): whether the bot may read the app's log there, on this computer. */
-  'bot:looksOf': {
+  "bot:looksOf": {
     args: [connectionId: string, botId: string, key: string, on: boolean];
     result: void;
   };
   /** The person has the comment that the bot left to them. */
-  'build:askedSeen': {
+  "build:askedSeen": {
     args: [connectionId: string, buildId: string];
     result: BuildActed;
   };
@@ -2463,17 +2467,17 @@ export type Channels = {
    * Opens the pull requests, or links those that are there. Pressed again after one failed, it opens the others.
    * `leak`: a push was refused for a stored secret in it, or because that could not be checked.
    */
-  'build:openPulls': {
+  "build:openPulls": {
     args: [connectionId: string, buildId: string];
     result:
-      | { ok: true; pulls: BuildView['pulls'] }
+      | { ok: true; pulls: BuildView["pulls"] }
       | { ok: false; reason: string; leak?: true };
   };
   /**
    * The build is the person's for a while: ends the agent, and opens a tab in the task that goes on in its session, as
    * the person's own. For a build that they have or kept, it shows that tab or opens it again.
    */
-  'build:takeOver': {
+  "build:takeOver": {
     args: [connectionId: string, buildId: string];
     result: BuildTakenOver;
   };
@@ -2481,12 +2485,12 @@ export type Channels = {
    * Closes that tab, and the bot goes on by what the person said and changed. `note`: what they write for the bot, may
    * be empty. `asWas`: nothing was said or changed, so the build is again what it was.
    */
-  'build:handBack': {
+  "build:handBack": {
     args: [connectionId: string, buildId: string, note: string];
     result: BuildActed & { asWas?: boolean };
   };
   /** The task is the person's for good, with the tab of `build:takeOver`. */
-  'build:keep': {
+  "build:keep": {
     args: [connectionId: string, buildId: string];
     result: BuildTakenOver;
   };
@@ -2494,21 +2498,21 @@ export type Channels = {
    * How many files are not committed in the task of a build that a person has, over all its worktrees; null when that
    * cannot be told, or nobody has the build.
    */
-  'build:uncommitted': {
+  "build:uncommitted": {
     args: [connectionId: string, buildId: string];
     result: number | null;
   };
   /** Ends the agent; the build waits until `build:goOn`. The bot itself is not paused. */
-  'build:stop': {
+  "build:stop": {
     args: [connectionId: string, buildId: string];
     result: BuildActed;
   };
-  'build:goOn': {
+  "build:goOn": {
     args: [connectionId: string, buildId: string];
     result: BuildActed;
   };
   /** Three new rounds in the same task, with what was answered on the item. */
-  'build:tryAgain': {
+  "build:tryAgain": {
     args: [connectionId: string, buildId: string];
     result: BuildActed;
   };
@@ -2516,7 +2520,7 @@ export type Channels = {
    * The item is new again for everybody. `taskStays`: there is work in the task, or that cannot be told, so it was kept.
    * `removedLater`: it goes by itself a little later, if there is no work in it then.
    */
-  'build:letGo': {
+  "build:letGo": {
     args: [connectionId: string, buildId: string];
     result:
       | {
@@ -2531,12 +2535,12 @@ export type Channels = {
    * What goes on in a build and what went on before. With `follow` what changes comes as `build:live` for
    * `FOLLOW_MS`: a page that shows it asks again before that is over.
    */
-  'build:log': {
+  "build:log": {
     args: [connectionId: string, buildId: string, follow?: boolean];
     result: BuildLive;
   };
   /** An item that failed or was left alone is given to the bot (Triage when left out) again. */
-  'bot:retry': {
+  "bot:retry": {
     /** `repo`: the repository the item's number counts in (GitHub); left out on Azure DevOps. */
     args: [
       connectionId: string,
@@ -2550,32 +2554,32 @@ export type Channels = {
    * Dreams of one project (`connectionId`): its settings, what the scheduler knows of it, its repos' records and
    * their journal. Every call about a setup takes the project; the ones about one repo's result take the repo.
    */
-  'dream:get': { args: [connectionId: string]; result: DreamView };
+  "dream:get": { args: [connectionId: string]; result: DreamView };
   /**
    * Saves the repos, folders and idle minutes (never `enabled`). While dreaming is
    * on, a change that widens it needs `acknowledged`. A repo of another project is refused.
    */
-  'dream:save': {
+  "dream:save": {
     args: [connectionId: string, next: DreamingSettings, acknowledged: boolean];
     result: DreamingSettings;
   };
   /** The only way a project's dreaming is switched on: with a brain that has a model, a repo ticked and the owner's tick. */
-  'dream:switchOn': {
+  "dream:switchOn": {
     args: [connectionId: string, acknowledged: boolean];
     result: DreamingSettings;
   };
-  'dream:switchOff': { args: [connectionId: string]; result: DreamingSettings };
+  "dream:switchOff": { args: [connectionId: string]; result: DreamingSettings };
   /** The dream setup was opened: the "Dreams can now update the brain" line is not shown again. */
-  'dream:brainNoticeSeen': { args: []; result: void };
+  "dream:brainNoticeSeen": { args: []; result: void };
   /** Dream now, for the repo's project: starts at once unless a rule says to wait. */
-  'dream:now': {
+  "dream:now": {
     args: [repoId: string];
     result: { started: true } | { wait: DreamWait };
   };
   /** Stops the running dream when it is the project's. */
-  'dream:stop': { args: [connectionId: string]; result: void };
+  "dream:stop": { args: [connectionId: string]; result: void };
   /** Drops a proposal of the open result, or takes it back (`dropped: false`). */
-  'dream:drop': {
+  "dream:drop": {
     args: [repoId: string, proposalId: string, dropped: boolean];
     result: void;
   };
@@ -2585,31 +2589,31 @@ export type Channels = {
    * a new entry in the proposal's `adjustments` or as `result.adjustFailed`. Refused with a fixed phrase for a
    * dropped proposal, an empty or too long ask, a run already under way, or a dream whose worktree is gone.
    */
-  'dream:adjust': {
+  "dream:adjust": {
     args: [repoId: string, proposalId: string, ask: string, quote?: string];
     result: void;
   };
   /** Stops the ask being worked on; the proposal stays as it was. */
-  'dream:adjustStop': { args: [repoId: string]; result: void };
+  "dream:adjustStop": { args: [repoId: string]; result: void };
   /** Takes back the proposal's newest change that is not undone; its row stays, marked. */
-  'dream:adjustUndo': {
+  "dream:adjustUndo": {
     args: [repoId: string, proposalId: string];
     result: void;
   };
   /** Puts back the oldest undone change of the proposal that still can be. */
-  'dream:adjustRedo': {
+  "dream:adjustRedo": {
     args: [repoId: string, proposalId: string];
     result: void;
   };
   /** Removes the open result's worktree, branch and data; every proposal is remembered as rejected. */
-  'dream:discard': { args: [repoId: string]; result: void };
+  "dream:discard": { args: [repoId: string]; result: void };
   /**
    * Add to the brain: the open result's kept brain proposals go onto the brain in one `Brain: dream:` commit with the
    * dream note; one whose page changed since is skipped and stays (`skipped`). The dream closes once neither side
    * waits. Failures: "The brain is busy; try again in a moment", "The brain is not there any more", "The dream note
    * holds a secret", "The dream could not be added to the brain".
    */
-  'dream:toBrain': {
+  "dream:toBrain": {
     args: [repoId: string];
     result: { added: number; skipped: number };
   };
@@ -2617,7 +2621,7 @@ export type Channels = {
    * The open result's branch with the kept proposals only, its worktree removed; `tasks:create` with `fromDream`
    * then makes a task on it. While brain proposals wait, the dream stays open for them.
    */
-  'dream:openAsTask': { args: [repoId: string]; result: { branch: string } };
+  "dream:openAsTask": { args: [repoId: string]; result: { branch: string } };
   /**
    * Create pull request: pushes the open result's branch with the kept proposals and opens a published pull request
    * to the repo's PR target, or only pushes where Shellie can make none (`dream:prTarget`); then the dream closes,
@@ -2626,14 +2630,14 @@ export type Channels = {
    * `LEAK_UNCHECKED`) unless `pushAnyway`. The other failures are "Could not push the branch" and "Could not create
    * the pull request"; after the second, a new call finds the branch pushed and creates the pull request.
    */
-  'dream:pr': {
+  "dream:pr": {
     args: [repoId: string, pushAnyway?: boolean];
     result:
-      | { kind: 'pr'; id: number; url: string }
-      | { kind: 'pushed'; branch: string };
+      | { kind: "pr"; id: number; url: string }
+      | { kind: "pushed"; branch: string };
   };
   /** Whether Shellie can make a pull request for the repo, and why not (a line for the screen). */
-  'dream:prTarget': {
+  "dream:prTarget": {
     args: [repoId: string];
     result: { available: boolean; reason: string | null };
   };
@@ -2641,13 +2645,13 @@ export type Channels = {
    * Forgets a result opened as a task whose task was never made: Shellie no longer offers to make it. The branch stays
    * in the repo.
    */
-  'dream:leaveBranch': { args: [repoId: string]; result: void };
+  "dream:leaveBranch": { args: [repoId: string]; result: void };
   /**
    * Whether a folder or file a dream may change exists, with that exact spelling, in the repo's HEAD tree (git paths
    * are case-sensitive). The setup warns once when it does not; a dream may still create it. A folder that is a link
    * is refused there: `link` is the folder to allow instead, null when a dream may not change that place.
    */
-  'dream:folderExists': {
+  "dream:folderExists": {
     args: [repoId: string, folder: string];
     result: boolean | { link: string | null };
   };
@@ -2655,13 +2659,13 @@ export type Channels = {
    * The files a proposal of the open result changes, each with git's own hunks against the commit's parent, bounded
    * (`DreamFileDiff`); read from the repo's git objects, so also once the dream worktree is gone.
    */
-  'dream:diff': {
+  "dream:diff": {
     /** With `askAt` (an ask's `at`): only what that ask changed. */
     args: [repoId: string, proposalId: string, askAt?: string];
     result: DreamFileDiff[];
   };
   /** Both texts of one file the proposal's commit changes (exactly as git lists it), for the full diff. */
-  'dream:file': {
+  "dream:file": {
     args: [repoId: string, proposalId: string, path: string];
     result: DreamFileTexts;
   };
@@ -2670,112 +2674,112 @@ export type Channels = {
 /** Push events from main to the renderer. */
 export type SendAnswerResult =
   | { ok: true; terminalId: string }
-  | { ok: false; reason: 'none' | 'busy' | 'typing' };
+  | { ok: false; reason: "none" | "busy" | "typing" };
 
 export type Events = {
   setup: SetupEvent;
-  'terminal:data': { id: string; data: string };
+  "terminal:data": { id: string; data: string };
   /** A PR draft changed (status, text): the Finish page shows it. */
-  'prDrafts:changed': { taskId: string; workspaceId: string; draft: PrDraft };
-  'terminal:exit': { id: string; exitCode: number; failure?: TerminalFailure };
+  "prDrafts:changed": { taskId: string; workspaceId: string; draft: PrDraft };
+  "terminal:exit": { id: string; exitCode: number; failure?: TerminalFailure };
   /** Main started the terminal again by itself (a Claude Code tab resumed in the new theme): clear and size it. */
-  'terminal:reset': { id: string };
+  "terminal:reset": { id: string };
   /** Leak watch in an agent tab: a new name showed up, or input was paused or resumed. Names only. */
-  'terminal:leak': { id: string } & LeakState;
+  "terminal:leak": { id: string } & LeakState;
   /** The `shellie run` requests waiting for an approve changed (all of them, every task). */
-  'runs:pending': PendingRun[];
-  'tasks:changed': TaskView[];
-  'repos:changed': Repo[];
-  'connections:changed': Connection[];
-  'github:connect:state': GithubConnectState;
+  "runs:pending": PendingRun[];
+  "tasks:changed": TaskView[];
+  "repos:changed": Repo[];
+  "connections:changed": Connection[];
+  "github:connect:state": GithubConnectState;
   /** The setup check ran or one line was probed again. */
-  'setup:changed': SetupReport;
+  "setup:changed": SetupReport;
   /** The fix runner started a step, or a step ended. */
-  'setup:fixState': SetupFixState;
-  'secrets:changed': null;
-  'usage:changed': { taskId: string };
-  'time:changed': { taskId: string };
+  "setup:fixState": SetupFixState;
+  "secrets:changed": null;
+  "usage:changed": { taskId: string };
+  "time:changed": { taskId: string };
   /** Terminals that wait on the developer. */
-  'attention:changed': AttentionSnapshot;
+  "attention:changed": AttentionSnapshot;
   /** A notification was clicked: show this task's terminal tab. */
-  'attention:open': { taskId: string; terminalId: string };
+  "attention:open": { taskId: string; terminalId: string };
   /** The agent tabs at work changed: terminal ids whose agent last said it is working. */
-  'activity:working': string[];
-  'usage:receiverStatus': ReceiverStatus;
-  'docs:changed': { taskId: string; paths: string[] };
+  "activity:working": string[];
+  "usage:receiverStatus": ReceiverStatus;
+  "docs:changed": { taskId: string; paths: string[] };
   /** Main stopped a task's watcher (an error, or Finish/Cancel before removing the worktree); Docs tabs poll instead. */
-  'docs:watchStopped': { taskId: string };
+  "docs:watchStopped": { taskId: string };
   /** A worktree's git dir changed (commit, amend, reset, staging); `taskId` is a docs target. */
-  'review:changed': { taskId: string };
+  "review:changed": { taskId: string };
   notice: {
-    level: 'info' | 'warn' | 'error';
+    level: "info" | "warn" | "error";
     message: string;
     /** Where the notice leads: its button. */
-    go?: import('./types').NoticeGo;
+    go?: import("./types").NoticeGo;
   };
   /** An update finished downloading; the renderer offers Restart and update. */
-  'update:ready': PendingUpdate;
+  "update:ready": PendingUpdate;
   /** A Home rebuild finished. */
-  'home:updated': HomeSnapshot;
+  "home:updated": HomeSnapshot;
   /** A pulse refresh changed something. */
-  'pulse:changed': PulseSnapshot;
+  "pulse:changed": PulseSnapshot;
   /** The budget numbers changed, or a new day began. */
-  'budget:changed': Record<string, never>;
+  "budget:changed": Record<string, never>;
   /** The cost ledger stored new or changed records (a pass, a price change). */
-  'ledger:changed': Record<string, never>;
+  "ledger:changed": Record<string, never>;
   /** The cost server connection or its sending status changed. */
-  'costServer:changed': CostServerStatus;
+  "costServer:changed": CostServerStatus;
   /** The phone reading site's connection or its sending status changed. */
-  'reader:changed': ReaderStatus;
+  "reader:changed": ReaderStatus;
   /** The phone marked something in this brain; the Read view asks `reader:marks` again. */
-  'reader:marksChanged': { brainId: string };
+  "reader:marksChanged": { brainId: string };
   /** A budget notification was clicked; the renderer opens the budget view. */
-  'budget:open': Record<string, never>;
+  "budget:open": Record<string, never>;
   /** The main window entered or left full screen (also sent on every load). */
-  'window:fullScreen': boolean;
+  "window:fullScreen": boolean;
   /** A repository fetch of this connection's project waits, moved on or ended: how each goes now (`project:fetchStates`). */
-  'project:fetchChanged': {
+  "project:fetchChanged": {
     connectionId: string;
     states: Record<string, FetchState>;
   };
   /** A brain's project report was built again (something it reads changed) or dropped: ask `project:report`. */
-  'project:reportChanged': { connectionId: string; brainId: string };
+  "project:reportChanged": { connectionId: string; brainId: string };
   /** A brain's store entry, jobs, state, files or mirror changed; the renderer fetches `brain:get` again. */
-  'brain:changed': { brainId: string };
+  "brain:changed": { brainId: string };
   /** A brain's Azure read in progress: the environment and how far; null when it ended. */
-  'brain:azure:progress': { id: string; progress: AzureProgress | null };
+  "brain:azure:progress": { id: string; progress: AzureProgress | null };
   /** A share in progress: its step, and how far the upload is when git says so. */
-  'brain:shareProgress': {
+  "brain:shareProgress": {
     brainId: string;
     step: ShareStep;
     percent: number | null;
   };
   /** A join from a Teams folder in progress: how many of its files are in. */
-  'brain:joinProgress': { folder: string; read: number; of: number };
+  "brain:joinProgress": { folder: string; read: number; of: number };
   /** Where Shellie's GitHub sign-in is: waiting for the person, done, or how it ended. */
-  'brain:githubSignIn': GithubSignInState;
+  "brain:githubSignIn": GithubSignInState;
   /** A `shellie://join?…` link was opened (macOS open-url, Windows argv); the renderer shows the join screen. */
-  'brain:openJoin': { link: string };
+  "brain:openJoin": { link: string };
   /** A dream started or ended, or what dreams remember or wait for changed; the renderer fetches `dream:get` again. */
-  'dream:changed': Record<string, never>;
+  "dream:changed": Record<string, never>;
   /** What the agent of the running bot run is doing now. */
-  'bot:progress': { project: string; runId: string | null; step: string };
+  "bot:progress": { project: string; runId: string | null; step: string };
   /** A bot's run started or ended, or what bots wait for changed. */
-  'bot:changed': Record<string, never>;
+  "bot:changed": Record<string, never>;
   /** What the Implementer does in tasks changed: all of it (`bot:work`). */
-  'bot:work': BotWork;
+  "bot:work": BotWork;
   /** What changed in a build that a window follows (`build:log`). */
-  'build:live': BuildLiveChange;
+  "build:live": BuildLiveChange;
   /** What bots do with items that have no task here: all of it (`bot:onItems`). */
-  'bot:onItems': BotOnItem[];
+  "bot:onItems": BotOnItem[];
   /**
    * What the agent of a running ask is doing: its steps so far and, where the agent says, the answer as far as it
    * is written. `key` is `brainAskKey(taskId)` or `dreamAskKey(repoId)`, at most four a second per run; or
    * `brainJobKey(jobId)` for a running brain job (its steps, no text), at most once a second. Never kept by main.
    */
-  'ask:progress': { key: string } & AskProgress;
+  "ask:progress": { key: string } & AskProgress;
   /** A dream's ask ended: the renderer says so when nobody was looking, and sends the ask that waited for it. */
-  'ask:ended': DreamAskEnded;
+  "ask:ended": DreamAskEnded;
 };
 
 /** `version` is null when the release name holds none. */
@@ -2797,15 +2801,15 @@ export type WhatsNew = {
 
 export type Handlers = {
   [K in keyof Channels]: (
-    ...args: Channels[K]['args']
-  ) => Promise<Channels[K]['result']>;
+    ...args: Channels[K]["args"]
+  ) => Promise<Channels[K]["result"]>;
 };
 
 export type ShellieApi = {
   invoke<K extends keyof Channels>(
     channel: K,
-    ...args: Channels[K]['args']
-  ): Promise<Channels[K]['result']>;
+    ...args: Channels[K]["args"]
+  ): Promise<Channels[K]["result"]>;
   on<K extends keyof Events>(
     event: K,
     listener: (payload: Events[K]) => void,
@@ -2824,9 +2828,9 @@ export type ShellieApi = {
   logDrop(record: DropLogRecord): void;
 };
 
-export const EVENT_PREFIX = 'shellie-event:';
+export const EVENT_PREFIX = "shellie-event:";
 /**
  * Answered by main once boot has every handler and store ready. The main window starts loading before that (its
  * process and page are the slow part of a launch), so the preload holds every `invoke` until this one returns.
  */
-export const BOOT_READY_CHANNEL = 'boot:ready';
+export const BOOT_READY_CHANNEL = "boot:ready";

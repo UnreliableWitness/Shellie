@@ -1,22 +1,25 @@
-import { BOT_TAGS, KEEPER_TAGS, type KindTags } from '../../../shared/botTags';
+import { BOT_TAGS, KEEPER_TAGS, type KindTags } from "../../../shared/botTags";
 
 /** The queries Shellie asks Azure DevOps in WIQL. */
 
-const EXCLUDED_STATES = ['Closed', 'Removed', 'Done', 'Resolved'];
+const CLOSED_STATES = ["Closed", "Removed", "Done"];
+const EXCLUDED_STATES = [...CLOSED_STATES, "Resolved"];
 
 export const wiqlString = (s: string) => `'${s.replaceAll("'", "''")}'`;
 
 export function buildWiql(opts: {
-  scope: 'sprint' | 'mine';
+  scope: "sprint" | "mine" | "all";
   text: string;
   iterationPath: string | null;
 }): string {
+  // Everything open has the resolved ones too: they wait for somebody.
+  const states = opts.scope === "all" ? CLOSED_STATES : EXCLUDED_STATES;
   const where = [
-    '[System.TeamProject] = @project',
-    `[System.State] NOT IN (${EXCLUDED_STATES.map(wiqlString).join(', ')})`,
+    "[System.TeamProject] = @project",
+    `[System.State] NOT IN (${states.map(wiqlString).join(", ")})`,
   ];
-  if (opts.scope === 'mine') where.push('[System.AssignedTo] = @Me');
-  else if (opts.iterationPath)
+  if (opts.scope === "mine") where.push("[System.AssignedTo] = @Me");
+  else if (opts.scope === "sprint" && opts.iterationPath)
     where.push(`[System.IterationPath] = ${wiqlString(opts.iterationPath)}`);
   const text = opts.text.trim();
   if (text.length > 0) {
@@ -27,10 +30,14 @@ export function buildWiql(opts: {
         : title,
     );
   }
-  return `SELECT [System.Id] FROM WorkItems WHERE ${where.join(' AND ')} ORDER BY [System.ChangedDate] DESC`;
+  return `SELECT [System.Id] FROM WorkItems WHERE ${where.join(" AND ")} ORDER BY [System.ChangedDate] DESC`;
 }
 
-const NOT_CLOSED = `[System.State] NOT IN (${EXCLUDED_STATES.map(wiqlString).join(', ')})`;
+/** One item of the project by its number, whatever its state. */
+export const buildNumberWiql = (n: number): string =>
+  `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.Id] = ${n}`;
+
+const NOT_CLOSED = `[System.State] NOT IN (${EXCLUDED_STATES.map(wiqlString).join(", ")})`;
 
 /** `since` as WIQL takes it with `timePrecision`; throws on anything that is not a date. */
 export function wiqlTime(iso: string): string {
@@ -57,7 +64,7 @@ export function buildBotLookWiql(
 ): string {
   const untouched = [tags.done, tags.claim, tags.failed]
     .map((t) => `NOT [System.Tags] CONTAINS ${wiqlString(t)}`)
-    .join(' AND ');
+    .join(" AND ");
   return `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND ${NOT_CLOSED} AND [System.CreatedDate] >= ${wiqlTime(sinceIso)} AND ${untouched}${idsLeftOut(excludeIds)} ORDER BY [System.CreatedDate] ASC`;
 }
 
@@ -71,7 +78,7 @@ export function buildTaggedWiql(
     ...o.none.map((t) => `NOT [System.Tags] CONTAINS ${wiqlString(t)}`),
   ]
     .map((t) => ` AND ${t}`)
-    .join('');
+    .join("");
   return `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND ${NOT_CLOSED} AND [System.CreatedDate] >= ${wiqlTime(o.createdSince)}${tags}${idsLeftOut(excludeIds)} ORDER BY [System.CreatedDate] ASC`;
 }
 
@@ -83,13 +90,13 @@ export function buildStaleClaimWiql(
   return `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND ${NOT_CLOSED} AND [System.CreatedDate] >= ${wiqlTime(sinceIso)} AND [System.Tags] CONTAINS ${wiqlString(tags.claim)} ORDER BY [System.ChangedDate] ASC`;
 }
 
-const CLOSED_DATE = '[Microsoft.VSTS.Common.ClosedDate]';
+const CLOSED_DATE = "[Microsoft.VSTS.Common.ClosedDate]";
 const idsLeftOut = (excludeIds: number[]): string => {
   if (!excludeIds.every((id) => Number.isSafeInteger(id) && id > 0))
-    throw new Error('Not work item ids');
+    throw new Error("Not work item ids");
   return excludeIds.length > 0
-    ? ` AND [System.Id] NOT IN (${excludeIds.join(', ')})`
-    : '';
+    ? ` AND [System.Id] NOT IN (${excludeIds.join(", ")})`
+    : "";
 };
 
 /**
@@ -104,7 +111,7 @@ export function buildKeeperLookWiql(
 ): string {
   const untouched = [tags.done, tags.claim, tags.failed]
     .map((t) => `NOT [System.Tags] CONTAINS ${wiqlString(t)}`)
-    .join(' AND ');
+    .join(" AND ");
   return `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND ${CLOSED_DATE} >= ${wiqlTime(sinceIso)} AND ${untouched}${idsLeftOut(excludeIds)} ORDER BY ${CLOSED_DATE} ASC`;
 }
 
