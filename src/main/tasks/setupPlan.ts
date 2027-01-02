@@ -486,6 +486,18 @@ export function createSetupPlans(deps: SetupPlanDeps) {
             `The work item ${taken}, so it was left as it is.`,
           );
       }
+      const category = stateCategoryOf(
+        current.state,
+        states,
+        connection.provider === 'github',
+      );
+      // A task can have an item that is closed already; Shellie never moves or assigns one.
+      if (current.closed || category === 'done' || category === 'removed')
+        return {
+          detail: 'It is closed, so it was left as it is.',
+          state: current.state,
+          moved: false,
+        };
       const plan = planStartUpdate(
         current,
         states,

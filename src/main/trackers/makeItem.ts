@@ -25,7 +25,7 @@ export function checkItem(
 ): ItemAsked {
   const [title, text] = [words(o?.title), words(o?.text)];
   if (title === '' || text === '')
-    throw new Error('The work item needs a title and a text.');
+    throw new Error('It needs a title and a text.');
   if (title.length > ITEM_TITLE_MAX || /[\r\n]/.test(title))
     throw new Error(
       `The title must be one line of at most ${ITEM_TITLE_MAX} characters.`,
@@ -88,8 +88,7 @@ export async function makeChecked(
     typesOf(t),
     publicOk ? null : isPublic(t, repo),
   ]);
-  if (!types.includes(o.type))
-    throw new Error('The project has no such type of work item.');
+  if (!types.includes(o.type)) throw new Error('The project has no such type.');
   if (seenByAll === true)
     throw new Error(
       'Everyone on the internet can read it there. Say that this is all right first.',

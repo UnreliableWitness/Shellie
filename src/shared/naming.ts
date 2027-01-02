@@ -148,7 +148,9 @@ export function withItemSection(
   const text = taskMd.replace(/^# .*/, () => `# ${taskTitle(task)}`);
   const own = task.agreed ? text.indexOf(task.agreed) : -1;
   const from = own < 0 ? 0 : own + task.agreed!.length;
-  const old = text.indexOf('\n## Work item\n', from);
+  // An editor may have saved it with Windows line endings.
+  const found = /\n## Work item(?=\r?\n)/.exec(text.slice(from));
+  const old = found ? from + found.index : -1;
   const section = details
     ? `\n${workItemSection(details, task.workItem?.url ?? null)}`
     : '';

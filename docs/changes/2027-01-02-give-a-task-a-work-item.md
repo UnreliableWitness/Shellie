@@ -24,7 +24,9 @@ when it isnt on a sprint yet? Maybe its not even on the backlog?" They chose to 
 - `src/main/trackers/makeItem.ts`, `useItemForm` and `ItemFormFields` are shared with the auditor.
 - The draft's run carries the task's id, so its cost is the task's. No agent runs when there is nothing to draft from. The draft stops
   when the page is left.
-- An item that was made but could not be given is remembered until Shellie stops: a second press gives that one.
+- An item that was made but could not be given is remembered until the task has an item or Shellie stops: a second press gives that
+  one. With another title or text it says so instead.
+- Starting, or trying a setup again, leaves a closed item as it is. Before, one without a person was assigned.
 
 ## Verified
 

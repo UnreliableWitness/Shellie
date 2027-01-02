@@ -140,6 +140,7 @@ async function setup(
         | { error: string },
   );
   const moved = vi.fn();
+  const namesRead = vi.fn(async () => {});
   const api = createTaskItem({
     ops,
     store,
@@ -160,6 +161,7 @@ async function setup(
     recordBaseline,
     records: async () => o.records ?? [],
     moveCost: moved,
+    namesRead,
     telemetry: { event },
     now: () => Date.parse('2027-01-02T12:00:00.000Z'),
   } as never);
@@ -173,6 +175,7 @@ async function setup(
     recordBaseline,
     event,
     moved,
+    namesRead,
     draft,
     t,
     text,
@@ -408,6 +411,73 @@ describe('making an item', () => {
     // Done: the next one is a new one.
     await s.api.makeWorkItem('t1', { ...asked, title: 'Other' });
     expect(s.items.create).toHaveBeenCalledTimes(2);
+  });
+
+  it('forgets one that was made once the task has another', async () => {
+    const s = await setup();
+    s.items.forStart.mockRejectedValueOnce(new Error('Timed out'));
+    await expect(s.api.makeWorkItem('t1', asked)).rejects.toThrow(/42/);
+    await s.api.setWorkItem('t1', ref('7'));
+    s.items.create.mockResolvedValueOnce({ id: 43, place: 'Shop' });
+    await s.api.makeWorkItem('t1', { ...asked, title: 'Brand new' });
+    expect(s.t().workItem).toMatchObject({ id: '43', title: 'Brand new' });
+  });
+
+  it('says so when the one that was made is not what is asked now', async () => {
+    const s = await setup();
+    s.items.forStart.mockRejectedValueOnce(new Error('Timed out'));
+    await expect(s.api.makeWorkItem('t1', asked)).rejects.toThrow(/42/);
+    await expect(
+      s.api.makeWorkItem('t1', { ...asked, title: 'Better' }),
+    ).rejects.toThrow(/42 was made already, as .Fix it..*Pick one/s);
+    expect(s.t().workItem).toBeNull();
+    expect(s.items.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads the repository’s name on GitHub before it is kept', async () => {
+    const s = await setup({ workItem: ref('7') }, { provider: 'github' });
+    s.namesRead.mockImplementationOnce(async () => {
+      expect(s.t().workItem).not.toBeNull();
+    });
+    await s.api.setWorkItem('t1', null);
+    expect(s.namesRead).toHaveBeenCalledWith('c1');
+  });
+
+  it('never says work item on GitHub, whatever goes wrong', async () => {
+    const s = await setup({}, { provider: 'github', repos: ['web'] });
+    const errors: string[] = [];
+    const add = (e: Error) => errors.push(e.message);
+    await s.api.makeWorkItem('t1', { ...asked, title: '' }).catch(add);
+    await s.api
+      .makeWorkItem('t1', { ...asked, repo: 'web', type: 'X' })
+      .catch(add);
+    s.startWorkItem.mockRejectedValueOnce(new Error('No'));
+    errors.push((await s.api.setWorkItem('t1', ref('7'))).note!);
+    await s.store.update((st) => {
+      st.tasks[0].botBuild = 'b1';
+    });
+    await s.api.setWorkItem('t1', null).catch(add);
+    await s.store.update((st) => {
+      st.tasks[0].status = 'setting-up';
+    });
+    await s.api.setWorkItem('t1', null).catch(add);
+    expect(errors).toHaveLength(5);
+    for (const e of errors) expect(e).not.toMatch(/work item/i);
+  });
+
+  it('keeps one item section in a file with Windows line endings', async () => {
+    const s = await setup();
+    await s.api.setWorkItem('t1', ref('7'));
+    await fs.writeFile(s.brief, (await s.text()).replaceAll('\n', '\r\n'));
+    await s.api.setWorkItem('t1', ref('9'));
+    const text = await s.text();
+    expect(text.match(/^## Work item\r?$/gm)).toHaveLength(1);
+    expect(text.indexOf('- Number: 9')).toBeLessThan(
+      text.indexOf('## Earlier work item'),
+    );
+    expect(text.indexOf('- Number: 7')).toBeGreaterThan(
+      text.indexOf('## Earlier work item'),
+    );
   });
 
   it('makes one when it is pressed twice', async () => {

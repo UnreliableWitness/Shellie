@@ -12,6 +12,7 @@ import { useItemForm } from '../hooks/useItemForm';
 import { useStore, useTaskConnectionId } from '../store';
 
 type Words = ReturnType<typeof trackerWords>;
+type Facts = WorkItemFacts | 'failed';
 
 const nameOf = (i: WorkItemRef) => `${i.type} ${i.id}`;
 const monthName = (month: string) =>
@@ -89,6 +90,11 @@ function ItemPage({
       // The person may be elsewhere by now.
       const now = useStore.getState().screen;
       if (now.kind === 'task-item' && now.taskId === task.id) openTask(task.id);
+    } catch (e) {
+      const now = useStore.getState().screen;
+      // Shown on this page, or as a notice to a person who left it.
+      if (now.kind === 'task-item' && now.taskId === task.id) throw e;
+      notify('error', errorMessage(e));
     } finally {
       setBusy(false);
     }
@@ -159,7 +165,7 @@ function ItemPage({
             <button
               type="button"
               className="btn"
-              disabled={busy}
+              disabled={busy || facts === null}
               onClick={() => void give(null)}
             >
               {`Take ${nameOf(has)} off`}
@@ -198,6 +204,7 @@ function ItemPage({
               taskId={task.id}
               words={words}
               busy={busy}
+              ready={facts !== null}
               change={change}
               notes={notes}
               cancel={cancel}
@@ -210,18 +217,15 @@ function ItemPage({
   );
 }
 
-/** What to know before the change; null while it is asked. What cannot be told is left out: it stops nobody. */
-function useFacts(
-  taskId: string,
-  item: WorkItemRef | null,
-): WorkItemFacts | null {
+/** What to know before the change; null while it is asked. What cannot be told stops nobody, and is said. */
+function useFacts(taskId: string, item: WorkItemRef | null): Facts | null {
   const key = `${item?.project ?? ''}#${item?.id ?? ''}`;
-  const [facts, setFacts] = useState<{ key: string; of: WorkItemFacts }>();
+  const [facts, setFacts] = useState<{ key: string; of: Facts }>();
   useEffect(() => {
     let live = true;
     api()
       .invoke('tasks:workItemFacts', taskId, item)
-      .catch(() => ({ otherTask: null, earlier: [], hasPullRequest: false }))
+      .catch(() => 'failed' as const)
       .then((of) => {
         if (live) setFacts({ key, of });
       });
@@ -240,19 +244,22 @@ function Notes({
   picked,
   words,
 }: {
-  facts: WorkItemFacts | null;
+  facts: Facts | null;
   has: WorkItemRef | null;
   picked: { item: WorkItemRef; closed: boolean } | null;
   words: Words;
 }) {
-  const earlier = facts?.earlier ?? [];
+  const known = facts === 'failed' ? null : facts;
+  const earlier = known?.earlier ?? [];
   const lines = [
     picked?.closed && `${nameOf(picked.item)} is closed, and stays closed.`,
-    facts?.otherTask &&
-      `The open task ${facts.otherTask} has this ${words.item} too.`,
+    facts === 'failed' &&
+      'Shellie could not look up what it cost in earlier months. An export of those may differ when you make it again.',
+    known?.otherTask &&
+      `The open task ${known.otherTask} has this ${words.item} too.`,
     earlier.length > 0 &&
       `${eur(earlier.reduce((sum, m) => sum + m.costEur, 0))} of its cost is from ${listed(earlier.map((m) => monthName(m.month)))}. Export those months again and they will differ.`,
-    facts?.hasPullRequest &&
+    known?.hasPullRequest &&
       'The pull request that is there keeps its title and links.',
     has && `${nameOf(has)} keeps the state and the person it has now.`,
   ].filter((l): l is string => typeof l === 'string');
@@ -271,6 +278,7 @@ function MakeOne({
   taskId,
   words,
   busy,
+  ready,
   change,
   notes,
   cancel,
@@ -279,6 +287,8 @@ function MakeOne({
   taskId: string;
   words: Words;
   busy: boolean;
+  /** What to know before is there to read. */
+  ready: boolean;
   change: (run: () => Promise<{ note: string | null }>) => Promise<void>;
   notes: React.ReactNode;
   cancel: React.ReactNode;
@@ -360,7 +370,7 @@ function MakeOne({
         <button
           type="button"
           className="btn btn-primary"
-          disabled={busy || !f.isReady}
+          disabled={busy || !ready || !f.isReady}
           onClick={() => void make()}
         >
           {busy ? 'Making it' : 'Make it'}

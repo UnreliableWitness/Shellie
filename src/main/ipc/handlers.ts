@@ -2297,6 +2297,7 @@ export function createHandlers(s: Services): Handlers {
       void s
         .ledgerPass?.()
         .catch((e: unknown) => console.warn('[ledger] not moved yet', e)),
+    namesRead: (id) => githubReposOf(id),
     me: async (conn) =>
       conn.userUniqueName ?? (await verifyConnection(conn.id)).userUniqueName,
     draft: (taskId, signal) => taskWriter.draftItem(taskId, signal),

@@ -85,3 +85,71 @@ it('gives a blank task an item through the app: started on the tracker, in task.
     hasPullRequest: false,
   });
 });
+
+it('leaves a closed item alone when the setup is tried again', async () => {
+  const hx = await harness(undefined, {});
+  routeHealthyOrg(hx.server);
+  const org = '/unreliablewitness';
+  const c = await hx.h['connections:save']({
+    organizationUrl: `${hx.server.url}${org}`,
+    project: 'Shellie',
+    pat: 'secret-pat',
+  });
+  await hx.h['repos:setConnection'](hx.added.id, c.id);
+  await hx.h['repos:setWorkItemOnStart'](hx.added.id, {
+    moveToInProgress: true,
+    assignToMe: true,
+    stateOverrides: {},
+  });
+  hx.server.route('GET', `${org}/_apis/wit/workitems/5`, {
+    body: {
+      id: 5,
+      rev: 1,
+      fields: {
+        'System.WorkItemType': 'Issue',
+        'System.Title': 'Five',
+        'System.State': 'Done',
+        'System.TeamProject': 'Shellie',
+      },
+    },
+  });
+  hx.server.route(
+    'GET',
+    `${org}/Shellie/_apis/wit/workitemtypes/Issue/states`,
+    {
+      body: {
+        value: [
+          { name: 'To Do', category: 'Proposed' },
+          { name: 'Doing', category: 'InProgress' },
+          { name: 'Done', category: 'Completed' },
+        ],
+      },
+    },
+  );
+  hx.server.route('PATCH', `${org}/_apis/wit/workitems/5`, { body: { id: 5 } });
+  const item = {
+    id: '5',
+    type: 'Issue',
+    title: 'Five',
+    url: null,
+    project: 'Shellie',
+  };
+  let done = hx.setupDone();
+  const t = await hx.h['tasks:create'](
+    hx.input({
+      workItem: null,
+      name: 'heisenbug',
+      branch: 'feature/heisenbug',
+      openShell: false,
+    }),
+  );
+  await done;
+  await hx.h['tasks:setWorkItem'](t.id, item);
+  await hx.store.update((st) => {
+    st.tasks.find((x) => x.id === t.id)!.status = 'setup-failed';
+  });
+  done = hx.setupDone();
+  await hx.h['tasks:retrySetup'](t.id);
+  await done;
+  expect(hx.server.requests.filter((q) => q.method === 'PATCH')).toEqual([]);
+});

@@ -1,4 +1,5 @@
 import { promises as fs } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { errorMessage } from '../../shared/errors';
 import { sameItem } from '../../shared/itemKey';
 import type { CostRecord } from '../../shared/ledger';
@@ -52,6 +53,8 @@ type Deps = {
   records: () => Promise<Iterable<CostRecord> | null>;
   /** Asks for a ledger pass now, so that the cost does not stand on the old item until the next one. */
   moveCost: () => void;
+  /** Resolves once the names on GitHub of the project's repositories were read. */
+  namesRead: (connectionId: string) => Promise<unknown>;
   /** The sign-in's name as the tracker assigns by; null when it does not say. */
   me: (conn: Connection) => Promise<string | null>;
   draft: (
@@ -83,7 +86,7 @@ export function createTaskItem(d: Deps) {
   const assertChangeable = (task: Task) => {
     if (task.botBuild !== undefined)
       throw new Error(
-        'This is a task of the Implementer. Its work item cannot be changed.',
+        'This is a task of the Implementer: what it is about cannot be changed.',
       );
   };
 
@@ -122,6 +125,12 @@ export function createTaskItem(d: Deps) {
   };
 
   /**
+   * Items that were made for a task that did not get them: trying again gives that one. Until the task has an item,
+   * or Shellie stops.
+   */
+  const made = new Map<string, { ref: WorkItemRef; asked: ItemAsked }>();
+
+  /**
    * `setWorkItem` for a caller that holds the task's claim. The link stands once it is stored: what fails after that
    * is said in `note`.
    */
@@ -136,6 +145,9 @@ export function createTaskItem(d: Deps) {
     const closed = workItem
       ? (await readItem({ ...was, workItem }, conn)).closed
       : false;
+    // A repository's name on GitHub is part of the place, and is kept for good.
+    if (conn.provider === 'github' && !workItem)
+      await d.namesRead(conn.id).catch(() => undefined);
     const place = itemPlaceOf(
       conn,
       { workItem },
@@ -147,6 +159,7 @@ export function createTaskItem(d: Deps) {
       // It was about the item the task had.
       delete t.itemStart;
     });
+    made.delete(taskId);
     d.moveCost();
     const task = taskById(taskId);
     const finished = task.status === 'done';
@@ -163,7 +176,7 @@ export function createTaskItem(d: Deps) {
         try {
           ({ state } = await d.startWorkItem(task));
         } catch (e) {
-          note = `The task has the work item, but it could not be started: ${errorMessage(e)}`;
+          note = `The task has it now, but it could not be started there: ${errorMessage(e)}`;
         }
     }
     await writeItem(task, conn, state).catch((e: unknown) =>
@@ -174,7 +187,7 @@ export function createTaskItem(d: Deps) {
 
   /** Gives the task this item, or none; its earlier cost goes along (`itemPlace`). Its branch and folder stay. */
   const setWorkItem = (taskId: string, item: WorkItemRef | null) =>
-    withClaim(taskId, CHANGEABLE, 'change the work item of', () =>
+    withClaim(taskId, CHANGEABLE, 'change the item of', () =>
       setClaimed(taskId, item),
     );
 
@@ -235,16 +248,18 @@ export function createTaskItem(d: Deps) {
     return t.items.fields(t.place, type);
   };
 
-  /** Items that were made for a task that did not get them: trying again gives that one. Until Shellie stops. */
-  const made = new Map<string, WorkItemRef>();
-
   /** `makeWorkItem` for a caller that holds the task's claim. */
   const makeClaimed = async (taskId: string, given: ItemAsked) => {
     const asked = checkItem(given);
     const task = taskById(taskId);
     assertChangeable(task);
     const conn = connectionOf(task);
-    let ref = made.get(taskId);
+    const before = made.get(taskId);
+    if (before && !isDeepStrictEqual(before.asked, asked))
+      throw new Error(
+        `${before.ref.id} was made already, as “${before.ref.title}”. Give the task that one: find it by its number under Pick one.`,
+      );
+    let ref = before?.ref;
     if (!ref) {
       const assignTo = await d.me(conn);
       if (!assignTo)
@@ -259,13 +274,11 @@ export function createTaskItem(d: Deps) {
         url: item.url,
         project: item.place,
       };
-      made.set(taskId, ref);
+      made.set(taskId, { ref, asked });
       d.telemetry.event('task.itemMade', {});
     }
     try {
-      const r = await setClaimed(taskId, ref);
-      made.delete(taskId);
-      return r;
+      return await setClaimed(taskId, ref);
     } catch (e) {
       throw new Error(
         `${ref.id} was made, but the task did not get it: ${errorMessage(e)} Try again: Shellie will not make it again.`,
@@ -275,7 +288,7 @@ export function createTaskItem(d: Deps) {
 
   /** Makes an item, given to the person from the start so that no bot takes it, and gives it to the task. */
   const makeWorkItem = (taskId: string, asked: ItemAsked) =>
-    withClaim(taskId, CHANGEABLE, 'change the work item of', () =>
+    withClaim(taskId, CHANGEABLE, 'change the item of', () =>
       makeClaimed(taskId, asked),
     );
 

@@ -178,8 +178,52 @@ describe('giving a task a work item', () => {
     expect(
       screen.getByRole('heading', { name: 'Change work item' }),
     ).toBeVisible();
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Take Bug 41 off' }),
+      ).toBeEnabled(),
+    );
     await click('Take Bug 41 off');
     expect(sent('tasks:setWorkItem')).toEqual([['t1', null]]);
+  });
+
+  it('waits for what the person should know, and says when that cannot be told', async () => {
+    let fail: () => void = () => {};
+    open({
+      task: { workItem: OLD },
+      api: {
+        'tasks:workItemFacts': () =>
+          new Promise((_r, no) => {
+            fail = () => no(new Error('x'));
+          }),
+      },
+    });
+    const off = screen.getByRole('button', { name: 'Take Bug 41 off' });
+    expect(off).toBeDisabled();
+    await act(async () => fail());
+    expect(off).toBeEnabled();
+    expect(screen.getByText(/could not look up what it cost/)).toBeVisible();
+  });
+
+  it('still says that it failed when the person went elsewhere', async () => {
+    let fail: () => void = () => {};
+    open({
+      task: { workItem: OLD },
+      api: {
+        'tasks:setWorkItem': () =>
+          new Promise((_r, no) => {
+            fail = () => no(new Error('Timed out'));
+          }),
+      },
+    });
+    const off = screen.getByRole('button', { name: 'Take Bug 41 off' });
+    await waitFor(() => expect(off).toBeEnabled());
+    await userEvent.click(off);
+    act(() => useStore.getState().go({ kind: 'sprint' }));
+    await act(async () => fail());
+    expect(
+      useStore.getState().notices.some((n) => /Timed out/.test(n.message)),
+    ).toBe(true);
   });
 
   it('stays, and says why, when it did not go; tells what was left undone when it did', async () => {
