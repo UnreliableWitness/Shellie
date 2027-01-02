@@ -1,26 +1,26 @@
-import { addRepositoryScreen } from "../addRepository";
-import { Failed, Loading } from "./ui/LoadState";
-import { useEffect, useRef, useState } from "react";
+import { addRepositoryScreen } from '../addRepository';
+import { Failed, Loading } from './ui/LoadState';
+import { useEffect, useRef, useState } from 'react';
 import type {
   NumberedItem,
   WorkItemRef,
   WorkItemSummary,
-} from "../../shared/types";
-import { api } from "../api";
-import { repoOfIssue, useGithubRepos } from "../hooks/useGithubRepos";
-import { hasSprints } from "../../shared/trackers";
-import { useStore } from "../store";
-import { StateDot, WorkItemTypeIcon } from "./ui";
+} from '../../shared/types';
+import { api } from '../api';
+import { repoOfIssue, useGithubRepos } from '../hooks/useGithubRepos';
+import { hasSprints } from '../../shared/trackers';
+import { useStore } from '../store';
+import { StateDot, WorkItemTypeIcon } from './ui';
 
 const DEBOUNCE_MS = 300;
 /** The most a search gives. */
 const MOST = 50;
 
-type Scope = "sprint" | "mine" | "all";
+type Scope = 'sprint' | 'mine' | 'all';
 
 /** The number typed, with or without #; null for any other text. */
 const numberIn = (text: string): number | null =>
-  /^#?\d+$/.test(text) ? Number(text.replace("#", "")) : null;
+  /^#?\d+$/.test(text) ? Number(text.replace('#', '')) : null;
 
 export function WorkItemPicker({
   connectionId,
@@ -45,7 +45,7 @@ export function WorkItemPicker({
   const connection = useStore((s) =>
     s.connections.find((c) => c.id === connectionId),
   );
-  const github = connection?.provider === "github";
+  const github = connection?.provider === 'github';
   // A GitHub project whose board has no sprints: its open issues, or those assigned to me.
   const noSprints = !!connection && !hasSprints(connection);
   const go = useStore((s) => s.go);
@@ -57,9 +57,9 @@ export function WorkItemPicker({
     noSprints ? null : undefined,
   );
   const [scope, setScope] = useState<Scope>(
-    noSprints || initialSearch !== undefined ? "all" : "sprint",
+    noSprints || initialSearch !== undefined ? 'all' : 'sprint',
   );
-  const [text, setText] = useState(initialSearch ?? "");
+  const [text, setText] = useState(initialSearch ?? '');
   const [query, setQuery] = useState(text.trim());
   /** The items with the number in `query`, closed ones too; of an earlier query until its own answer is there. */
   const [numbered, setNumbered] = useState<{
@@ -83,20 +83,20 @@ export function WorkItemPicker({
     if (noSprints) {
       setSprint(null);
       setNoSprintHint(false);
-      if (!scopeChosen.current) setScope("all");
+      if (!scopeChosen.current) setScope('all');
       return;
     }
-    if (!scopeChosen.current) setScope((s) => (s === "all" ? "sprint" : s));
+    if (!scopeChosen.current) setScope((s) => (s === 'all' ? 'sprint' : s));
     let live = true;
     setSprint(undefined);
     setNoSprintHint(false);
     api()
-      .invoke("workItems:currentIteration", connectionId)
+      .invoke('workItems:currentIteration', connectionId)
       .then((it) => {
         if (!live) return;
         setSprint(it ? it.name : null);
         if (!it) {
-          setScope((s) => (s === "sprint" ? "mine" : s));
+          setScope((s) => (s === 'sprint' ? 'mine' : s));
           setNoSprintHint(true);
         }
       })
@@ -105,7 +105,7 @@ export function WorkItemPicker({
         // Said in the list with the search's failure (Try again reads both), not as a notice.
         setReason(e.message);
         setSprint(null);
-        setScope((s) => (s === "sprint" ? "mine" : s));
+        setScope((s) => (s === 'sprint' ? 'mine' : s));
         setNoSprintHint(false);
       });
     return () => {
@@ -123,10 +123,10 @@ export function WorkItemPicker({
     const mine = ++seq.current;
     setLoading(true);
     api()
-      .invoke("workItems:search", connectionId, {
+      .invoke('workItems:search', connectionId, {
         scope,
         text: query,
-        screen: "picker",
+        screen: 'picker',
       })
       .then((found) => {
         if (mine !== seq.current) return;
@@ -151,7 +151,7 @@ export function WorkItemPicker({
     if (n === null) return;
     let live = true;
     api()
-      .invoke("workItems:byNumber", connectionId, n)
+      .invoke('workItems:byNumber', connectionId, n)
       .then((found) => {
         if (live) setNumbered({ query, items: found });
       })
@@ -166,10 +166,10 @@ export function WorkItemPicker({
     <button
       type="button"
       className="pivot"
-      aria-pressed={scope === "all"}
-      onClick={() => choose("all")}
+      aria-pressed={scope === 'all'}
+      onClick={() => choose('all')}
     >
-      {github ? "Open issues" : "Everything open"}
+      {github ? 'Open issues' : 'Everything open'}
     </button>
   );
 
@@ -198,9 +198,9 @@ export function WorkItemPicker({
             <button
               type="button"
               className="pivot"
-              aria-pressed={scope === "sprint"}
+              aria-pressed={scope === 'sprint'}
               disabled={sprint === null}
-              onClick={() => choose("sprint")}
+              onClick={() => choose('sprint')}
             >
               Current sprint
             </button>
@@ -209,24 +209,24 @@ export function WorkItemPicker({
           <button
             type="button"
             className="pivot"
-            aria-pressed={scope === "mine"}
-            onClick={() => choose("mine")}
+            aria-pressed={scope === 'mine'}
+            onClick={() => choose('mine')}
           >
             Assigned to me
           </button>
           {!github && everything}
         </div>
-        {sprint && scope === "sprint" && (
+        {sprint && scope === 'sprint' && (
           <span className="small muted">{sprint}</span>
         )}
       </div>
-      {noSprintHint && scope === "mine" && (
+      {noSprintHint && scope === 'mine' && (
         <div className="small muted">
           No current sprint in this project; showing work assigned to you.
         </div>
       )}
       <div
-        className={`grid picker-grid${github ? " is-github" : ""}`}
+        className={`grid picker-grid${github ? ' is-github' : ''}`}
         aria-busy={loading}
       >
         <div className="grid-head" aria-hidden="true">
@@ -252,14 +252,14 @@ export function WorkItemPicker({
             !failed &&
             !loading &&
             rows.length === 0 &&
-            (closed.length === 0 || scope !== "all") && (
+            (closed.length === 0 || scope !== 'all') && (
               <div className="empty">
-                No open {github ? "issues" : "work items"} match.{" "}
-                {scope !== "all" && (
+                No open {github ? 'issues' : 'work items'} match.{' '}
+                {scope !== 'all' && (
                   <button
                     type="button"
                     className="link"
-                    onClick={() => choose("all")}
+                    onClick={() => choose('all')}
                   >
                     Search everything open
                   </button>
@@ -268,7 +268,7 @@ export function WorkItemPicker({
             )}
           {closed.map((w) => (
             <div key={`closed ${w.project}#${w.id}`} className="empty">
-              {github ? w.project : ""}#{w.id} is closed.
+              {github ? w.project : ''}#{w.id} is closed.
             </div>
           ))}
           {rows.map((w) => {
@@ -279,13 +279,13 @@ export function WorkItemPicker({
               <>
                 <WorkItemTypeIcon type={w.type} connectionId={connectionId} />
                 <span className="grid-id">
-                  {github ? `${w.project ?? ""}#${w.id}` : w.id}
+                  {github ? `${w.project ?? ''}#${w.id}` : w.id}
                 </span>
                 <span className="grid-title">
                   {w.title}
                   {notAdded && (
                     <>
-                      {" "}
+                      {' '}
                       <button
                         type="button"
                         className="link"
@@ -313,7 +313,7 @@ export function WorkItemPicker({
                   connectionId={connectionId}
                 />
                 <span className="grid-muted">
-                  {w.assignedTo ?? "Unassigned"}
+                  {w.assignedTo ?? 'Unassigned'}
                 </span>
               </>
             );
@@ -352,7 +352,7 @@ export function WorkItemPicker({
               </button>
             );
           })}
-          {scope === "all" && items.length >= MOST && (
+          {scope === 'all' && items.length >= MOST && (
             <div className="empty">
               These are the 50 that changed last. Type to find others.
             </div>

@@ -1,11 +1,11 @@
-import { addRepositoryScreen } from "../addRepository";
-import { type AgentChoice, whyMoved } from "../../shared/roomToday";
-import { useStartChoice } from "../hooks/useRoomToday";
-import { startLabel, StartsOn } from "../components/budget/StartsOn";
-import { useTaskCosts } from "../hooks/useTaskCosts";
-import { BOT_KINDS } from "../../shared/bots";
-import { BOT_TAGS, hasTag, riskOf, sizeOf } from "../../shared/botTags";
-import { Failed, Loading } from "../components/ui/LoadState";
+import { addRepositoryScreen } from '../addRepository';
+import { type AgentChoice, whyMoved } from '../../shared/roomToday';
+import { useStartChoice } from '../hooks/useRoomToday';
+import { startLabel, StartsOn } from '../components/budget/StartsOn';
+import { useTaskCosts } from '../hooks/useTaskCosts';
+import { BOT_KINDS } from '../../shared/bots';
+import { BOT_TAGS, hasTag, riskOf, sizeOf } from '../../shared/botTags';
+import { Failed, Loading } from '../components/ui/LoadState';
 import {
   ArrowClockwise16Regular,
   ArrowCollapseAll16Regular,
@@ -13,8 +13,8 @@ import {
   ChevronDown12Regular,
   ChevronRight12Regular,
   Search16Regular,
-} from "@fluentui/react-icons";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+} from '@fluentui/react-icons';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   Connection,
   Repo,
@@ -22,31 +22,31 @@ import type {
   SprintRow,
   TaskView,
   WorkItemSummary,
-} from "../../shared/types";
-import { NoBoard } from "../components/NoBoard";
-import { onTracker } from "../../shared/trackers";
-import { api, tryInvoke } from "../api";
-import { BotFace } from "../components/bots/BotAvatar";
-import { ItemStart, useStartableBots } from "../components/bots/ItemBots";
-import type { StartableBot } from "../../shared/botStart";
+} from '../../shared/types';
+import { NoBoard } from '../components/NoBoard';
+import { onTracker } from '../../shared/trackers';
+import { api, tryInvoke } from '../api';
+import { BotFace } from '../components/bots/BotAvatar';
+import { ItemStart, useStartableBots } from '../components/bots/ItemBots';
+import type { StartableBot } from '../../shared/botStart';
 import {
   CheckMenu,
   PageHeader,
   StateDot,
   TimeBar,
   WorkItemTypeIcon,
-} from "../components/ui";
+} from '../components/ui';
 import {
   progress,
   sprintTime,
   type SprintTimeCell,
-} from "../../shared/sprintTime";
-import { formatDuration, type LocalItemTime } from "../../shared/time";
-import { eur, sprintDates } from "../format";
-import { repoOfIssue, useGithubRepos } from "../hooks/useGithubRepos";
-import { reposForConnection, startRepoFor, useStartTask } from "../startTask";
-import { activeConnection, BOT_TAB, useStore } from "../store";
-import { taskStatusOf } from "../taskStatus";
+} from '../../shared/sprintTime';
+import { formatDuration, type LocalItemTime } from '../../shared/time';
+import { eur, sprintDates } from '../format';
+import { repoOfIssue, useGithubRepos } from '../hooks/useGithubRepos';
+import { reposForConnection, startRepoFor, useStartTask } from '../startTask';
+import { activeConnection, BOT_TAB, useStore } from '../store';
+import { taskStatusOf } from '../taskStatus';
 import {
   NO_SPRINT_FILTER,
   readSprintChoice,
@@ -55,11 +55,11 @@ import {
   type SprintFilter,
   writeSprintChoice,
   writeSprintFilter,
-} from "../uiPrefs";
-import { itemKey, sameItem } from "../../shared/itemKey";
-import { hasSprints, type TrackerProvider } from "../../shared/trackers";
-import { errorMessage } from "../../shared/errors";
-import { taskConnectionId } from "../../shared/workspaces";
+} from '../uiPrefs';
+import { itemKey, sameItem } from '../../shared/itemKey';
+import { hasSprints, type TrackerProvider } from '../../shared/trackers';
+import { errorMessage } from '../../shared/errors';
+import { taskConnectionId } from '../../shared/workspaces';
 
 /** Window focus refreshes the sprint at most this often. */
 const FOCUS_REFRESH_MS = 60_000;
@@ -84,21 +84,21 @@ function TimeCell({
   const text =
     est === null
       ? formatDuration(spent ?? 0)
-      : `${spent === null ? "–" : formatDuration(spent)} / ${formatDuration(est * 3600)}`;
+      : `${spent === null ? '–' : formatDuration(spent)} / ${formatDuration(est * 3600)}`;
   const parts: string[] = [];
   // A local task with no time yet still shows ADO Completed Work (sprintTime), so the hover says where it is from.
-  if (cell?.source === "ado") parts.push("from Azure DevOps");
+  if (cell?.source === 'ado') parts.push('from Azure DevOps');
   else if (local)
     parts.push(
       `Measured ${formatDuration(local.measuredSeconds)}`,
       `agent ${formatDuration(local.agentSeconds)}`,
-      local.booked ? "booked" : "not booked yet",
+      local.booked ? 'booked' : 'not booked yet',
     );
-  if (cell?.rolledUp) parts.push("includes child items");
+  if (cell?.rolledUp) parts.push('includes child items');
   return (
     <span
-      className={over ? "sprint-time over" : "sprint-time"}
-      title={parts.length ? parts.join(", ") : undefined}
+      className={over ? 'sprint-time over' : 'sprint-time'}
+      title={parts.length ? parts.join(', ') : undefined}
     >
       <span>{text}</span>
       {pct !== null && <TimeBar pct={pct} over={over} />}
@@ -107,19 +107,19 @@ function TimeCell({
 }
 
 type Load =
-  | { status: "loading" }
-  | { status: "error"; message: string }
+  | { status: 'loading' }
+  | { status: 'error'; message: string }
   | {
-      status: "ok";
+      status: 'ok';
       iteration: SprintIteration | null;
       rows: SprintRow[];
       /** Without a current sprint: the open work assigned to me. */
       mine: SprintRow[];
     };
 
-const NO_REPO = "Link a repo to this project in Settings to start a task";
+const NO_REPO = 'Link a repo to this project in Settings to start a task';
 /** A GitHub issue's repository is not known until the names are read. */
-const READING_REPOS = "Reading the repositories…";
+const READING_REPOS = 'Reading the repositories…';
 
 /** Items outside a sprint (assigned to me, a GitHub project's open issues) as flat rows. */
 const asRows = (items: WorkItemSummary[]): SprintRow[] =>
@@ -140,10 +140,10 @@ const rowKey = (provider: TrackerProvider, r: SprintRow) =>
   itemKey(provider, r.item.project, r.item.id);
 
 /** The assignee filter's value for items nobody is assigned to. */
-export const UNASSIGNED = "(unassigned)";
+export const UNASSIGNED = '(unassigned)';
 
 const isFiltering = (f: SprintFilter) =>
-  f.query.trim() !== "" || f.states.length > 0 || f.assignees.length > 0;
+  f.query.trim() !== '' || f.states.length > 0 || f.assignees.length > 0;
 
 /**
  * Rows in one of the checked states and of one of the checked assignees whose ID (or repo#number), title or assignee match every
@@ -166,7 +166,7 @@ export function filterRows(
     )
       continue;
     const text =
-      `${rowKey(provider, r)} ${r.item.id} ${r.item.title} ${r.item.assignedTo ?? ""}`.toLowerCase();
+      `${rowKey(provider, r)} ${r.item.id} ${r.item.title} ${r.item.assignedTo ?? ''}`.toLowerCase();
     if (!words.every((w) => text.includes(w))) continue;
     for (
       let at: SprintRow | undefined = r;
@@ -215,9 +215,9 @@ function taskFor(
       taskConnectionId(t, repos) === connectionId,
   );
   return (
-    matches.find((t) => t.status !== "done") ??
+    matches.find((t) => t.status !== 'done') ??
     matches.sort((a, b) =>
-      (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""),
+      (b.finishedAt ?? '').localeCompare(a.finishedAt ?? ''),
     )[0] ??
     null
   );
@@ -238,11 +238,11 @@ function TaskCell({
   const bot = useStore((s) => s.botWork[task.id]);
   const s = taskStatusOf(task);
   // What the bot does there says more than that the task is active.
-  if (bot && task.status !== "done") {
+  if (bot && task.status !== 'done') {
     const { says } = bot;
     const name = bot.bot && says.startsWith(`${bot.bot} `) ? bot.bot : null;
     const state =
-      bot.state === "stuck" ? "failed" : bot.yours ? "yours" : "busy";
+      bot.state === 'stuck' ? 'failed' : bot.yours ? 'yours' : 'busy';
     return (
       <button
         type="button"
@@ -339,11 +339,11 @@ function Row({
   const go = useStore((s) => s.go);
   const w = row.item;
   const label = `${w.type} ${w.id} ${w.title}`;
-  const site = onTracker({ provider: github ? "github" : undefined });
+  const site = onTracker({ provider: github ? 'github' : undefined });
   const { starting, start } = useStartTask(repoId, w, chooseRepo);
   // The row opens the work item in Azure DevOps; the title is the same link for keyboard users.
   const openInAdo = () =>
-    void tryInvoke(() => api().invoke("shell:openExternal", w.url), notify);
+    void tryInvoke(() => api().invoke('shell:openExternal', w.url), notify);
   const why = reading ? READING_REPOS : NO_REPO;
   // With several repositories New task asks, and says it there.
   const here = chooseRepo ? null : choice;
@@ -363,7 +363,7 @@ function Row({
         void start();
       }}
     >
-      {starting ? "Starting" : startLabel(here)}
+      {starting ? 'Starting' : startLabel(here)}
     </button>
   );
   return (
@@ -379,7 +379,7 @@ function Row({
             type="button"
             className="ibtn sprint-toggle"
             aria-expanded={!collapsed}
-            aria-label={`${collapsed ? "Expand" : "Collapse"} ${w.type} ${w.id}`}
+            aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${w.type} ${w.id}`}
             onClick={(e) => {
               e.stopPropagation();
               onToggle();
@@ -401,7 +401,7 @@ function Row({
       >
         <WorkItemTypeIcon type={w.type} connectionId={connectionId} />
         <span className="grid-id">
-          {github ? `${w.project ?? ""}#${w.id}` : w.id}
+          {github ? `${w.project ?? ''}#${w.id}` : w.id}
         </span>
         <button
           type="button"
@@ -420,11 +420,11 @@ function Row({
         <StateDot state={w.state} type={w.type} connectionId={connectionId} />
       </span>
       <span role="cell" className="grid-muted sprint-assigned">
-        {w.assignedTo ?? ""}
+        {w.assignedTo ?? ''}
       </span>
       {columns.remaining && (
         <span role="cell" className="sprint-num">
-          {w.remainingWork ?? ""}
+          {w.remainingWork ?? ''}
         </span>
       )}
       {columns.time && (
@@ -508,7 +508,7 @@ function SprintGrid({
   const connections = useStore((s) => s.connections);
   const linked = reposForConnection(repos, connectionId);
   const repoId = startRepoFor(repos, connections, connectionId)?.id ?? null;
-  const github = provider === "github";
+  const github = provider === 'github';
   // GitHub has no estimates: Remaining work only shows when an item has one.
   const columns: Columns = {
     remaining:
@@ -550,14 +550,14 @@ function SprintGrid({
         role="table"
         aria-label={label}
         className={[
-          "grid sprint-grid",
-          !columns.remaining && "no-remaining",
-          !columns.time && "no-time",
-          saysMore && "has-bots",
-          !saysMore && choice?.moved && linked.length === 1 && "says-agent",
+          'grid sprint-grid',
+          !columns.remaining && 'no-remaining',
+          !columns.time && 'no-time',
+          saysMore && 'has-bots',
+          !saysMore && choice?.moved && linked.length === 1 && 'says-agent',
         ]
           .filter(Boolean)
-          .join(" ")}
+          .join(' ')}
       >
         <div role="row" className="grid-head">
           <span role="columnheader" aria-label="Expand" />
@@ -626,15 +626,15 @@ function Backlog({
 }) {
   const go = useStore((s) => s.go);
   const text = filter.query.trim();
-  const everything = text !== "" && (
+  const everything = text !== '' && (
     <>
-      {" "}
+      {' '}
       <button
         type="button"
         className="link"
         onClick={() =>
           go({
-            kind: "new-task",
+            kind: 'new-task',
             connectionId: grid.connectionId,
             search: text,
           })
@@ -648,7 +648,7 @@ function Backlog({
     <div className="empty">
       {filter.states.length || filter.assignees.length ? (
         <>
-          No work items match the filters.{" "}
+          No work items match the filters.{' '}
           <button type="button" className="link" onClick={onClear}>
             Clear filters
           </button>
@@ -676,14 +676,14 @@ function byTeam(
     const team = i.team?.name ?? null;
     groups.set(team, [...(groups.get(team) ?? []), i]);
   }
-  return [...groups].sort(([a], [b]) => (a ?? "").localeCompare(b ?? ""));
+  return [...groups].sort(([a], [b]) => (a ?? '').localeCompare(b ?? ''));
 }
 
 const iterationOption = (i: SprintIteration) => {
   const name = i.team ? `${i.team.name}: ${i.name}` : i.name;
   return (
     <option key={iterationKey(i)} value={iterationKey(i)}>
-      {i.timeframe === "current" ? `${name} (current)` : name}
+      {i.timeframe === 'current' ? `${name} (current)` : name}
     </option>
   );
 };
@@ -692,7 +692,7 @@ function SprintPage({ connection }: { connection: Connection }) {
   // A GitHub project whose board has no iteration field has no sprints: its open issues.
   const issues = !hasSprints(connection);
   const setSprint = useStore((s) => s.setSprint);
-  const [load, setLoad] = useState<Load>({ status: "loading" });
+  const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [busy, setBusy] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   /** Remembered per connection, like the picked sprint. */
@@ -715,7 +715,7 @@ function SprintPage({ connection }: { connection: Connection }) {
   const loadTime = useCallback(async () => {
     lastTime.current = Date.now();
     try {
-      setLocal(await api().invoke("time:sprint", connection.id));
+      setLocal(await api().invoke('time:sprint', connection.id));
     } catch {
       // The column falls back to Azure DevOps figures.
     }
@@ -724,7 +724,7 @@ function SprintPage({ connection }: { connection: Connection }) {
   useEffect(() => {
     // The open-issue list shows no time column.
     if (issues) return;
-    const off = api().on("time:changed", () => {
+    const off = api().on('time:changed', () => {
       if (timeTimer.current) return;
       const wait = Math.max(
         0,
@@ -748,14 +748,14 @@ function SprintPage({ connection }: { connection: Connection }) {
     setBusy(true);
     try {
       if (issues) {
-        const open = await api().invoke("workItems:search", connection.id, {
-          scope: "open",
-          text: "",
-          screen: "issues",
+        const open = await api().invoke('workItems:search', connection.id, {
+          scope: 'open',
+          text: '',
+          screen: 'issues',
         });
         if (mine !== seq.current) return;
         setLoad({
-          status: "ok",
+          status: 'ok',
           iteration: null,
           rows: asRows(open),
           mine: [],
@@ -764,7 +764,7 @@ function SprintPage({ connection }: { connection: Connection }) {
       }
       const [sprint] = await Promise.all([
         api().invoke(
-          "workItems:sprint",
+          'workItems:sprint',
           connection.id,
           selected?.id,
           selected?.team,
@@ -782,15 +782,15 @@ function SprintPage({ connection }: { connection: Connection }) {
       const assigned = sprint.iteration
         ? []
         : asRows(
-            await api().invoke("workItems:search", connection.id, {
-              scope: "mine",
-              text: "",
-              screen: "sprint",
+            await api().invoke('workItems:search', connection.id, {
+              scope: 'mine',
+              text: '',
+              screen: 'sprint',
             }),
           );
       if (mine !== seq.current) return;
       setLoad({
-        status: "ok",
+        status: 'ok',
         iteration: sprint.iteration,
         rows: sprint.rows,
         mine: assigned,
@@ -799,7 +799,7 @@ function SprintPage({ connection }: { connection: Connection }) {
     } catch (e) {
       if (mine !== seq.current) return;
       setLoad({
-        status: "error",
+        status: 'error',
         message: errorMessage(e),
       });
     } finally {
@@ -811,7 +811,7 @@ function SprintPage({ connection }: { connection: Connection }) {
     if (issues) return;
     let live = true;
     api()
-      .invoke("workItems:iterations", connection.id)
+      .invoke('workItems:iterations', connection.id)
       .then((list) => {
         if (live) setIterations(list);
       })
@@ -828,14 +828,14 @@ function SprintPage({ connection }: { connection: Connection }) {
     const onFocus = () => {
       if (Date.now() - lastLoad.current >= FOCUS_REFRESH_MS) void refresh();
     };
-    window.addEventListener("focus", onFocus);
+    window.addEventListener('focus', onFocus);
     return () => {
-      window.removeEventListener("focus", onFocus);
+      window.removeEventListener('focus', onFocus);
       seq.current++;
     };
   }, [refresh]);
 
-  const rows = load.status === "ok" ? load.rows : [];
+  const rows = load.status === 'ok' ? load.rows : [];
   const filtering = isFiltering(filter);
   const narrow = (part: Partial<SprintFilter>) =>
     setFilter((f) => ({ ...f, ...part }));
@@ -851,7 +851,7 @@ function SprintPage({ connection }: { connection: Connection }) {
     else next.add(id);
     setCollapsed(next);
   };
-  const iteration = load.status === "ok" ? load.iteration : null;
+  const iteration = load.status === 'ok' ? load.iteration : null;
   const dates =
     iteration && sprintDates(iteration.startDate, iteration.finishDate);
   const picked = selected
@@ -864,19 +864,19 @@ function SprintPage({ connection }: { connection: Connection }) {
         const same = iterations.filter((i) => i.id === iteration?.id);
         return same.length === 1 ? same[0] : undefined;
       })();
-  const pickedKey = picked ? iterationKey(picked) : "";
+  const pickedKey = picked ? iterationKey(picked) : '';
   /** Between sprints the page lists my own work, so there is no one else to filter on. */
-  const onlyMine = load.status === "ok" && !issues && !iteration;
-  const listed = load.status === "ok" && onlyMine ? load.mine : rows;
+  const onlyMine = load.status === 'ok' && !issues && !iteration;
+  const listed = load.status === 'ok' && onlyMine ? load.mine : rows;
 
   return (
     <div className="page page-sprint">
       <PageHeader
         title={
           issues
-            ? "Issues"
+            ? 'Issues'
             : (iteration?.name ??
-              (load.status === "ok" ? "No current sprint" : "Sprint"))
+              (load.status === 'ok' ? 'No current sprint' : 'Sprint'))
         }
         after={dates && <span className="muted">{dates}</span>}
         inline
@@ -900,7 +900,7 @@ function SprintPage({ connection }: { connection: Connection }) {
               >
                 {!pickedKey && (
                   <option value="">
-                    {iteration ? iteration.name : "No current sprint"}
+                    {iteration ? iteration.name : 'No current sprint'}
                   </option>
                 )}
                 {byTeam(iterations).map(([team, list]) =>
@@ -932,7 +932,7 @@ function SprintPage({ connection }: { connection: Connection }) {
                 label="Filter by assignee"
                 text="Assigned to"
                 options={[
-                  { value: UNASSIGNED, label: "Unassigned" },
+                  { value: UNASSIGNED, label: 'Unassigned' },
                   ...boxes(
                     listed.flatMap((r) => r.item.assignedTo || []),
                     filter.assignees.filter((a) => a !== UNASSIGNED),
@@ -952,7 +952,7 @@ function SprintPage({ connection }: { connection: Connection }) {
                 value={filter.query}
                 onChange={(e) => narrow({ query: e.target.value })}
                 onKeyDown={(e) => {
-                  if (e.key === "Escape") narrow({ query: "" });
+                  if (e.key === 'Escape') narrow({ query: '' });
                 }}
               />
             </label>
@@ -978,31 +978,31 @@ function SprintPage({ connection }: { connection: Connection }) {
                 ) : (
                   <ArrowCollapseAll16Regular aria-hidden="true" />
                 )}
-                {allCollapsed ? "Expand all" : "Collapse all"}
+                {allCollapsed ? 'Expand all' : 'Collapse all'}
               </button>
             )}
           </>
         }
       />
       <div className="sprint-body" aria-busy={busy}>
-        {load.status === "loading" && (
+        {load.status === 'loading' && (
           <Loading
-            text={issues ? "Reading the issues…" : "Reading the sprint…"}
+            text={issues ? 'Reading the issues…' : 'Reading the sprint…'}
           />
         )}
-        {load.status === "error" && (
+        {load.status === 'error' && (
           <Failed
             what={
               issues
-                ? "The issues could not be read."
-                : "The sprint could not be read."
+                ? 'The issues could not be read.'
+                : 'The sprint could not be read.'
             }
             note={load.message}
             onRetry={() => void refresh()}
             busy={busy}
           />
         )}
-        {load.status === "ok" && load.iteration && (
+        {load.status === 'ok' && load.iteration && (
           <>
             {rows.length === 0 ? (
               <div className="empty">No work items in this sprint.</div>
@@ -1022,7 +1022,7 @@ function SprintPage({ connection }: { connection: Connection }) {
             )}
           </>
         )}
-        {load.status === "ok" && issues && (
+        {load.status === 'ok' && issues && (
           <>
             <NoBoard
               connectionId={connection.id}
@@ -1047,7 +1047,7 @@ function SprintPage({ connection }: { connection: Connection }) {
             )}
           </>
         )}
-        {load.status === "ok" && !issues && !load.iteration && (
+        {load.status === 'ok' && !issues && !load.iteration && (
           <>
             <div className="sprint-note">
               <p>This project has no current sprint.</p>
@@ -1091,7 +1091,7 @@ export function SprintScreen() {
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => go({ kind: "settings" })}
+            onClick={() => go({ kind: 'settings' })}
           >
             Open Settings
           </button>

@@ -1,7 +1,7 @@
-import type { AdoClient } from "../../services/AdoClient";
-import type { ItemsPart } from "../Tracker";
-import { toItemDetails } from "./details";
-import { toCategory } from "./states";
+import type { AdoClient } from '../../services/AdoClient';
+import type { ItemsPart } from '../Tracker';
+import { toItemDetails } from './details';
+import { toCategory } from './states';
 
 /** The items part for Azure DevOps. The place of an item is its project. */
 export function azureItems(
@@ -14,7 +14,7 @@ export function azureItems(
     search: ({ place, scope, ...rest }) =>
       client.searchWorkItems({
         project: place,
-        scope: scope === "open" ? "mine" : scope,
+        scope: scope === 'open' ? 'mine' : scope,
         ...rest,
       }),
     byNumber: async (place, n) =>
@@ -26,7 +26,7 @@ export function azureItems(
           );
           return {
             ...item,
-            closed: category === "done" || category === "removed",
+            closed: category === 'done' || category === 'removed',
           };
         }),
       ),
@@ -60,7 +60,7 @@ export function azureItems(
     addComment: (key, markdown) =>
       client.addComment(key.place, key.id, markdown),
     link: (key) =>
-      `${organizationUrl.replace(/\/+$/, "")}/${encodeURIComponent(key.place)}/_workitems/edit/${key.id}`,
+      `${organizationUrl.replace(/\/+$/, '')}/${encodeURIComponent(key.place)}/_workitems/edit/${key.id}`,
     // Work item ids are the organization's: no repository to name.
     forBot: (place, id) => client.workItemForBot(place, id),
     recent: (...a) => client.recentWorkItems(...a),

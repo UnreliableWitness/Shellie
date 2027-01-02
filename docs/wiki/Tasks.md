@@ -10,7 +10,7 @@ Press **Start** on a work item on [Sprint](Sprint), on **My work** or on the pro
 
 1. Press **New task**, or press Ctrl+Shift+N on Windows or Cmd+Shift+N on macOS.
 2. Choose what to start from:
-   - **Work item**: search by title or paste a number.
+   - **Work item**: search by title or paste a number. The list starts with the current sprint. **Everything open** also finds what is on no sprint and what nobody has, the 50 that changed last first. A number finds its item wherever it is. On GitHub the list is **Open issues**, with or without a place on the board.
    - **Enter by hand**: type the id, type and title. Not for GitHub projects.
    - **Blank**: a task with a name and no work item.
 3. Check the details on the right.

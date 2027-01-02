@@ -1,59 +1,59 @@
-import { openModels } from "../../shared/agentRoles";
-import type { AgentModels, TaskStep } from "../../shared/taskOrder";
-import { StartsOn } from "../components/budget/StartsOn";
-import { useRoomToday } from "../hooks/useRoomToday";
-import { type AgentMoved, agentsFor } from "../../shared/roomToday";
-import { askRoom, tellStart } from "../startTask";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { projectBrainOf } from "../../shared/brain";
-import { defaultEditorPrefs, type EditorPrefs } from "../../shared/editors";
-import { renderBranch, taskSlug } from "../../shared/naming";
+import { openModels } from '../../shared/agentRoles';
+import type { AgentModels, TaskStep } from '../../shared/taskOrder';
+import { StartsOn } from '../components/budget/StartsOn';
+import { useRoomToday } from '../hooks/useRoomToday';
+import { type AgentMoved, agentsFor } from '../../shared/roomToday';
+import { askRoom, tellStart } from '../startTask';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { projectBrainOf } from '../../shared/brain';
+import { defaultEditorPrefs, type EditorPrefs } from '../../shared/editors';
+import { renderBranch, taskSlug } from '../../shared/naming';
 import {
   buildSetupSummary,
   setupAgents,
   setupTabLabels,
-} from "../../shared/setupSummary";
-import { proposedRepository } from "../../shared/proposedRepository";
+} from '../../shared/setupSummary';
+import { proposedRepository } from '../../shared/proposedRepository';
 import {
   defaultTerminals,
   type DefaultTerminals,
   setupTabsFrom,
   type SetupTabs,
-} from "../../shared/terminals";
-import { AGENT_IDS, AGENTS } from "../../shared/agents";
+} from '../../shared/terminals';
+import { AGENT_IDS, AGENTS } from '../../shared/agents';
 import type {
   CopyEntry,
   CreateTaskInput,
   ShellieConfig,
   WorkItemRef,
   WorkItemType,
-} from "../../shared/types";
+} from '../../shared/types';
 import {
   ENVIRONMENT_LABEL,
   ENVIRONMENTS,
   type Environment,
   type GivenTo,
   isGuarded,
-} from "../../shared/secrets";
-import { api, tryInvoke } from "../api";
-import { EnvironmentConfirm } from "../components/secrets/EnvironmentMenu";
-import { TaskSummaryCard } from "../components/TaskSummaryCard";
-import { PageHeader, Pivots, WorkItemTypeIcon } from "../components/ui";
-import { WorkItemPicker } from "../components/WorkItemPicker";
-import { useActiveBrains } from "../hooks/useBrains";
-import { useEscape } from "../hooks/useEscape";
-import { startOf } from "../../shared/startSettings";
+} from '../../shared/secrets';
+import { api, tryInvoke } from '../api';
+import { EnvironmentConfirm } from '../components/secrets/EnvironmentMenu';
+import { TaskSummaryCard } from '../components/TaskSummaryCard';
+import { PageHeader, Pivots, WorkItemTypeIcon } from '../components/ui';
+import { WorkItemPicker } from '../components/WorkItemPicker';
+import { useActiveBrains } from '../hooks/useBrains';
+import { useEscape } from '../hooks/useEscape';
+import { startOf } from '../../shared/startSettings';
 import {
   NewTaskCommandsLine,
   NewTaskComputerLine,
-} from "../components/brain/project/NewTaskComputerLine";
-import { useProjectRead } from "../components/brain/project/useProjectRead";
-import { startRepoFor } from "../startTask";
-import { activeConnection, type NewTaskDream, useStore } from "../store";
-import { useTypeMeta } from "../workItemTypes";
+} from '../components/brain/project/NewTaskComputerLine';
+import { useProjectRead } from '../components/brain/project/useProjectRead';
+import { startRepoFor } from '../startTask';
+import { activeConnection, type NewTaskDream, useStore } from '../store';
+import { useTypeMeta } from '../workItemTypes';
 
-type Mode = "pick" | "typed" | "blank";
-const TYPES: WorkItemType[] = ["Issue", "User Story", "Bug", "Task", "Epic"];
+type Mode = 'pick' | 'typed' | 'blank';
+const TYPES: WorkItemType[] = ['Issue', 'User Story', 'Bug', 'Task', 'Epic'];
 
 /**
  * Where a repository's setup comes from: this computer's own setting, its page in the project, its `.shellie.yml`, or
@@ -68,29 +68,29 @@ const setupSourceOf = (
     pageUnread?: true;
   } | null,
 ): string => {
-  if (!c) return "the repository";
+  if (!c) return 'the repository';
   // Settings › Repository says "From this computer" for it.
-  if (c.sources?.setup === "override") return "this computer";
-  if (c.pageUnread) return "the project";
+  if (c.sources?.setup === 'override') return 'this computer';
+  if (c.pageUnread) return 'the project';
   if (c.page) {
     const defaults = c.page.defaults.setup ?? [];
     const isDefault =
-      c.page.waits.includes("setup") &&
+      c.page.waits.includes('setup') &&
       c.config.setup.length === defaults.length &&
       c.config.setup.every((x, i) => x === defaults[i]);
-    return isDefault ? "Shellie's defaults" : "the project";
+    return isDefault ? "Shellie's defaults" : 'the project';
   }
-  return c.config.found ? ".shellie.yml" : "Shellie's defaults";
+  return c.config.found ? '.shellie.yml' : "Shellie's defaults";
 };
 
 /** The tabs New task offers, in the order it lists them. */
 const TAB_CHOICES: { flag: keyof SetupTabs; text: string }[] = [
   {
-    flag: "startClaude",
-    text: "Open Claude Code with the task loaded (it waits for you)",
+    flag: 'startClaude',
+    text: 'Open Claude Code with the task loaded (it waits for you)',
   },
-  { flag: "openShell", text: "Open a shell tab" },
-  ...AGENT_IDS.filter((id) => id !== "claude").map((id) => ({
+  { flag: 'openShell', text: 'Open a shell tab' },
+  ...AGENT_IDS.filter((id) => id !== 'claude').map((id) => ({
     flag: AGENTS[id].setupFlag,
     text: AGENTS[id].briefed
       ? `Start ${AGENTS[id].tab} with the task`
@@ -141,25 +141,25 @@ export function NewTaskScreen({
         ? startRepoFor(repos, connections, projectId, tasks)?.id
         : null) ??
       candidates[0]?.id ??
-      "",
+      '',
   );
-  const noRepo = repoId === "";
+  const noRepo = repoId === '';
   const connectionOf = (rid: string) => {
     const cid = repos.find((x) => x.id === rid)?.connectionId;
     return cid ? (connections.find((c) => c.id === cid) ?? null) : null;
   };
   // No repository yet belongs to the project New task is for: its work items can still be picked.
   const connectionFor = (rid: string) =>
-    rid === ""
+    rid === ''
       ? (connections.find((c) => c.id === projectId) ?? null)
       : connectionOf(rid);
   // A dream's task needs no work item: it starts as Blank, with its name (one can still be picked).
   const [rawMode, setMode] = useState<Mode>(() =>
     dream
-      ? "blank"
+      ? 'blank'
       : connectionOf(repoId) || initial.search !== undefined
-        ? "pick"
-        : "typed",
+        ? 'pick'
+        : 'typed',
   );
   const modeChosen = useRef(dream !== null || initial.search !== undefined);
   // The person chose the repository in the select: a picked item no longer moves it.
@@ -175,18 +175,18 @@ export function NewTaskScreen({
   pickedRef.current = picked;
   // The picked item's state and assignee as the list showed them; unknown for an item given at the start.
   const [pickedNow, setPickedNow] =
-    useState<CreateTaskInput["workItemNow"]>(null);
+    useState<CreateTaskInput['workItemNow']>(null);
   useEscape(back);
   const [config, setConfig] = useState<{
     config: ShellieConfig;
     fileError: string | null;
     pageUnread?: true;
   } | null>(null);
-  const [id, setId] = useState("");
-  const [type, setType] = useState<WorkItemType>("User Story");
-  const [title, setTitle] = useState("");
-  const [name, setName] = useState(dream?.name ?? "");
-  const [baseRef, setBaseRef] = useState("");
+  const [id, setId] = useState('');
+  const [type, setType] = useState<WorkItemType>('User Story');
+  const [title, setTitle] = useState('');
+  const [name, setName] = useState(dream?.name ?? '');
+  const [baseRef, setBaseRef] = useState('');
   // A hand-typed branch; null follows the repo's template.
   const [editedBranch, setEditedBranch] = useState<string | null>(null);
   const [copy, setCopy] = useState(true);
@@ -232,7 +232,7 @@ export function NewTaskScreen({
     ...(Object.keys(models).length > 0 ? { agentModels: models } : {}),
   };
   // The repo's default once it loads; UAT and Production ask before the task is created.
-  const [environment, setEnvironment] = useState<Environment>("development");
+  const [environment, setEnvironment] = useState<Environment>('development');
   const [asking, setAsking] = useState(false);
   const [askKeys, setAskKeys] = useState<string[] | null>(null);
   /** The tabs the confirm names: only those a stored value for the environment goes into. */
@@ -245,7 +245,7 @@ export function NewTaskScreen({
   const [copyStates, setCopyStates] = useState<CopyEntry[] | undefined>();
   useEffect(() => {
     let live = true;
-    void tryInvoke(() => api().invoke("settings:get"), notify).then((s) => {
+    void tryInvoke(() => api().invoke('settings:get'), notify).then((s) => {
       if (!live || !s) return;
       setProductionMinutes(s.secrets.productionMinutes);
       setEditorPrefs(s.editor);
@@ -265,16 +265,16 @@ export function NewTaskScreen({
   const connection = connectionFor(repoId);
   const connectionId = connection?.id ?? null;
   // A GitHub issue must be picked, so the task knows its repository: no typed mode.
-  const github = connection?.provider === "github";
+  const github = connection?.provider === 'github';
   // A task without a repo has a name (Blank) or a picked work item of its project, never a typed one.
   const mode: Mode = noRepo
-    ? rawMode === "pick" && connection
-      ? "pick"
-      : "blank"
-    : rawMode === "pick" && !connection
-      ? "typed"
-      : rawMode === "typed" && github
-        ? "pick"
+    ? rawMode === 'pick' && connection
+      ? 'pick'
+      : 'blank'
+    : rawMode === 'pick' && !connection
+      ? 'typed'
+      : rawMode === 'typed' && github
+        ? 'pick'
         : rawMode;
 
   // The roles of the connection's repositories (the brain's pages), for the repository a picked item proposes.
@@ -286,7 +286,7 @@ export function NewTaskScreen({
     setRoles(new Map());
     if (!connectionId) return;
     void api()
-      .invoke("project:repositories", connectionId)
+      .invoke('project:repositories', connectionId)
       .then((rows) => {
         if (live) setRoles(new Map(rows.map((r) => [r.repoId, r.role])));
       })
@@ -307,16 +307,16 @@ export function NewTaskScreen({
     if (connectionChanged) setPicked(null);
     // No repository yet keeps a picked item; without one it starts as Blank.
     const pick: Mode =
-      repoId === "" && (connectionChanged || !pickedRef.current)
-        ? "blank"
-        : "pick";
+      repoId === '' && (connectionChanged || !pickedRef.current)
+        ? 'blank'
+        : 'pick';
     setMode((m) =>
       connectionId
         ? repoChanged || !modeChosen.current
           ? pick
           : m
-        : m === "pick"
-          ? "typed"
+        : m === 'pick'
+          ? 'typed'
           : m,
     );
   }, [repoId, connectionId]);
@@ -329,20 +329,20 @@ export function NewTaskScreen({
     let live = true;
     setConfig(null);
     setCopyStates(undefined);
-    setBaseRef("");
+    setBaseRef('');
     setCopy(true);
     setCommands({});
     setEditedBranch(null);
-    setEnvironment("development");
+    setEnvironment('development');
     setAsking(false);
     void tryInvoke(
-      () => api().invoke("secrets:repoDefault", repoId),
+      () => api().invoke('secrets:repoDefault', repoId),
       notify,
     ).then((env) => {
-      if (live && env) setEnvironment(isGuarded(env) ? "development" : env);
+      if (live && env) setEnvironment(isGuarded(env) ? 'development' : env);
     });
     void tryInvoke(
-      () => api().invoke("repos:copyEntries", repoId),
+      () => api().invoke('repos:copyEntries', repoId),
       notify,
     ).then((result) => {
       if (live && result) setCopyStates(result.entries);
@@ -368,7 +368,7 @@ export function NewTaskScreen({
     async () => ({
       repoId,
       result: repoId
-        ? await tryInvoke(() => api().invoke("repos:config", repoId), notify)
+        ? await tryInvoke(() => api().invoke('repos:config', repoId), notify)
         : undefined,
     }),
     { brainId: repoBrain?.id ?? null, hidden: !repoId },
@@ -398,9 +398,9 @@ export function NewTaskScreen({
 
   const workItem: WorkItemRef | null = useMemo(
     () =>
-      mode === "pick"
+      mode === 'pick'
         ? picked
-        : mode === "typed" && (id.trim() || title.trim())
+        : mode === 'typed' && (id.trim() || title.trim())
           ? {
               id: id.trim(),
               type,
@@ -412,32 +412,32 @@ export function NewTaskScreen({
     [mode, picked, id, type, title],
   );
   const label =
-    mode === "blank"
+    mode === 'blank'
       ? name
-      : (workItem?.title ?? (mode === "typed" ? title : ""));
-  const template = config?.config.branch ?? "{type}/{id}-{slug}";
+      : (workItem?.title ?? (mode === 'typed' ? title : ''));
+  const template = config?.config.branch ?? '{type}/{id}-{slug}';
 
   const branch =
     dream?.branch ??
     editedBranch ??
     (label.trim() || workItem?.id
       ? renderBranch(template, { workItem, name })
-      : "");
+      : '');
 
   const slug =
     label.trim() || workItem?.id
       ? taskSlug(workItem && workItem.id ? workItem : null, label)
-      : "...";
+      : '...';
   // Where main will make the task (a project's task folder, else beside the repository). Its last answer stays while
   // the next is on its way; nothing is shown before the first, or after the repository changed.
   const [placed, setPlaced] = useState<string | null>(null);
-  const previewSlug = slug === "..." ? null : slug;
+  const previewSlug = slug === '...' ? null : slug;
   useEffect(() => setPlaced(null), [repoId]);
   useEffect(() => {
     let live = true;
     if (!repoId || !previewSlug) return;
     void api()
-      .invoke("tasks:folderPreview", repoId, null, previewSlug)
+      .invoke('tasks:folderPreview', repoId, null, previewSlug)
       .then((p) => {
         if (live) setPlaced(p || null);
       })
@@ -447,7 +447,7 @@ export function NewTaskScreen({
       live = false;
     };
   }, [repoId, previewSlug]);
-  const folder = placed ?? "";
+  const folder = placed ?? '';
   const baseOptions = config
     ? [`origin/${config.config.base}`, config.config.base]
     : [];
@@ -459,7 +459,7 @@ export function NewTaskScreen({
   const chosenCommands = (config?.config.setup ?? []).filter(
     (c) => commands[c],
   );
-  const summaryWorkItem = mode === "blank" || !workItem?.id ? null : workItem;
+  const summaryWorkItem = mode === 'blank' || !workItem?.id ? null : workItem;
   // The brain main gives the task: the work item's project's, else the connection's (a blank task, #359).
   const brainProject = summaryWorkItem?.project ?? null;
   const [brainName, setBrainName] = useState<string | null>(null);
@@ -468,7 +468,7 @@ export function NewTaskScreen({
     setBrainName(null);
     if (!connectionId) return;
     void tryInvoke(
-      () => api().invoke("brain:forNewTask", connectionId, brainProject),
+      () => api().invoke('brain:forNewTask', connectionId, brainProject),
       notify,
     ).then((name) => {
       if (live) setBrainName(name ?? null);
@@ -487,10 +487,10 @@ export function NewTaskScreen({
           config: config.config,
           copy,
           commands: chosenCommands,
-          tabs: setupTabLabels(tabs, "Shell"),
+          tabs: setupTabLabels(tabs, 'Shell'),
           agents: setupAgents(tabs),
           workItem: summaryWorkItem,
-          current: mode === "pick" ? pickedNow : null,
+          current: mode === 'pick' ? pickedNow : null,
           ...startOf(repo, connectionOf(repo.id)),
           types: typeMeta ? [typeMeta] : null,
           editor: editorPrefs,
@@ -501,38 +501,38 @@ export function NewTaskScreen({
   /** Why Create is off, in the order the form is filled in; null when it can be pressed (or a create is running). */
   const whyNot: string | null = (() => {
     const missing =
-      mode === "pick"
+      mode === 'pick'
         ? picked
           ? null
-          : "Pick a work item"
-        : mode === "typed"
+          : 'Pick a work item'
+        : mode === 'typed'
           ? id.trim() && title.trim()
             ? null
             : id.trim()
-              ? "Enter the title"
+              ? 'Enter the title'
               : title.trim()
-                ? "Enter the work item id"
-                : "Enter the id and the title"
+                ? 'Enter the work item id'
+                : 'Enter the id and the title'
           : name.trim()
             ? null
-            : "Give the task a name";
+            : 'Give the task a name';
     if (noRepo) return missing;
-    if (!repo) return "Pick a repo";
+    if (!repo) return 'Pick a repo';
     if (config && config.fileError !== null)
       return config.pageUnread
         ? "The project's settings cannot be read"
-        : "Fix .shellie.yml first";
+        : 'Fix .shellie.yml first';
     if (missing) return missing;
     if (!config) return "Reading the repo's settings";
-    if (!baseRef) return "Pick a branch to start from";
-    if (!branch) return "Give the branch a name";
+    if (!baseRef) return 'Pick a branch to start from';
+    if (!branch) return 'Give the branch a name';
     return null;
   })();
 
   /** The tabs setup opens that can hold secrets, as the confirm names them. */
   const setupTabs = [
-    ...((config?.config.setup ?? []).some((c) => commands[c]) ? ["Setup"] : []),
-    ...(tabs.openShell ? ["your shell"] : []),
+    ...((config?.config.setup ?? []).some((c) => commands[c]) ? ['Setup'] : []),
+    ...(tabs.openShell ? ['your shell'] : []),
   ];
 
   /** Creates the task and opens its Setup page. */
@@ -545,7 +545,7 @@ export function NewTaskScreen({
         : null;
     const task = await tryInvoke(
       () =>
-        api().invoke("tasks:create", {
+        api().invoke('tasks:create', {
           ...input,
           ...(late ? { agentModels: withOwn(late.models) } : {}),
           ...(late?.moved
@@ -562,7 +562,7 @@ export function NewTaskScreen({
     if (task) {
       if (late) tellStart(late, notify);
       select(task.id);
-      go({ kind: "setup", taskId: task.id });
+      go({ kind: 'setup', taskId: task.id });
     }
   };
 
@@ -572,16 +572,16 @@ export function NewTaskScreen({
       return submit({
         repoId: null,
         connectionId: connection?.id ?? active?.id ?? null,
-        baseRef: "",
-        name: mode === "blank" ? name : "",
-        workItem: mode === "pick" && picked ? picked : null,
-        branch: "",
+        baseRef: '',
+        name: mode === 'blank' ? name : '',
+        workItem: mode === 'pick' && picked ? picked : null,
+        branch: '',
         copy: false,
         commands: [],
         ...tabs,
         ...agentMoved,
       });
-    if (!repo) return notify("error", "Add a repository in Settings first");
+    if (!repo) return notify('error', 'Add a repository in Settings first');
     if (isGuarded(environment) && !confirmed) {
       setAsking(true);
       setAskKeys(null);
@@ -589,10 +589,10 @@ export function NewTaskScreen({
       const env = environment;
       // Only names that reach a tab setup opens, as the task bar's confirm lists them.
       const given = new Set<GivenTo>([
-        ...(setupTabs.includes("Setup") ? (["setup"] as const) : []),
-        ...(tabs.openShell ? (["shell"] as const) : []),
+        ...(setupTabs.includes('Setup') ? (['setup'] as const) : []),
+        ...(tabs.openShell ? (['shell'] as const) : []),
       ]);
-      void tryInvoke(() => api().invoke("secrets:list", repo.id), notify).then(
+      void tryInvoke(() => api().invoke('secrets:list', repo.id), notify).then(
         (list) => {
           if (!list) return;
           const reaching = list.filter(
@@ -601,8 +601,8 @@ export function NewTaskScreen({
           const gets = (g: GivenTo) =>
             reaching.some((v) => v.givenTo.includes(g));
           setAskTabs([
-            ...(given.has("setup") && gets("setup") ? ["Setup"] : []),
-            ...(given.has("shell") && gets("shell") ? ["your shell"] : []),
+            ...(given.has('setup') && gets('setup') ? ['Setup'] : []),
+            ...(given.has('shell') && gets('shell') ? ['your shell'] : []),
           ]);
           setAskKeys([...new Set(reaching.map((v) => v.name))]);
         },
@@ -613,10 +613,10 @@ export function NewTaskScreen({
     return submit({
       repoId: repo.id,
       baseRef,
-      name: mode === "blank" ? name : "",
+      name: mode === 'blank' ? name : '',
       workItem:
-        mode === "blank" ? null : workItem && workItem.id ? workItem : null,
-      ...(mode === "pick" && pickedNow ? { workItemNow: pickedNow } : {}),
+        mode === 'blank' ? null : workItem && workItem.id ? workItem : null,
+      ...(mode === 'pick' && pickedNow ? { workItemNow: pickedNow } : {}),
       branch,
       copy,
       commands: chosenCommands,
@@ -629,11 +629,11 @@ export function NewTaskScreen({
   };
 
   const pivots: { key: Mode; label: string }[] = [
-    ...(connection ? [{ key: "pick" as const, label: "Work item" }] : []),
+    ...(connection ? [{ key: 'pick' as const, label: 'Work item' }] : []),
     ...(noRepo || github
       ? []
-      : [{ key: "typed" as const, label: "Enter by hand" }]),
-    { key: "blank", label: "Blank" },
+      : [{ key: 'typed' as const, label: 'Enter by hand' }]),
+    { key: 'blank', label: 'Blank' },
   ];
 
   return (
@@ -652,9 +652,9 @@ export function NewTaskScreen({
       <div className="newtask">
         <section
           className="newtask-main"
-          aria-label={mode === "blank" ? "Task" : "Work item"}
+          aria-label={mode === 'blank' ? 'Task' : 'Work item'}
         >
-          {mode === "pick" && connection ? (
+          {mode === 'pick' && connection ? (
             <WorkItemPicker
               key={connection.id}
               connectionId={connection.id}
@@ -677,7 +677,7 @@ export function NewTaskScreen({
                   setRepoId(proposed);
               }}
             />
-          ) : mode === "typed" ? (
+          ) : mode === 'typed' ? (
             <div className="form-stack">
               <label>
                 Work item id
@@ -734,19 +734,19 @@ export function NewTaskScreen({
                 )}
                 {workItem?.id
                   ? `${workItem.type} ${workItem.id}`
-                  : mode === "blank"
-                    ? "Blank task"
-                    : mode === "pick"
-                      ? "Work item"
-                      : "Work item, entered by hand"}
+                  : mode === 'blank'
+                    ? 'Blank task'
+                    : mode === 'pick'
+                      ? 'Work item'
+                      : 'Work item, entered by hand'}
               </div>
               <div className="newtask-preview-title">
                 {label ||
-                  (mode === "blank"
-                    ? "New task"
-                    : mode === "pick"
-                      ? "Pick a work item"
-                      : "Enter its id and title")}
+                  (mode === 'blank'
+                    ? 'New task'
+                    : mode === 'pick'
+                      ? 'Pick a work item'
+                      : 'Enter its id and title')}
               </div>
             </div>
             <div className="form-grid">
@@ -859,9 +859,9 @@ export function NewTaskScreen({
                       checked={copy}
                       onChange={(e) => setCopy(e.target.checked)}
                     />
-                    Copy{" "}
+                    Copy{' '}
                     <span className="mono small">
-                      {config.config.copy.join(", ")}
+                      {config.config.copy.join(', ')}
                     </span>
                   </label>
                 )}
@@ -903,7 +903,7 @@ export function NewTaskScreen({
                     onChange={(e) => {
                       const on = e.target.checked;
                       setTabs((t) => ({ ...t, [flag]: on }));
-                      if (flag === "openShell") setOwnShell(true);
+                      if (flag === 'openShell') setOwnShell(true);
                       else
                         setOwn(
                           (o) =>
@@ -920,7 +920,7 @@ export function NewTaskScreen({
             </fieldset>
             {dream && (
               <p className="muted small">
-                This task uses the branch{" "}
+                This task uses the branch{' '}
                 <span className="mono">{dream.branch}</span> that the dream
                 left. If you leave now, Dreams keeps offering to make the task.
               </p>
@@ -929,8 +929,8 @@ export function NewTaskScreen({
           <div className="newtask-foot">
             {asking && isGuarded(environment) && (
               <EnvironmentConfirm
-                title={`Start ${(workItem?.id || label.trim() || "this task").trim()} on ${ENVIRONMENT_LABEL[environment]}?`}
-                env={environment as "uat" | "production"}
+                title={`Start ${(workItem?.id || label.trim() || 'this task').trim()} on ${ENVIRONMENT_LABEL[environment]}?`}
+                env={environment as 'uat' | 'production'}
                 tabs={askTabs}
                 keys={askKeys}
                 minutes={productionMinutes}
@@ -941,7 +941,7 @@ export function NewTaskScreen({
             )}
             <div className="newtask-foot-row">
               <span id="nt-create-why" className="muted small newtask-why">
-                {busy ? "" : whyNot}
+                {busy ? '' : whyNot}
               </span>
               <button type="button" className="btn" onClick={back}>
                 Cancel

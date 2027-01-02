@@ -1,18 +1,18 @@
-import type { BotItem, ItemPullRequest } from "../../../shared/botTracker";
-import type { ItemDetails, ItemKey } from "../../../shared/tracker";
-import { sameName } from "../../../shared/text";
-import type { SprintItem, WorkItemSummary } from "../../../shared/types";
-import type { GithubBoard } from "../../../shared/types";
-import type { ItemsPart } from "../Tracker";
-import { TrackerError } from "../TrackerError";
-import { BoardReader, type BoardIssue } from "./board";
-import type { GitHubClient } from "./GitHubClient";
-import { statusCategory } from "./states";
+import type { BotItem, ItemPullRequest } from '../../../shared/botTracker';
+import type { ItemDetails, ItemKey } from '../../../shared/tracker';
+import { sameName } from '../../../shared/text';
+import type { SprintItem, WorkItemSummary } from '../../../shared/types';
+import type { GithubBoard } from '../../../shared/types';
+import type { ItemsPart } from '../Tracker';
+import { TrackerError } from '../TrackerError';
+import { BoardReader, type BoardIssue } from './board';
+import type { GitHubClient } from './GitHubClient';
+import { statusCategory } from './states';
 
 /** What the GitHub provider knows of its connection. */
 export type GitHubScope = {
   owner: string;
-  ownerKind: "organization" | "user";
+  ownerKind: 'organization' | 'user';
   board: GithubBoard | null;
   /** Names of the repositories added to Shellie for this connection. */
   repos: () => Promise<string[]>;
@@ -38,11 +38,11 @@ type RestIssue = {
 };
 
 export const labelName = (l: { name?: string } | string): string =>
-  typeof l === "string" ? l : (l.name ?? "");
+  typeof l === 'string' ? l : (l.name ?? '');
 
 function typeOf(issueType: string | null, labels: string[]): string {
   if (issueType) return issueType;
-  return labels.some((l) => l.toLowerCase() === "bug") ? "Bug" : "Issue";
+  return labels.some((l) => l.toLowerCase() === 'bug') ? 'Bug' : 'Issue';
 }
 
 /** An issue as Shellie lists work items: its number as the id, its repository as the place. */
@@ -61,8 +61,8 @@ function summary(i: {
     type: typeOf(i.issueType, i.labels),
     title: i.title,
     state: i.state,
-    areaPath: "",
-    iterationPath: "",
+    areaPath: '',
+    iterationPath: '',
     assignedTo: i.assignees[0] ?? null,
     url: i.url,
     project: i.repo,
@@ -72,7 +72,7 @@ function summary(i: {
 
 /** The owner and name of the repository an issue is in, from its `repository_url`. */
 function repoOfIssue(i: RestIssue): { owner: string; name: string } | null {
-  const m = /\/repos\/([^/]+)\/([^/]+)$/.exec(i.repository_url ?? "");
+  const m = /\/repos\/([^/]+)\/([^/]+)$/.exec(i.repository_url ?? '');
   return m
     ? { owner: decodeURIComponent(m[1]), name: decodeURIComponent(m[2]) }
     : null;
@@ -83,7 +83,7 @@ function repoOfIssue(i: RestIssue): { owner: string; name: string } | null {
  * `updated_at` in milliseconds: every label, comment or edit moves it. Its state is Open or Closed (no board read).
  */
 function botItemOf(repo: string, i: RestIssue): BotItem | null {
-  const rev = Date.parse(i.updated_at ?? "");
+  const rev = Date.parse(i.updated_at ?? '');
   if (i.pull_request || !Number.isFinite(rev) || !i.created_at || !i.updated_at)
     return null;
   const labels = (i.labels ?? []).map(labelName).filter(Boolean);
@@ -94,12 +94,12 @@ function botItemOf(repo: string, i: RestIssue): BotItem | null {
     repo,
     type: typeOf(i.type?.name ?? null, labels),
     title: i.title,
-    state: i.state === "closed" ? "Closed" : "Open",
+    state: i.state === 'closed' ? 'Closed' : 'Open',
     tags: labels,
     createdDate: i.created_at,
     changedDate: i.updated_at,
     changedBy: null,
-    closedDate: i.state === "closed" ? (i.closed_at ?? null) : null,
+    closedDate: i.state === 'closed' ? (i.closed_at ?? null) : null,
   };
 }
 
@@ -119,7 +119,7 @@ export function searchTime(iso: string): string {
     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/.test(iso) ? iso : NaN,
   );
   if (Number.isNaN(at.getTime())) throw new Error(`Not a date: ${iso}`);
-  return at.toISOString().replace(/\.\d{3}Z$/, "Z");
+  return at.toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
 /** A label as a search qualifier's value: bare when it is a plain word, else quoted. A quote in it cannot be searched. */
@@ -137,11 +137,11 @@ export function labelTerm(name: string): string {
  */
 export async function searchBotItems(
   client: GitHubClient,
-  scope: Pick<GitHubScope, "owner" | "repos">,
+  scope: Pick<GitHubScope, 'owner' | 'repos'>,
   o: {
     terms: string[];
-    sort: "created" | "updated";
-    order: "asc" | "desc";
+    sort: 'created' | 'updated';
+    order: 'asc' | 'desc';
     /** What the merged list is ordered by: `sort`'s date unless said otherwise. */
     by?: (i: BotItem) => string;
     keep?: (i: BotItem) => boolean;
@@ -159,10 +159,10 @@ export async function searchBotItems(
   const found = await Promise.all(
     groups.map(async (group) => {
       const q = [
-        "is:issue",
+        'is:issue',
         ...o.terms,
         ...group.map((r) => `repo:${scope.owner}/${r}`),
-      ].join(" ");
+      ].join(' ');
       const out: BotItem[] = [];
       for (
         let page = 1;
@@ -171,7 +171,7 @@ export async function searchBotItems(
         page++
       ) {
         const res = await client.rest<{ items?: RestIssue[] }>(
-          "GET",
+          'GET',
           `/search/issues?q=${encodeURIComponent(q)}&sort=${o.sort}&order=${o.order}&per_page=${SEARCH_PAGE}&page=${page}`,
         );
         const items = res.items ?? [];
@@ -187,8 +187,8 @@ export async function searchBotItems(
   );
   const by =
     o.by ??
-    ((i: BotItem) => (o.sort === "created" ? i.createdDate : i.changedDate));
-  const sign = o.order === "asc" ? 1 : -1;
+    ((i: BotItem) => (o.sort === 'created' ? i.createdDate : i.changedDate));
+  const sign = o.order === 'asc' ? 1 : -1;
   return found
     .flat()
     .sort((a, b) => sign * (Date.parse(by(a)) - Date.parse(by(b))))
@@ -208,14 +208,14 @@ export async function readIssue(
   let issue: RestIssue;
   try {
     issue = await client.rest<RestIssue>(
-      "GET",
+      'GET',
       `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues/${id}`,
     );
   } catch (e) {
     // 410: the issue was deleted.
     if (
       e instanceof TrackerError &&
-      (e.kind === "not-found" || e.status === 410)
+      (e.kind === 'not-found' || e.status === 410)
     )
       return null;
     throw e;
@@ -246,7 +246,7 @@ const PULL_LINK_FIELDS = `__typename ... on PullRequest { number title body stat
 
 /** A board issue as a work item; its state is its Status, "Open" without one. */
 export const fromBoard = (b: BoardIssue): WorkItemSummary =>
-  summary({ ...b, state: b.status ?? "Open" });
+  summary({ ...b, state: b.status ?? 'Open' });
 
 /** The items part for GitHub. The place of an item is its repository's name. */
 export function githubItems(
@@ -276,7 +276,7 @@ export function githubItems(
       assignees: (i.assignees ?? []).map((a) => a.login),
       labels: (i.labels ?? []).map(labelName).filter(Boolean),
       issueType: i.type?.name ?? null,
-      state: status ?? (i.state === "closed" ? "Closed" : "Open"),
+      state: status ?? (i.state === 'closed' ? 'Closed' : 'Open'),
     });
 
   /** The board's Status of an open issue, null when it has none or the issue is not on the board. */
@@ -293,7 +293,7 @@ export function githubItems(
     );
   };
 
-  const getIssue = (key: ItemKey) => client.rest<RestIssue>("GET", path(key));
+  const getIssue = (key: ItemKey) => client.rest<RestIssue>('GET', path(key));
 
   const itemId = async (key: ItemKey, projectId: string) => {
     const data = await client.graphql<{
@@ -309,7 +309,7 @@ export function githubItems(
     );
     const issue = data.repository?.issue;
     if (!issue)
-      throw new TrackerError("not-found", "This issue is no longer on GitHub.");
+      throw new TrackerError('not-found', 'This issue is no longer on GitHub.');
     const on = issue.projectItems.nodes.find((n) => n.project.id === projectId);
     if (on) return on.id;
     const added = await client.graphql<{
@@ -341,7 +341,7 @@ export function githubItems(
           if (
             skipWithout &&
             e instanceof TrackerError &&
-            (e.kind === "not-found" || e.status === 410)
+            (e.kind === 'not-found' || e.status === 410)
           )
             return [];
           throw e;
@@ -362,7 +362,7 @@ export function githubItems(
             if (issue.pull_request) return null;
             return fromRest(repo, issue, await statusOf(repo, id));
           } catch (e) {
-            if (e instanceof TrackerError && e.kind === "not-found")
+            if (e instanceof TrackerError && e.kind === 'not-found')
               return null;
             throw e;
           }
@@ -379,7 +379,7 @@ export function githubItems(
     },
 
     async search({ scope: which, text, iterationPath }) {
-      if (which === "all") {
+      if (which === 'all') {
         const q = text.trim().toLowerCase();
         const found = await openIssues(true);
         const hits = found
@@ -388,7 +388,7 @@ export function githubItems(
               i.title.toLowerCase().includes(q) || String(i.number).includes(q),
           )
           .sort((a, b) =>
-            (b.issue.updated_at ?? "").localeCompare(a.issue.updated_at ?? ""),
+            (b.issue.updated_at ?? '').localeCompare(a.issue.updated_at ?? ''),
           )
           .slice(0, ALL_MAX);
         return Promise.all(
@@ -398,8 +398,8 @@ export function githubItems(
         );
       }
       // The open issues in the current sprint, whose path is its iteration id; none without a board or a sprint.
-      const sprintId = which === "sprint" ? iterationPath : null;
-      if (which === "sprint" && (!reader || !sprintId)) return [];
+      const sprintId = which === 'sprint' ? iterationPath : null;
+      if (which === 'sprint' && (!reader || !sprintId)) return [];
       // Each item with all its assignees, for 'mine'.
       let found: { item: WorkItemSummary; assignees: string[] }[];
       if (reader) {
@@ -418,7 +418,7 @@ export function githubItems(
           assignees: (i.assignees ?? []).map((a) => a.login),
         }));
       }
-      if (which === "mine") {
+      if (which === 'mine') {
         const login = await me();
         found = found.filter((f) =>
           f.assignees.some((a) => sameName(a, login)),
@@ -445,7 +445,7 @@ export function githubItems(
             ? [
                 (async () => {
                   const { repo, issue } = f;
-                  const closed = issue.state === "closed";
+                  const closed = issue.state === 'closed';
                   const status = closed
                     ? null
                     : await statusOf(repo, issue.number);
@@ -458,8 +458,8 @@ export function githubItems(
     },
 
     async types() {
-      const names = ["Issue", "Bug"];
-      if (scope.ownerKind === "organization") {
+      const names = ['Issue', 'Bug'];
+      if (scope.ownerKind === 'organization') {
         try {
           const data = await client.graphql<{
             organization: {
@@ -473,15 +473,15 @@ export function githubItems(
             if (!names.some((x) => sameName(x, n.name))) names.push(n.name);
         } catch (e) {
           // A token that may not read issue types is not an error.
-          if (!(e instanceof TrackerError) || e.kind === "unreachable") throw e;
+          if (!(e instanceof TrackerError) || e.kind === 'unreachable') throw e;
         }
       }
-      const states = await part.typeStates("", "Issue");
+      const states = await part.typeStates('', 'Issue');
       const meta = states.length
         ? states
         : [
-            { name: "Open", category: "todo" as const },
-            { name: "Closed", category: "done" as const },
+            { name: 'Open', category: 'todo' as const },
+            { name: 'Closed', category: 'done' as const },
           ];
       return names.map((name) => ({
         name,
@@ -512,9 +512,9 @@ export function githubItems(
       const labels = (issue.labels ?? []).map(labelName);
       return {
         type: typeOf(issue.type?.name ?? null, labels),
-        state: (await statusOf(key.place, key.id)) ?? "Open",
+        state: (await statusOf(key.place, key.id)) ?? 'Open',
         assignedTo: issue.assignees?.[0]?.login ?? null,
-        ...(issue.state === "closed" ? { closed: true as const } : {}),
+        ...(issue.state === 'closed' ? { closed: true as const } : {}),
       };
     },
 
@@ -528,33 +528,33 @@ export function githubItems(
         body?: string | null;
       }>(`${path(key)}/comments`);
       const headline = [
-        { label: "Title", value: issue.title },
-        { label: "Type", value: typeOf(issue.type?.name ?? null, labels) },
+        { label: 'Title', value: issue.title },
+        { label: 'Type', value: typeOf(issue.type?.name ?? null, labels) },
         {
-          label: "State",
-          value: status ?? (issue.state === "closed" ? "Closed" : "Open"),
+          label: 'State',
+          value: status ?? (issue.state === 'closed' ? 'Closed' : 'Open'),
         },
       ];
       const assignee = issue.assignees?.[0]?.login;
-      if (assignee) headline.push({ label: "Assigned to", value: assignee });
+      if (assignee) headline.push({ label: 'Assigned to', value: assignee });
       if (labels.length)
-        headline.push({ label: "Labels", value: labels.join(", ") });
+        headline.push({ label: 'Labels', value: labels.join(', ') });
       if (issue.milestone?.title)
-        headline.push({ label: "Milestone", value: issue.milestone.title });
+        headline.push({ label: 'Milestone', value: issue.milestone.title });
       return {
         title: issue.title,
         place: key.place,
         headline,
         texts: issue.body?.trim()
-          ? [{ label: "Description", text: issue.body }]
+          ? [{ label: 'Description', text: issue.body }]
           : [],
         other: [],
         url: issue.html_url,
         links: [],
         comments: comments.map((c) => ({
-          author: c.user?.login ?? "",
+          author: c.user?.login ?? '',
           createdDate: c.created_at,
-          text: c.body ?? "",
+          text: c.body ?? '',
           html: false,
         })),
       };
@@ -562,16 +562,16 @@ export function githubItems(
 
     fields: async () => [],
     async create(_place, o) {
-      const repo = (await scope.repos()).find((r) => sameName(r, o.repo ?? ""));
+      const repo = (await scope.repos()).find((r) => sameName(r, o.repo ?? ''));
       if (!repo)
         throw new Error(`${o.repo} is not a repository of this project.`);
-      const type = sameName(o.type, "Bug")
-        ? { labels: ["bug"] }
-        : sameName(o.type, "Issue")
+      const type = sameName(o.type, 'Bug')
+        ? { labels: ['bug'] }
+        : sameName(o.type, 'Issue')
           ? {}
           : { type: o.type };
       const { number: id } = await client.rest<{ number: number }>(
-        "POST",
+        'POST',
         `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues`,
         { title: o.title, body: o.text, ...type },
       );
@@ -592,18 +592,18 @@ export function githubItems(
       const option = read && read.options.find((o) => o.name === change.state);
       if (read && !option)
         throw new TrackerError(
-          "conflict",
+          'conflict',
           `The board has no status "${change.state}".`,
         );
       if (change.assignedTo) {
-        await client.rest("POST", `${path(key)}/assignees`, {
+        await client.rest('POST', `${path(key)}/assignees`, {
           assignees: [change.assignedTo],
         });
         reader?.drop();
       }
       // Only this one: whoever was added beside them stays.
       if (change.unassign) {
-        await client.rest("DELETE", `${path(key)}/assignees`, {
+        await client.rest('DELETE', `${path(key)}/assignees`, {
           assignees: [change.unassign],
         });
         reader?.drop();
@@ -640,15 +640,15 @@ export function githubItems(
         body?: string | null;
       }>(`${path(key)}/comments`);
       return all.map((c) => ({
-        author: c.user?.login ?? "",
+        author: c.user?.login ?? '',
         createdDate: c.created_at,
-        text: c.body ?? "",
+        text: c.body ?? '',
       }));
     },
 
     async addComment(key, markdown) {
       const made = await client.rest<{ id: number }>(
-        "POST",
+        'POST',
         `${path(key)}/comments`,
         { body: markdown },
       );
@@ -669,8 +669,8 @@ export function githubItems(
     recent: (_place, top) =>
       searchBotItems(client, scope, {
         terms: [],
-        sort: "updated",
-        order: "desc",
+        sort: 'updated',
+        order: 'desc',
         want: Math.max(0, Math.min(Math.floor(top), RECENT_MAX)),
       }),
 
@@ -701,7 +701,7 @@ export function githubItems(
         (await scope.repos()).map((r) => r.toLowerCase()),
       );
       for (const p of linked) {
-        if (p.__typename !== "PullRequest" || typeof p.number !== "number")
+        if (p.__typename !== 'PullRequest' || typeof p.number !== 'number')
           continue;
         // Only the project's repositories: a pull request elsewhere, even of the same owner, is nothing a bot here
         // reads (its description would reach a brief, its code not).
@@ -713,7 +713,7 @@ export function githubItems(
           continue;
         // Open and merged; one closed without merging is no evidence of anything.
         const merged = p.merged === true;
-        if (!merged && p.state !== "OPEN") continue;
+        if (!merged && p.state !== 'OPEN') continue;
         const key = `${p.repository.name.toLowerCase()}#${p.number}`;
         if (seen.has(key)) continue;
         seen.add(key);
@@ -721,8 +721,8 @@ export function githubItems(
           id: p.number,
           repo: p.repository.name,
           repoId: p.repository.name,
-          title: p.title ?? "",
-          description: p.body ?? "",
+          title: p.title ?? '',
+          description: p.body ?? '',
           merged,
           closedDate: p.closedAt ?? null,
           // What the merge left on the target branch, and the target right before it (its first parent).

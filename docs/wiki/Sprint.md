@@ -64,6 +64,7 @@ An issue starts in its own repository. If that repository is not in Shellie, the
 | --- | --- |
 | **This project has no current sprint.** | Give the sprint dates in the tracker, or start from the list **Assigned to me** below it |
 | **No work items match the filters.** | Press **Clear filters** |
+| **No work items match** and your text | Press **Search everything open**: New task looks for it outside the sprint too |
 | **No work items in this sprint.** | Choose another sprint |
 | **Link a repo to this project in Settings to start a task** | [Add a repository](Add-a-project) to the project |
 
