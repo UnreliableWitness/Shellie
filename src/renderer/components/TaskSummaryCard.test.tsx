@@ -191,13 +191,4 @@ describe('TaskSummaryCard', () => {
       '.env is not on this computer yet, choose it in the Project view',
     );
   });
-
-  it('collapses when collapsible and opens on click', async () => {
-    render(<TaskSummaryCard summary={summary} repoId="r1" collapsible />);
-    expect(screen.queryByText('Branch')).not.toBeInTheDocument();
-    await userEvent.click(
-      screen.getByRole('button', { name: /This task will…/ }),
-    );
-    expect(line('Branch')).toBeInTheDocument();
-  });
 });

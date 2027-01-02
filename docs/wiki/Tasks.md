@@ -30,7 +30,7 @@ Under **When ready** you choose the tabs: Claude Code, a shell, Copilot CLI, Ope
 
 ## What Shellie does
 
-The setup page shows each step and its output. You can leave the page; it goes on in the background.
+The setup page shows what the task gets, in four cards: **Code**, **Work item**, **Brain** and **Agents**. Each says how far it is. Press **Show what happens** for every step and the log. You can leave the page; it goes on in the background.
 
 1. Get the newest version of the base branch.
 2. Make the branch and the checkout, a git worktree.
@@ -40,7 +40,7 @@ The setup page shows each step and its output. You can leave the page; it goes o
 6. Install agent packages, when the repository has an `apm.yml`.
 7. Open the terminals. Setup commands such as `npm ci` run in a **Setup** tab, so you can start talking to the agent at once.
 
-If a step fails, fix the cause and press **Retry from** that step, or **Cancel and remove**.
+If a step fails, the page says so at the top, with the error, and opens the log. Fix the cause and press **Retry from** that step, or **Cancel and remove**.
 
 ### The branch and the folder
 

@@ -5,10 +5,11 @@ import { isReopening } from '../../shared/workspaces';
 import { api, tryInvoke } from '../api';
 import { GitAuthNotice } from '../components/GitAuthNotice';
 import { BeforeYouStart } from '../components/reading/BeforeYouStart';
-import { StepList } from '../components/StepList';
-import { TaskSummaryCard } from '../components/TaskSummaryCard';
+import { SetupCards } from '../components/setup/SetupCards';
+import { SetupOutput } from '../components/setup/SetupOutput';
 import { TaskTypeIcon } from '../components/TaskTypeIcon';
 import { PageHeader } from '../components/ui';
+import { setupCards, setupLine } from '../setupCards';
 import { useStore } from '../store';
 
 function applySetupEvent(state: SetupState, e: SetupEvent): SetupState {
@@ -18,7 +19,11 @@ function applySetupEvent(state: SetupState, e: SetupEvent): SetupState {
       i === e.index
         ? {
             ...s,
-            status: e.status,
+            // A retry passes a step that was done before as done, without a time; its warning still holds.
+            status:
+              e.status === 'done' && e.ms === undefined && s.status === 'warn'
+                ? 'warn'
+                : e.status,
             detail: e.status === 'running' ? e.detail : (e.detail ?? s.detail),
             ms: e.status === 'running' ? e.ms : (e.ms ?? s.ms),
             auth: e.status === 'failed' ? e.auth : undefined,
@@ -81,8 +86,9 @@ export function SetupScreen({ taskId }: { taskId: string }) {
   const [stateFailed, setStateFailed] = useState(false);
   const [stateTry, setStateTry] = useState(0);
   const [retrying, setRetrying] = useState(false);
-  const [follow, setFollow] = useState(true);
-  const logRef = useRef<HTMLDivElement>(null);
+  // How many steps the page knows: none when it was read before the setup had made its plan.
+  const known = useRef(0);
+  known.current = state?.steps.length ?? 0;
 
   useEffect(() => {
     let live = true;
@@ -91,6 +97,10 @@ export function SetupScreen({ taskId }: { taskId: string }) {
       if (e.taskId !== taskId) return;
       if (pending) {
         pending.push(e);
+        return;
+      }
+      if (e.type === 'step' && e.index >= known.current) {
+        setStateTry((n) => n + 1);
         return;
       }
       setState((prev) => (prev ? applySetupEvent(prev, e) : prev));
@@ -125,15 +135,9 @@ export function SetupScreen({ taskId }: { taskId: string }) {
     };
   }, [taskId, go, select, stateTry]);
 
-  useEffect(() => {
-    if (follow && logRef.current)
-      logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [state?.log.length, follow]);
-
   const failedStep = state?.failedStep ?? null;
   const failedLabel =
     failedStep !== null ? state?.steps[failedStep]?.def.label : null;
-  const running = state?.steps.find((s) => s.status === 'running');
   const authHint =
     failedStep !== null && state?.steps[failedStep]?.status === 'failed'
       ? state.steps[failedStep].auth
@@ -186,8 +190,15 @@ export function SetupScreen({ taskId }: { taskId: string }) {
         </div>
       </div>
     );
-  const back = () => go({ kind: 'home' });
   const reopening = isReopening(task);
+  const failed = task.status === 'setup-failed';
+  // A retry first makes its plan again: until then the step that failed is one still to do.
+  const steps = (state?.steps ?? []).map((s) =>
+    !failed && s.status === 'failed'
+      ? { ...s, status: 'todo' as const, detail: undefined }
+      : s,
+  );
+  const line = setupLine(task, steps, failed);
 
   return (
     <div className="page">
@@ -202,46 +213,37 @@ export function SetupScreen({ taskId }: { taskId: string }) {
           </span>
         }
       />
-      <div className="setup">
-        <section className="setup-left">
-          {task.setup.summary && task.repoId !== null && (
-            <TaskSummaryCard
-              summary={task.setup.summary}
-              repoId={task.repoId}
-              collapsible={
-                task.status === 'ready' ||
-                (state?.finished === true && state.ok === true)
-              }
-            />
-          )}
-          <div className="muted">
-            {reopening
-              ? task.status === 'setup-failed'
-                ? 'Reopening failed. Fix the cause, then retry, or cancel: the task goes back to Done.'
-                : 'Restoring the worktree and terminals of this task. You can leave this page; it keeps going in the background.'
-              : task.status === 'setup-failed'
-                ? 'Setup failed. Fix the cause, then retry, or remove the task.'
-                : task.status === 'ready'
-                  ? 'Setup finished.'
-                  : 'Setting up your task. You can leave this page; it keeps going in the background.'}
-          </div>
-          {state ? (
-            <StepList steps={state.steps} />
-          ) : stateFailed ? (
-            <Failed
-              what="The setup steps could not be read."
-              onRetry={() => setStateTry((n) => n + 1)}
-            />
+      <div className="page-body setup">
+        <div className="setup-top">
+          {failed ? (
+            <div className="setup-now" data-failed role="alert">
+              <p className="setup-now-text">{line.text}</p>
+              {line.reason && (
+                <p className="setup-now-reason mono small">{line.reason}</p>
+              )}
+              <p className="muted">
+                {reopening
+                  ? 'Fix the cause, then retry. If you cancel, the task goes back to Done.'
+                  : 'Fix the cause, then retry, or remove the task.'}
+              </p>
+            </div>
           ) : (
-            <Loading text="Reading the setup steps…" />
+            <div className="setup-now" role="status">
+              <p className="setup-now-text">
+                {task.status === 'ready' ? 'Setup finished' : line.text}
+              </p>
+              {task.status !== 'ready' && (
+                <p className="muted">
+                  You can leave this page. It goes on by itself.
+                </p>
+              )}
+            </div>
           )}
-          {authHint && <GitAuthNotice hint={authHint} />}
-          {!reopening && <BeforeYouStart taskId={task.id} />}
-          <div className="actions" style={{ justifyContent: 'flex-start' }}>
-            <button type="button" className="btn" onClick={back}>
-              Back to My work
-            </button>
-            {task.status === 'setup-failed' && (
+          {failed && (
+            <div className="actions setup-actions">
+              <button type="button" className="btn btn-warn" onClick={cancel}>
+                {reopening ? 'Cancel reopen' : 'Cancel and remove'}
+              </button>
               <button
                 type="button"
                 className="btn btn-primary"
@@ -254,39 +256,39 @@ export function SetupScreen({ taskId }: { taskId: string }) {
                     ? `Retry from ${failedLabel}`
                     : 'Retry'}
               </button>
-            )}
-            <button
-              type="button"
-              className="btn btn-warn"
-              disabled={task.status === 'setting-up'}
-              onClick={cancel}
-            >
-              {reopening ? 'Cancel reopen' : 'Cancel and remove'}
-            </button>
-          </div>
-        </section>
-        <section className="setup-log" aria-label="Setup log">
-          <div className="setup-log-head">
-            <span style={{ fontWeight: 600 }}>
-              {running?.def.label ??
-                (state?.finished ? (state.ok ? 'Done' : 'Failed') : 'Starting')}
-            </span>
-            <span className="small muted">live output</span>
-            <label className="checkbox small" style={{ marginLeft: 'auto' }}>
-              <input
-                type="checkbox"
-                checked={follow}
-                onChange={(e) => setFollow(e.target.checked)}
-              />
-              Follow
-            </label>
-          </div>
-          <div className="setup-log-body" ref={logRef}>
-            {(state?.log ?? []).map((line, i) => (
-              <div key={i}>{line}</div>
-            ))}
-          </div>
-        </section>
+            </div>
+          )}
+        </div>
+        {failed && authHint && <GitAuthNotice hint={authHint} />}
+        {state ? (
+          <SetupCards cards={setupCards(task, steps)} />
+        ) : stateFailed ? (
+          <Failed
+            what="The setup steps could not be read."
+            onRetry={() => setStateTry((n) => n + 1)}
+          />
+        ) : (
+          <Loading text="Reading the setup steps…" />
+        )}
+        {!reopening && <BeforeYouStart taskId={task.id} />}
+        {state && (steps.length > 0 || state.log.length > 0) && (
+          // Made anew when it fails or goes on: then it opens or closes by itself again.
+          <SetupOutput
+            key={failed ? 'failed' : 'busy'}
+            steps={steps}
+            log={state.log}
+            failed={failed}
+          />
+        )}
+        <div>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => go({ kind: 'home' })}
+          >
+            Back to My work
+          </button>
+        </div>
       </div>
     </div>
   );

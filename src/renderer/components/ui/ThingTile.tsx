@@ -132,7 +132,7 @@ export function ThingTile({
   size = 24,
 }: {
   thing: Thing;
-  size?: 16 | 20 | 24;
+  size?: 16 | 20 | 24 | 40;
 }) {
   return (
     <svg
