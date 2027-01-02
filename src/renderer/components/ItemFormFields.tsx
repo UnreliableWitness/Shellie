@@ -104,11 +104,15 @@ export function ItemFormFields({
           })}
         </div>
       ) : (
-        f.error === null && (
-          <p className="muted" role="status">
-            Asking what it can be…
-          </p>
-        )
+        <p className="muted" role="status">
+          {f.askAgain ? (
+            <button type="button" className="btn btn-sm" onClick={f.askAgain}>
+              Try again
+            </button>
+          ) : (
+            'Asking what it can be…'
+          )}
+        </p>
       )}
       {f.form?.places.length === 0 && (
         <p>

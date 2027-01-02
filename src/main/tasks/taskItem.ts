@@ -40,6 +40,9 @@ import type { TaskOps } from './taskOps';
 /** Whose item can be changed: not while the task is set up or finished. */
 const CHANGEABLE: TaskStatus[] = ['ready', 'setup-failed', 'done'];
 
+/** How long a stopped draft's agent may take to end. */
+const STOP_MAX_MS = 5_000;
+
 type Deps = {
   ops: Pick<TaskOps, 'taskById' | 'withClaim' | 'mutateTask'>;
   store: Pick<TaskStore, 'state'>;
@@ -292,23 +295,39 @@ export function createTaskItem(d: Deps) {
       makeClaimed(taskId, asked),
     );
 
-  const drafts = new Map<string, AbortController>();
-  const stopDraft = (taskId: string) => {
-    drafts.get(taskId)?.abort();
+  const drafts = new Map<
+    string,
+    { stop: AbortController; ended: Promise<unknown> }
+  >();
+  /** Resolves once its agent has ended, which has the task's folder open until then; not later than STOP_MAX_MS. */
+  const stopDraft = async (taskId: string): Promise<void> => {
+    const run = drafts.get(taskId);
+    if (!run) return;
     drafts.delete(taskId);
+    run.stop.abort();
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([
+      run.ended,
+      new Promise((done) => {
+        timer = setTimeout(done, STOP_MAX_MS);
+      }),
+    ]);
+    clearTimeout(timer);
   };
   /** A title and a text for a new item, by an agent; null when it was stopped, by `stopDraft` or a newer one. */
   const draftItem = async (
     taskId: string,
   ): Promise<ItemDraft | { error: string } | null> => {
-    stopDraft(taskId);
-    const run = new AbortController();
+    void stopDraft(taskId);
+    const stop = new AbortController();
+    const draft = d.draft(taskId, stop.signal);
+    const run = { stop, ended: draft.catch(() => undefined) };
     drafts.set(taskId, run);
     try {
-      const r = await d.draft(taskId, run.signal);
-      return run.signal.aborted ? null : r;
+      const r = await draft;
+      return stop.signal.aborted ? null : r;
     } catch (e) {
-      return run.signal.aborted ? null : { error: errorMessage(e) };
+      return stop.signal.aborted ? null : { error: errorMessage(e) };
     } finally {
       if (drafts.get(taskId) === run) drafts.delete(taskId);
     }

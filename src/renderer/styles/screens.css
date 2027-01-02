@@ -2279,3 +2279,20 @@
   margin: 0;
   padding-left: 18px;
 }
+
+.finish-item-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+}
+/* In a page that scrolls, the list has a height of its own. */
+.finish-item .picker {
+  flex: none;
+}
+.finish-item .picker-grid {
+  flex: none;
+  height: 300px;
+}
+.finish-item-hint {
+  align-self: center;
+}

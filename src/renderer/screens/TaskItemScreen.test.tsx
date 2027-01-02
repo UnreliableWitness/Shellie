@@ -305,6 +305,21 @@ describe('making one', () => {
     );
   });
 
+  it('keeps nothing of it once the task has an item', async () => {
+    open();
+    const form = await make();
+    await waitFor(() =>
+      expect(form.getByRole('textbox', { name: 'Title' })).toHaveValue(
+        'Drafted',
+      ),
+    );
+    expect(useStore.getState().newItems.t1?.title).toBe('Drafted');
+    await click('Make it');
+    await waitFor(() =>
+      expect(useStore.getState().newItems.t1).toBeUndefined(),
+    );
+  });
+
   it('works without a draft', async () => {
     open({ api: { 'tasks:draftItem': () => ({ error: 'No agent' }) } });
     const form = await make();
