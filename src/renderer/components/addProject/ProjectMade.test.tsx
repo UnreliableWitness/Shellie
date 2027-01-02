@@ -75,10 +75,11 @@ function open(
       typeof issues === 'function' ? issues() : issues,
     'repos:githubNames': () =>
       ['orders-api', 'orders-app'].map((name) => ({ name, repoId: name })),
-    'addProject:state': (_o, name) => ({
-      projectId: 'new',
-      here: { repoId: name, folder: `/${name}` },
-    }),
+    'addProject:states': (_o, names) =>
+      names.map((name) => ({
+        projectId: 'new',
+        here: { repoId: name, folder: `/${name}` },
+      })),
     'brain:list': () => [brainView({ id: 'b1', connectionId: 'new' })],
     'repos:config': () =>
       ({

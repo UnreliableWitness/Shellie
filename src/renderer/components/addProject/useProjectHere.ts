@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FetchState } from '../../../shared/projectFetch';
 import type { RepositoryRole } from '../../../shared/projectPages';
 import { remoteIdentity } from '../../../shared/remoteIdentity';
+import { repositoriesStarted } from '../../../shared/repositoriesStarted';
 import type { Connection } from '../../../shared/types';
 import { api } from '../../api';
 import { useStore } from '../../store';
@@ -27,12 +28,7 @@ export function useProjectHere({ id, github }: Connection): Mine[] {
   const began = useMemo(
     () =>
       github
-        ? (
-            github.startsWith ??
-            (github.repository
-              ? [{ name: github.repository, role: 'work' as const }]
-              : [])
-          ).map((r) => ({
+        ? repositoriesStarted({ github }).map((r) => ({
             ...r,
             identity:
               remoteIdentity(`https://github.com/${github.owner}/${r.name}`) ??
@@ -47,22 +43,23 @@ export function useProjectHere({ id, github }: Connection): Mine[] {
   useEffect(() => {
     if (!owner) return;
     const n = ++asked.current;
-    void Promise.all(
-      began.map((r) =>
-        api()
-          .invoke('addProject:state', owner, r.name)
-          .then(
-            (s) =>
+    const names = began.map((r) => r.name);
+    void api()
+      .invoke('addProject:states', owner, names)
+      .then(
+        (all) =>
+          names.map(
+            (name, i) =>
               [
-                r.name,
-                s.projectId === id ? (s.here?.repoId ?? null) : null,
+                name,
+                all[i]?.projectId === id ? (all[i].here?.repoId ?? null) : null,
               ] as const,
-            () => [r.name, null] as const,
           ),
-      ),
-    ).then((all) => {
-      if (n === asked.current) setHere(Object.fromEntries(all));
-    });
+        () => names.map((name) => [name, null] as const),
+      )
+      .then((all) => {
+        if (n === asked.current) setHere(Object.fromEntries(all));
+      });
     return () => {
       asked.current++;
     };

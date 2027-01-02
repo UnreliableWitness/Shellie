@@ -211,8 +211,9 @@ export function ChooseRepositories({
           ],
     );
     api()
-      .invoke('addProject:state', r.choice.owner, r.choice.name)
+      .invoke('addProject:states', r.choice.owner, [r.choice.name])
       // Not known: the add looks for itself and says what is wrong.
+      .then(([one]) => one ?? { projectId: null, here: null })
       .catch(() => ({ projectId: null, here: null }))
       .then((here) => {
         if (!live.current) return;

@@ -922,7 +922,7 @@ export function createHandlers(s: Services): Handlers {
     );
   const addProjectHandlers = createAddProjectHandlers({
     connections: s.connections,
-    listed,
+    worksOn,
     probe: async (auth) => {
       const p = await githubProbe(auth);
       // A stored sign-in GitHub refuses marks its project, as every call with it does.

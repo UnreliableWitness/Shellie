@@ -246,7 +246,7 @@ import { makeFirstCommit } from './main/projects/firstCommit';
 import { fetchRepository } from './main/projects/fetchRepository';
 import { createProjectHandlers } from './main/projects/projectHandlers';
 import { ownRepositoryItems } from './main/projects/addProject';
-import { repositoriesStarted } from './main/projects/projectRepositories';
+import { repositoriesStarted } from './shared/repositoriesStarted';
 import { addPages, createOwnPages } from './main/brain/project/ownPages';
 import { connectProbe } from './main/github/connectProbe';
 import { migrateDataFolder } from './main/migrate/dataFolder';

@@ -58,7 +58,8 @@ function open(
         : [],
     'addProject:repositories': () => answer(LIST),
     'addProject:brains': () => ({ brains: [WEBSHOP], unread: 0 }),
-    'addProject:state': () => ({ projectId: null, here: null }),
+    'addProject:states': (_o, names) =>
+      names.map(() => ({ projectId: null, here: null })),
     'addProject:add': (i) => ({
       connection: project({ id: 'new', project: i.title }),
       repositories: i.repositories.map((r) => ({
@@ -205,7 +206,7 @@ describe('choosing', () => {
   });
 
   it('finds out on the tick that the brain of a project here works on it', async () => {
-    open({ 'addProject:state': () => ({ projectId: 'c1', here: null }) });
+    open({ 'addProject:states': () => [{ projectId: 'c1', here: null }] });
     await tick('orders-api');
     await waitFor(() =>
       expect(row('orders-api')).toHaveTextContent('in your project Shop'),
@@ -215,10 +216,9 @@ describe('choosing', () => {
 
   it('downloads nothing of what is here already', async () => {
     open({
-      'addProject:state': () => ({
-        projectId: null,
-        here: { repoId: 'r1', folder: '/code/orders-api' },
-      }),
+      'addProject:states': () => [
+        { projectId: null, here: { repoId: 'r1', folder: '/code/orders-api' } },
+      ],
     });
     await tick('orders-api');
     expect(
