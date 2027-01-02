@@ -1838,6 +1838,33 @@ describe('TaskNav task actions (#95)', () => {
     ).toBeNull();
   });
 
+  it('offers a task without one a work item there, not one of no project', async () => {
+    withWorkItem(false);
+    useStore.setState((st) => ({
+      selectedTaskId: 'b',
+      tasks: st.tasks.map((t) =>
+        t.id === 'b' ? { ...t, workItem: null, connectionId: 'g1' } : t,
+      ),
+      connections: [
+        { ...(conn('g1', 'Shellie Test') as object), provider: 'github' },
+      ] as never,
+    }));
+    const view = render(<TaskNav />);
+    const give = screen.getByRole('button', { name: 'Give it an issue…' });
+    expect(give.nextElementSibling).toBe(
+      screen.getByRole('button', { name: 'Finish task' }),
+    );
+    await userEvent.click(give);
+    expect(useStore.getState().screen).toEqual({
+      kind: 'task-item',
+      taskId: 'b',
+    });
+    view.unmount();
+    useStore.setState({ screen: { kind: 'task' }, connections: [] });
+    render(<TaskNav />);
+    expect(screen.queryByRole('button', { name: /^Give it/ })).toBeNull();
+  });
+
   it('opens the work item from the rail fly-out too (#384)', async () => {
     const calls = withWorkItem(true);
     render(<TaskNav />);

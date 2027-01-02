@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { errorMessage } from '../../shared/errors';
 import type { Task } from '../../shared/types';
@@ -37,6 +38,7 @@ import { telemetryEnv } from '../usage/telemetryEnv';
 import { denyRulesIn } from '../agents/claudeUnattended';
 import { withSettingsFile } from '../brain/jobs';
 import { askTab } from './askTab';
+import { itemPrompt, readItemDraft } from './itemDraft';
 import { pickTab, tabVerdict, type TabCandidate } from './pickTab';
 import type { HeadlessResult, PickResult } from './PrDrafts';
 import { prRequestLine, prRequestText } from './protocol';
@@ -87,6 +89,111 @@ type AgentTab = TabCandidate & {
 /** Who writes a task's pull request text: its own agent tab when one can be asked (`pick`), else a run without one (`headless`). */
 export function createTaskWriter(d: TaskWriterDeps) {
   /**
+   * One run without a tab that reads and answers, whose cost is the task's: Claude Code in print mode, else OpenCode
+   * when Claude Code is not there. `deny`: the files in `cwd` it may not read.
+   */
+  const unattended = async ({
+    taskId,
+    cwd,
+    prompt,
+    deny,
+    signal,
+  }: {
+    taskId: string;
+    cwd: string;
+    prompt: string;
+    deny: string[];
+    signal: AbortSignal;
+  }): Promise<HeadlessResult> => {
+    const reasonOf = (error: string) =>
+      /timed out/.test(error) ? 'timeout' : 'failed';
+    if (signal.aborted)
+      return { error: 'Skipped', reason: 'skipped', agent: null };
+    // Claude Code unless detection already said it is missing; a run that finds no claude goes on to OpenCode.
+    if (d.claudeFound() !== false) {
+      try {
+        const out = await withSettingsFile(
+          {
+            permissions: {
+              deny: [...denyRulesFor(deny), ...(await denyRulesIn(cwd))],
+            },
+          },
+          (settings) =>
+            d.runAgent(
+              d.platform.claudeCommand(null, [
+                ...prSummaryFlags(d.settings.get().prSummaryModel ?? 'sonnet'),
+                '--settings',
+                settings,
+              ]),
+              {
+                cwd,
+                input: prompt,
+                timeoutMs: PR_SUMMARY_TIMEOUT_MS,
+                signal,
+                // The run's cost is the task's, like its Claude Code tabs.
+                env: {
+                  ...telemetryEnv(
+                    taskId,
+                    d.settings.get().receiverPort,
+                    d.usageDir,
+                    'pr-summary',
+                  ),
+                  ...PR_SUMMARY_ENV,
+                },
+              },
+            ),
+        );
+        return { text: claudeResult(out), agent: 'claude' };
+      } catch (e) {
+        if (!programMissing(e))
+          return {
+            error: errorMessage(e),
+            reason: reasonOf(errorMessage(e)),
+            agent: 'claude',
+          };
+      }
+    }
+    if (signal.aborted)
+      return { error: 'Skipped', reason: 'skipped', agent: null };
+    try {
+      // Only when Claude Code was not found.
+      const { person } = await prepareOpencodeRun(
+        { platform: d.platform, run: d.runAgent },
+        {
+          cwd,
+          signal,
+          pluginHint: 'install Claude Code, or write the text yourself',
+          guarded: false,
+        },
+      );
+      const out = await d.runAgent(
+        d.platform.opencodeCommand(undefined, prOpencodeArgs()),
+        {
+          cwd,
+          input: prompt,
+          timeoutMs: PR_SUMMARY_TIMEOUT_MS,
+          signal,
+          env: prOpencodeEnv(cwd, {}, deny, person),
+          ownGroup: true,
+        },
+      );
+      return { text: opencodeResultWithSession(out).result, agent: 'opencode' };
+    } catch (e) {
+      if (programMissing(e))
+        return {
+          error: 'Neither Claude Code nor OpenCode was found',
+          reason: 'no-agent',
+          agent: null,
+        };
+      return {
+        error: errorMessage(e),
+        reason: reasonOf(errorMessage(e)),
+        agent: 'opencode',
+      };
+    }
+  };
+
+  /**
    * The headless writer of a PR draft (#111): Claude Code in print mode, else OpenCode when Claude Code is not there,
    * from the work item (task.md), what was said in the task's sessions, the commits and the diff. Stored secret
    * values are sent as [NAME] and the agent may not read the worktree's secret files.
@@ -127,94 +234,64 @@ export function createTaskWriter(d: TaskWriterDeps) {
       '',
       true,
     ).text;
-    const reasonOf = (error: string) =>
-      /timed out/.test(error) ? 'timeout' : 'failed';
-    if (signal.aborted)
-      return { error: 'Skipped', reason: 'skipped', agent: null };
-    // Claude Code unless detection already said it is missing; a run that finds no claude goes on to OpenCode.
-    if (d.claudeFound() !== false) {
-      try {
-        const out = await withSettingsFile(
-          {
-            permissions: {
-              deny: [
-                ...denyRulesFor(deny),
-                ...(await denyRulesIn(w.worktreePath)),
-              ],
-            },
-          },
-          (settings) =>
-            d.runAgent(
-              d.platform.claudeCommand(null, [
-                ...prSummaryFlags(d.settings.get().prSummaryModel ?? 'sonnet'),
-                '--settings',
-                settings,
-              ]),
-              {
-                cwd: w.worktreePath,
-                input: prompt,
-                timeoutMs: PR_SUMMARY_TIMEOUT_MS,
-                signal,
-                // The run's cost is the task's, like its Claude Code tabs.
-                env: {
-                  ...telemetryEnv(
-                    task.id,
-                    d.settings.get().receiverPort,
-                    d.usageDir,
-                    'pr-summary',
-                  ),
-                  ...PR_SUMMARY_ENV,
-                },
-              },
-            ),
-        );
-        return { text: claudeResult(out), agent: 'claude' };
-      } catch (e) {
-        if (!programMissing(e))
-          return {
-            error: errorMessage(e),
-            reason: reasonOf(errorMessage(e)),
-            agent: 'claude',
-          };
-      }
-    }
-    if (signal.aborted)
-      return { error: 'Skipped', reason: 'skipped', agent: null };
+    return unattended({
+      taskId,
+      cwd: w.worktreePath,
+      prompt,
+      deny,
+      signal,
+    });
+  };
+
+  /**
+   * A title and a text for a work item of the task, from what was said and done in it. Always a run without a tab: the
+   * open one may be at work. A finished task may have no folder any more: then from its
+   * sessions and the titles of its commits.
+   */
+  const draftItem = async (
+    taskId: string,
+    signal: AbortSignal,
+  ): Promise<{ title: string; text: string } | { error: string }> => {
+    const task = d.taskById(taskId);
+    const home = workspaceById(task, HOME_ID);
+    const isHere = existsSync(home.worktreePath);
+    const [onBranch, brief, turns, deny] = await Promise.all([
+      isHere && task.repoId !== null
+        ? d.git.branchChanges(home.worktreePath, home).catch(() => null)
+        : null,
+      fs.readFile(d.taskFile(task), 'utf8').catch(() => null),
+      d.taskTurns(task),
+      isHere ? d.worktreeDenyTargets(home.worktreePath) : [],
+    ]);
+    if (signal.aborted) return { error: 'Stopped' };
+    // A finished task's folder may be gone: the titles of its commits were kept.
+    const commits = isHere ? undefined : task.summary?.commits;
+    const changes = commits?.length
+      ? { log: commits.map((c) => c.subject).join('\n'), stat: '', diff: '' }
+      : onBranch;
+    if (!turns.length && !changes?.log.trim() && !changes?.diff.trim())
+      return { error: 'Shellie found nothing yet to draft it from' };
+    const matcher = d.diffMatcher(task);
+    const masked = (text: string) => matcher.mask(text, '', true).text;
+    const empty = isHere
+      ? null
+      : await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-draft-'));
     try {
-      // Only when Claude Code was not found.
-      const { person } = await prepareOpencodeRun(
-        { platform: d.platform, run: d.runAgent },
-        {
-          cwd: w.worktreePath,
-          signal,
-          pluginHint: 'install Claude Code, or write the text yourself',
-          guarded: false,
-        },
+      const out = await unattended({
+        taskId,
+        cwd: empty ?? home.worktreePath,
+        prompt: masked(itemPrompt({ name: task.name, brief, turns, changes })),
+        deny,
+        signal,
+      });
+      if ('error' in out) return { error: out.error };
+      return (
+        readItemDraft(masked(out.text)) ?? {
+          error: 'The agent gave no title and text',
+        }
       );
-      const out = await d.runAgent(
-        d.platform.opencodeCommand(undefined, prOpencodeArgs()),
-        {
-          cwd: w.worktreePath,
-          input: prompt,
-          timeoutMs: PR_SUMMARY_TIMEOUT_MS,
-          signal,
-          env: prOpencodeEnv(w.worktreePath, {}, deny, person),
-          ownGroup: true,
-        },
-      );
-      return { text: opencodeResultWithSession(out).result, agent: 'opencode' };
-    } catch (e) {
-      if (programMissing(e))
-        return {
-          error: 'Neither Claude Code nor OpenCode was found',
-          reason: 'no-agent',
-          agent: null,
-        };
-      return {
-        error: errorMessage(e),
-        reason: reasonOf(errorMessage(e)),
-        agent: 'opencode',
-      };
+    } finally {
+      if (empty) await fs.rm(empty, { recursive: true, force: true });
     }
   };
 
@@ -374,5 +451,5 @@ export function createTaskWriter(d: TaskWriterDeps) {
     };
   };
 
-  return { headless, agentTabs, pick };
+  return { headless, draftItem, agentTabs, pick };
 }

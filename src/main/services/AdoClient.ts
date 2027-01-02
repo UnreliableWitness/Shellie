@@ -1,5 +1,5 @@
 import type { AdoWiki, AdoWikiPage } from '../../shared/brain';
-import type { ItemField } from '../../shared/botAudit';
+import type { ItemField } from '../../shared/workItemForm';
 import type {
   BotBuild,
   BotBuildStep,
@@ -1346,6 +1346,7 @@ export class AdoClient {
       text: string;
       type: string;
       fields?: Record<string, string>;
+      assignTo?: string;
     },
   ): Promise<{ id: number }> {
     const wit = `/${encodeURIComponent(project)}/_apis/wit`;
@@ -1364,6 +1365,15 @@ export class AdoClient {
         { op: 'add', path: '/fields/System.Title', value: o.title },
         { op: 'add', path: `/fields/${field}`, value: asHtml(o.text) },
         ...more,
+        ...(o.assignTo
+          ? [
+              {
+                op: 'add',
+                path: '/fields/System.AssignedTo',
+                value: o.assignTo,
+              },
+            ]
+          : []),
       ],
       { write: true },
       'application/json-patch+json',

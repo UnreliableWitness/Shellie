@@ -28,6 +28,16 @@ export const WorkItemRefSchema = z.object({
 });
 export type WorkItemRef = z.infer<typeof WorkItemRefSchema>;
 
+/** What the person reads before they give a task another item. */
+export type WorkItemFacts = {
+  /** Another open task on this computer that has the item. */
+  otherTask: string | null;
+  /** What the task cost in earlier calendar months (`YYYY-MM`), oldest first: an export of those will differ. */
+  earlier: { month: string; costEur: number }[];
+  /** The task has a pull request, which keeps its title and link. */
+  hasPullRequest: boolean;
+};
+
 /** Everything Azure DevOps knows about a work item, written into task.md at setup. */
 export type WorkItemDetails = {
   /** Every field by reference name, as the API returns it. */
@@ -217,6 +227,16 @@ const PendingCleanupSchema = z.object({
 });
 export type PendingCleanup = z.infer<typeof PendingCleanupSchema>;
 
+/** Where the cost of a task belongs since its work item was changed: what `ledgerItem` said at that moment. */
+const ItemPlaceSchema = z.object({
+  organization: z.string(),
+  project: z.string(),
+  workItemId: z.number().int().nullable(),
+  workItemTitle: z.string().nullable(),
+  workItemType: z.string().nullable(),
+});
+export type ItemPlace = z.infer<typeof ItemPlaceSchema>;
+
 export const TaskSchema = z.object({
   id: z.string().min(1),
   /** Null for a task without a repo (#225): a scratch folder, no branch, no git. */
@@ -326,6 +346,11 @@ export const TaskSchema = z.object({
   itemStart: z
     .object({ state: z.string().nullable(), assigned: z.string().nullable() })
     .optional(),
+  /**
+   * Set when the task's item was given, changed or taken off after it started: all its cost records go there
+   * (`movedTo`). Absent on every other task: their records stay as they were stored.
+   */
+  itemPlace: ItemPlaceSchema.optional(),
   /** The task folder (`<data>/workspaces/<project>/tasks/<name>`); set only for tasks made with task folders. */
   taskFolder: z.string().nullable().default(null),
   /** The home was made by `shellie use` (a task without a repository), which stopped before it was done. */

@@ -153,6 +153,10 @@ function Page({ pages, failed }: { pages: Pages | null; failed: boolean }) {
       return <pages.SetupScreen taskId={screen.taskId} />;
     case 'finish':
       return <pages.FinishScreen key={screen.taskId} taskId={screen.taskId} />;
+    case 'task-item':
+      return (
+        <pages.TaskItemScreen key={screen.taskId} taskId={screen.taskId} />
+      );
     case 'add-repo':
       return (
         <pages.AddRepoScreen key={screen.folder ?? ''} folder={screen.folder} />

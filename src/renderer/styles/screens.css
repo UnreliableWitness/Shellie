@@ -2255,3 +2255,27 @@
   flex-direction: column;
   gap: 12px;
 }
+
+/* Giving a task its work item: the list takes the height that is left. */
+.task-item {
+  gap: 16px;
+}
+.task-item-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.task-item-make {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.task-item-make[hidden] {
+  display: none;
+}
+.task-item-notes {
+  margin: 0;
+  padding-left: 18px;
+}

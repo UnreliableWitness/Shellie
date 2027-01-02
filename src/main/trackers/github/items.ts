@@ -578,7 +578,12 @@ export function githubItems(
       const { number: id } = await client.rest<{ number: number }>(
         'POST',
         `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues`,
-        { title: o.title, body: o.text, ...type },
+        {
+          title: o.title,
+          body: o.text,
+          ...type,
+          ...(o.assignTo ? { assignees: [o.assignTo] } : {}),
+        },
       );
       if (scope.board) {
         // The issue is there: a board that refuses it is no reason to say that it was not made.

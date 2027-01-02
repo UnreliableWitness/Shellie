@@ -52,6 +52,20 @@ Shellie does not start on a branch that already exists. Choose another name then
 
 The checkout goes into Shellie's own data folder, in a folder per project and task. For a repository that belongs to no project it goes beside the repository, in `<repository>.worktrees`. Your own checkout is never used for a task.
 
+## Give a task a work item later
+
+Work often starts before anyone wrote it down. Start a blank task, and give it its work item when you know it, also after it is finished.
+
+1. Press **Give it a work item** beside the task in the task list, or in the task menu. For a finished task the button is on its page. On GitHub it says issue.
+2. Choose where it comes from:
+   - **Pick one**: search by title or paste a number. An item that is closed already can be picked by its number. It stays closed.
+   - **Make one**: an agent drafts the title and the text from what was done in the task. Read it and change what you like; you can also type while it works. The new item is assigned to you.
+3. Press **Give it this work item** or **Make it**.
+
+The hours and AI cost of the task so far move along to the item. Its branch and folder keep their name. An agent that is running does not notice; it knows the item when its conversation starts again.
+
+To correct a wrong one, press **Change work item** in the task menu. There you can also take it off. The earlier item keeps the state and the person it has. The work item of a task of the [Implementer](Implementer) cannot be changed.
+
 ## What the agent is told
 
 Shellie writes a file, `.shellie/task.md`, in the task's folder. It is kept out of git. It holds:

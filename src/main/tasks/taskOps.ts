@@ -17,6 +17,8 @@ const WAITS_FOR_USE = new Set([
   'reopen',
   'retry the setup of',
   'cancel the setup of',
+  // It writes task.md, as `shellie use` does.
+  'change the item of',
 ]);
 
 /** Sets a workspace's own fields: the task's flat ones for the home, else its entry in extraWorkspaces. */

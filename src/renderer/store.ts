@@ -247,6 +247,8 @@ export type Screen =
     }
   | { kind: 'setup'; taskId: string }
   | { kind: 'finish'; taskId: string }
+  /** Gives the task a work item, another one, or none. */
+  | { kind: 'task-item'; taskId: string }
   /** `folder` is a folder already picked, inspected when the page opens. */
   | {
       kind: 'add-repo';
@@ -481,6 +483,7 @@ const TRANSIENT = new Set<Screen['kind']>([
   'dreams',
   'new-task',
   'finish',
+  'task-item',
   'add-repo',
   'connect',
   'add-project',
@@ -960,6 +963,7 @@ export function taskOnScreen(s: {
       return s.selectedTaskId;
     case 'setup':
     case 'finish':
+    case 'task-item':
       return s.screen.taskId;
     default:
       return null;

@@ -1,20 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
-import {
-  type Finding,
-  ITEM_FIELD_MAX,
-  ITEM_TEXT_MAX,
-  ITEM_TITLE_MAX,
-  type ItemField,
-  itemDraft,
-  refusedFields,
-} from '../../../../shared/botAudit';
+import { useRef, useState } from 'react';
+import { type Finding, itemDraft } from '../../../../shared/botAudit';
 import { startName } from '../../../../shared/botStart';
-import type { AuditItemForm } from '../../../../shared/botView';
 import { api } from '../../../api';
+import { useItemForm } from '../../../hooks/useItemForm';
+import { ItemFormFields } from '../../ItemFormFields';
 import { useStore } from '../../../store';
 import { ConfirmBar } from '../../ui';
 import { Refused } from '../BotBits';
-import { botError } from '../useBotActions';
 import { startOnItem } from './FindingItem';
 
 /**
@@ -39,100 +31,30 @@ export function ItemDialog({
   onCancel: () => void;
 }) {
   const notify = useStore((s) => s.notify);
-  const [form, setForm] = useState<AuditItemForm | null>(null);
   const [draft] = useState(() => itemDraft(finding));
-  const [title, setTitle] = useState(draft.title);
-  const [text, setText] = useState(draft.text);
-  const [type, setType] = useState('');
-  const [repo, setRepo] = useState<string | null>(null);
-  const [publicOk, setPublicOk] = useState(false);
-  /** What the project asks for, and of which type that is said; null while it is asked. */
-  const [asks, setAsks] = useState<ItemField[] | null>(null);
-  const [refused, setRefused] = useState<ReadonlySet<string>>(new Set());
-  const [filled, setFilled] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const findingId = finding.id;
-
-  useEffect(() => {
-    let live = true;
-    void api()
-      .invoke('bot:auditItemForm', project, botId, findingId)
-      .then(
-        (f) => {
-          if (!live) return;
-          setForm(f);
-          setType(f.type);
-          setRepo(f.repo);
-        },
-        (e: unknown) => live && setError(botError(e)),
-      );
-    return () => {
-      live = false;
-    };
-  }, [project, botId, findingId]);
-
-  useEffect(() => {
-    if (type === '') return;
-    let live = true;
-    setAsks(null);
-    void api()
-      .invoke('bot:auditItemFields', project, botId, findingId, type)
-      .then(
-        (f) => live && setAsks(f),
-        // The item can still be made: the tracker says what is missing.
-        () => live && setAsks([]),
-      );
-    return () => {
-      live = false;
-    };
-  }, [project, botId, findingId, type]);
-
-  const shown = (asks ?? []).filter((f) => f.required || refused.has(f.id));
-  const inRepos = form?.places.some((p) => p.repo !== null) ?? false;
-  const place = form?.places.find((p) => p.repo === repo);
-  const isPublic = place?.isPublic === true;
-  const isReady =
-    place !== undefined &&
-    title.trim() !== '' &&
-    text.trim() !== '' &&
-    asks !== null &&
-    shown.every((f) => (filled[f.id] ?? '').trim() !== '') &&
-    (!isPublic || publicOk);
-  const bot = form?.implementer ?? null;
+  const f = useItemForm({
+    ...draft,
+    of: `${project} ${botId} ${findingId}`,
+    load: () => api().invoke('bot:auditItemForm', project, botId, findingId),
+    loadFields: (type) =>
+      api().invoke('bot:auditItemFields', project, botId, findingId, type),
+  });
+  const bot = f.form?.implementer ?? null;
 
   const make = async (start: boolean) => {
     setBusy(true);
-    setError(null);
+    f.clearError();
     let made;
     try {
       made = await api().invoke('bot:auditItem', project, botId, findingId, {
-        title,
-        text,
-        type,
-        repo,
-        publicOk,
-        ...(shown.length
-          ? {
-              fields: Object.fromEntries(
-                shown.map((f) => [f.id, filled[f.id]]),
-              ),
-            }
-          : {}),
+        ...f.asked(),
         ...(finding.item ? { instead: finding.item.id } : {}),
       });
     } catch (e) {
-      const why = botError(e);
-      const more = refusedFields(why, asks ?? []).filter(
-        (f) => !shown.includes(f),
-      );
-      setRefused(new Set([...refused, ...more.map((f) => f.id)]));
-      setError(
-        more.length
-          ? `The project also asks for ${more.map((f) => f.name).join(', ')}.`
-          : why,
-      );
+      f.refusedWith(e);
       setBusy(false);
       return;
     }
@@ -153,7 +75,7 @@ export function ItemDialog({
       message={`Make ${noun === 'issue' ? 'an issue' : 'a work item'}`}
       confirmLabel={busy ? 'Making it…' : `Make ${noun}`}
       busy={busy}
-      confirmDisabled={!isReady}
+      confirmDisabled={!f.isReady}
       second={
         bot
           ? {
@@ -166,125 +88,12 @@ export function ItemDialog({
       onCancel={onCancel}
     >
       <div className="audit-fine-page" role="group" aria-label={`The ${noun}`}>
-        <label className="has-note">
-          Title
-          <input
-            ref={field}
-            className="field"
-            maxLength={ITEM_TITLE_MAX}
-            readOnly={busy}
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-        </label>
-        <label className="has-note">
-          Text
-          <textarea
-            className="field"
-            rows={10}
-            maxLength={ITEM_TEXT_MAX}
-            readOnly={busy}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-          />
-        </label>
-        {form ? (
-          <div className="audit-item-choices">
-            <label className="has-note">
-              Type
-              <select
-                className="field"
-                disabled={busy}
-                value={type}
-                onChange={(e) => setType(e.target.value)}
-              >
-                {form.types.map((t) => (
-                  <option key={t}>{t}</option>
-                ))}
-              </select>
-            </label>
-            {inRepos && (
-              <label className="has-note">
-                Repository
-                <select
-                  className="field"
-                  disabled={busy}
-                  value={repo ?? ''}
-                  onChange={(e) => {
-                    setRepo(e.target.value || null);
-                    // Said of the other repository, not of this one.
-                    setPublicOk(false);
-                  }}
-                >
-                  {repo === null && <option value="">Choose one</option>}
-                  {form.places.map((p) => (
-                    <option key={p.repo}>{p.repo}</option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {shown.map((f) => {
-              const field = {
-                className: 'field',
-                value: filled[f.id] ?? '',
-                onChange: (e: { target: { value: string } }) => {
-                  const { value } = e.target;
-                  setFilled((was) => ({ ...was, [f.id]: value }));
-                },
-              };
-              return (
-                <label key={f.id} className="has-note">
-                  {f.name}
-                  {f.values.length ? (
-                    <select {...field} disabled={busy}>
-                      <option value="">Choose one</option>
-                      {f.values.map((v) => (
-                        <option key={v}>{v}</option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input
-                      {...field}
-                      maxLength={ITEM_FIELD_MAX}
-                      readOnly={busy}
-                    />
-                  )}
-                </label>
-              );
-            })}
-          </div>
-        ) : (
-          error === null && (
-            <p className="muted" role="status">
-              Asking what it can be…
-            </p>
-          )
-        )}
-        {place &&
-          (isPublic ? (
-            <label className="checkbox">
-              <input
-                type="checkbox"
-                checked={publicOk}
-                disabled={busy}
-                onChange={(e) => setPublicOk(e.target.checked)}
-              />
-              <span>
-                <strong>Everyone on the internet can read this.</strong> I want
-                it there all the same.
-              </span>
-            </label>
-          ) : (
-            <p>
-              <strong>Everyone who sees the project can read this.</strong>{' '}
-              <span className="muted">
-                {place.isPublic === null &&
-                  'Shellie could not tell whether that is everyone on the internet. '}
-                It names the weak spot and its place. Change what they should
-                not read.
-              </span>
-            </p>
-          ))}
+        <ItemFormFields
+          f={f}
+          busy={busy}
+          titleRef={field}
+          note="It names the weak spot and its place. Change what they should not read."
+        />
         {bot?.practising && (
           <p className="muted small">
             {bot.name} practises: it builds on this computer, and you open the
@@ -292,7 +101,7 @@ export function ItemDialog({
           </p>
         )}
       </div>
-      <Refused why={error} />
+      <Refused why={f.error} />
     </ConfirmBar>
   );
 }

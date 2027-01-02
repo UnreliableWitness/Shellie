@@ -52,7 +52,8 @@ export type PrSummaryContext = {
   style: string | null;
 };
 
-const cut = (text: string, max: number): string =>
+/** At most `max` characters, and a word that says so when it was more. */
+export const clipPart = (text: string, max: number): string =>
   text.length <= max ? text : text.slice(0, max - CUT.length) + CUT;
 
 /** The description's shape and rules: the headless prompt and the request to a tab both use them. */
@@ -77,7 +78,7 @@ const INSTRUCTIONS = `You write the description of a pull request for its review
 ${PR_SHAPE} Reply with the description only.`;
 
 /** The session's turns within TURNS_MAX: the newest kept first, shown oldest first. */
-function turnsSection(turns: readonly Turn[]): string {
+export function turnsSection(turns: readonly Turn[]): string {
   const kept: string[] = [];
   let used = 0;
   for (let i = turns.length - 1; i >= 0; i--) {
@@ -102,16 +103,16 @@ export function prSummaryPrompt(c: PrSummaryContext): string {
     INSTRUCTIONS,
     ...(c.style?.trim()
       ? [
-          `The repo's own style guide for descriptions (it wins over the shape above):\n${cut(c.style.trim(), STYLE_MAX)}`,
+          `The repo's own style guide for descriptions (it wins over the shape above):\n${clipPart(c.style.trim(), STYLE_MAX)}`,
         ]
       : []),
-    `# Work item\n${c.heading}${c.workItem?.trim() ? `\n\n${cut(c.workItem.trim(), WORK_ITEM_MAX)}` : ''}`,
+    `# Work item\n${c.heading}${c.workItem?.trim() ? `\n\n${clipPart(c.workItem.trim(), WORK_ITEM_MAX)}` : ''}`,
     `# What was done (the task's sessions)\n${turnsSection(c.turns)}`,
-    `# Commits\n${cut(c.log.trim(), LOG_MAX) || '(none)'}`,
-    `# Files changed\n${cut(c.stat.trim(), STAT_MAX) || '(none)'}`,
+    `# Commits\n${clipPart(c.log.trim(), LOG_MAX) || '(none)'}`,
+    `# Files changed\n${clipPart(c.stat.trim(), STAT_MAX) || '(none)'}`,
   ];
   const fixed = parts.join('\n\n').length + '\n\n# Diff\n'.length;
-  const diff = cut(c.diff.trim(), Math.max(0, PR_PROMPT_MAX - fixed));
+  const diff = clipPart(c.diff.trim(), Math.max(0, PR_PROMPT_MAX - fixed));
   return `${parts.join('\n\n')}\n\n# Diff\n${diff}`;
 }
 

@@ -719,6 +719,8 @@ export function createTaskSetup(deps: TaskSetupDeps) {
     watchSetup,
     stopSetup,
     startItem,
+    startsItem,
+    startWorkItem,
     taskOfBuild,
     endReopen,
     stateOf,

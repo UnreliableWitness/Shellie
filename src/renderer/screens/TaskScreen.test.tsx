@@ -1746,6 +1746,31 @@ describe('the quiet task bar', () => {
     expect(await taskMenuItem('Open Issue 12 on GitHub')).toBeInTheDocument();
   });
 
+  it('gives or changes the work item from the task menu, not of a task of the Implementer', async () => {
+    const connections = [
+      { id: 'c1', name: 'acme', project: 'Shellie', provider: 'azure-devops' },
+    ] as never;
+    setup({ connectionId: 'c1' });
+    useStore.setState({ connections });
+    const view = render(<Shell />);
+    await userEvent.click(await taskMenuItem('Change work item…'));
+    expect(useStore.getState().screen).toEqual({
+      kind: 'task-item',
+      taskId: 'a',
+    });
+    view.unmount();
+    setup({ connectionId: 'c1', workItem: null });
+    useStore.setState({ connections, screen: { kind: 'task' } });
+    const without = render(<Shell />);
+    expect(await taskMenuItem('Give it a work item…')).toBeVisible();
+    without.unmount();
+    setup({ connectionId: 'c1', botBuild: 'build-1' });
+    useStore.setState({ connections, screen: { kind: 'task' } });
+    render(<Shell />);
+    await taskMenuItem('Finish task');
+    expect(screen.queryByRole('menuitem', { name: /work item…/ })).toBeNull();
+  });
+
   it('finishes from the task menu in Focus, where there is no nav', async () => {
     setup();
     useStore.setState({ focus: true });

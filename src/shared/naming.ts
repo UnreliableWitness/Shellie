@@ -133,6 +133,37 @@ export function withStateLine(
   return taskMd.slice(0, from) + head + taskMd.slice(to);
 }
 
+/** What an item's part of task.md is called once the task has another one, or none. */
+const EARLIER_ITEM = "## Earlier work item (not this task's any more)";
+
+/**
+ * task.md of a task whose item was changed: its title, and `details` as the work item above what was there. The item
+ * it had stays, under a heading that says so: a person's notes may stand below it, and nothing tells where they begin.
+ */
+export function withItemSection(
+  taskMd: string,
+  task: Pick<Task, 'workItem' | 'name' | 'agreed'>,
+  details: ItemDetails | null,
+): string {
+  const text = taskMd.replace(/^# .*/, () => `# ${taskTitle(task)}`);
+  const own = task.agreed ? text.indexOf(task.agreed) : -1;
+  const from = own < 0 ? 0 : own + task.agreed!.length;
+  // An editor may have saved it with Windows line endings.
+  const found = /\n## Work item(?=\r?\n)/.exec(text.slice(from));
+  const old = found ? from + found.index : -1;
+  const section = details
+    ? `\n${workItemSection(details, task.workItem?.url ?? null)}`
+    : '';
+  if (old >= 0)
+    return `${text.slice(0, old)}${section}\n${EARLIER_ITEM}${text.slice(old + '\n## Work item'.length)}`;
+  if (!section) return text;
+  const earlier = text.indexOf(`\n${EARLIER_ITEM}`, from);
+  const context = text.lastIndexOf('\n## Context: ');
+  const at = earlier >= 0 ? earlier : context >= from ? context : text.length;
+  const before = text.slice(0, at);
+  return `${before}${before.endsWith('\n') ? '' : '\n'}${section}${text.slice(at)}`;
+}
+
 /** The work item part of a task.md: its fields, texts and comments, without the brain's Context; '' when it has none. */
 export function itemPartOf(taskMd: string): string {
   const at = taskMd.search(/^## Work item\r?$/m);

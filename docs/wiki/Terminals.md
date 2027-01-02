@@ -31,6 +31,7 @@ You can have several tabs of the same agent in one task.
 The menu at the right end of the task bar shows the branch, how far it is ahead and behind, and the environment. From there you can:
 
 - open the work item, the folder, your editor or a Visual Studio solution,
+- [give the task a work item](Tasks), or change it,
 - copy the path of the checkout,
 - switch the environment,
 - look for other repositories, or add a worktree by hand,

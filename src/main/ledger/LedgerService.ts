@@ -21,14 +21,15 @@ import { normalizeModel } from '../pricing/RateTable';
 import { round6 } from '../../shared/text';
 import { modelLabeler } from '../pricing/RateTable';
 import {
-  type AttributionContext,
   attribute,
   dreamFilled,
   dreamOf,
   isBrainRecord,
   merge,
+  movedTo,
   raises,
   taskOf,
+  type AttributionContext,
 } from './attribute';
 import type { LedgerStore } from './LedgerStore';
 import { priceRecord } from './price';
@@ -429,6 +430,7 @@ export class LedgerService {
       );
       out.set(r.id, {
         ...m,
+        attribution: movedTo(m.attribution, ctx),
         billable: this.billableOf(m, input, ctx, prev?.billable ?? true),
       });
     }
@@ -477,6 +479,9 @@ export class LedgerService {
         const costEur = round6(rec.costUsd * priceBook.usdToEur());
         if (costEur !== rec.costEur) rec = { ...rec, costEur };
       }
+      // The task's item was changed since: needs no input line either.
+      const attribution = movedTo(rec.attribution, ctx);
+      if (attribution !== rec.attribution) rec = { ...rec, attribution };
       if (!input) {
         if (rec !== prev) out.set(prev.id, rec);
         continue;

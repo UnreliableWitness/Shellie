@@ -1,3 +1,4 @@
+import { ITEM_TITLE_MAX } from './workItemForm';
 import { clipWords, oneLine } from './text';
 import { dayStart } from './time';
 
@@ -304,41 +305,11 @@ const findingBody = (f: Finding): string =>
 export const findingText = (f: Finding): string =>
   `${f.title}\n${findingBody(f)}`;
 
-/** The most both trackers take for a title. */
-export const ITEM_TITLE_MAX = 255;
-export const ITEM_TEXT_MAX = 5000;
 /** A finding as a work item, before a person changes it. */
 export const itemDraft = (f: Finding): { title: string; text: string } => ({
   title: clipWords(oneLine(f.title), ITEM_TITLE_MAX),
   text: `${findingBody(f)}\n\nFound by the Security auditor in Shellie.`,
 });
-
-/** A field of a new work item beside its title and text. `values`: what it can be, empty when anything can be typed. */
-export type ItemField = {
-  id: string;
-  name: string;
-  /** The project always asks for it and fills nothing in by itself. */
-  required: boolean;
-  values: string[];
-};
-export const ITEM_FIELD_MAX = 255;
-/** The fields a tracker's refusal is about: a project can ask for one only in some cases, which the field does not say. */
-export const refusedFields = (why: string, fields: ItemField[]): ItemField[] =>
-  fields.filter((f) => why.includes(`Rule Error for field ${f.name}.`));
-
-/** Types that hold other work or are no work on code. */
-const NO_FIX =
-  /^(epic|feature|initiative|impediment|test |shared |code review|feedback )/i;
-/** The types a fix can be, and the one it is unless a person says otherwise: a bug where there is one. */
-export function fixTypes(all: string[]): { types: string[]; type: string } {
-  const fit = all.filter((t) => !NO_FIX.test(t));
-  const types = fit.length ? fit : all;
-  const type =
-    ['bug', 'issue', 'task']
-      .map((want) => types.find((t) => t.toLowerCase() === want))
-      .find((t) => t !== undefined) ?? types[0];
-  return { types, type: type ?? '' };
-}
 
 export const DECISION_TITLE_MAX = 120;
 export const DECISION_TEXT_MAX = 5000;

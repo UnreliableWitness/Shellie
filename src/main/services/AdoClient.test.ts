@@ -1273,6 +1273,18 @@ describe('work item state and pull request calls', () => {
         value: html,
       },
     ]);
+    await client.createWorkItem('My Shop', {
+      ...o,
+      type: 'Bug',
+      assignTo: 'a@b.c',
+    });
+    // In the call that makes it: nobody else can start on it in between.
+    expect(server.requests.at(-1)!.method).toBe('POST');
+    expect(JSON.parse(server.requests.at(-1)!.body)).toContainEqual({
+      op: 'add',
+      path: '/fields/System.AssignedTo',
+      value: 'a@b.c',
+    });
     await client.createWorkItem('My Shop', { ...o, type: 'Task' });
     expect(JSON.parse(server.requests.at(-1)!.body)[1]).toEqual({
       op: 'add',

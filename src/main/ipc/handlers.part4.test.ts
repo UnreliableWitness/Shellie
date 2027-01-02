@@ -411,6 +411,63 @@ describe('handlers: finish with a pull request', () => {
       ]);
     });
 
+    it('drafts a work item from what was done, as the task’s cost, also once its folder is gone', async () => {
+      const hx = await prHarness();
+      commitFile(hx.t.worktreePath, 'feature.txt', 'a\n', 'Add the feature');
+      const calls: { cwd: string; input: string; env?: object }[] = [];
+      hx.services.runAgent = async (_cmd, o) => {
+        calls.push({ cwd: o.cwd, input: o.input, env: o.env });
+        // It can read where it stands, and nothing of the task's is there.
+        expect(existsSync(o.cwd)).toBe(true);
+        return result('Show the date\n\nThe page says when it comes.');
+      };
+      const draft = {
+        title: 'Show the date',
+        text: 'The page says when it comes.',
+      };
+      expect(await hx.h['tasks:draftItem'](hx.t.id)).toEqual(draft);
+      expect(calls[0].cwd).toBe(hx.t.worktreePath);
+      expect(calls[0].input).toContain('Add the feature');
+      expect(calls[0].env).toMatchObject({
+        OTEL_RESOURCE_ATTRIBUTES: `shellie.task.id=${hx.t.id},shellie.source=pr-summary`,
+      });
+      await hx.store.update((st) => {
+        st.tasks[0].status = 'done';
+        st.tasks[0].worktreePath = path.join(hx.t.worktreePath, 'gone');
+        st.tasks[0].summary = {
+          commits: [{ sha: 'a1b2c3d', subject: 'Add the date' }],
+          commitCount: 1,
+          filesChanged: 1,
+          insertions: 1,
+          deletions: 0,
+          pushed: true,
+          upstream: null,
+          baseKnown: true,
+        };
+      });
+      expect(await hx.h['tasks:draftItem'](hx.t.id)).toEqual(draft);
+      expect(calls[1].input).toContain('Add the date');
+      expect(calls[1].cwd).not.toContain(hx.t.worktreePath);
+      expect(existsSync(calls[1].cwd)).toBe(false);
+      hx.services.runAgent = async () => result('No idea');
+      expect(await hx.h['tasks:draftItem'](hx.t.id)).toEqual({
+        error: 'The agent gave no title and text',
+      });
+    });
+
+    it('asks no agent for a work item when nothing was said or done', async () => {
+      const hx = await prHarness();
+      let asked = 0;
+      hx.services.runAgent = async () => {
+        asked++;
+        return result('A\n\nB');
+      };
+      expect(await hx.h['tasks:draftItem'](hx.t.id)).toEqual({
+        error: 'Shellie found nothing yet to draft it from',
+      });
+      expect(asked).toBe(0);
+    });
+
     it('denies Claude the secret files and masks stored values in the prompt and the text', async () => {
       const hx = await prHarness();
       const value = 'sk_live_abcdefghijkl0b3d';

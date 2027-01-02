@@ -250,6 +250,25 @@ describe('DoneTaskPage', () => {
     ).toBeNull();
   });
 
+  it('can give a finished task a work item', async () => {
+    installFakeApi({ 'usage:task': () => usage });
+    useStore.setState({
+      connections: [
+        { id: 'c1', project: 'Shellie', provider: 'azure-devops' },
+      ] as never,
+    });
+    render(
+      <DoneTaskPage task={{ ...task, name: 'heisenbug', workItem: null }} />,
+    );
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Give it a work item…' }),
+    );
+    expect(useStore.getState().screen).toEqual({
+      kind: 'task-item',
+      taskId: 'a',
+    });
+  });
+
   it('without a summary, says so instead of the commit and change facts', async () => {
     installFakeApi({ 'workItems:get': () => null });
     render(<DoneTaskPage task={task} />);
