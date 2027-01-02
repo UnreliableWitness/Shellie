@@ -967,6 +967,8 @@ export type Channels = {
     /** `setupTab`: the run tab its setup commands run in, when they were started. */
     result: { path: string; already: boolean; setupTab?: string };
   };
+  /** What Shellie would call a blank task of this repository (null: of none); reserves nothing. */
+  'tasks:proposeName': { args: [repoId: string | null]; result: string };
   /**
    * Where a new task would be made now, for New task's Folder line: the home worktree in a new task folder for a
    * task of a project, else beside the repository (or the scratch folder for no repository). Writes and reserves nothing.

@@ -17,6 +17,8 @@ import {
   setupTabLabels,
 } from '../../shared/setupSummary';
 import { startOf } from '../../shared/startSettings';
+import { renderBranch, slugify } from '../../shared/naming';
+import { freeTaskName } from '../../shared/taskNames';
 import { defaultTaskInput } from '../../shared/taskInput';
 import {
   type CreateTaskInput,
@@ -50,6 +52,9 @@ const creating = new Set<string>();
 /** The `creating` mark of a task folder being made. */
 const TASK_FOLDER_KEY = 'task-folder:';
 
+/** The `creating` mark of a name Shellie gave. */
+const NAME_KEY = 'name:';
+
 type CreateOptions = {
   /** `after`: the setup leaves the work item alone, and `startItem` starts it. A person's task starts it `during`. */
   startItem?: 'during' | 'after';
@@ -74,7 +79,7 @@ export type NewTaskDeps = Pick<
 > & {
   ops: Pick<TaskOps, 'tryClaim' | 'release' | 'tasksChanged'>;
   store: Pick<TaskStore, 'state' | 'update'>;
-  git: Pick<GitClient, 'branchExists' | 'validBranchName'>;
+  git: Pick<GitClient, 'branchExists' | 'commitExists' | 'validBranchName'>;
   repos: Pick<RepoRegistry, 'get' | 'refresh'>;
   telemetry: Pick<Telemetry, 'event'>;
   /** When Production started now ends. */
@@ -370,7 +375,7 @@ export function createNewTasks(
   };
 
   /** Makes a task and starts its setup in the background; the task is stored and `setting-up` when this resolves. */
-  const create = async (
+  const createAs = async (
     input: CreateTaskInput,
     o: CreateOptions = {},
   ): Promise<Task> => {
@@ -502,6 +507,106 @@ export function createNewTasks(
     return created;
   };
 
+  /** The names of every task, done ones too, and of those being made. */
+  const takenNames = (): Set<string> =>
+    new Set([
+      ...store.state.tasks.flatMap((t) => [t.slug, slugify(t.name)]),
+      ...[...creating].flatMap((k) =>
+        k.startsWith(NAME_KEY) ? [k.slice(NAME_KEY.length)] : [],
+      ),
+    ]);
+
+  /**
+   * Whether nothing of this name is left in the repository: no branch here or, from a colleague whose Shellie gave the
+   * same name, on origin, and no folder beside it. `branch` is null when the branch does not follow the name.
+   */
+  const unusedIn = async (
+    repo: Repo,
+    name: string,
+    branch: string | null,
+  ): Promise<boolean> =>
+    !(await pathExists(path.join(worktreeRoot(repo.path), name))) &&
+    (branch === null ||
+      (!(await git.branchExists(repo.path, branch)) &&
+        !(await git.commitExists(repo.path, `refs/remotes/origin/${branch}`))));
+
+  /**
+   * A name no task has, whose branch and folder are free in `repo`. `branchOf` gives a name's branch, null for none.
+   * `take` is called with it before anything else can run, so that a create beside this one sees the name taken.
+   */
+  const freeName = async (
+    repo: Repo | null,
+    branchOf: (name: string) => string | null,
+    { first, take }: { first?: string; take?: (name: string) => void } = {},
+  ): Promise<string> => {
+    const no = new Set<string>();
+    for (let name = first; ; name = undefined) {
+      name ??= freeTaskName(new Set([...takenNames(), ...no]));
+      const free =
+        !takenNames().has(name) &&
+        (!repo || (await unusedIn(repo, name, branchOf(name))));
+      // Asked again: another create may have taken it during the look.
+      if (free && !takenNames().has(name)) {
+        take?.(name);
+        return name;
+      }
+      no.add(name);
+    }
+  };
+
+  const proposeName = async (repoId: string | null): Promise<string> => {
+    const repo = repoId ? repos.get(repoId) : null;
+    // Settings that cannot be read are said elsewhere on the page; the name is checked again when the task is made.
+    const template = repo
+      ? await commandsFor(repo, { lenient: true }).then(
+          ({ config }) => config.branch,
+          () => null,
+        )
+      : null;
+    return freeName(repo, branchOfTemplate(template));
+  };
+
+  /** A name's branch by this template; null when the template has no place for the name. */
+  const branchOfTemplate =
+    (template: string | null) =>
+    (name: string): string | null =>
+      template?.includes('{slug}')
+        ? renderBranch(template, { workItem: null, name })
+        : null;
+
+  /** `create` for a task Shellie named: with another name when it is taken by now. */
+  const createNamed = async (
+    input: CreateTaskInput,
+    o: CreateOptions,
+  ): Promise<Task> => {
+    const asked = slugify(input.name);
+    const follows =
+      input.proposed?.branch === true && input.branch.includes(asked);
+    const branchOf = (name: string) =>
+      follows ? input.branch.replaceAll(asked, name) : null;
+    const repo = input.repoId ? repos.get(input.repoId) : null;
+    const name = await freeName(repo, branchOf, {
+      first: asked,
+      take: (n) => creating.add(`${NAME_KEY}${n}`),
+    });
+    try {
+      return await createAs(
+        { ...input, name, branch: branchOf(name) ?? input.branch },
+        o,
+      );
+    } finally {
+      creating.delete(`${NAME_KEY}${name}`);
+    }
+  };
+
+  const create = (
+    input: CreateTaskInput,
+    o: CreateOptions = {},
+  ): Promise<Task> =>
+    input.proposed && !input.workItem && input.name.trim() !== ''
+      ? createNamed(input, o)
+      : createAs(input, o);
+
   /** The folder a new task would get, for New task's page; it makes and reserves nothing. */
   const folderPreview = async (
     repoId: string | null,
@@ -545,5 +650,5 @@ export function createNewTasks(
     });
   };
 
-  return { create, defaultInput, folderPreview };
+  return { create, defaultInput, folderPreview, proposeName };
 }

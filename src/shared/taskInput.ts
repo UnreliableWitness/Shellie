@@ -12,6 +12,8 @@ export function defaultTaskInput(o: {
   workItem: WorkItemRef | null;
   /** What the task is, without a work item. */
   name?: string;
+  /** That name is Shellie's, and the branch follows it. */
+  proposed?: boolean;
   tabs: SetupTabs;
   environment: Environment;
   moved?: AgentMoved | null;
@@ -22,6 +24,7 @@ export function defaultTaskInput(o: {
     repoId,
     baseRef: `origin/${config.base}`,
     name,
+    ...(o.proposed ? { proposed: { branch: true } } : {}),
     workItem,
     branch: renderBranch(config.branch, { workItem, name }),
     copy: true,
