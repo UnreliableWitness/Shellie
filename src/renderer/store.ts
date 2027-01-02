@@ -406,6 +406,11 @@ export type Store = AskSlice & {
   switchProject(id: string): void;
   /** The screen last seen in each project, for the way back to it; until Shellie closes. */
   lastScreens: Record<string, LastScreen>;
+  /** What a person wrote or chose for a task's work item, by task id: kept while they look elsewhere. */
+  newItems: Record<string, KeptItem>;
+  keepItem(taskId: string, patch: KeptItem): void;
+  /** The task has an item now. */
+  dropItem(taskId: string): void;
   notify(
     level: Notice['level'],
     message: string,
@@ -602,6 +607,18 @@ export const useStore = create<Store>((set, get) => ({
   setConnections: (connections) => set({ connections }),
   setConnectionId: (connectionId) => set({ connectionId }),
   lastScreens: {},
+  newItems: {},
+  dropItem: (taskId) => {
+    const { [taskId]: _gone, ...rest } = get().newItems;
+    set({ newItems: rest });
+  },
+  keepItem: (taskId, patch) =>
+    set({
+      newItems: {
+        ...get().newItems,
+        [taskId]: { ...get().newItems[taskId], ...patch },
+      },
+    }),
   switchProject: (connectionId) => {
     const { screen } = get();
     const same = activeConnection(get())?.id === connectionId;
@@ -891,6 +908,16 @@ type ConnectionState = Pick<
   Store,
   'connections' | 'connectionId' | 'repos' | 'tasks' | 'selectedTaskId'
 > & { screen?: Screen };
+
+/** A work item that a task has not got yet (`GiveItem`, `FinishItem`). */
+export type KeptItem = {
+  title?: string;
+  text?: string;
+  /** The agent's draft is in it. */
+  isDrafted?: boolean;
+  choice?: 'pick' | 'make' | 'none';
+  picked?: { item: WorkItemRef; closed: boolean };
+};
 
 /** A project's screen to come back to; `taskId`: the task, for the task page. */
 type LastScreen = { screen: Screen; taskId?: string };

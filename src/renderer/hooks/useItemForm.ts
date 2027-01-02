@@ -31,6 +31,9 @@ export function useItemForm<F extends ItemPlaces>(o: {
   const [refused, setRefused] = useState<ReadonlySet<string>>(new Set());
   const [filled, setFilled] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
+  /** Why it could not be asked what the item can be; `tries` asks again. */
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [tries, setTries] = useState(0);
 
   useEffect(() => {
     if (of === null) return;
@@ -42,14 +45,14 @@ export function useItemForm<F extends ItemPlaces>(o: {
         setType(f.type);
         setRepoOnly(f.repo);
       },
-      (e: unknown) => live && setError(botError(e)),
+      (e: unknown) => live && setLoadError(botError(e)),
     );
     return () => {
       live = false;
     };
     // `of` stands for what `load` asks about.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [of]);
+  }, [of, tries]);
 
   useEffect(() => {
     if (of === null || type === '') return;
@@ -108,7 +111,15 @@ export function useItemForm<F extends ItemPlaces>(o: {
         ? { fields: Object.fromEntries(shown.map((f) => [f.id, filled[f.id]])) }
         : {}),
     }),
-    error,
+    error: error ?? loadError,
+    /** Asks again what the item can be; null when that is known or still asked. */
+    askAgain:
+      loadError === null
+        ? null
+        : () => {
+            setLoadError(null);
+            setTries((n) => n + 1);
+          },
     clearError: () => setError(null),
     /** Says why it was not made, and shows the fields that the refusal is about. */
     refusedWith: (e: unknown) => {

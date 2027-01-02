@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { errorMessage } from '../../shared/errors';
 import { trackerWords } from '../../shared/trackers';
 import type { TaskView, WorkItemRef } from '../../shared/types';
@@ -9,6 +9,7 @@ import { NewItem, Notes, useFacts, useNewItem } from './GiveItem';
 import { WorkItemPicker } from './WorkItemPicker';
 
 type Choice = 'pick' | 'make' | 'none';
+const PASSING_MS = 400;
 
 /**
  * What Finish asks of a task that has no work item: pick one, make one, or go on without. Not of a task of no project,
@@ -21,16 +22,22 @@ export function useFinishItem(task: TaskView | undefined) {
     s.connections.find((c) => c.id === connectionId),
   );
   const notify = useStore((s) => s.notify);
-  const [choice, setChoice] = useState<Choice | null>(null);
+  const keep = useStore((s) => s.keepItem);
+  const kept = useStore((s) => (task ? s.newItems[task.id] : undefined));
+  const choice = kept?.choice ?? null;
+  const picked = kept?.picked ?? null;
   const [isMakeOpened, setMakeOpened] = useState(false);
-  const [picked, setPicked] = useState<{
-    item: WorkItemRef;
-    closed: boolean;
-  } | null>(null);
+  useEffect(() => {
+    if (choice !== 'make') return;
+    // The arrow keys pass it on the way to "No work item": only who stays there wants a draft.
+    const t = setTimeout(() => setMakeOpened(true), PASSING_MS);
+    return () => clearTimeout(t);
+  }, [choice]);
   const [error, setError] = useState<string | null>(null);
-  const given = useRef(false);
-  const fresh = useNewItem(task?.id ?? '', isMakeOpened);
+  const [isGiven, setGiven] = useState(false);
+  const fresh = useNewItem(task?.id ?? '', isMakeOpened, choice !== 'none');
   const isAsked =
+    !isGiven &&
     task !== undefined &&
     connection !== undefined &&
     task.workItem === null &&
@@ -47,13 +54,14 @@ export function useFinishItem(task: TaskView | undefined) {
     connection: isAsked ? connection : null,
     choice,
     choose: (c: Choice) => {
-      setChoice(c);
+      if (task) keep(task.id, { choice: c });
       setError(null);
       fresh.clearError();
-      if (c === 'make') setMakeOpened(true);
     },
     picked,
-    setPicked,
+    pick: (p: { item: WorkItemRef; closed: boolean }) => {
+      if (task) keep(task.id, { picked: p });
+    },
     fresh,
     error: choice === 'make' ? fresh.error : error,
     isReady:
@@ -62,7 +70,7 @@ export function useFinishItem(task: TaskView | undefined) {
       (facts !== null && (choice === 'pick' ? picked !== null : fresh.isReady)),
     /** False when the tracker refused: nothing of Finish may run then, and the section says why. */
     give: async (): Promise<boolean> => {
-      if (!isAsked || given.current || choice === 'none') return true;
+      if (!isAsked || choice === 'none') return true;
       setError(null);
       fresh.clearError();
       try {
@@ -70,7 +78,8 @@ export function useFinishItem(task: TaskView | undefined) {
           choice === 'make'
             ? await fresh.make()
             : await api().invoke('tasks:setWorkItem', task.id, picked!.item);
-        given.current = true;
+        setGiven(true);
+        useStore.getState().dropItem(task.id);
         if (note) notify('warn', note);
         return true;
       } catch (e) {
@@ -93,6 +102,11 @@ export function FinishItem({
   item: ReturnType<typeof useFinishItem>;
   busy: boolean;
 }) {
+  const refusal = useRef<HTMLDivElement>(null);
+  // The button is at the foot of a long page.
+  useEffect(() => {
+    if (item.error) refusal.current?.scrollIntoView?.({ block: 'center' });
+  }, [item.error]);
   if (!item.connection) return null;
   const words = trackerWords(item.connection);
   const CHOICES: [Choice, string][] = [
@@ -131,7 +145,7 @@ export function FinishItem({
           selectedProject={item.picked?.item.project}
           closedToo
           onPick={(ref, _repoId, now) =>
-            item.setPicked({ item: ref, closed: now?.closed === true })
+            item.pick({ item: ref, closed: now?.closed === true })
           }
         />
       )}
@@ -146,7 +160,9 @@ export function FinishItem({
           words={words}
         />
       )}
-      <Refused why={item.error} />
+      <div ref={refusal}>
+        <Refused why={item.error} />
+      </div>
     </div>
   );
 }
@@ -157,11 +173,17 @@ export function FinishItemHint({
 }: {
   item: ReturnType<typeof useFinishItem>;
 }) {
-  if (!item.connection || item.choice !== null) return null;
+  if (!item.connection || item.isReady) return null;
   const { item: word } = trackerWords(item.connection);
+  const a = `${word === 'issue' ? 'an' : 'a'} ${word}`;
+  if (item.choice === 'pick' && item.picked) return null;
   return (
     <span className="small muted finish-item-hint">
-      {`Choose ${word === 'issue' ? 'an' : 'a'} ${word} first, or none.`}
+      {item.choice === 'pick'
+        ? `Pick ${a} in the list first.`
+        : item.choice === 'make'
+          ? `Fill in the ${word} first.`
+          : `Choose ${a} first, or none.`}
     </span>
   );
 }

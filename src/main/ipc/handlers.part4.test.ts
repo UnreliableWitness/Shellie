@@ -455,6 +455,42 @@ describe('handlers: finish with a pull request', () => {
       });
     });
 
+    it.each(['tasks:finish', 'tasks:discard'] as const)(
+      'stops a running draft and waits for its agent before %s removes the folder',
+      async (how) => {
+        const hx = await prHarness();
+        commitFile(hx.t.worktreePath, 'feature.txt', 'a\n', 'Add the feature');
+        let started = () => {};
+        const runs = new Promise<void>((r) => {
+          started = r;
+        });
+        let wasThere: boolean | null = null;
+        hx.services.runAgent = (_cmd, o) =>
+          new Promise((_r, no) => {
+            o.signal!.addEventListener('abort', () =>
+              setTimeout(() => {
+                wasThere = existsSync(hx.t.worktreePath);
+                no(new Error('stopped'));
+              }, 50),
+            );
+            started();
+          });
+        const draft = hx.h['tasks:draftItem'](hx.t.id);
+        await runs;
+        if (how === 'tasks:discard') await hx.h[how](hx.t.id, true);
+        else
+          await hx.h[how](hx.t.id, {
+            closeTerminals: true,
+            removeWorktree: true,
+            deleteBranch: false,
+            confirmDiscardUnsaved: true,
+          });
+        expect(wasThere).toBe(true);
+        expect(await draft).toBeNull();
+        expect(existsSync(hx.t.worktreePath)).toBe(false);
+      },
+    );
+
     it('asks no agent for a work item when nothing was said or done', async () => {
       const hx = await prHarness();
       let asked = 0;

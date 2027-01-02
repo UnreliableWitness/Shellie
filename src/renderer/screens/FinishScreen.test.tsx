@@ -111,6 +111,7 @@ beforeEach(() => {
     tasks: [task],
     connections: [],
     notices: [],
+    newItems: {},
     screen: { kind: 'finish', taskId: 'a' },
     selectedTaskId: 'a',
   });
@@ -2469,6 +2470,75 @@ describe('the work item of a task without one', () => {
     await waitFor(() =>
       expect(order()).toEqual(['tasks:makeWorkItem', 'tasks:finish']),
     );
+  });
+
+  it('starts no draft when Make one is only passed, and stops one that is not wanted', async () => {
+    const { calls } = open({
+      api: { 'tasks:draftItem': () => new Promise(() => {}) },
+    });
+    const sent = (c: string) => calls.filter((x) => x.channel === c).length;
+    await foot();
+    await choose('Make one');
+    await choose('No work item');
+    await new Promise((r) => setTimeout(r, 700));
+    expect(sent('tasks:draftItem')).toBe(0);
+    await choose('Make one');
+    await waitFor(() => expect(sent('tasks:draftItem')).toBe(1));
+    await choose('No work item');
+    await waitFor(() => expect(sent('tasks:stopItemDraft')).toBe(1));
+  });
+
+  it('keeps what was chosen and typed when the person comes back', async () => {
+    const { calls, unmount } = open();
+    await foot();
+    await choose('Make one');
+    const title = () => screen.getByRole('textbox', { name: 'Title' });
+    await waitFor(() => expect(title()).toHaveValue('Drafted'));
+    await userEvent.type(title(), ' by me');
+    unmount();
+    render(<FinishScreen taskId="a" />);
+    await foot();
+    expect(screen.getByRole('radio', { name: 'Make one' })).toBeChecked();
+    expect(title()).toHaveValue('Drafted by me');
+    await new Promise((r) => setTimeout(r, 700));
+    expect(calls.filter((c) => c.channel === 'tasks:draftItem')).toHaveLength(
+      1,
+    );
+  });
+
+  it('can ask again what an item can be', async () => {
+    let fail = true;
+    open({
+      api: {
+        'tasks:itemForm': () =>
+          fail ? Promise.reject(new Error('Unreachable')) : FORM,
+      },
+    });
+    await foot();
+    await choose('Make one');
+    expect(await screen.findByText(/Unreachable/)).toBeVisible();
+    await choose('Pick one');
+    await choose('Make one');
+    expect(screen.getByText(/Unreachable/)).toBeVisible();
+    fail = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('combobox', { name: 'Type' })).toBeVisible();
+    expect(screen.queryByText(/Unreachable/)).toBeNull();
+  });
+
+  it('names the picked one, and says what the button waits for', async () => {
+    open();
+    await foot();
+    await choose('Pick one');
+    expect(
+      screen.getByText('Pick a work item in the list first.'),
+    ).toBeVisible();
+    await userEvent.click(
+      await screen.findByRole('button', { name: /Fix it/ }),
+    );
+    expect(screen.getByText('Picked: Bug 7 Fix it.')).toBeVisible();
+    await choose('Make one');
+    expect(screen.getByText('Fill in the work item first.')).toBeVisible();
   });
 
   it('asks a task without a repository too', async () => {

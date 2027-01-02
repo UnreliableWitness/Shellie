@@ -82,6 +82,7 @@ function ItemPage({
     setError(null);
     try {
       const { note } = await run();
+      useStore.getState().dropItem(task.id);
       if (note) notify('warn', note);
       // The person may be elsewhere by now.
       const now = useStore.getState().screen;

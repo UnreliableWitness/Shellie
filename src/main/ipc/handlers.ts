@@ -4126,6 +4126,8 @@ export function createHandlers(s: Services): Handlers {
     'tasks:finish': async (taskId, options) => {
       const bot = s.builds?.whyNotFinish(taskId) ?? null;
       if (bot !== null) throw new Error(bot);
+      // Its agent stands in the folder that Finish removes.
+      await taskItem.stopDraft(taskId);
       if (options.workspaces)
         return finishWorkspaces(taskId, options, options.workspaces);
       return withClaim(taskId, ['ready'], 'finish', async () => {
@@ -4276,6 +4278,7 @@ export function createHandlers(s: Services): Handlers {
     },
     'tasks:discardChecks': async (taskId) => discardChecks(taskById(taskId)),
     'tasks:discard': async (taskId, confirmDiscardUnsaved) => {
+      await taskItem.stopDraft(taskId);
       await discard(taskId, { confirmed: confirmDiscardUnsaved });
     },
     'tasks:environmentInfo': async (taskId) => {

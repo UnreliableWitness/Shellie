@@ -529,9 +529,16 @@ describe('making an item', () => {
     expect(await first).toBeNull();
     expect(await second).toEqual({ title: 'T', text: 'X' });
     const third = s.api.draftItem('t1');
-    s.api.stopDraft('t1');
+    let hasEnded = false;
+    const stopped = s.api.stopDraft('t1').then(() => {
+      hasEnded = true;
+    });
     expect(signals[2].aborted).toBe(true);
+    // Its agent may still have the task's folder open.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(hasEnded).toBe(false);
     ends[2]();
+    await stopped;
     expect(await third).toBeNull();
   });
 });

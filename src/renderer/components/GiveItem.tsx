@@ -4,6 +4,7 @@ import { eur } from '../../shared/text';
 import type { trackerWords } from '../../shared/trackers';
 import type { WorkItemFacts, WorkItemRef } from '../../shared/types';
 import { api } from '../api';
+import { useStore } from '../store';
 import { useItemForm } from '../hooks/useItemForm';
 import { ItemFormFields } from './ItemFormFields';
 
@@ -61,6 +62,7 @@ export function Notes({
   const known = facts === 'failed' ? null : facts;
   const earlier = known?.earlier ?? [];
   const lines = [
+    picked && `Picked: ${nameOf(picked.item)} ${picked.item.title}.`,
     picked?.closed && `${nameOf(picked.item)} is closed, and stays closed.`,
     facts === 'failed' &&
       'Shellie could not look up what it cost in earlier months. An export of those may differ when you make it again.',
@@ -86,49 +88,70 @@ export function Notes({
  * A new item for the task, drafted by an agent from what was done once `isOpen`. What the person typed is never
  * written over; the draft stops when the page is left.
  */
-export function useNewItem(taskId: string, isOpen: boolean) {
+export function useNewItem(taskId: string, isOpen: boolean, isWanted = true) {
+  const [kept] = useState(() => useStore.getState().newItems[taskId]);
+  const keep = useStore((s) => s.keepItem);
   const f = useItemForm({
+    title: kept?.title,
+    text: kept?.text,
     of: isOpen ? taskId : null,
     load: () => api().invoke('tasks:itemForm', taskId),
     loadFields: (type) => api().invoke('tasks:itemFields', taskId, type),
   });
   const [draft, setDraft] = useState<'runs' | 'done' | { failed: string }>(
-    'runs',
+    kept?.isDrafted ? 'done' : 'runs',
   );
-  const touched = useRef({ title: false, text: false });
+  const touched = useRef({
+    title: kept?.title !== undefined,
+    text: kept?.text !== undefined,
+  });
+  const isDrafted = useRef(kept?.isDrafted === true);
   const { setTitle, setText } = f;
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || !isWanted || isDrafted.current) return;
     let live = true;
+    setDraft('runs');
     void api()
       .invoke('tasks:draftItem', taskId)
       .then(
         (d) => {
           if (!live) return;
-          if (d && 'error' in d) return setDraft({ failed: d.error });
-          if (d && !touched.current.title) setTitle(d.title);
-          if (d && !touched.current.text) setText(d.text);
+          if (!d) return setDraft({ failed: 'it was stopped' });
+          if ('error' in d) return setDraft({ failed: d.error });
+          if (!touched.current.title) {
+            setTitle(d.title);
+            keep(taskId, { title: d.title });
+          }
+          if (!touched.current.text) {
+            setText(d.text);
+            keep(taskId, { text: d.text });
+          }
+          isDrafted.current = true;
+          keep(taskId, { isDrafted: true });
           setDraft('done');
         },
         (e: unknown) => live && setDraft({ failed: errorMessage(e) }),
       );
     return () => {
       live = false;
+      if (isDrafted.current) return;
       void api()
         .invoke('tasks:stopItemDraft', taskId)
         .catch(() => undefined);
     };
-  }, [taskId, isOpen, setTitle, setText]);
+  }, [taskId, isOpen, isWanted, setTitle, setText, keep]);
   return {
     ...f,
     draft,
     setTitle: (v: string) => {
       touched.current.title = true;
       setTitle(v);
+      keep(taskId, { title: v });
     },
     setText: (v: string) => {
       touched.current.text = true;
       setText(v);
+      keep(taskId, { text: v });
     },
     make: () => api().invoke('tasks:makeWorkItem', taskId, f.asked()),
   };
