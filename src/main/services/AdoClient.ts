@@ -93,6 +93,8 @@ const ESTIMATE_FIELDS = [ORIGINAL_ESTIMATE, REMAINING_WORK, COMPLETED_WORK];
 const hoursOf = (v: unknown): number | null =>
   typeof v === 'number' && Number.isFinite(v) ? v : null;
 const MAX_RESULTS = 50;
+/** How long the finished states of a project's types are kept. */
+const CLOSED_STATES_MS = 10 * 60_000;
 /** The work items batch API takes at most 200 ids per call. */
 const BATCH = 200;
 /** Type icons are small SVGs; anything bigger is not an icon. */
@@ -738,12 +740,48 @@ export class AdoClient {
     const ids = (
       await this.wiqlIds(
         opts.project,
-        buildWiql(opts),
+        buildWiql({
+          ...opts,
+          ...(opts.scope === 'all'
+            ? { closedStates: await this.closedStates(opts.project) }
+            : {}),
+        }),
+        // Without a limit Azure DevOps refuses a query that matches more than 20 000 items.
         opts.scope === 'all' ? { top: MAX_RESULTS } : {},
       )
     ).slice(0, MAX_RESULTS);
     const items = await this.fetchWorkItems(ids, FIELDS);
     return items.map((w) => this.summary(opts.project, w));
+  }
+
+  private readonly closedByProject = new Map<
+    string,
+    { at: number; states: Promise<Record<string, string[]>> }
+  >();
+
+  /** The finished states per work item type, kept for ten minutes; {} when they cannot be read (asked again then). */
+  private closedStates(project: string): Promise<Record<string, string[]>> {
+    const kept = this.closedByProject.get(project);
+    if (kept && Date.now() - kept.at < CLOSED_STATES_MS) return kept.states;
+    const states = this.workItemTypes(project).then(
+      (types) =>
+        Object.fromEntries(
+          types.map((t) => [
+            t.name,
+            t.states
+              .filter(
+                (s) => s.category === 'Completed' || s.category === 'Removed',
+              )
+              .map((s) => s.name),
+          ]),
+        ),
+      (): Record<string, string[]> => {
+        this.closedByProject.delete(project);
+        return {};
+      },
+    );
+    this.closedByProject.set(project, { at: Date.now(), states });
+    return states;
   }
 
   /** The item with this number, whatever its state; [] when the project has none. */

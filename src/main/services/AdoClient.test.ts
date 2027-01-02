@@ -331,6 +331,59 @@ describe('AdoClient reads', () => {
       server.requests.some((r) => r.path.includes('/_apis/wit/workitems?')),
     ).toBe(false);
   });
+  it('leaves out what a type of this project calls finished, and reads the types once', async () => {
+    server.route('POST', '/unreliablewitness/Shellie/_apis/wit/wiql', {
+      body: { workItems: [] },
+    });
+    server.route('GET', '/unreliablewitness/Shellie/_apis/wit/workitemtypes', {
+      body: {
+        value: [
+          {
+            name: 'Bug',
+            states: [
+              { name: 'New', category: 'Proposed' },
+              { name: 'Resolved', category: 'Resolved' },
+              { name: 'Accepted', category: 'Completed' },
+              { name: 'Dropped', category: 'Removed' },
+            ],
+          },
+        ],
+      },
+    });
+    const all = () =>
+      client.searchWorkItems({
+        project: 'Shellie',
+        scope: 'all',
+        text: '',
+        iterationPath: null,
+      });
+    await all();
+    await all();
+    const asked = server.requests.filter((r) => r.path.includes('/wit/wiql'));
+    expect(JSON.stringify(asked[1].body)).toContain(
+      "[System.State] IN ('Accepted', 'Dropped')",
+    );
+    expect(
+      server.requests.filter((r) => r.path.includes('/workitemtypes')),
+    ).toHaveLength(1);
+  });
+  it('still searches when the types cannot be read', async () => {
+    server.route('POST', '/unreliablewitness/Shellie/_apis/wit/wiql', {
+      body: { workItems: [] },
+    });
+    server.route('GET', '/unreliablewitness/Shellie/_apis/wit/workitemtypes', {
+      status: 500,
+      body: {},
+    });
+    expect(
+      await client.searchWorkItems({
+        project: 'Shellie',
+        scope: 'all',
+        text: '',
+        iterationPath: null,
+      }),
+    ).toEqual([]);
+  });
   it('asks for 50 of everything open, since a big project is refused without a limit', async () => {
     server.route('POST', '/unreliablewitness/Shellie/_apis/wit/wiql', {
       body: { workItems: [] },

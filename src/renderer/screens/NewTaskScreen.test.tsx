@@ -482,6 +482,25 @@ describe('NewTaskScreen', () => {
     expect(folder.closest('.newtask-details-body')).not.toBeNull();
   });
 
+  it('keeps the text it was sent to look for in a project without a repository', async () => {
+    installFakeApi({
+      'repos:config': () => config,
+      'workItems:currentIteration': () => null,
+      'workItems:search': () => [],
+    });
+    useStore.setState({
+      // Linked to no project.
+      repos: [webshop],
+      connections: [
+        { id: 'c1', name: 'uw', project: 'Shellie', provider: 'azure-devops' },
+      ] as never,
+    });
+    render(<NewTaskScreen initial={{ connectionId: 'c1', search: 'login' }} />);
+    expect(await screen.findByLabelText('Search work items')).toHaveValue(
+      'login',
+    );
+  });
+
   it('preselects the work item and repo it was opened with', async () => {
     const { calls } = installFakeApi({
       'repos:config': () => config,

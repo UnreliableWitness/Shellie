@@ -140,7 +140,8 @@ export function NewTaskScreen({
       (projectId
         ? startRepoFor(repos, connections, projectId, tasks)?.id
         : null) ??
-      candidates[0]?.id ??
+      // Sent to look for an item of the project: not on a repository linked to none, which cannot.
+      (initial.search !== undefined ? '' : candidates[0]?.id) ??
       '',
   );
   const noRepo = repoId === '';

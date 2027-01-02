@@ -323,31 +323,36 @@ export function githubItems(
 
   /**
    * The open issues of every repository of the project, read one by one: the search API's 30 a minute are shared with
-   * the bots. `skipWithout` passes over a repository that is gone or has its issues switched off.
+   * the bots. `everything`: the last changed first, as only the first 1,000 of a repository are read, and without the
+   * repositories that are gone or have their issues switched off. None that can be seen is an error: the token lost its access.
    */
   const openIssues = async (
-    skipWithout = false,
+    everything = false,
   ): Promise<{ repo: string; issue: RestIssue }[]> => {
+    const repos = await scope.repos();
+    const unseen: TrackerError[] = [];
     const perRepo = await Promise.all(
-      (await scope.repos()).map(async (repo) => {
+      repos.map(async (repo) => {
         try {
           const issues = await client.restAll<RestIssue>(
-            `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues?state=open`,
+            `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues?state=open${everything ? '&sort=updated&direction=desc' : ''}`,
           );
           return issues
             .filter((i) => !i.pull_request)
             .map((issue) => ({ repo, issue }));
         } catch (e) {
-          if (
-            skipWithout &&
-            e instanceof TrackerError &&
-            (e.kind === 'not-found' || e.status === 410)
-          )
-            return [];
+          if (everything && e instanceof TrackerError) {
+            if (e.status === 410) return [];
+            if (e.kind === 'not-found') {
+              unseen.push(e);
+              return [];
+            }
+          }
           throw e;
         }
       }),
     );
+    if (unseen.length > 0 && unseen.length === repos.length) throw unseen[0];
     return perRepo.flat();
   };
 

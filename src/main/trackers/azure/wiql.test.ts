@@ -63,3 +63,22 @@ describe('buildNumberWiql', () => {
     );
   });
 });
+
+describe('buildWiql with the finished states of each type', () => {
+  it('leaves them out for that type only, and quotes them', () => {
+    const q = buildWiql({
+      scope: 'all',
+      text: '',
+      iterationPath: null,
+      closedStates: {
+        Bug: ['Closed', "Won't fix", 'Accepted'],
+        Task: ['Done'],
+      },
+    });
+    expect(q).toContain(
+      "NOT ([System.WorkItemType] = 'Bug' AND [System.State] IN ('Won''t fix', 'Accepted'))",
+    );
+    // Its only finished state is one that no type is asked for.
+    expect(q).not.toContain("= 'Task'");
+  });
+});

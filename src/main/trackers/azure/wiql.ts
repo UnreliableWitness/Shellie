@@ -11,6 +11,8 @@ export function buildWiql(opts: {
   scope: 'sprint' | 'mine' | 'all';
   text: string;
   iterationPath: string | null;
+  /** For `all`: what each work item type of the project calls finished, beside the usual names. */
+  closedStates?: Record<string, string[]>;
 }): string {
   // Everything open has the resolved ones too: they wait for somebody.
   const states = opts.scope === 'all' ? CLOSED_STATES : EXCLUDED_STATES;
@@ -18,6 +20,15 @@ export function buildWiql(opts: {
     '[System.TeamProject] = @project',
     `[System.State] NOT IN (${states.map(wiqlString).join(', ')})`,
   ];
+  // Per type: a name can be finished for one type and open for another.
+  if (opts.scope === 'all')
+    for (const [type, names] of Object.entries(opts.closedStates ?? {})) {
+      const own = names.filter((n) => !CLOSED_STATES.includes(n));
+      if (own.length > 0)
+        where.push(
+          `NOT ([System.WorkItemType] = ${wiqlString(type)} AND [System.State] IN (${own.map(wiqlString).join(', ')}))`,
+        );
+    }
   if (opts.scope === 'mine') where.push('[System.AssignedTo] = @Me');
   else if (opts.scope === 'sprint' && opts.iterationPath)
     where.push(`[System.IterationPath] = ${wiqlString(opts.iterationPath)}`);

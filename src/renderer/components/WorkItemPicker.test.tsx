@@ -306,6 +306,50 @@ describe('WorkItemPicker beyond the sprint', () => {
     expect(screen.queryByText('Login redirect')).not.toBeInTheDocument();
   });
 
+  it('gives a closed item no row, also when the search has it', async () => {
+    open({
+      'workItems:search': () => [item('412', 'Login redirect')],
+      'workItems:byNumber': () => [
+        { ...item('412', 'Login redirect'), closed: true },
+      ],
+    });
+    await type('412');
+    await screen.findByText('#412 is closed.');
+    expect(screen.queryByText('Login redirect')).not.toBeInTheDocument();
+  });
+
+  it('does not say that nothing matches while a number is looked up', async () => {
+    let answer: (v: NumberedItem[]) => void = () => {};
+    const { calls } = open({
+      'workItems:byNumber': () =>
+        new Promise<NumberedItem[]>((r) => (answer = r)),
+    });
+    await type('412');
+    await waitFor(() =>
+      expect(calls.some((c) => c.channel === 'workItems:byNumber')).toBe(true),
+    );
+    await act(() => new Promise((r) => setTimeout(r, 30)));
+    expect(screen.queryByText(/No open work items match/)).toBeNull();
+    await act(async () => answer([]));
+    expect(screen.getByText(/No open work items match/)).toBeInTheDocument();
+  });
+
+  it('says that a number could not be looked up, and tries again', async () => {
+    let fail = true;
+    open({
+      'workItems:byNumber': () =>
+        fail
+          ? Promise.reject(new Error('down'))
+          : [{ ...item('412', 'Login redirect'), closed: false }],
+    });
+    await type('412');
+    await screen.findByText('#412 could not be looked up.');
+    expect(screen.queryByText(/No open work items match/)).toBeNull();
+    fail = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('Login redirect')).toBeInTheDocument();
+  });
+
   it('shows the list when the number could not be looked up', async () => {
     open({
       'workItems:search': () => [item('7', 'Plan for 2026')],
@@ -332,6 +376,7 @@ describe('WorkItemPicker beyond the sprint', () => {
     await screen.findByText('The right one');
     await act(async () => late([{ ...item('41', 'Too late'), closed: false }]));
     expect(screen.queryByText('Too late')).not.toBeInTheDocument();
+    expect(screen.getByText('The right one')).toBeInTheDocument();
   });
 
   it('offers to search everything open when the sprint has no match', async () => {

@@ -65,7 +65,9 @@ export function WorkItemPicker({
   const [numbered, setNumbered] = useState<{
     query: string;
     items: NumberedItem[];
+    failed?: true;
   } | null>(null);
+  const [numberTry, setNumberTry] = useState(0);
   const [items, setItems] = useState<WorkItemSummary[]>([]);
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -155,12 +157,13 @@ export function WorkItemPicker({
       .then((found) => {
         if (live) setNumbered({ query, items: found });
       })
-      // The list still shows what the search found.
-      .catch(() => undefined);
+      .catch(() => {
+        if (live) setNumbered({ query, items: [], failed: true });
+      });
     return () => {
       live = false;
     };
-  }, [connectionId, query]);
+  }, [connectionId, query, numberTry]);
 
   const everything = (
     <button
@@ -173,14 +176,16 @@ export function WorkItemPicker({
     </button>
   );
 
-  const byNumber = numbered?.query === query ? numbered.items : [];
+  const answered = numbered?.query === query ? numbered : null;
+  const lookingUp = numberIn(query) !== null && !answered;
+  const byNumber = answered?.items ?? [];
   const closed = byNumber.filter((w) => w.closed);
   const first = byNumber.filter((w) => !w.closed);
   const same = (a: WorkItemSummary, b: WorkItemSummary) =>
     a.id === b.id && (!github || a.project === b.project);
   const rows: WorkItemSummary[] = [
     ...first,
-    ...items.filter((w) => !first.some((f) => same(f, w))),
+    ...items.filter((w) => !byNumber.some((n) => same(n, w))),
   ];
 
   return (
@@ -251,6 +256,21 @@ export function WorkItemPicker({
           {sprint !== undefined &&
             !failed &&
             !loading &&
+            rows.length === 0 &&
+            answered?.failed && (
+              <Failed
+                what={`#${numberIn(query)} could not be looked up.`}
+                onRetry={() => {
+                  setNumbered(null);
+                  setNumberTry((n) => n + 1);
+                }}
+              />
+            )}
+          {sprint !== undefined &&
+            !failed &&
+            !loading &&
+            !lookingUp &&
+            !answered?.failed &&
             rows.length === 0 &&
             (closed.length === 0 || scope !== 'all') && (
               <div className="empty">

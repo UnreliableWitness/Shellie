@@ -360,6 +360,29 @@ describe('githubItems.search for everything open', () => {
     },
   );
 
+  it('fails when no repository can be seen: the token lost its access', async () => {
+    const { client, items } = setup({ board: null, repos: ['app', 'shop'] });
+    client.restAll.mockRejectedValue(
+      new TrackerError('not-found', 'Not found', 404),
+    );
+    await expect(search(items, 'all')).rejects.toThrow('Not found');
+  });
+
+  it('is empty when issues are switched off everywhere', async () => {
+    const { client, items } = setup({ board: null });
+    client.restAll.mockRejectedValue(new TrackerError('http', 'off', 410));
+    expect(await search(items, 'all')).toEqual([]);
+  });
+
+  it('asks for the last changed first: only the first 1,000 are read', async () => {
+    const { client, items } = setup({ board: null });
+    client.restAll.mockResolvedValue([]);
+    await search(items, 'all');
+    expect(client.restAll).toHaveBeenCalledWith(
+      '/repos/Acme/app/issues?state=open&sort=updated&direction=desc',
+    );
+  });
+
   it('fails when a repository could not be read for another reason', async () => {
     const { client, items } = setup({ board: null });
     client.restAll.mockRejectedValue(new TrackerError('http', 'down', 500));
