@@ -13,6 +13,7 @@ function setup(over: Partial<Task> = {}) {
   let basis = 'b1';
   let hasMaterial = true;
   let isOn = true;
+  let isBroken = false;
   let language = 'English';
   const views: InvoiceView[] = [];
   const events: [string, object][] = [];
@@ -26,6 +27,7 @@ function setup(over: Partial<Task> = {}) {
   const texts = createInvoiceTexts({
     task: () => task,
     save: async (_id, change) => {
+      if (isBroken) throw new Error('disk full');
       const next = { ...task };
       change(next);
       task = next;
@@ -64,6 +66,7 @@ function setup(over: Partial<Task> = {}) {
     work: (b: string) => void (basis = b),
     nothing: () => void (hasMaterial = false),
     off: () => void (isOn = false),
+    breakSave: () => void (isBroken = true),
     hold: () => {
       let go!: () => void;
       gather = new Promise((r) => (go = r));
@@ -198,6 +201,38 @@ describe('a draft', () => {
     });
   });
 
+  it('leaves an approved text alone when the language changes', async () => {
+    const s = setup();
+    await drafted(s);
+    await s.texts.read('t1');
+    await s.texts.language('t1', 'Dutch');
+    await settle();
+    expect(s.runs).toHaveLength(1);
+    expect(s.task.invoice).toMatchObject({ text: 'Drafted.', read: true });
+  });
+
+  it('does not say that it writes while it only looks for new work', async () => {
+    const s = setup();
+    await drafted(s);
+    const go = s.hold();
+    expect((await s.texts.open('t1')).state).toBe('drafted');
+    s.work('b2');
+    go();
+    await settle();
+    expect(s.views.at(-1)!.state).toBe('writing');
+  });
+
+  it('does not say that it writes for ever when nothing can be saved', async () => {
+    const s = setup();
+    await s.texts.open('t1');
+    await settle();
+    s.breakSave();
+    s.runs[0].answer('Lost.');
+    await settle();
+    expect(await s.state()).toBe('empty');
+    expect(s.views.at(-1)!.state).toBe('empty');
+  });
+
   it('is only written when asked for while drafting is off', async () => {
     const s = setup();
     s.off();
@@ -253,6 +288,11 @@ describe('Finish', () => {
     off.off();
     await off.texts.finished('t1', '');
     expect(await off.state()).toBe('empty');
+    // Told apart from a task that was finished before there were such texts.
+    expect(off.task.invoice).toBeDefined();
+    const none = setup({ connectionId: null });
+    await none.texts.finished('t1', undefined);
+    expect(none.task.invoice).toBeUndefined();
   });
 
   it('lets a draft go on, and nobody has read it when it lands', async () => {

@@ -9,6 +9,7 @@ Release 1 of `docs/superpowers/specs/2027-01-02-invoice-text-design.md`. The exp
 - The language is the project's, on its page in the brain (`invoiceLanguage`). A project whose brain has no such page keeps it with the
   connection. Until someone chose it is the computer's.
 - The setting **Text for the invoice** turns the drafting off.
+- A background draft is noted on the task before it starts, so a run that fails counts too.
 - The sessions of background drafts (pull request, work item, invoice) are noted on the task, so OpenCode's count for it too.
 
 ## How it works

@@ -193,9 +193,11 @@ export class UsageStore extends EventEmitter<{ changed: [taskId: string] }> {
   private withDrafts(taskId: string, set: Set<string>): void {
     const drafts = this.draftsOf(taskId);
     if (drafts.length === 0) return;
-    const rest = this.records(taskId)
-      .map((r) => r.sessionId)
-      .filter((id) => !drafts.includes(id));
+    // The marked ones too: OpenCode's use has no records here.
+    const rest = [
+      ...this.records(taskId).map((r) => r.sessionId),
+      ...set,
+    ].filter((id) => !drafts.includes(id));
     const isOwn = rest.length > 0 && rest.every((id) => set.has(id));
     for (const id of drafts)
       if (isOwn) set.add(id);
@@ -204,15 +206,13 @@ export class UsageStore extends EventEmitter<{ changed: [taskId: string] }> {
 
   /** Marks the task's drafts as the rest of it is; called when one ran. */
   async settleDrafts(taskId: string): Promise<void> {
-    const other = this.records(taskId).find(
-      (r) => !this.draftsOf(taskId).includes(r.sessionId),
-    );
+    const drafts = this.draftsOf(taskId);
+    const other = [
+      ...this.records(taskId).map((r) => r.sessionId),
+      ...(this.notBillable.get(taskId) ?? []),
+    ].find((id) => !drafts.includes(id));
     if (other)
-      await this.setBillable(
-        taskId,
-        other.sessionId,
-        this.isBillable(taskId, other.sessionId),
-      );
+      await this.setBillable(taskId, other, this.isBillable(taskId, other));
   }
 
   summarize(taskId: string, now = Date.now()): TaskUsage {

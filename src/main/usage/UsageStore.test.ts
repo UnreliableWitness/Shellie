@@ -348,6 +348,16 @@ describe('what Shellie drafted for a task', () => {
     expect(s.isBillable('t1', 'd1')).toBe(false);
   });
 
+  it('is own work beside marked work that this store does not hold (OpenCode)', async () => {
+    const s = await store();
+    await s.setBillable('t1', 'opencode-1', false);
+    await s.addMany([ev({ id: 'c', sessionId: 'd1' })]);
+    await s.settleDrafts('t1');
+    expect(s.isBillable('t1', 'd1')).toBe(false);
+    await s.setBillable('t1', 'opencode-1', true);
+    expect(s.isBillable('t1', 'd1')).toBe(true);
+  });
+
   it('is billable in a task without other use', async () => {
     const s = await store();
     await s.addMany([ev({ id: 'c', sessionId: 'd1' })]);

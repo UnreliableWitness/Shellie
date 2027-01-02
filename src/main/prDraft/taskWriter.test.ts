@@ -2,6 +2,8 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -60,7 +62,14 @@ function setup(
   const turns: Turn[] = [{ who: 'Developer', text: 'fix it, hunter2' }];
   const logs: Record<string, string> = { web: '- a1 One', api: '- b2 Two' };
   const ran: [string, string, string][] = [];
-  const runs: { cwd: string; input: string; wasEmpty: boolean }[] = [];
+  const runs: {
+    cwd: string;
+    input: string;
+    wasEmpty: boolean;
+    args: string[];
+    env?: Record<string, string>;
+    settings: string | null;
+  }[] = [];
   const writer = createTaskWriter({
     git: {
       branchChanges: async (folder: string) => ({
@@ -70,7 +79,7 @@ function setup(
       }),
     },
     platform: {
-      claudeCommand: () => ({ file: 'claude', args: [] }),
+      claudeCommand: (_: unknown, args: string[]) => ({ file: 'claude', args }),
       opencodeCommand: () => ({ file: 'opencode', args: [] }),
     },
     repos: { repoName: (id: string) => id },
@@ -78,8 +87,8 @@ function setup(
     usageDir: root,
     claudeFound: () => o.claude ?? true,
     runAgent: async (
-      cmd: { file: string },
-      r: { cwd: string; input: string },
+      cmd: { file: string; args: string[] },
+      r: { cwd: string; input: string; env?: Record<string, string> },
     ) => {
       // What the person's OpenCode settings are, asked first.
       if (!r.input?.includes('# The work'))
@@ -87,7 +96,12 @@ function setup(
       runs.push({
         cwd: r.cwd,
         input: r.input,
-        wasEmpty: existsSync(r.cwd),
+        wasEmpty: readdirSync(r.cwd).length === 0,
+        args: cmd.args,
+        env: r.env,
+        settings: cmd.args.includes('--settings')
+          ? readFileSync(cmd.args[cmd.args.indexOf('--settings') + 1], 'utf8')
+          : null,
       });
       if (o.fails) throw new Error('no more tokens');
       const text = o.answer ?? 'Visitors can search again.';
@@ -198,11 +212,11 @@ describe('the material of a text for the invoice', () => {
 
 describe('the run that writes it', () => {
   it.each([
-    [true, ['t1', 'claude-code', 'S9']],
-    [false, ['t1', 'opencode', 'O9']],
+    [true, 'claude-code'],
+    [false, 'opencode'],
   ] as const)(
     'stands in an empty folder and is noted for the task (Claude Code: %s)',
-    async (claude, noted) => {
+    async (claude, tool) => {
       const { writer, runs, ran, home } = setup({}, { claude });
       const m = (await writer.invoiceMaterial('t1'))!;
       expect(await writer.writeInvoice('t1', m.material, 'Dutch', go)).toEqual({
@@ -214,7 +228,19 @@ describe('the run that writes it', () => {
       expect(runs[0].wasEmpty).toBe(true);
       expect(runs[0].cwd).not.toContain(home);
       expect(existsSync(runs[0].cwd)).toBe(false);
-      expect(ran).toEqual([noted]);
+      const { args } = runs[0];
+      expect(ran).toEqual([
+        ['t1', tool, claude ? args[args.indexOf('--session-id') + 1] : 'O9'],
+      ]);
+      // A work item that asks for a file gets none.
+      if (claude)
+        expect(JSON.parse(runs[0].settings!).permissions.deny).toEqual(
+          expect.arrayContaining(['Read', 'Grep', 'Glob']),
+        );
+      else
+        expect(
+          JSON.parse(runs[0].env!.OPENCODE_CONFIG_CONTENT).permission,
+        ).toEqual({ '*': 'deny' });
     },
   );
 
@@ -233,6 +259,8 @@ describe('the run that writes it', () => {
       await bad.writer.writeInvoice('t1', m.material, 'English', go),
     ).toEqual({ error: expect.stringContaining('no more tokens') });
     expect(existsSync(bad.runs[0].cwd)).toBe(false);
+    // What it used before it failed is the task's too.
+    expect(bad.ran).toHaveLength(1);
     const empty = setup({}, { answer: '```\n```' });
     expect(
       await empty.writer.writeInvoice('t1', m.material, 'English', go),

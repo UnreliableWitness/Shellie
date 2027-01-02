@@ -13,7 +13,7 @@ const TYPING_MS = 500;
 export function useInvoiceText(taskId: string, atFinish: boolean) {
   const notify = useStore((s) => s.notify);
   const [view, setView] = useState<InvoiceView | null>(null);
-  /** What was typed and is not kept yet; null when all is. */
+  /** What was typed, until main has the very same; null when it has. */
   const [typing, setTyping] = useState<string | null>(null);
   const pending = useRef<{ text: string; timer: number } | null>(null);
 
@@ -47,7 +47,7 @@ export function useInvoiceText(taskId: string, atFinish: boolean) {
   const ask = async (run: () => Promise<InvoiceView>) => {
     const v = await tryInvoke(run, notify);
     if (v) setView(v);
-    return v !== undefined;
+    return v;
   };
   const drop = () => {
     if (pending.current) window.clearTimeout(pending.current.timer);
@@ -68,8 +68,10 @@ export function useInvoiceText(taskId: string, atFinish: boolean) {
         timer: window.setTimeout(() => {
           pending.current = null;
           void ask(() => api().invoke('invoice:type', taskId, text)).then(
-            // What was typed since is not kept yet.
-            (ok) => ok && setTyping((now) => (now === text ? null : now)),
+            // Main keeps it without the spaces around it: those stay on screen, for the next word.
+            (v) =>
+              v?.text === text &&
+              setTyping((now) => (now === text ? null : now)),
           );
         }, TYPING_MS),
       };

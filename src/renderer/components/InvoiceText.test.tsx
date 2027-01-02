@@ -32,7 +32,12 @@ async function open(
     'invoice:open': () => view,
     'invoice:get': () => view,
     'invoice:type': (_id, text) =>
-      change({ text, state: text ? 'typed' : 'none', read: !!o.finished })(),
+      // Main keeps it without the spaces around it.
+      change({
+        text: text.trim(),
+        state: text ? 'typed' : 'none',
+        read: !!o.finished,
+      })(),
     'invoice:write': change({ state: 'writing' }),
     'invoice:read': change({ read: true }),
     'invoice:language': (_id, language) => {
@@ -85,6 +90,35 @@ describe('the text for the invoice at Finish', () => {
     expect(callsOf(a.calls, 'invoice:type')).toEqual([
       ['t1', 'Visitors can search again.!'],
     ]);
+  });
+
+  it('leaves a space alone when the person pauses', async () => {
+    const a = await open({ text: '', state: 'empty' });
+    await userEvent.type(field(), 'We ');
+    a.tell({ text: 'We', state: 'typed' });
+    await waitFor(() =>
+      expect(callsOf(a.calls, 'invoice:type')).toHaveLength(1),
+    );
+    await userEvent.type(field(), 'did');
+    expect(field()).toHaveValue('We did');
+  });
+
+  it('takes no other language while Finish is busy', async () => {
+    installFakeApi({ 'invoice:open': () => base });
+    function Busy({ busy }: { busy: boolean }) {
+      return <InvoiceText invoice={useInvoiceText('t1', true)} busy={busy} />;
+    }
+    const r = render(<Busy busy={false} />);
+    await userEvent.selectOptions(
+      await screen.findByRole('combobox', { name: 'Language' }),
+      'Another language',
+    );
+    await userEvent.type(
+      screen.getByRole('textbox', { name: 'Another language' }),
+      'Italian',
+    );
+    r.rerender(<Busy busy />);
+    expect(button('Use it')).toBeDisabled();
   });
 
   it('asks before it replaces what a person wrote, and not for a draft', async () => {

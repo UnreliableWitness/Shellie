@@ -2019,6 +2019,41 @@ describe('TaskScreen workspaces', () => {
     expect(calls.some((c) => c.channel === 'tasks:scanWorkspaces')).toBe(false);
   });
 
+  it('shows and approves each finished task’s own text for the invoice', async () => {
+    const text = (id: string) => ({
+      asked: true,
+      text: `Text of ${id}`,
+      state: 'drafted' as const,
+      read: false,
+      why: null,
+      language: 'English',
+      notRead: [],
+    });
+    const { calls } = installFakeApi({
+      ...handlers,
+      'invoice:get': text,
+      'invoice:read': text,
+    });
+    const done = { ...task, status: 'done' as const, terminals: [] };
+    useStore.setState({
+      tasks: [
+        { ...done, id: 'A' },
+        { ...done, id: 'B' },
+      ],
+      selectedTaskId: 'A',
+    });
+    render(<Shell />);
+    const field = () =>
+      screen.findByRole('textbox', { name: 'Text for the invoice' });
+    await waitFor(async () => expect(await field()).toHaveValue('Text of A'));
+    act(() => useStore.setState({ selectedTaskId: 'B' }));
+    await waitFor(async () => expect(await field()).toHaveValue('Text of B'));
+    await userEvent.click(screen.getByRole('button', { name: 'Looks right' }));
+    expect(
+      calls.filter((c) => c.channel === 'invoice:read').map((c) => c.args),
+    ).toEqual([['B']]);
+  });
+
   it('scans and adds a worktree from the task menu', async () => {
     const { calls } = installFakeApi({
       ...handlers,

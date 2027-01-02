@@ -55,7 +55,12 @@ type Deps = {
 export function createInvoiceTexts(d: Deps) {
   const runs = new Map<
     string,
-    { stop: AbortController; gathered: Promise<unknown> }
+    {
+      stop: AbortController;
+      gathered: Promise<unknown>;
+      /** False while it only looks for new work since the last text, which stands until there is some. */
+      isWriting: boolean;
+    }
   >();
   const stop = (taskId: string) => {
     runs.get(taskId)?.stop.abort();
@@ -70,7 +75,7 @@ export function createInvoiceTexts(d: Deps) {
     return {
       asked: d.isAsked(task),
       text: t.text,
-      state: runs.has(taskId)
+      state: runs.get(taskId)?.isWriting
         ? 'writing'
         : t.none
           ? 'none'
@@ -113,10 +118,14 @@ export function createInvoiceTexts(d: Deps) {
     runs.set(taskId, {
       stop: run,
       gathered: gathering.catch(() => undefined),
+      isWriting: !(onlyNew && d.task(taskId).invoice?.text),
     });
     const end = async (change: (now: InvoiceText) => Partial<InvoiceText>) => {
       if (!isLive()) return;
-      await keep(taskId, change);
+      // A text that cannot be saved is lost, and the page must not wait for it.
+      await keep(taskId, change).catch((e: unknown) =>
+        console.warn('[invoice] not kept', e),
+      );
       if (isLive()) runs.delete(taskId);
       await told(taskId);
     };
@@ -130,6 +139,11 @@ export function createInvoiceTexts(d: Deps) {
       const was = d.task(taskId).invoice;
       if (onlyNew && was?.text && was.basis === found.basis)
         return end(() => ({}));
+      const mine = runs.get(taskId)!;
+      if (!mine.isWriting) {
+        mine.isWriting = true;
+        await told(taskId);
+      }
       const language = await d.languageOf(d.task(taskId));
       if (!isLive()) return;
       const r = await d.write(taskId, found.material, language, run.signal);
@@ -155,7 +169,7 @@ export function createInvoiceTexts(d: Deps) {
     };
     void go().catch((e: unknown) =>
       end(() => ({ failed: errorMessage(e) })).catch((x: unknown) =>
-        console.warn('[invoice] not kept', x),
+        console.warn('[invoice] not told', x),
       ),
     );
   };
@@ -218,7 +232,7 @@ export function createInvoiceTexts(d: Deps) {
       return told(taskId);
     },
 
-    /** The project's language; the text is written again in it unless a person wrote it. */
+    /** The project's language; the text is written again in it unless a person wrote or approved it. */
     language: async (taskId: string, raw: string): Promise<InvoiceView> => {
       const language = languageName(raw);
       if (!language)
@@ -229,7 +243,11 @@ export function createInvoiceTexts(d: Deps) {
       const isWriting = runs.has(taskId);
       if (
         isWriting ||
-        (d.drafts() && !t?.typed && !t?.none && t?.language !== language)
+        (d.drafts() &&
+          !t?.typed &&
+          !t?.none &&
+          !t?.read &&
+          t?.language !== language)
       )
         start(taskId, false);
       return told(taskId);
@@ -254,6 +272,12 @@ export function createInvoiceTexts(d: Deps) {
       taskId: string,
       shown: string | undefined,
     ): Promise<void> => {
+      const task = d.task(taskId);
+      // Told apart for good from a task that was finished before there were such texts.
+      if (!task.invoice && d.isAsked(task))
+        await d.save(taskId, (t) => {
+          t.invoice ??= { ...NO_TEXT };
+        });
       if (shown === undefined) return;
       stop(taskId);
       const text = clean(shown);

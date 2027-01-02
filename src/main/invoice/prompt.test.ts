@@ -127,3 +127,18 @@ describe('languageName', () => {
     expect(languageName(raw)).toBe(name);
   });
 });
+
+describe('a reply with more than the text', () => {
+  it.each([
+    'Here is the text for the invoice:\n\n"We made search faster."',
+    'Here it is:\n```\nWe made search faster.\n```\nI hope it helps.',
+    '„We made search faster.“',
+    '„We made search faster.”',
+  ])('is read as the text: %j', (reply) => {
+    expect(readInvoiceText(reply)).toBe('We made search faster.');
+  });
+  it('keeps a colon in the text itself', () => {
+    const text = 'Search now has two parts: names and prices.';
+    expect(readInvoiceText(text)).toBe(text);
+  });
+});

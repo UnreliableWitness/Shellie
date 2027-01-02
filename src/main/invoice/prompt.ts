@@ -42,7 +42,7 @@ What it says:
 
 What it never has: names of files, code, branches, repositories or people; numbers of work items; version numbers; hours, cost or how much work it was; a password, key or address; what the team thinks of the customer or of each other; how the text or the work was made; an apology, a promise or praise.
 
-Write "we" for who did the work. When you speak to the reader, use the polite form of the language ("u" in Dutch, "vous" in French, "Sie" in German). Say it as a fact, without "should", "hopefully" or "if all is well". Write the whole text in ${language}, also words that the material has in another language, except a text that people see on the screen in exactly those words.`;
+Write "we" for who did the work. When you speak to the reader, use the polite form of the language ("u" in Dutch, "vous" in French, "Sie" in German). Write correct, natural sentences, as a careful native writer would on paper; no spoken grammar. Say it as a fact, without "should", "hopefully" or "if all is well". Write the whole text in ${language}, also words that the material has in another language, except a text that people see on the screen in exactly those words.`;
 
 /** The prompt, within PR_PROMPT_MAX: the diffs share what the other parts leave. */
 export function invoicePrompt(m: InvoiceMaterial, language: string): string {
@@ -76,14 +76,15 @@ export function invoicePrompt(m: InvoiceMaterial, language: string): string {
 
 /** The reply as the text; null when it has none. */
 export function readInvoiceText(reply: string): string | null {
-  let t = reply.trim().replace(/^```[a-z]*\n?|\n?```$/gi, '');
-  t = t
-    .replace(/^#[^\n]*(\n|$)/, '')
-    .replaceAll(/\*\*|`/g, '')
-    .replace(/^\s*text:\s*/i, '');
+  // What is in a fence is the text, whatever stands around it.
+  const fenced = /```[a-z]*\n([\s\S]*?)\n?```/i.exec(reply);
+  let t = (fenced ? fenced[1] : reply).trim().replace(/^#[^\n]*(\n|$)/, '');
+  // "Here is the text for the invoice:" and then the text.
+  t = t.replace(/^[^\n]*:[ \t]*\n\s*\n/, '');
+  t = t.replaceAll(/\*\*|`/g, '').replace(/^\s*text:\s*/i, '');
   t = oneLine(t);
   // Around the whole of it only: a sentence may start with one quoted word and end with another.
-  const whole = /^["“”«]([^"“”«»]*)["“”»]$/.exec(t);
+  const whole = /^["“”„«]([^"“”„«»]*)["“”»]$/.exec(t);
   if (whole) t = whole[1].trim();
   return t === '' ? null : clipWords(t, INVOICE_TEXT_MAX);
 }

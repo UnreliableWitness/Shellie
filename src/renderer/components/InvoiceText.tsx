@@ -20,7 +20,8 @@ function Language({ invoice, busy }: { invoice: Invoice; busy: boolean }) {
         className="invoice-language"
         onSubmit={(e) => {
           e.preventDefault();
-          void invoice.language(other).then((ok) => ok && setOther(null));
+          if (busy) return;
+          void invoice.language(other).then((v) => v && setOther(null));
         }}
       >
         <input
@@ -35,7 +36,7 @@ function Language({ invoice, busy }: { invoice: Invoice; busy: boolean }) {
         <button
           type="submit"
           className="btn btn-sm"
-          disabled={other.trim() === ''}
+          disabled={busy || other.trim() === ''}
         >
           Use it
         </button>

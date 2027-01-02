@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -10,10 +10,13 @@ import {
   HOME_ID,
   workspaceById,
 } from '../../shared/workspaces';
-import { claudeResultWithSession, programMissing } from '../agents/run';
+import { claudeResult, programMissing } from '../agents/run';
 import type { AttentionHub } from '../attention/AttentionHub';
 import type { TabActivity } from '../attention/TabActivity';
-import { opencodeResultWithSession } from '../brain/opencodeResult';
+import {
+  opencodeResultWithSession,
+  opencodeSession,
+} from '../brain/opencodeResult';
 import type { OpenCodeAsk } from '../budget/openCodeRemote';
 import { folderPaths } from '../paths';
 import type { Command, Platform } from '../platform/Platform';
@@ -112,10 +115,12 @@ export function createTaskWriter(d: TaskWriterDeps) {
     tool: 'claude-code' | 'opencode',
     sessionId: string | null,
   ) => {
-    if (sessionId)
-      await d
-        .ran(taskId, tool, sessionId)
-        .catch((e: unknown) => console.warn('[draft] run not noted', e));
+    if (!sessionId) return;
+    try {
+      await d.ran(taskId, tool, sessionId);
+    } catch (e) {
+      console.warn('[draft] run not noted', e);
+    }
   };
 
   /**
@@ -127,12 +132,15 @@ export function createTaskWriter(d: TaskWriterDeps) {
     cwd,
     prompt,
     deny,
+    reads = true,
     signal,
   }: {
     taskId: string;
     cwd: string;
     prompt: string;
     deny: string[];
+    /** False: it gets no tools, as all it needs is in `prompt`. */
+    reads?: boolean;
     signal: AbortSignal;
   }): Promise<HeadlessResult> => {
     const reasonOf = (error: string) =>
@@ -141,17 +149,27 @@ export function createTaskWriter(d: TaskWriterDeps) {
       return { error: 'Skipped', reason: 'skipped', agent: null };
     // Claude Code unless detection already said it is missing; a run that finds no claude goes on to OpenCode.
     if (d.claudeFound() !== false) {
+      // Noted before it starts: what a run that fails or is stopped used is the task's too.
+      const sessionId = randomUUID();
+      await noted(taskId, 'claude-code', sessionId);
       try {
         const out = await withSettingsFile(
           {
             permissions: {
-              deny: [...denyRulesFor(deny), ...(await denyRulesIn(cwd))],
+              // A rule and not an empty `--tools`, which a Windows shell may drop.
+              deny: [
+                ...(reads ? [] : ['Read', 'Grep', 'Glob']),
+                ...denyRulesFor(deny),
+                ...(await denyRulesIn(cwd)),
+              ],
             },
           },
           (settings) =>
             d.runAgent(
               d.platform.claudeCommand(null, [
                 ...prSummaryFlags(d.settings.get().prSummaryModel ?? 'sonnet'),
+                '--session-id',
+                sessionId,
                 '--settings',
                 settings,
               ]),
@@ -173,9 +191,7 @@ export function createTaskWriter(d: TaskWriterDeps) {
               },
             ),
         );
-        const { result, sessionId } = claudeResultWithSession(out);
-        await noted(taskId, 'claude-code', sessionId);
-        return { text: result, agent: 'claude' };
+        return { text: claudeResult(out), agent: 'claude' };
       } catch (e) {
         if (!programMissing(e))
           return {
@@ -205,13 +221,13 @@ export function createTaskWriter(d: TaskWriterDeps) {
           input: prompt,
           timeoutMs: PR_SUMMARY_TIMEOUT_MS,
           signal,
-          env: prOpencodeEnv(cwd, {}, deny, person),
+          env: prOpencodeEnv(cwd, {}, deny, person, reads),
           ownGroup: true,
         },
       );
-      const { result, sessionId } = opencodeResultWithSession(out);
-      await noted(taskId, 'opencode', sessionId);
-      return { text: result, agent: 'opencode' };
+      // First: a run that stopped with an error used tokens too.
+      await noted(taskId, 'opencode', opencodeSession(out));
+      return { text: opencodeResultWithSession(out).result, agent: 'opencode' };
     } catch (e) {
       if (programMissing(e))
         return {
@@ -397,6 +413,7 @@ export function createTaskWriter(d: TaskWriterDeps) {
         cwd,
         prompt: masked(invoicePrompt(material, language)),
         deny: [],
+        reads: false,
         signal,
       });
       if ('error' in out) return { error: out.error };
