@@ -65,6 +65,7 @@ import {
   type WorkspaceView,
 } from '../../shared/workspaces';
 import { EditorCommands } from './EditorCommands';
+import { CodexAccessButton } from './CodexAccessButton';
 import { CostButton } from './CostButton';
 import { ChangesTab } from './review/ChangesTab';
 import { DiscardBar } from './DiscardBar';
@@ -702,6 +703,10 @@ export const TerminalTabs = memo(function TerminalTabs({
     'task.docs': docsUnseen && !viewTabs.includes(DOCS_TAB),
   };
 
+  const codexTab = task.terminals.find(
+    (t) => t.id === active && t.kind === 'codex',
+  );
+
   const closeTerminal = (id: string) =>
     tryInvoke(() => api().invoke('terminals:kill', id), notify);
 
@@ -862,6 +867,9 @@ export const TerminalTabs = memo(function TerminalTabs({
         <div className="taskbar-right">
           <WorkspaceChips task={task} />
           <UseRepositoryMenu task={task} />
+          {ready && codexTab && (
+            <CodexAccessButton key={codexTab.id} task={task} tab={codexTab} />
+          )}
           <CostButton taskId={task.id} />
           {/* Its place in the row is where the environment menu opens. */}
           {ready && !noRepo && <EnvironmentMenu task={task} offers={visible} />}

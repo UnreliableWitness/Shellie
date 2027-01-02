@@ -75,7 +75,8 @@ export function AgentsCategory({ repo, title }: { repo: Repo; title: string }) {
             <span className="mono">--profile</span>) wins:{' '}
             <b>Codex can then read secret files</b>. With{' '}
             <span className="mono">--profile</span> it also starts without the
-            task.
+            task. To give Codex more in one task only, use the button above its
+            tab.
           </>
         }
         keywords={[

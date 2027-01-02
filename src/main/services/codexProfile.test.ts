@@ -137,6 +137,15 @@ describe('CodexProfiles', () => {
     });
   });
 
+  it('opens the network for a task that has it, and keeps the secret files closed', async () => {
+    profiles().write(ID, { ...task, network: true });
+    const mine = (await read()).permissions[NAME]!;
+    expect(mine).toMatchObject({ network: { enabled: true } });
+    expect(Object.values(mine.filesystem)).toContain('deny');
+    profiles().write(ID, task);
+    expect((await read()).permissions[NAME]).not.toHaveProperty('network');
+  });
+
   it('only briefs when asked to, as its permissions would go over the person’s command', async () => {
     profiles().write(ID, task);
     profiles().write(ID, { ...task, briefOnly: true });

@@ -965,6 +965,25 @@ button.navmark:hover {
 .taskbar-cost {
   color: var(--text);
 }
+.codex-access {
+  color: var(--text);
+}
+.codex-access.is-full {
+  color: var(--warn);
+  background: var(--warn-bg);
+}
+.codex-access-menu {
+  display: grid;
+}
+.codex-access-note {
+  margin: 0;
+  padding: 8px 12px;
+}
+.codex-access-note code {
+  display: block;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
 .task-layer {
   flex: 1;
   min-height: 0;

@@ -17,6 +17,8 @@ export type CodexTask = {
   read: string[];
   /** Files, folders as `dir/**`, and patterns. */
   deny: string[];
+  /** The network is open, whatever the person's own settings say. */
+  network?: boolean;
   /** No permissions are written: they would go over what the person's start command says. */
   briefOnly?: boolean;
 };
@@ -146,7 +148,7 @@ export class CodexProfiles {
             permissions: {
               [name]: {
                 extends: level,
-                ...(older.network_access === true
+                ...(t.network || older.network_access === true
                   ? { network: { enabled: true } }
                   : {}),
                 filesystem: Object.fromEntries([

@@ -643,9 +643,54 @@ describe('Codex', () => {
     expect(x.codexProfile.mock.calls[0]![1].briefOnly).toBe(true);
   });
 
+  it('gets the access the task has', async () => {
+    const at = async (codexAccess: 'normal' | 'network' | 'full') => {
+      const x = withCodex(undefined, 's1');
+      const { args } = await x.start(
+        { resume: true },
+        { ...x.task, codexAccess },
+      );
+      return { args, network: x.codexProfile.mock.calls[0]![1].network };
+    };
+    const normal = { args: ['resume', 's1', ...FLAGS], network: undefined };
+    expect(await at('normal')).toEqual(normal);
+    expect(await at('network')).toEqual({ ...normal, network: true });
+    expect(await at('full')).toEqual({
+      args: [
+        'resume',
+        's1',
+        '--profile',
+        'shellie-t1',
+        '-c',
+        'default_permissions=:danger-full-access',
+      ],
+      network: undefined,
+    });
+  });
+
+  it('goes by the person’s own command before the task’s access', async () => {
+    for (const [own, args] of [
+      ['codex --sandbox read-only', ['--profile', 'shellie-t1']],
+      ['codex -p mine', []],
+    ] as const) {
+      const x = withCodex(own);
+      const task = { ...x.task, codexAccess: 'full' as const };
+      expect((await x.start({}, task)).args).toEqual(args);
+    }
+  });
+
   it('still opens for a person when the file cannot be written', async () => {
     const x = withCodex();
     x.codexProfile.mockReturnValue(null);
     expect((await x.start()).args).toEqual([]);
+    // One that goes on would otherwise bring back the access it had.
+    const y = withCodex(undefined, 's1');
+    y.codexProfile.mockReturnValue(null);
+    expect((await y.start({ resume: true })).args).toEqual([
+      'resume',
+      's1',
+      '-c',
+      'default_permissions=:workspace',
+    ]);
   });
 });

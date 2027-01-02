@@ -45,6 +45,8 @@ import { ShownWork } from './workAtRisk';
 type RepoChannels = Extract<keyof Handlers, `repos:${string}`>;
 
 type RepoDeps = {
+  /** The repository's Codex command is another one now; `before` is what it was. */
+  codexCommandChanged?: (repoId: string, before?: string) => Promise<void>;
   repos: RepoRegistry;
   connections: Pick<ConnectionStore, 'find' | 'get' | 'list'>;
   git: GitClient;
@@ -386,7 +388,10 @@ export function createRepoHandlers(d: RepoDeps): Pick<Handlers, RepoChannels> {
       return repo;
     },
     'repos:setAgentCommands': async (repoId, commands) => {
+      const before = repos.find(repoId)?.agentCommands?.codex;
       const repo = await repos.setAgentCommands(repoId, commands);
+      if (repo.agentCommands?.codex !== before)
+        await d.codexCommandChanged?.(repoId, before);
       d.reposChanged();
       return repo;
     },

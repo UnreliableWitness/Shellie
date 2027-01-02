@@ -1,3 +1,4 @@
+import { CODEX_ACCESS, CODEX_RUNS } from './codexAccess';
 import {
   type AgentModels,
   AgentModelsSchema,
@@ -59,6 +60,8 @@ export const TerminalDefSchema = z.object({
   setupCommands: z.array(z.string()).optional(),
   /** The model a new conversation of an agent's tab starts with; one that goes on keeps its own. */
   model: TaskModelSchema.optional().catch(undefined),
+  /** What the tab's Codex was last started with; absent when that is not known, or for one that is to start anew. */
+  codexRuns: z.enum(CODEX_RUNS).optional().catch(undefined),
 });
 export type TerminalDef = z.infer<typeof TerminalDefSchema>;
 /** A tab of an agent only a newer Shellie knows; one without a kind is damage, not that. */
@@ -272,6 +275,8 @@ export const TaskSchema = z.object({
   environmentUntil: z.string().nullable().default(null),
   /** The environment the task was on when it finished (Finish then puts it back on Development); absent before. */
   finishedEnvironment: EnvironmentSchema.optional(),
+  /** What Codex may do in this task; absent is normal. Finish puts it back. */
+  codexAccess: z.enum(CODEX_ACCESS).optional().catch(undefined),
   /** Worktrees a finished task still has to remove; retried in the background (#115). */
   pendingCleanup: z.array(PendingCleanupSchema).default([]),
   /**

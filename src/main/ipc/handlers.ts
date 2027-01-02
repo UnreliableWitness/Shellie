@@ -1,3 +1,9 @@
+import {
+  CODEX_ACCESS,
+  codexCommandSays,
+  type CodexRuns,
+  codexRunsWith,
+} from '../../shared/codexAccess';
 import { codexModels } from '../services/codexModels';
 import { captureOffText, USAGE_PORT_SECTION } from '../../shared/usage';
 import { codexHome } from '../budget/codexSessions';
@@ -1429,12 +1435,17 @@ export function createHandlers(s: Services): Handlers {
   });
 
   /** Applies a change to the stored terminal list of a task (never from a stale snapshot). */
+  /** What each Codex tab was started with in this run of Shellie, so that every list of tabs written has it. */
+  const codexStarted = new Map<string, CodexRuns>();
   const updateTerminals = async (
     id: string,
     change: (list: TerminalDef[]) => TerminalDef[],
   ) =>
     mutateTask(id, (t) => {
-      t.terminals = change(t.terminals);
+      t.terminals = change(t.terminals).map((d) => {
+        const codexRuns = codexStarted.get(d.id);
+        return codexRuns ? { ...d, codexRuns } : d;
+      });
     });
 
   /** The stored secrets a tab's repo has (its own and All); none for a task without a repo (#225). */
@@ -1548,6 +1559,7 @@ export function createHandlers(s: Services): Handlers {
   /** A tab's process is gone for good (killed, closed, its task discarded): nothing about its spawn is kept. */
   const forgetTab = (id: string) => {
     spawnedEnv.delete(id);
+    codexStarted.delete(id);
     spawnedWithSecrets.delete(id);
     runArgs.delete(id);
     leakWatch.forget(id);
@@ -1590,7 +1602,15 @@ export function createHandlers(s: Services): Handlers {
     const spawnEnvironment = task.environment;
     let started: Promise<void>;
     try {
-      const { command, args, cwd, env } = launch.build(task, def, prepared, {
+      // As it is now: `task` may be from before a switch that came between.
+      const codexAccess = accessNow(task);
+      if (def.kind === 'codex')
+        codexStarted.set(
+          def.id,
+          codexRunsWith(codexAccess, codexOwn(task, def)),
+        );
+      const now = { ...task, codexAccess };
+      const { command, args, cwd, env } = launch.build(now, def, prepared, {
         resume,
         extraEnv,
         runArgs: runArgs.get(def.id),
@@ -1617,10 +1637,47 @@ export function createHandlers(s: Services): Handlers {
     else spawnedWithSecrets.delete(def.id);
     if (def.kind === 'claude') s.claudeSpawned?.(def.id);
     if (isBriefedKind(def.kind)) s.agentSpawned?.(def.id);
-    return started.catch((e: unknown) => {
-      s.terminalFailures?.spawnFailed(def.id, def.kind, e);
-      throw e;
-    });
+    return started.then(
+      async () => {
+        if (def.kind === 'codex' && tabListed(task.id, def.id))
+          await updateTerminals(task.id, (list) => list);
+      },
+      (e: unknown) => {
+        s.terminalFailures?.spawnFailed(def.id, def.kind, e);
+        throw e;
+      },
+    );
+  };
+
+  const tabListed = (taskId: string, tabId: string) =>
+    s.store.state.tasks
+      .find((t) => t.id === taskId)
+      ?.terminals.some((t) => t.id === tabId) === true;
+  const accessNow = (task: Task) =>
+    (s.store.state.tasks.find((t) => t.id === task.id) ?? task).codexAccess;
+  /** The repository's own Codex command, for a tab. */
+  const codexOwn = (task: Task, def: TerminalDef) =>
+    s.repos.find(terminalWorkspace(task, def).repoId)?.agentCommands?.codex;
+
+  /** Forgets what stopped Codex tabs had: they start with what counts then. */
+  const withoutStopped = (list: TerminalDef[]) =>
+    list.map((t) =>
+      t.codexRuns && !s.terminals.isRunning(t.id)
+        ? { ...t, codexRuns: undefined }
+        : t,
+    );
+
+  /** A running Codex keeps what it was started with. A tab from before Shellie kept that is told here. */
+  const codexCommandChanged = async (repoId: string, before?: string) => {
+    for (const task of s.store.state.tasks) {
+      const isOf = (t: TerminalDef) =>
+        t.kind === 'codex' && terminalWorkspace(task, t).repoId === repoId;
+      if (!task.terminals.some(isOf)) continue;
+      const codexRuns = codexRunsWith(task.codexAccess, before);
+      await updateTerminals(task.id, (list) =>
+        withoutStopped(list.map((t) => (isOf(t) ? { codexRuns, ...t } : t))),
+      );
+    }
   };
 
   /** The shared rule (inject.ts): a stored secret of the tab's repo is given to it. */
@@ -1789,6 +1846,41 @@ export function createHandlers(s: Services): Handlers {
     environmentUntil: null,
     finishedEnvironment: task.environment,
   });
+
+  /** Starts the task's running Codex tabs again on their conversation, with the access the task has now. */
+  const respawnCodexTabs = async (taskId: string) => {
+    for (const def of taskById(taskId).terminals) {
+      if (def.kind !== 'codex' || !s.terminals.isRunning(def.id)) continue;
+      if (codexCommandSays(codexOwn(taskById(taskId), def))) continue;
+      // First, so that a tab that cannot start again keeps running, and its button says with what.
+      const prepared = await prepareTab(taskById(taskId), def);
+      s.runs?.tabGone(def.id);
+      await s.terminals.kill(def.id);
+      // Closed, or started by Restart, in between: that one went by the new access too.
+      if (!tabListed(taskId, def.id) || s.terminals.isRunning(def.id)) continue;
+      try {
+        await startTerminal(taskById(taskId), def, prepared, true);
+        s.broadcast('terminal:reset', { id: def.id });
+      } catch (e) {
+        // The old process is gone; the tab shows why it did not start and offers Restart.
+        console.error('[codex] could not restart a tab', e);
+        if (!s.terminals.isRunning(def.id))
+          s.broadcast('terminal:exit', { id: def.id, exitCode: -1 });
+      }
+    }
+  };
+
+  /** Stops the Codex tabs that were given more than normal: that ends with the task, also when its tabs are kept. */
+  const stopOpenedCodex = async (task: Task) => {
+    for (const def of task.terminals) {
+      if (def.kind !== 'codex' || !s.terminals.isRunning(def.id)) continue;
+      const runs = def.codexRuns ?? 'normal';
+      if (runs === 'normal' || runs === 'own') continue;
+      // The person's own command gives this to every task.
+      if (codexRunsWith(undefined, codexOwn(task, def)) === runs) continue;
+      await stopTab(def.id);
+    }
+  };
 
   const titleOf = (t: Task) =>
     t.workItem ? `${t.workItem.id} ${t.workItem.title}` : t.name;
@@ -3188,12 +3280,14 @@ export function createHandlers(s: Services): Handlers {
     counts: Parameters<typeof reportFinished>[2],
     extra: Partial<Task> = {},
   ) => {
+    await stopOpenedCodex(taskById(task.id));
     const finishedAt = new Date().toISOString();
     await patchTask(task.id, {
       status: 'done',
       finishedAt,
       openPeriods: withPeriodClosed(taskById(task.id), finishedAt),
       ...endEnvironment(task),
+      codexAccess: undefined,
       ...extra,
     });
     s.stopRuns?.(task.id, 'The task was finished in Shellie');
@@ -3713,6 +3807,7 @@ export function createHandlers(s: Services): Handlers {
       tracker: s.tracker,
     }),
     ...createRepoHandlers({
+      codexCommandChanged,
       repos: s.repos,
       connections: s.connections,
       git: s.git,
@@ -4115,6 +4210,31 @@ export function createHandlers(s: Services): Handlers {
             if (isGuarded(left))
               s.stopRuns?.(taskId, `${ENVIRONMENT_LABEL[left]} ended`);
           }
+          return taskById(taskId);
+        },
+      );
+    },
+    'tasks:setCodexAccess': async (taskId, access) => {
+      if (!CODEX_ACCESS.includes(access))
+        throw new Error(`Unknown access "${String(access)}"`);
+      return withClaim(
+        taskId,
+        ['ready'],
+        'change what Codex may do in',
+        async () => {
+          const task = taskById(taskId);
+          const from = task.codexAccess ?? 'normal';
+          if (
+            from === access &&
+            task.terminals.every((t) => (t.codexRuns ?? access) === access)
+          )
+            return task;
+          await updateTerminals(taskId, withoutStopped);
+          await patchTask(taskId, {
+            codexAccess: access === 'normal' ? undefined : access,
+          });
+          tel.event('codex.accessChanged', { from, to: access });
+          await respawnCodexTabs(taskId);
           return taskById(taskId);
         },
       );
