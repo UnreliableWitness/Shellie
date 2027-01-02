@@ -33,6 +33,11 @@ import { trackBrain } from '../components/brain/brainActions';
 import { TimeSpentSection } from '../components/TimeSpentSection';
 import { useEstimateHours } from '../hooks/useEstimateHours';
 import { useTaskTime } from '../hooks/useTaskTime';
+import {
+  FinishItem,
+  FinishItemHint,
+  useFinishItem,
+} from '../components/FinishItem';
 import { PageHeader } from '../components/ui';
 import { finishWaitsWords } from '../components/bots/buildWords';
 import { openBotView, useTaskBuild } from '../components/bots/useBuild';
@@ -288,6 +293,7 @@ function NoRepoFinishScreen({ taskId }: { taskId: string }) {
   const [removeFolder, setRemoveFolder] = useState(false);
   const [captureTaskMd, setCaptureTaskMd] = useState(false);
   const ways = useLearnWays(brain);
+  const item = useFinishItem(task);
   const [busy, setBusy] = useState(false);
   useEscape(back);
   if (!task) return null;
@@ -296,6 +302,7 @@ function NoRepoFinishScreen({ taskId }: { taskId: string }) {
   const nTerm = task.terminals.length;
   const finish = async () => {
     setBusy(true);
+    if (!(await item.give())) return setBusy(false);
     const ok = await tryInvoke(async () => {
       ways.save();
       await api().invoke('tasks:finish', taskId, {
@@ -318,6 +325,7 @@ function NoRepoFinishScreen({ taskId }: { taskId: string }) {
         <TaskHeading task={task}>
           <span className="small">No repo</span>
         </TaskHeading>
+        <FinishItem item={item} busy={busy} />
         <div className="finish-section">
           <h2>Clean up</h2>
           <CloseTerminalsOption
@@ -348,13 +356,14 @@ function NoRepoFinishScreen({ taskId }: { taskId: string }) {
           )}
         </div>
         <div className="finish-foot">
+          <FinishItemHint item={item} />
           <button type="button" className="btn" onClick={back}>
             Back to task
           </button>
           <button
             type="button"
             className="btn btn-primary"
-            disabled={busy}
+            disabled={busy || !item.isReady}
             onClick={() => void finish()}
           >
             Finish task
@@ -379,6 +388,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
   const brain = useTaskBrain(taskId);
   const [captureTaskMd, setCaptureTaskMd] = useState(false);
   const ways = useLearnWays(brain);
+  const item = useFinishItem(task);
   const [busy, setBusy] = useState(false);
   const [checksFailed, setChecksFailed] = useState<string | null>(null);
   const [pr, setPr] = useState<{
@@ -418,7 +428,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
   const ready = task?.status === 'ready';
   // The Implementer has the task: main refuses a Finish then, so the page says it first.
   const bot = useTaskBuild(task ?? NO_TASK);
-  const blocked = busy || bot.waits;
+  const blocked = busy || bot.waits || !item.isReady;
   const usage = useTaskUsage(ready ? taskId : null);
   // The ledger's total: what the report and the cost server count for this task.
   const invoiced = useTaskCost(taskId);
@@ -692,6 +702,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
     setBusy(true);
     setFinishError(null);
     setUnsavedError(null);
+    if (!(await item.give())) return setBusy(false);
     let failed = false;
     // Only while the refusal is on the page: a confirm never carries over to a Finish that has not been refused.
     const confirmed = singleLeak !== null && confirmLeak;
@@ -1148,6 +1159,8 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
           </div>
         )}
 
+        <FinishItem item={item} busy={busy} />
+
         <div className="finish-section">
           <h2>Clean up</h2>
           {pr && !multi && (
@@ -1283,6 +1296,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
         {singleAuth && <GitAuthNotice hint={singleAuth} command="git push" />}
 
         <div className="finish-foot">
+          <FinishItemHint item={item} />
           <button type="button" className="btn" onClick={back}>
             Back to task
           </button>

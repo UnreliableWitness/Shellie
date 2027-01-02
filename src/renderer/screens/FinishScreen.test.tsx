@@ -2320,3 +2320,175 @@ describe('FinishScreen review reminder', () => {
     expect(calls.map((c) => c.channel)).not.toContain('tasks:prAvailability');
   });
 });
+
+describe('the work item of a task without one', () => {
+  const FORM = {
+    types: ['Issue'],
+    type: 'Issue',
+    places: [{ repo: null, isPublic: false }],
+    repo: null,
+  };
+  const open = (
+    o: {
+      task?: Partial<TaskView>;
+      api?: Parameters<typeof installFakeApi>[0];
+      connections?: unknown[];
+    } = {},
+  ) => {
+    useStore.setState({
+      tasks: [
+        {
+          ...task,
+          name: 'heisenbug',
+          workItem: null,
+          connectionId: 'c1',
+          ...o.task,
+        },
+      ],
+      connections: (o.connections ?? [
+        { id: 'c1', project: 'Shop', provider: 'azure-devops' },
+      ]) as never,
+    });
+    const a = installFakeApi({
+      'tasks:finishChecks': () => clean,
+      'time:task': () => emptyTime('a'),
+      'tasks:finish': () => undefined as never,
+      'workItems:currentIteration': () => ({ name: 'Sprint 1' }) as never,
+      'workItems:search': () =>
+        [
+          {
+            id: '7',
+            type: 'Bug',
+            title: 'Fix it',
+            state: 'New',
+            assignedTo: null,
+            url: 'https://t/7',
+            areaPath: 'Shop',
+            project: 'Shop',
+          },
+        ] as never,
+      'tasks:workItemFacts': () => ({
+        otherTask: null,
+        earlier: [{ month: '2026-11', costEur: 3 }],
+        hasPullRequest: false,
+      }),
+      'tasks:setWorkItem': () => ({ task, note: null }),
+      'tasks:makeWorkItem': () => ({ task, note: null }),
+      'tasks:itemForm': () => FORM,
+      'tasks:itemFields': () => [],
+      'tasks:draftItem': () => ({ title: 'Drafted', text: 'Done' }),
+      'tasks:stopItemDraft': () => undefined,
+      ...o.api,
+    });
+    const view = render(<FinishScreen taskId="a" />);
+    const order = () =>
+      a.calls
+        .map((c) => c.channel)
+        .filter((c) => /^tasks:(setWorkItem|makeWorkItem|finish)$/.test(c));
+    return { ...a, ...view, order };
+  };
+  const foot = () =>
+    screen.findByRole('button', {
+      name: /^(Finish and clean up|Finish task)$/,
+    });
+  const section = () => screen.queryByRole('group', { name: 'Work item' });
+  const choose = (name: string) =>
+    userEvent.click(screen.getByRole('radio', { name }));
+
+  it('waits for a choice, and No work item is one click', async () => {
+    const { order, calls } = open();
+    const button = await foot();
+    expect(section()).toBeVisible();
+    for (const r of screen.getAllByRole('radio')) expect(r).not.toBeChecked();
+    await waitFor(() => expect(screen.queryByText(/^Checking/)).toBeNull());
+    expect(button).toBeDisabled();
+    expect(
+      screen.getByText('Choose a work item first, or none.'),
+    ).toBeVisible();
+    await choose('No work item');
+    expect(screen.queryByText('Choose a work item first, or none.')).toBeNull();
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+    await waitFor(() => expect(order()).toEqual(['tasks:finish']));
+    expect(calls.some((c) => c.channel === 'tasks:draftItem')).toBe(false);
+  });
+
+  it('gives the picked one before it finishes, and only once', async () => {
+    let fail = true;
+    const { order } = open({
+      api: {
+        'tasks:finish': () =>
+          fail
+            ? Promise.reject(new Error('Pull request not created: no'))
+            : (undefined as never),
+      },
+    });
+    await foot();
+    await choose('Pick one');
+    await userEvent.click(
+      await screen.findByRole('button', { name: /Fix it/ }),
+    );
+    expect(await screen.findByText(/€3\.00 of its cost/)).toBeVisible();
+    const button = await foot();
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+    await waitFor(() =>
+      expect(order()).toEqual(['tasks:setWorkItem', 'tasks:finish']),
+    );
+    fail = false;
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    await waitFor(() =>
+      expect(order()).toEqual([
+        'tasks:setWorkItem',
+        'tasks:finish',
+        'tasks:finish',
+      ]),
+    );
+  });
+
+  it('makes one first; when that fails it stops, and No work item goes on', async () => {
+    const { order } = open({
+      api: {
+        'tasks:makeWorkItem': () => Promise.reject(new Error('No answer')),
+      },
+    });
+    await foot();
+    await choose('Make one');
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue(
+        'Drafted',
+      ),
+    );
+    const button = await foot();
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+    expect(await screen.findByText(/No answer/)).toBeVisible();
+    expect(order()).toEqual(['tasks:makeWorkItem']);
+    await choose('No work item');
+    await userEvent.click(await foot());
+    await waitFor(() =>
+      expect(order()).toEqual(['tasks:makeWorkItem', 'tasks:finish']),
+    );
+  });
+
+  it('asks a task without a repository too', async () => {
+    const { order } = open({ task: { repoId: null } });
+    const button = await foot();
+    expect(button).toBeDisabled();
+    await choose('No work item');
+    await userEvent.click(button);
+    await waitFor(() => expect(order()).toEqual(['tasks:finish']));
+  });
+
+  it.each([
+    ['has one', { workItem: task.workItem }, undefined],
+    ['is of no project', {}, []],
+    ['is from a dream', { dreamBriefing: 'x' }, undefined],
+    ['is the Implementer’s', { botBuild: 'b' }, undefined],
+  ])('does not ask when the task %s', async (_w, more, connections) => {
+    open({ task: more as Partial<TaskView>, connections });
+    const button = await foot();
+    expect(section()).toBeNull();
+    await waitFor(() => expect(button).toBeEnabled());
+  });
+});

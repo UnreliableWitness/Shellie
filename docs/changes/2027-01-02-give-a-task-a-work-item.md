@@ -40,4 +40,3 @@ item to that item in the ledger. The items made are closed.
 - An export made before the change differs from the same one made after it.
 - After a project is renamed, hours follow the new name and moved cost keeps the name of the moment of the change.
 - A draft by OpenCode for a finished task whose folder is gone is not counted for the task.
-- Finish does not ask for an item yet; that is the next step of the design.

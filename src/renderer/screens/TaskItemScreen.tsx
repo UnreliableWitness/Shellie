@@ -1,29 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { errorMessage } from '../../shared/errors';
-import { eur } from '../../shared/text';
 import { trackerWords } from '../../shared/trackers';
-import type { TaskView, WorkItemFacts, WorkItemRef } from '../../shared/types';
+import type { TaskView, WorkItemRef } from '../../shared/types';
 import { api } from '../api';
 import { Refused } from '../components/bots/BotBits';
-import { ItemFormFields } from '../components/ItemFormFields';
+import {
+  nameOf,
+  NewItem,
+  Notes,
+  useFacts,
+  useNewItem,
+  type Words,
+} from '../components/GiveItem';
 import { PageHeader } from '../components/ui';
 import { WorkItemPicker } from '../components/WorkItemPicker';
-import { useItemForm } from '../hooks/useItemForm';
 import { useStore, useTaskConnectionId } from '../store';
-
-type Words = ReturnType<typeof trackerWords>;
-type Facts = WorkItemFacts | 'failed';
-
-const nameOf = (i: WorkItemRef) => `${i.type} ${i.id}`;
-const monthName = (month: string) =>
-  new Date(`${month}-15T12:00:00`).toLocaleDateString('en-GB', {
-    month: 'long',
-    year: 'numeric',
-  });
-const listed = (all: string[]) =>
-  all.length < 2
-    ? all.join('')
-    : `${all.slice(0, -1).join(', ')} and ${all[all.length - 1]}`;
 
 /** Gives a task that is there a work item: one from the list, or a new one. Also changes it, or takes it off. */
 export function TaskItemScreen({ taskId }: { taskId: string }) {
@@ -75,6 +66,11 @@ function ItemPage({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const has = task.workItem;
+  const fresh = useNewItem(task.id, makeOpened);
+  const make = async () => {
+    fresh.clearError();
+    await change(fresh.make).catch(fresh.refusedWith);
+  };
   const facts = useFacts(
     task.id,
     side === 'pick' ? (picked?.item ?? null) : null,
@@ -200,182 +196,23 @@ function ItemPage({
         )}
         {makeOpened && (
           <div hidden={side !== 'make'} className="task-item-make">
-            <MakeOne
-              taskId={task.id}
-              words={words}
-              busy={busy}
-              ready={facts !== null}
-              change={change}
-              notes={notes}
-              cancel={cancel}
-              error={error}
-            />
+            <NewItem f={fresh} words={words} busy={busy} />
+            {notes}
+            <Refused why={fresh.error} />
+            <div className="finish-foot">
+              {cancel}
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy || facts === null || !fresh.isReady}
+                onClick={() => void make()}
+              >
+                {busy ? 'Making it' : 'Make it'}
+              </button>
+            </div>
           </div>
         )}
       </div>
     </div>
-  );
-}
-
-/** What to know before the change; null while it is asked. What cannot be told stops nobody, and is said. */
-function useFacts(taskId: string, item: WorkItemRef | null): Facts | null {
-  const key = `${item?.project ?? ''}#${item?.id ?? ''}`;
-  const [facts, setFacts] = useState<{ key: string; of: Facts }>();
-  useEffect(() => {
-    let live = true;
-    api()
-      .invoke('tasks:workItemFacts', taskId, item)
-      .catch(() => 'failed' as const)
-      .then((of) => {
-        if (live) setFacts({ key, of });
-      });
-    return () => {
-      live = false;
-    };
-    // `key` stands for the item.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [taskId, key]);
-  return facts?.key === key ? facts.of : null;
-}
-
-function Notes({
-  facts,
-  has,
-  picked,
-  words,
-}: {
-  facts: Facts | null;
-  has: WorkItemRef | null;
-  picked: { item: WorkItemRef; closed: boolean } | null;
-  words: Words;
-}) {
-  const known = facts === 'failed' ? null : facts;
-  const earlier = known?.earlier ?? [];
-  const lines = [
-    picked?.closed && `${nameOf(picked.item)} is closed, and stays closed.`,
-    facts === 'failed' &&
-      'Shellie could not look up what it cost in earlier months. An export of those may differ when you make it again.',
-    known?.otherTask &&
-      `The open task ${known.otherTask} has this ${words.item} too.`,
-    earlier.length > 0 &&
-      `${eur(earlier.reduce((sum, m) => sum + m.costEur, 0))} of its cost is from ${listed(earlier.map((m) => monthName(m.month)))}. Export those months again and they will differ.`,
-    known?.hasPullRequest &&
-      'The pull request that is there keeps its title and links.',
-    has && `${nameOf(has)} keeps the state and the person it has now.`,
-  ].filter((l): l is string => typeof l === 'string');
-  if (!lines.length) return null;
-  return (
-    <ul className="task-item-notes small" aria-label="Good to know">
-      {lines.map((l) => (
-        <li key={l}>{l}</li>
-      ))}
-    </ul>
-  );
-}
-
-/** A new item, drafted by an agent from what was done. What the person typed is never written over. */
-function MakeOne({
-  taskId,
-  words,
-  busy,
-  ready,
-  change,
-  notes,
-  cancel,
-  error,
-}: {
-  taskId: string;
-  words: Words;
-  busy: boolean;
-  /** What to know before is there to read. */
-  ready: boolean;
-  change: (run: () => Promise<{ note: string | null }>) => Promise<void>;
-  notes: React.ReactNode;
-  cancel: React.ReactNode;
-  error: string | null;
-}) {
-  const f = useItemForm({
-    of: taskId,
-    load: () => api().invoke('tasks:itemForm', taskId),
-    loadFields: (type) => api().invoke('tasks:itemFields', taskId, type),
-  });
-  const [draft, setDraft] = useState<'runs' | 'done' | { failed: string }>(
-    'runs',
-  );
-  const touched = useRef({ title: false, text: false });
-  const { setTitle, setText } = f;
-  useEffect(() => {
-    let live = true;
-    void api()
-      .invoke('tasks:draftItem', taskId)
-      .then(
-        (d) => {
-          if (!live) return;
-          if (d && 'error' in d) return setDraft({ failed: d.error });
-          if (d && !touched.current.title) setTitle(d.title);
-          if (d && !touched.current.text) setText(d.text);
-          setDraft('done');
-        },
-        (e: unknown) => live && setDraft({ failed: errorMessage(e) }),
-      );
-    return () => {
-      live = false;
-      void api()
-        .invoke('tasks:stopItemDraft', taskId)
-        .catch(() => undefined);
-    };
-  }, [taskId, setTitle, setText]);
-
-  const make = async () => {
-    f.clearError();
-    await change(() =>
-      api().invoke('tasks:makeWorkItem', taskId, f.asked()),
-    ).catch(f.refusedWith);
-  };
-  return (
-    <>
-      <p className="small muted" role="status">
-        {draft === 'runs'
-          ? 'Drafting it from what was done. You can type already; what you type stays.'
-          : draft === 'done'
-            ? 'Drafted from what was done. Read it before you make it.'
-            : `No draft: ${draft.failed}. Write it yourself.`}
-        {' It will be assigned to you.'}
-      </p>
-      <div
-        className="audit-fine-page"
-        role="group"
-        aria-label={`The ${words.item}`}
-      >
-        <ItemFormFields
-          f={{
-            ...f,
-            setTitle: (v) => {
-              touched.current.title = true;
-              f.setTitle(v);
-            },
-            setText: (v) => {
-              touched.current.text = true;
-              f.setText(v);
-            },
-          }}
-          busy={busy}
-          note="Change what they should not read."
-        />
-      </div>
-      {notes}
-      <Refused why={f.error ?? error} />
-      <div className="finish-foot">
-        {cancel}
-        <button
-          type="button"
-          className="btn btn-primary"
-          disabled={busy || !ready || !f.isReady}
-          onClick={() => void make()}
-        >
-          {busy ? 'Making it' : 'Make it'}
-        </button>
-      </div>
-    </>
   );
 }

@@ -12,10 +12,10 @@ import { botError } from '../components/bots/useBotActions';
  * asks in some cases shows once the tracker refuses because of it (`refusedWith`).
  */
 export function useItemForm<F extends ItemPlaces>(o: {
-  /** What it can be; asked again when `of` changes. */
+  /** What it can be; asked again when `of` changes, and not while that is null. */
   load: () => Promise<F>;
   loadFields: (type: string) => Promise<ItemField[]>;
-  of: string;
+  of: string | null;
   title?: string;
   text?: string;
 }) {
@@ -33,6 +33,7 @@ export function useItemForm<F extends ItemPlaces>(o: {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (of === null) return;
     let live = true;
     void load().then(
       (f) => {
@@ -51,7 +52,7 @@ export function useItemForm<F extends ItemPlaces>(o: {
   }, [of]);
 
   useEffect(() => {
-    if (type === '') return;
+    if (of === null || type === '') return;
     let live = true;
     setAsks(null);
     void loadFields(type).then(
@@ -71,9 +72,9 @@ export function useItemForm<F extends ItemPlaces>(o: {
   return {
     form,
     title,
-    setTitle,
+    setTitle: setTitle as (v: string) => void,
     text,
-    setText,
+    setText: setText as (v: string) => void,
     type,
     setType,
     repo,

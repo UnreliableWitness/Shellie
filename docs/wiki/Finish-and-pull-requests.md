@@ -5,8 +5,9 @@
 1. Open the task menu and press **Finish task**, or use the check mark on the task in the navigation.
 2. Read **Safety checks**. Press **Commit…** or **Push** for what is not safe yet.
 3. Look at **AI usage** and set **Time to book**.
-4. Under **Clean up**, tick **Create a draft pull request into …** if you want one, and check its description.
-5. Press **Finish and clean up**.
+4. If the task has no work item, choose one under **Work item**, or **No work item**. See below.
+5. Under **Clean up**, tick **Create a draft pull request into …** if you want one, and check its description.
+6. Press **Finish and clean up**.
 
 The pull request opens in your browser. The task moves to **Done**.
 
@@ -23,6 +24,20 @@ You can also finish without a pull request now, or keep the task open until the 
 If something would be lost, the button turns into **Discard changes and clean up**. Press it only when you want to lose that work. If an agent makes new changes while the page is open, Finish stops and shows them.
 
 Before a push, Shellie looks for your stored secret values in the commits. If it finds one, or cannot check, it does not push. Take the value out of the branch. You can tick **Push anyway?** if you are sure it is no problem.
+
+## A task without a work item
+
+Finish asks once what the work was for, because the hours and cost of a task without a work item count for the project only. On GitHub it says issue.
+
+| Choice | What happens |
+| --- | --- |
+| **Pick one** | The task gets an item that is there. Type a number to find one that is closed; it stays closed |
+| **Make one** | An agent drafts the title and the text from what was done. You check it, and the item is made when you finish |
+| **No work item** | The task finishes without one. You can still give it one later, on its page |
+
+The item comes first, so the pull request has its title and link. If the tracker refuses, Finish stops before anything is removed. You can then choose **No work item** and go on. See [Tasks](Tasks) for doing this at another moment.
+
+Finish does not ask for a task that belongs to no project, that came from a dream, or that the Implementer works in.
 
 ## The pull request
 
