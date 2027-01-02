@@ -633,7 +633,14 @@ describe('Codex', () => {
   ])('leaves the level of `%s` alone, and still briefs', async (own) => {
     const x = withCodex(own);
     expect((await x.start()).args).toEqual(['--profile', 'shellie-t1']);
-    expect(x.codexProfile.mock.calls[0]![1].ownLevel).toBe(true);
+    // The permissions stay in the file: an older conversation of the task asks for them by name.
+    expect(x.codexProfile.mock.calls[0]![1].briefOnly).toBeUndefined();
+  });
+
+  it('only briefs when the command changes the normal level without naming one', async () => {
+    const x = withCodex('codex -c sandbox_workspace_write.network_access=true');
+    expect((await x.start()).args).toEqual(['--profile', 'shellie-t1']);
+    expect(x.codexProfile.mock.calls[0]![1].briefOnly).toBe(true);
   });
 
   it('still opens for a person when the file cannot be written', async () => {

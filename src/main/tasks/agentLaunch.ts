@@ -173,9 +173,11 @@ function requireRules(
     );
 }
 
-/** Codex options that say what it may do. */
-const OWN_LEVEL =
-  /(^|\s)(-s|--sandbox|--yolo|--full-auto|--dangerously-bypass-approvals-and-sandbox)([\s=]|$)|sandbox_mode|default_permissions|sandbox_workspace_write/;
+/** Codex options that name what it may do. They go over the permissions in the task's file. */
+const NAMES_LEVEL =
+  /(^|\s)(-s|--sandbox|--yolo|--full-auto|--dangerously-bypass-approvals-and-sandbox)([\s=]|$)|sandbox_mode|default_permissions/;
+/** One that changes the normal level without naming it. The permissions in the file would go over this one. */
+const CHANGES_LEVEL = /sandbox_workspace_write/;
 
 export type AgentLaunchDeps = {
   platform: Pick<
@@ -569,13 +571,17 @@ export function createAgentLaunch(deps: AgentLaunchDeps) {
             ? ['resume', prepared.codexSession]
             : [];
       // A level on the command line goes over a file. Codex would keep that one, or be given more than was chosen.
-      const ownLevel = OWN_LEVEL.test(own ?? '');
+      const namesLevel = NAMES_LEVEL.test(own ?? '');
+      const briefOnly = !namesLevel && CHANGES_LEVEL.test(own ?? '');
+      const ownLevel = namesLevel || briefOnly;
       // One profile at a time: a person who names their own keeps it, and gets no briefing.
       const name = /(^|\s)(-p|--profile)([\s=]|$)/.test(own ?? '')
         ? null
         : (deps.codexProfile?.(task.id, {
             ...codexTask(task, prepared),
-            ...(ownLevel ? { ownLevel } : {}),
+            // Otherwise the permissions stay in the file, also when the command names a level: Codex keeps their
+            // name with each conversation, and /resume fails on one whose permissions are gone.
+            ...(briefOnly ? { briefOnly } : {}),
           }) ?? null);
       return platform.codexCommand(own, [
         ...session,
