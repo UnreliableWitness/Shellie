@@ -21,6 +21,7 @@ import {
 } from '../commands/registry';
 import { shortcutLabel } from '../commands/shortcut';
 import type { Command, Shortcut } from '../commands/types';
+import { useItemAction } from '../hooks/useItemAction';
 import { useShallow } from 'zustand/react/shallow';
 import type { Events } from '../../shared/ipc';
 import { brainTaskId } from '../../shared/brain';
@@ -481,6 +482,7 @@ export const TerminalTabs = memo(function TerminalTabs({
   const workItemSite = onTracker({
     provider: useTaskProvider(task) ?? undefined,
   });
+  const giveItem = useItemAction(task)?.label;
   const commands = useMemo<Command[]>(() => {
     if (!offers) return [];
     const { id, terminals } = task;
@@ -607,6 +609,16 @@ export const TerminalTabs = memo(function TerminalTabs({
             },
           ]
         : []),
+      ...(giveItem
+        ? [
+            {
+              id: 'task.giveItem',
+              title: giveItem,
+              group: 'task' as const,
+              run: () => go({ kind: 'task-item', taskId: id }),
+            },
+          ]
+        : []),
       {
         id: 'task.finish',
         title: 'Finish task',
@@ -641,6 +653,7 @@ export const TerminalTabs = memo(function TerminalTabs({
     workItemUrl,
     workItemName,
     workItemSite,
+    giveItem,
   ]);
   useContributeCommands('task', commands);
 

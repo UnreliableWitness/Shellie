@@ -31,5 +31,6 @@ export { SecretsScreen } from './screens/SecretsScreen';
 export { SettingsScreen } from './screens/SettingsScreen';
 export { SetupScreen } from './screens/SetupScreen';
 export { SprintScreen } from './screens/SprintScreen';
+export { TaskItemScreen } from './screens/TaskItemScreen';
 export { TaskScreen, TaskTerminals } from './screens/TaskScreen';
 export { WeekScreen } from './screens/WeekScreen';

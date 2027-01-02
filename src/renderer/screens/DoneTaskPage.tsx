@@ -19,6 +19,7 @@ import { envTextClass } from '../components/secrets/environment';
 import { ENVIRONMENT_LABEL } from '../../shared/secrets';
 import { UsagePanel } from '../components/UsagePanel';
 import { dateTime, duration, eur } from '../format';
+import { useItemAction } from '../hooks/useItemAction';
 import { useLiveWorkItem } from '../hooks/useLiveWorkItem';
 import { useTaskTime } from '../hooks/useTaskTime';
 import { AGENT_TOOLS, TOOL_SHORT } from '../../shared/agentTools';
@@ -289,6 +290,7 @@ export function DoneTaskPage({ task }: { task: TaskView }) {
   const usage = useTaskUsage(task.id);
   const { time } = useTaskTime(task.id);
   const booking = time?.booking ?? null;
+  const itemAction = useItemAction(task);
   const wi = task.workItem;
   const live = useLiveWorkItem(
     connectionId,
@@ -333,28 +335,35 @@ export function DoneTaskPage({ task }: { task: TaskView }) {
         }
         title={wi?.title ?? task.name}
         commands={
-          // A task without a repo has no worktree or branch to come back to (#225).
-          !noRepo && (
-            <StartAgentMenu
-              label={wi?.title ?? task.name}
-              className="btn"
-              disabled={reopening}
-              verb="Reopen"
-              markDefaults={false}
-              onPick={(agent) => void reopen(agent)}
-            >
-              <button
-                type="button"
+          <>
+            {itemAction && (
+              <button type="button" className="btn" onClick={itemAction.run}>
+                {itemAction.label}
+              </button>
+            )}
+            {/* A task without a repo has no worktree or branch to come back to (#225). */}
+            {!noRepo && (
+              <StartAgentMenu
+                label={wi?.title ?? task.name}
                 className="btn"
                 disabled={reopening}
-                title="Back to work on this task: its worktree, terminals and Claude sessions"
-                onClick={() => void reopen()}
+                verb="Reopen"
+                markDefaults={false}
+                onPick={(agent) => void reopen(agent)}
               >
-                <ArrowUndo16Regular aria-hidden="true" />
-                {reopening ? 'Reopening' : 'Reopen'}
-              </button>
-            </StartAgentMenu>
-          )
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={reopening}
+                  title="Back to work on this task: its worktree, terminals and Claude sessions"
+                  onClick={() => void reopen()}
+                >
+                  <ArrowUndo16Regular aria-hidden="true" />
+                  {reopening ? 'Reopening' : 'Reopen'}
+                </button>
+              </StartAgentMenu>
+            )}
+          </>
         }
         after={
           live &&

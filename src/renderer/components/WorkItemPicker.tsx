@@ -27,6 +27,7 @@ export function WorkItemPicker({
   selectedId,
   selectedProject = null,
   initialSearch,
+  closedToo = false,
   onPick,
 }: {
   connectionId: string;
@@ -35,11 +36,13 @@ export function WorkItemPicker({
   selectedProject?: string | null;
   /** Opens on everything open, with this text. */
   initialSearch?: string;
+  /** A closed item found by its number can be picked. */
+  closedToo?: boolean;
   /** For a GitHub issue, also its repository's id in Shellie. */
   onPick: (
     item: WorkItemRef,
     repoId?: string,
-    now?: { state: string; assignedTo: string | null },
+    now?: { state: string; assignedTo: string | null; closed?: boolean },
   ) => void;
 }) {
   const connection = useStore((s) =>
@@ -179,11 +182,11 @@ export function WorkItemPicker({
   const answered = numbered?.query === query ? numbered : null;
   const lookingUp = numberIn(query) !== null && !answered;
   const byNumber = answered?.items ?? [];
-  const closed = byNumber.filter((w) => w.closed);
-  const first = byNumber.filter((w) => !w.closed);
+  const closed = closedToo ? [] : byNumber.filter((w) => w.closed);
+  const first = closedToo ? byNumber : byNumber.filter((w) => !w.closed);
   const same = (a: WorkItemSummary, b: WorkItemSummary) =>
     a.id === b.id && (!github || a.project === b.project);
-  const rows: WorkItemSummary[] = [
+  const rows: (WorkItemSummary & { closed?: boolean })[] = [
     ...first,
     ...items.filter((w) => !byNumber.some((n) => same(n, w))),
   ];
@@ -364,7 +367,11 @@ export function WorkItemPicker({
                       project: w.project ?? null,
                     },
                     repoId || undefined,
-                    { state: w.state, assignedTo: w.assignedTo },
+                    {
+                      state: w.state,
+                      assignedTo: w.assignedTo,
+                      ...(w.closed ? { closed: true } : {}),
+                    },
                   )
                 }
               >

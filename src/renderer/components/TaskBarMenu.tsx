@@ -13,6 +13,7 @@ const SECTIONS: string[][] = [
   ['task.bot', 'task.changes', 'task.usage', 'task.docs', 'task.brain'],
   [
     'task.workItem',
+    'task.giveItem',
     'task.editor',
     'task.editor.',
     'task.folder',

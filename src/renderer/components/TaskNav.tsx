@@ -9,6 +9,7 @@ import {
   ChevronRight12Regular,
   Delete16Regular,
   Document16Regular,
+  Link16Regular,
   Open16Regular,
   PanelLeftContract20Regular,
   PanelLeftExpand20Regular,
@@ -28,6 +29,7 @@ import { activeHome, activeWorkspaces } from '../../shared/workspaces';
 import { api, tryInvoke } from '../api';
 import { statusText } from '../connectionStatus';
 import { eur, plural } from '../format';
+import { useItemAction } from '../hooks/useItemAction';
 import { NavBudgets } from './budget/NavBudgets';
 import { JoinCard } from './brain/JoinCard';
 import { useProjectBrains } from '../hooks/useProjectBrains';
@@ -385,7 +387,9 @@ function RailRow({
   );
 }
 
-/** Opens the task's work item in the browser, before Finish and Discard; nothing for a task without one. */
+/**
+ * Opens the task's work item in the browser, before Finish and Discard; for a task without one, the way to give it one.
+ */
 function OpenWorkItem({
   task,
   onOpen,
@@ -394,7 +398,23 @@ function OpenWorkItem({
   onOpen?: () => void;
 }) {
   const provider = useTaskProvider(task) ?? undefined;
+  const give = useItemAction(task);
   const url = task.workItem?.url;
+  if (!task.workItem && give)
+    return (
+      <button
+        type="button"
+        className="ibtn navrow-workitem"
+        aria-label={give.label}
+        title={give.label}
+        onClick={() => {
+          onOpen?.();
+          give.run();
+        }}
+      >
+        <Link16Regular aria-hidden="true" />
+      </button>
+    );
   if (!url) return null;
   const label = `Open ${task.workItem!.id} ${onTracker({ provider })}`;
   return (
