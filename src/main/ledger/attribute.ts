@@ -5,7 +5,13 @@ import { tokensOf } from '../../shared/budget';
 import type { Attribution, CostRecord } from '../../shared/ledger';
 import { LEVEL_RANK } from '../../shared/ledger';
 import { brainIdOf } from '../../shared/brain';
-import type { Connection, Repo, Task, WorkItemRef } from '../../shared/types';
+import type {
+  Connection,
+  ItemPlace,
+  Repo,
+  Task,
+  WorkItemRef,
+} from '../../shared/types';
 import { taskWorkspaces } from '../../shared/workspaces';
 import { isInside } from '../paths';
 import { githubRepoName } from '../trackers/github/repoNames';
@@ -15,6 +21,8 @@ type TaskCtx = {
   id: string;
   /** The task-level attribution with the home repo; null when the task has no connection. */
   base: Extract<Attribution, { level: 'task' }> | null;
+  /** The task's `itemPlace`; null when its item was never changed. */
+  place: ItemPlace | null;
   homeRepo: string;
   sessions: string[];
   /** Those a bot worked in: they count for the task wherever their agent stood. */
@@ -131,6 +139,17 @@ export const ledgerItem = (
   workItemId: workItemNumber(task.workItem?.id),
 });
 
+/** All that a task's cost records say of where they belong, beside the task and the repository. */
+export const itemPlaceOf = (
+  conn: Pick<Connection, 'provider' | 'project' | 'organizationUrl'>,
+  task: Pick<Task, 'workItem'>,
+  repoName: string,
+): ItemPlace => ({
+  ...ledgerItem(conn, task, repoName),
+  workItemTitle: task.workItem?.title ?? null,
+  workItemType: task.workItem?.type ?? null,
+});
+
 export function attributionContext(
   tasks: Task[],
   repos: Repo[],
@@ -165,12 +184,12 @@ export function attributionContext(
         ? {
             level: 'task',
             taskId: t.id,
-            ...ledgerItem(conn, t, home ? repoNameOnGithub(home) : ''),
-            workItemTitle: t.workItem?.title ?? null,
-            workItemType: t.workItem?.type ?? null,
+            ...(t.itemPlace ??
+              itemPlaceOf(conn, t, home ? repoNameOnGithub(home) : '')),
             repo: homeRepo,
           }
         : null,
+      place: t.itemPlace ?? null,
       homeRepo,
       sessions: [
         ...new Set([
@@ -481,7 +500,7 @@ export function attribute(
   return { level: 'none' };
 }
 
-/** Whether `next` may replace the stored attribution `prev`: only a higher level, or a repo that got its connection. Task, brain, dream and bot level are frozen. */
+/** Whether `next` may replace the stored attribution `prev`: only a higher level, or a repo that got its connection. Task, brain, dream and bot level are frozen (a task's moves by `movedTo` alone). */
 export function raises(prev: Attribution, next: Attribution): boolean {
   if (
     prev.level === 'task' ||
@@ -500,7 +519,28 @@ export function raises(prev: Attribution, next: Attribution): boolean {
 }
 
 /**
- * The one change a frozen level allows: a stored dream attribution with what a newer reading of its folder adds
+ * A task's record with the place its task's item was changed to; `prev` itself for a record of a task whose item was
+ * never changed, of one that is gone, and of no task. Only who gave the task another item moves its cost: what a renamed
+ * connection or item would say now never does.
+ */
+export function movedTo(
+  prev: Attribution,
+  ctx: Pick<AttributionContext, 'byId'>,
+): Attribution {
+  if (prev.level !== 'task') return prev;
+  const place = ctx.byId.get(prev.taskId)?.place;
+  if (!place) return prev;
+  const there =
+    prev.organization === place.organization &&
+    prev.project === place.project &&
+    prev.workItemId === place.workItemId &&
+    prev.workItemTitle === place.workItemTitle &&
+    prev.workItemType === place.workItemType;
+  return there ? prev : { ...prev, ...place };
+}
+
+/**
+ * The one change a frozen level allows beside `movedTo`: a stored dream attribution with what a newer reading of its folder adds
  * (the dream's id, its repo's project), for a record stored before dreams knew them or before the repo had a
  * connection. The level stays `dream`, and the stored repo name stays when the repo is gone. `prev` itself when
  * nothing is added.

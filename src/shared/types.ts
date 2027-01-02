@@ -217,6 +217,16 @@ const PendingCleanupSchema = z.object({
 });
 export type PendingCleanup = z.infer<typeof PendingCleanupSchema>;
 
+/** Where the cost of a task belongs since its work item was changed: what `ledgerItem` said at that moment. */
+const ItemPlaceSchema = z.object({
+  organization: z.string(),
+  project: z.string(),
+  workItemId: z.number().int().nullable(),
+  workItemTitle: z.string().nullable(),
+  workItemType: z.string().nullable(),
+});
+export type ItemPlace = z.infer<typeof ItemPlaceSchema>;
+
 export const TaskSchema = z.object({
   id: z.string().min(1),
   /** Null for a task without a repo (#225): a scratch folder, no branch, no git. */
@@ -326,6 +336,11 @@ export const TaskSchema = z.object({
   itemStart: z
     .object({ state: z.string().nullable(), assigned: z.string().nullable() })
     .optional(),
+  /**
+   * Set when the task's item was given, changed or taken off after it started: all its cost records go there
+   * (`movedTo`). Absent on every other task: their records stay as they were stored.
+   */
+  itemPlace: ItemPlaceSchema.optional(),
   /** The task folder (`<data>/workspaces/<project>/tasks/<name>`); set only for tasks made with task folders. */
   taskFolder: z.string().nullable().default(null),
   /** The home was made by `shellie use` (a task without a repository), which stopped before it was done. */
