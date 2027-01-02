@@ -245,7 +245,8 @@ export function createTaskWriter(d: TaskWriterDeps) {
 
   /**
    * A title and a text for a work item of the task, from what was said and done in it. Always a run without a tab: the
-   * open one may be at work. A finished task has no folder any more: then from its sessions alone.
+   * open one may be at work. A finished task may have no folder any more: then from its
+   * sessions and the titles of its commits.
    */
   const draftItem = async (
     taskId: string,
@@ -254,7 +255,7 @@ export function createTaskWriter(d: TaskWriterDeps) {
     const task = d.taskById(taskId);
     const home = workspaceById(task, HOME_ID);
     const isHere = existsSync(home.worktreePath);
-    const [changes, brief, turns, deny] = await Promise.all([
+    const [onBranch, brief, turns, deny] = await Promise.all([
       isHere && task.repoId !== null
         ? d.git.branchChanges(home.worktreePath, home).catch(() => null)
         : null,
@@ -263,6 +264,13 @@ export function createTaskWriter(d: TaskWriterDeps) {
       isHere ? d.worktreeDenyTargets(home.worktreePath) : [],
     ]);
     if (signal.aborted) return { error: 'Stopped' };
+    // A finished task's folder may be gone: the titles of its commits were kept.
+    const commits = isHere ? undefined : task.summary?.commits;
+    const changes = commits?.length
+      ? { log: commits.map((c) => c.subject).join('\n'), stat: '', diff: '' }
+      : onBranch;
+    if (!turns.length && !changes?.log.trim() && !changes?.diff.trim())
+      return { error: 'Shellie found nothing yet to draft it from' };
     const matcher = d.diffMatcher(task);
     const masked = (text: string) => matcher.mask(text, '', true).text;
     const empty = isHere

@@ -110,6 +110,12 @@ export function ItemFormFields({
           </p>
         )
       )}
+      {f.form?.places.length === 0 && (
+        <p>
+          Shellie knows no repository of this project on this computer, so there
+          is nowhere to make it. Add one first.
+        </p>
+      )}
       {f.place &&
         (f.isPublic ? (
           <label className="checkbox">

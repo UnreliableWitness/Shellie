@@ -283,6 +283,7 @@ describe('making one', () => {
       },
     });
     const form = await make();
+    expect(screen.getByText(/will be assigned to you/)).toBeVisible();
     await waitFor(() =>
       expect(form.getByRole('textbox', { name: 'Title' })).toHaveValue(
         'Drafted',
@@ -293,6 +294,18 @@ describe('making one', () => {
     expect(press).toBeDisabled();
     await userEvent.click(form.getByRole('checkbox'));
     expect(press).toBeEnabled();
+  });
+
+  it('says why it cannot be made when no repository is added here', async () => {
+    open({
+      provider: 'github',
+      api: { 'tasks:itemForm': () => ({ ...FORM, places: [] }) },
+    });
+    await make();
+    expect(
+      screen.getByText(/no repository of this project on this computer/),
+    ).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Make it' })).toBeDisabled();
   });
 
   it('stops the draft when the page is left', async () => {

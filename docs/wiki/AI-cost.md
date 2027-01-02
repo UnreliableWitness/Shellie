@@ -50,6 +50,10 @@ Shellie reads what each agent writes down on your computer, about every 30 secon
 
 Input, output, cache read and cache write tokens are counted apart, because each has its own price. Only this computer is read. To bring a team's figures together, connect a [cost server](Cost-server).
 
+### When a task gets its work item later
+
+The cost and hours of a task count for the work item it has now. When you [give it one later](Tasks), or another one, what it cost before moves along, also from earlier months. An export of those months that you make again then differs from the one you have. Shellie says so, with the amount, before you do it. A connected cost server gets the change too.
+
 ## How a request gets its price
 
 Shellie has one built-in table of the providers' official list prices, in US dollars per million tokens. It is on **AI and cost** › **Prices**, under **List prices**, with the date it was last checked in full. Some models cost more above a number of input tokens, or in a fast mode; the table has those prices too.

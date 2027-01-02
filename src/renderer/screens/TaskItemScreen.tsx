@@ -330,6 +330,7 @@ function MakeOne({
           : draft === 'done'
             ? 'Drafted from what was done. Read it before you make it.'
             : `No draft: ${draft.failed}. Write it yourself.`}
+        {' It will be assigned to you.'}
       </p>
       <div
         className="audit-fine-page"
@@ -349,7 +350,7 @@ function MakeOne({
             },
           }}
           busy={busy}
-          note="It will be assigned to you."
+          note="Change what they should not read."
         />
       </div>
       {notes}

@@ -434,14 +434,38 @@ describe('handlers: finish with a pull request', () => {
       await hx.store.update((st) => {
         st.tasks[0].status = 'done';
         st.tasks[0].worktreePath = path.join(hx.t.worktreePath, 'gone');
+        st.tasks[0].summary = {
+          commits: [{ sha: 'a1b2c3d', subject: 'Add the date' }],
+          commitCount: 1,
+          filesChanged: 1,
+          insertions: 1,
+          deletions: 0,
+          pushed: true,
+          upstream: null,
+          baseKnown: true,
+        };
       });
       expect(await hx.h['tasks:draftItem'](hx.t.id)).toEqual(draft);
+      expect(calls[1].input).toContain('Add the date');
       expect(calls[1].cwd).not.toContain(hx.t.worktreePath);
       expect(existsSync(calls[1].cwd)).toBe(false);
       hx.services.runAgent = async () => result('No idea');
       expect(await hx.h['tasks:draftItem'](hx.t.id)).toEqual({
         error: 'The agent gave no title and text',
       });
+    });
+
+    it('asks no agent for a work item when nothing was said or done', async () => {
+      const hx = await prHarness();
+      let asked = 0;
+      hx.services.runAgent = async () => {
+        asked++;
+        return result('A\n\nB');
+      };
+      expect(await hx.h['tasks:draftItem'](hx.t.id)).toEqual({
+        error: 'Shellie found nothing yet to draft it from',
+      });
+      expect(asked).toBe(0);
     });
 
     it('denies Claude the secret files and masks stored values in the prompt and the text', async () => {
