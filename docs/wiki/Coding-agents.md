@@ -91,11 +91,11 @@ In a task, Codex works in the task's folders and has no network. Sometimes that 
 
 | Choice | What Codex may do |
 | --- | --- |
-| **Normal** | Work in the task's folders. No network. |
+| **Normal** | Work in the task's folders. No network, unless your own Codex settings open it. |
 | **+ Network** | Downloads and local servers too. Secret files stay closed. |
 | **Full access** | Everything you can do on your computer, such as starting Chromium. **Codex can read secret files.** |
 
-Codex restarts and goes on with the same conversation. When it is busy, Shellie asks first. The choice is for this task only and ends when you finish it. The button is amber while Codex has full access.
+Codex restarts and goes on with the same conversation. When it is busy, Shellie asks first. The choice is for this task only and ends when you finish it: a Codex with more than Normal then stops, also when you keep the tabs. The button is amber while Codex has full access.
 
 Use this to change the access of a conversation. `/resume` in Codex itself brings back the access that conversation had before, whatever the button says.
 

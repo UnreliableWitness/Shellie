@@ -49,7 +49,7 @@ const button = () => screen.getByRole('button', { name: /^Codex:/ });
 beforeEach(() => {
   setCodexAccess.mockClear();
   installFakeApi({ 'tasks:setCodexAccess': setCodexAccess });
-  useStore.setState({ repos: [repo()], working: [] });
+  useStore.setState({ repos: [repo()], working: [], attention: {} });
 });
 
 describe('CodexAccessButton', () => {
@@ -67,6 +67,7 @@ describe('CodexAccessButton', () => {
     );
     expect(setCodexAccess.mock.calls).toEqual([['t1', 'network']]);
     expect(screen.queryByRole('menu')).toBeNull();
+    expect(button()).toHaveFocus();
   });
 
   it('is marked while access is full, and sends nothing for the same choice', async () => {
@@ -78,8 +79,14 @@ describe('CodexAccessButton', () => {
     expect(setCodexAccess).not.toHaveBeenCalled();
   });
 
-  it('asks first while Codex is busy', async () => {
-    useStore.setState({ working: ['x1'] });
+  it.each([
+    ['is busy', { working: ['x1'] }],
+    [
+      'waits for an answer',
+      { attention: { x1: { reason: 'blocked' as const, since: 1 } } },
+    ],
+  ])('asks first while Codex %s', async (_, state) => {
+    useStore.setState(state);
     show();
     await userEvent.click(button());
     await userEvent.click(screen.getByRole('menuitemradio', { name: /^Full/ }));
@@ -117,7 +124,7 @@ describe('CodexAccessButton', () => {
   });
 
   it('still says full for a Codex that started before the command was removed, and can end that', async () => {
-    show(task({ terminals: [{ ...TAB, codexStill: 'full' }] }));
+    show(task({ terminals: [{ ...TAB, codexRuns: 'full' }] }));
     expect(button()).toHaveTextContent('Codex: Full access');
     expect(button()).toHaveClass('is-full');
     await userEvent.click(button());

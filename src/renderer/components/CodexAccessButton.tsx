@@ -13,7 +13,10 @@ import { useStore } from '../store';
 import { PopupMenu, usePopup } from './ui';
 
 const WORDS: Record<CodexAccess, { name: string; what: string }> = {
-  normal: { name: 'Normal', what: 'The task’s folders. No network.' },
+  normal: {
+    name: 'Normal',
+    what: 'The task’s folders. No network, unless your own Codex settings open it.',
+  },
   network: {
     name: '+ Network',
     what: 'Downloads and local servers work too. Secret files stay closed.',
@@ -43,7 +46,12 @@ export function CodexAccessButton({
     activeHome(task);
   const repo = useStore((s) => s.repos.find((r) => r.id === workspace.repoId));
   const codexTabs = task.terminals.filter((t) => t.kind === 'codex');
-  const busy = useStore((s) => codexTabs.some((t) => s.working.includes(t.id)));
+  const busy = useStore((s) =>
+    codexTabs.some(
+      (t) =>
+        s.working.includes(t.id) || s.attention[t.id]?.reason === 'blocked',
+    ),
+  );
   const { anchor, setAnchor, open, setOpen, close } = usePopup();
   const [asking, setAsking] = useState<CodexAccess | null>(null);
   const [switching, setSwitching] = useState(false);
@@ -52,7 +60,7 @@ export function CodexAccessButton({
   const says = codexCommandSays(own);
   const access = task.codexAccess ?? 'normal';
   // A Codex that runs since before the command changed still has what it was started with.
-  const runs = tab.codexStill ?? codexRunsWith(access, own);
+  const runs = tab.codexRuns ?? codexRunsWith(access, own);
   const isFull = runs === 'full';
   const now = runs === 'own' ? 'your own command' : WORDS[runs].name;
 
@@ -71,7 +79,7 @@ export function CodexAccessButton({
     setSwitching(false);
   };
   const choose = (next: CodexAccess) => {
-    if (next === access && !tab.codexStill) return done();
+    if (next === access && next === runs) return done();
     if (busy) return setAsking(next);
     void set(next);
   };
@@ -85,8 +93,10 @@ export function CodexAccessButton({
         title="What Codex may do in this task"
         aria-haspopup="menu"
         aria-expanded={open}
-        disabled={switching}
+        // Not `disabled`: that would drop the keyboard's focus.
+        aria-disabled={switching}
         onClick={() => {
+          if (switching) return;
           setAsking(null);
           setOpen(!open);
         }}
@@ -108,7 +118,7 @@ export function CodexAccessButton({
               <p className="codex-access-note small">
                 {`The Codex command of ${repo.name} says what Codex may do:`}
                 <code className="mono">{own}</code>
-                {tab.codexStill &&
+                {runs !== codexRunsWith(access, own) &&
                   'This tab started before that, and keeps what it had until it starts again.'}
               </p>
               <button
@@ -130,8 +140,8 @@ export function CodexAccessButton({
           ) : asking ? (
             <>
               <p className="codex-access-note small">
-                Codex is busy. Changing this stops what it is doing now; the
-                conversation stays.
+                Codex is busy, or waits for your answer. Changing this stops
+                what it is doing now; the conversation stays.
               </p>
               <button
                 type="button"

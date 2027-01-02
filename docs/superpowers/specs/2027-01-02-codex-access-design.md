@@ -10,7 +10,7 @@ While a Codex tab is in front, the task bar has a button with the access, which 
 
 | Choice | In the menu |
 | --- | --- |
-| Normal | The task's folders. No network. |
+| Normal | The task's folders. No network, unless your own Codex settings open it. |
 | + Network | Downloads and local servers work too. Secret files stay closed. |
 | Full access | Everything you can do on this computer, such as starting Chromium. Codex can read secret files. |
 

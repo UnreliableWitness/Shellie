@@ -683,5 +683,14 @@ describe('Codex', () => {
     const x = withCodex();
     x.codexProfile.mockReturnValue(null);
     expect((await x.start()).args).toEqual([]);
+    // One that goes on would otherwise bring back the access it had.
+    const y = withCodex(undefined, 's1');
+    y.codexProfile.mockReturnValue(null);
+    expect((await y.start({ resume: true })).args).toEqual([
+      'resume',
+      's1',
+      '-c',
+      'default_permissions=:workspace',
+    ]);
   });
 });

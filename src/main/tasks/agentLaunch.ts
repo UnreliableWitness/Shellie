@@ -582,7 +582,8 @@ export function createAgentLaunch(deps: AgentLaunchDeps) {
         ? null
         : task.codexAccess === 'full'
           ? ':danger-full-access'
-          : name;
+          : // Without a file, a conversation that goes on would bring back the access it had.
+            (name ?? (session.length > 0 ? ':workspace' : null));
       return platform.codexCommand(own, [
         ...session,
         ...(session.length > 0 ? [] : modelFlag('-m', def, own)),
