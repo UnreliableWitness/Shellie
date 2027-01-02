@@ -59,7 +59,7 @@ Failed, by step: "The latest code could not be fetched", "The branch and its fol
 ## Special cases
 
 - **No work item**: no Work item card. **No brain**: the Brain card says "None for this project". **No repository**: the Code card says "A folder without a repository".
-- **Reopening a finished task**: the same cards, only those with steps; the line says "Opening your task again", and the button is **Cancel reopen**, as now.
+- **Reopening a finished task**: the same cards, only those with steps, with facts from the steps alone; the line says "Opening your task again", and the button is **Cancel reopen**, as now.
 - **After Shellie was started again** a failed task has no steps: the cards show their facts without a state, under "Setup failed", with a plain **Retry**.
 - **The steps cannot be read**: the message with Try again, in place of the cards, as now.
 - Setup that ends well goes to the task at once, as now.

@@ -1,5 +1,5 @@
 import { Empty, Failed, Loading } from '../components/ui/LoadState';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { SetupEvent, SetupState } from '../../shared/types';
 import { isReopening } from '../../shared/workspaces';
 import { api, tryInvoke } from '../api';
@@ -19,7 +19,11 @@ function applySetupEvent(state: SetupState, e: SetupEvent): SetupState {
       i === e.index
         ? {
             ...s,
-            status: e.status,
+            // A retry passes a step that was done before as done, without a time; its warning still holds.
+            status:
+              e.status === 'done' && e.ms === undefined && s.status === 'warn'
+                ? 'warn'
+                : e.status,
             detail: e.status === 'running' ? e.detail : (e.detail ?? s.detail),
             ms: e.status === 'running' ? e.ms : (e.ms ?? s.ms),
             auth: e.status === 'failed' ? e.auth : undefined,
@@ -82,6 +86,9 @@ export function SetupScreen({ taskId }: { taskId: string }) {
   const [stateFailed, setStateFailed] = useState(false);
   const [stateTry, setStateTry] = useState(0);
   const [retrying, setRetrying] = useState(false);
+  // How many steps the page knows: none when it was read before the setup had made its plan.
+  const known = useRef(0);
+  known.current = state?.steps.length ?? 0;
 
   useEffect(() => {
     let live = true;
@@ -90,6 +97,10 @@ export function SetupScreen({ taskId }: { taskId: string }) {
       if (e.taskId !== taskId) return;
       if (pending) {
         pending.push(e);
+        return;
+      }
+      if (e.type === 'step' && e.index >= known.current) {
+        setStateTry((n) => n + 1);
         return;
       }
       setState((prev) => (prev ? applySetupEvent(prev, e) : prev));
@@ -180,8 +191,13 @@ export function SetupScreen({ taskId }: { taskId: string }) {
       </div>
     );
   const reopening = isReopening(task);
-  const steps = state?.steps ?? [];
   const failed = task.status === 'setup-failed';
+  // A retry first makes its plan again: until then the step that failed is one still to do.
+  const steps = (state?.steps ?? []).map((s) =>
+    !failed && s.status === 'failed'
+      ? { ...s, status: 'todo' as const, detail: undefined }
+      : s,
+  );
   const line = setupLine(task, steps, failed);
 
   return (
@@ -243,7 +259,7 @@ export function SetupScreen({ taskId }: { taskId: string }) {
             </div>
           )}
         </div>
-        {authHint && <GitAuthNotice hint={authHint} />}
+        {failed && authHint && <GitAuthNotice hint={authHint} />}
         {state ? (
           <SetupCards cards={setupCards(task, steps)} />
         ) : stateFailed ? (
@@ -255,8 +271,14 @@ export function SetupScreen({ taskId }: { taskId: string }) {
           <Loading text="Reading the setup steps…" />
         )}
         {!reopening && <BeforeYouStart taskId={task.id} />}
-        {state && steps.length > 0 && (
-          <SetupOutput state={state} failed={failed} />
+        {state && (steps.length > 0 || state.log.length > 0) && (
+          // Made anew when it fails or goes on: then it opens or closes by itself again.
+          <SetupOutput
+            key={failed ? 'failed' : 'busy'}
+            steps={steps}
+            log={state.log}
+            failed={failed}
+          />
         )}
         <div>
           <button

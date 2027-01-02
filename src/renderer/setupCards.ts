@@ -74,9 +74,18 @@ function stateOf(steps: Step[]): CardState | null {
 const warningOf = (s: Step) =>
   s.def.kind === 'commands-wait' ? `${s.def.label} ${s.def.detail}` : textOf(s);
 
-/** A card's facts: from the summary recorded with the task, else from what the steps say (older tasks). */
-function factsOf(id: CardId, task: TaskView, steps: Step[]): SetupFact[] {
-  const { summary } = task.setup;
+/**
+ * A card's facts: from the summary recorded with the task, else from what the steps say (older tasks). Reopening does
+ * less than what was recorded, so there only the steps count.
+ */
+function factsOf(
+  id: CardId,
+  task: TaskView,
+  steps: Step[],
+  planned: boolean,
+): SetupFact[] {
+  const reopening = isReopening(task);
+  const summary = reopening ? null : task.setup.summary;
   const step = (kind: Kind) =>
     steps.find((s) => s.def.kind === kind && !s.def.workspaceId);
   const fact = (
@@ -90,13 +99,12 @@ function factsOf(id: CardId, task: TaskView, steps: Step[]): SetupFact[] {
       if (task.repoId === null)
         return fact('Folder', 'A folder without a repository');
       return [
-        ...(isReopening(task)
-          ? []
-          : fact(
-              'Latest code',
-              summary?.base ?? step('fetch')?.def.detail,
-              true,
-            )),
+        // A task on a branch that exists fetches nothing.
+        ...fact(
+          'Latest code',
+          step('fetch')?.def.detail ?? (planned ? undefined : summary?.base),
+          true,
+        ),
         ...fact(
           'Branch',
           summary?.branch ?? step('worktree')?.def.detail,
@@ -127,9 +135,11 @@ function factsOf(id: CardId, task: TaskView, steps: Step[]): SetupFact[] {
       return [
         ...fact(
           'Brain',
-          summary
-            ? (summary.brain ?? 'None for this project')
-            : step('brain')?.def.detail,
+          summary?.brain ??
+            step('brain')?.def.detail ??
+            (summary || (planned && !reopening)
+              ? 'None for this project'
+              : undefined),
         ),
         ...fact('The brief', step('task-file')?.def.detail, true),
       ];
@@ -152,7 +162,7 @@ export function setupCards(task: TaskView, steps: Step[]): SetupCard[] {
     const own = steps.filter((s) => cardOf(s) === c.id);
     if (c.id === 'item' && !task.workItem) return [];
     if (reopening && steps.length > 0 && own.length === 0) return [];
-    const facts = factsOf(c.id, task, own);
+    const facts = factsOf(c.id, task, own, steps.length > 0);
     if (own.length === 0 && facts.length === 0) return [];
     return [
       {

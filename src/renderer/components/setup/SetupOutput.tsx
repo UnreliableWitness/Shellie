@@ -8,22 +8,20 @@ import { StepList } from '../StepList';
 
 /** Every step with its time and the log, behind a fold that opens by itself when the setup fails. */
 export function SetupOutput({
-  state,
+  steps,
+  log,
   failed,
-}: {
-  state: SetupState;
+}: Pick<SetupState, 'steps' | 'log'> & {
   failed: boolean;
 }) {
-  // What the person chose holds until the setup fails or goes on again.
-  const [chosen, setChosen] = useState<{ failed: boolean; open: boolean }>();
-  const open = chosen?.failed === failed ? chosen.open : failed;
+  const [open, setOpen] = useState(failed);
   return (
     <section className="setup-output" aria-label="What happens">
       <button
         type="button"
         className="setup-output-toggle muted"
         aria-expanded={open}
-        onClick={() => setChosen({ failed, open: !open })}
+        onClick={() => setOpen((o) => !o)}
       >
         {open ? (
           <ChevronDown16Regular aria-hidden="true" />
@@ -34,8 +32,8 @@ export function SetupOutput({
       </button>
       {open && (
         <div className="setup-output-body">
-          <StepList steps={state.steps} />
-          <SetupLog log={state.log} />
+          {steps.length > 0 && <StepList steps={steps} />}
+          <SetupLog log={log} />
         </div>
       )}
     </section>

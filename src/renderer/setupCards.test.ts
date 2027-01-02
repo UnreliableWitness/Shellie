@@ -214,6 +214,39 @@ describe('the facts on the cards', () => {
     expect(setupCards(t, s).map((c) => c.id)).toEqual(['code', 'agents']);
   });
 
+  it('reopening says what it does, not what was done at the start', () => {
+    const t = task({ reopen: { from: null } });
+    expect(setupCards(t, [])).toEqual([]);
+    const s = [
+      step('worktree', 'running', {
+        label: 'Restore api worktree',
+        workspaceId: 'w2',
+      }),
+      step('terminals', 'todo', { detail: 'Claude Code' }),
+    ];
+    expect(card('code', s, t).facts).toEqual([
+      {
+        label: 'Restore api worktree',
+        text: 'feature/12-show',
+        mono: true,
+      },
+    ]);
+    expect(card('agents', s, t).facts).toEqual([
+      { label: 'Opens', text: 'Claude Code' },
+    ]);
+  });
+
+  it('a task on a branch that exists fetches nothing and does not say so', () => {
+    const s = at(0).filter((x) => x.def.kind !== 'fetch');
+    expect(fact('code', 'Latest code', s)).toBeUndefined();
+  });
+
+  it('a task without a repository or a brain says there is no brain', () => {
+    const t = task({ repoId: null }, null);
+    const s = [step('worktree', 'running'), step('task-file')];
+    expect(fact('brain', 'Brain', s, t)).toBe('None for this project');
+  });
+
   it('without steps (after a restart) the facts stand without a state', () => {
     expect(states([])).toEqual([null, null, null, null]);
     expect(fact('code', 'Branch', [])).toBe('feature/12-show');

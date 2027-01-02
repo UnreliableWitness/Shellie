@@ -570,4 +570,80 @@ describe('SetupScreen', () => {
     );
     expect(card('Code')).toHaveTextContent('Failed');
   });
+
+  const failAt = (index: number, detail: string) => ({
+    ...state,
+    steps: state.steps.map((s, i) => ({
+      ...s,
+      status:
+        i < index
+          ? ('done' as const)
+          : i === index
+            ? ('failed' as const)
+            : ('todo' as const),
+      detail: i === index ? detail : undefined,
+    })),
+    finished: true,
+    ok: false,
+    failedStep: index,
+  });
+
+  it('opens the fold again when it fails a second time', async () => {
+    useStore.setState({ tasks: [{ ...task, status: 'setup-failed' }] });
+    installFakeApi({ 'tasks:setupState': () => failAt(0, 'no network') });
+    render(<SetupScreen taskId="t1" />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'What happened' }),
+    );
+    expect(screen.queryByText('$ git fetch origin/main')).toBeNull();
+    act(() =>
+      useStore.setState({ tasks: [{ ...task, status: 'setting-up' }] }),
+    );
+    act(() =>
+      useStore.setState({ tasks: [{ ...task, status: 'setup-failed' }] }),
+    );
+    expect(screen.getByText('$ git fetch origin/main')).toBeInTheDocument();
+  });
+
+  it('a retry that still makes its plan shows no failure', async () => {
+    installFakeApi({ 'tasks:setupState': () => failAt(0, 'no network') });
+    render(<SetupScreen taskId="t1" />);
+    expect(await screen.findByText('Getting the code')).toBeInTheDocument();
+    expect(card('Code')).not.toHaveTextContent('Failed');
+    expect(screen.queryByText('no network')).toBeNull();
+  });
+
+  it('reads the steps again when the page was open before there were any', async () => {
+    let now: SetupState | null = null;
+    const { emit } = installFakeApi({ 'tasks:setupState': () => now });
+    render(<SetupScreen taskId="t1" />);
+    expect(
+      await screen.findByText('Getting your task ready'),
+    ).toBeInTheDocument();
+    now = state;
+    act(() =>
+      emit('setup', {
+        taskId: 't1',
+        type: 'step',
+        index: 1,
+        status: 'running',
+      }),
+    );
+    expect(await screen.findByText('Getting the code')).toBeInTheDocument();
+    expect(card('Code')).toHaveTextContent('Busy');
+  });
+
+  it('keeps a warning when a retry passes its step as done', async () => {
+    const warned: SetupState = {
+      ...state,
+      steps: [{ ...state.steps[0], status: 'warn', detail: 'not now' }],
+    };
+    const { emit } = installFakeApi({ 'tasks:setupState': () => warned });
+    render(<SetupScreen taskId="t1" />);
+    expect(await screen.findByText('not now')).toBeInTheDocument();
+    act(() =>
+      emit('setup', { taskId: 't1', type: 'step', index: 0, status: 'done' }),
+    );
+    expect(card('Code')).toHaveTextContent('Look at this');
+  });
 });

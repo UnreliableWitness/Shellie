@@ -16,9 +16,11 @@ The owner asked on 2027-01-02 whether the setup page was stylized, and chose fou
 ## Verified
 
 - Tests of each state, each failure and the special cases: no work item, no brain, no repository, another repository, reopening, after a restart.
+- The real app on macOS with a scratch repository: a slow fetch, a remote that is gone, and a retry after it is back.
 - Photographed on made-up data in Calm, Loud and Classic, at 1440×900 and 960×600.
 
 ## Known gaps
 
 - Not seen on Windows.
 - A setup that ends well goes to the task at once, so a warning on the last card is seen for a moment only; it was so before.
+- After a retry the main process takes a step that warned as done. An open page keeps the warning; a page opened later says Ready. It was so before.
