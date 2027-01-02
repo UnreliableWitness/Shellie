@@ -13,7 +13,8 @@ Release 2 of `docs/superpowers/specs/2027-01-02-invoice-text-design.md`, after `
 
 - `workItemTasks` gives a task its text when it was read and the task finished in the period. `workItemsCsv` puts it on the line of its
   item, also when the task did nothing else in the period; that adds no task and no hours.
-- `src/main/invoice/unread.ts` makes the list, with the same rule for "Billable only" as the export. Finish notes on each task of a project
+- `src/main/invoice/unread.ts` makes the list, with the same rule for "Billable only" as the export's texts:
+  a task is left out when all the AI use it ever had is own work, also when that was in an earlier month. Finish notes on each task of a project
   that it was asked, so tasks from before the texts are not in the list.
 
 ## Verified

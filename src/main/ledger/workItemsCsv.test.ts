@@ -338,6 +338,33 @@ describe('workItemsCsv', () => {
       ).toBe('Own. Paid.');
     });
 
+    it('goes by all the use a task ever had, also from before the period', () => {
+      const before = { at: '2026-10-20T00:00:00.000Z' };
+      const csv = workItemsCsv(
+        [
+          r(task('t1', 412), 4, { ...before, billable: false }),
+          r(task('t2', 413), 4, before),
+          r(task('t2', 413), 1, { billable: false }),
+        ],
+        q,
+        names,
+        [
+          time('t1', 412, { time: idle, ...done('Own.', 1) }),
+          time('t2', 413, { time: idle, ...done('Paid.', 1) }),
+        ],
+      );
+      expect(csv).not.toContain('Own.');
+      expect(textOf(csv, 'acme,Shop,413')).toBe('Paid.');
+    });
+
+    it('fills no older cell of a line that was there', () => {
+      const bare = r({ ...bot(412), workItemTitle: 'X' } as Attribution, 1);
+      const csv = workItemsCsv([bare], q, names, [
+        time('t1', 412, { time: idle, ...done('Done.', 1) }),
+      ]);
+      expect(cells(csv)).toEqual(cells(workItemsCsv([bare], q, names, [])));
+    });
+
     it('cannot run as a formula', () => {
       const csv = workItemsCsv([], q, names, [
         time('t1', 412, done('=1+1', 1)),

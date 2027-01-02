@@ -12,6 +12,8 @@ function Row({ task }: { task: UnreadText }) {
   const openTask = useStore((s) => s.openTask);
   const v = invoice.view;
   const has = invoice.text !== '';
+  // It leaves the list once that is read again.
+  const isDecided = v?.state === 'none' || (v?.read && has);
   return (
     <li aria-label={task.name}>
       <div className="unread-words">
@@ -35,7 +37,7 @@ function Row({ task }: { task: UnreadText }) {
           </span>
         )}
       </div>
-      {v && !invoice.isWriting && (
+      {v && !invoice.isWriting && !isDecided && (
         <div className="unread-actions">
           {has ? (
             <button
@@ -74,12 +76,18 @@ function Row({ task }: { task: UnreadText }) {
 export function UnreadTexts({ query }: { query: CostReportQuery }) {
   const [isOpen, setOpen] = useState(false);
   const { from, to, billableOnly } = query;
-  const { value } = useLiveQuery<UnreadText[]>(
+  const { value, error } = useLiveQuery<UnreadText[]>(
     () => api().invoke('invoice:unread', query),
     (refetch) => api().on('invoice:changed', refetch),
     [from, to, billableOnly],
     { throttleMs: 300 },
   );
+  if (!value && error)
+    return (
+      <p className="muted small">
+        Which texts are missing from the work items export could not be read.
+      </p>
+    );
   if (!value?.length) return null;
   const unread = value.filter((t) => t.hasText).length;
   const without = value.length - unread;

@@ -50,6 +50,11 @@ describe('the finished tasks whose text nobody has read', () => {
           invoice: { ...text, text: '' },
         }),
         done('read', { invoice: { ...text, read: true } }),
+        // None by choice once, and then a draft that failed.
+        done('failed', {
+          finishedAt: '2026-11-08T00:00:00.000Z',
+          invoice: { ...text, text: '', read: true, failed: 'Offline' },
+        }),
         done('choice', { invoice: { ...text, text: '', none: true } }),
         done('before', { invoice: undefined }),
         done('later', { finishedAt: q.to }),
@@ -59,6 +64,7 @@ describe('the finished tasks whose text nobody has read', () => {
       ['a', true],
       ['b', true],
       ['empty', false],
+      ['failed', false],
     ]);
   });
 
@@ -68,5 +74,8 @@ describe('the finished tasks whose text nobody has read', () => {
     expect(ids(tasks, records).map(([id]) => id)).toEqual(['paid', 'unused']);
     expect(ids(tasks, records, { billableOnly: false })).toHaveLength(3);
     expect(unreadTexts([], q, tasks, () => false)).toEqual([]);
+    // Also when the use was in an earlier month.
+    const earlier = records.map((x) => ({ ...x, at: '2026-10-04T00:00:00Z' }));
+    expect(ids(tasks, earlier).map(([id]) => id)).toEqual(['paid', 'unused']);
   });
 });

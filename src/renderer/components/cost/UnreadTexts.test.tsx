@@ -100,6 +100,29 @@ describe('the texts that nobody has read', () => {
     expect(callsOf(a.calls, 'invoice:read')).toEqual([['t2']]);
   });
 
+  it('offers nothing more for one that was decided while the list is read again', async () => {
+    open();
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Show them' }),
+    );
+    await press('t1', 'Looks right');
+    await press('t2', 'No text');
+    await waitFor(async () =>
+      expect(within(await row('t2')).getAllByRole('button')).toHaveLength(1),
+    );
+    expect(within(await row('t1')).getAllByRole('button')).toHaveLength(1);
+  });
+
+  it('say so when they cannot be read', async () => {
+    installFakeApi({
+      'invoice:unread': () => {
+        throw new Error('no');
+      },
+    });
+    render(<UnreadTexts query={q} />);
+    expect(await screen.findByText(/could not be read/)).toBeVisible();
+  });
+
   it('lead to the task', async () => {
     open();
     await userEvent.click(

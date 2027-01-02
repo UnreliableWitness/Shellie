@@ -180,7 +180,10 @@ export function workItemsCsv(
   const notLinked = noFigures();
   // One walk: the app's ledger can be walked once. Every record of the period says which tasks used AI.
   const use = noUse();
+  // Of all time, for the texts: a task of own work may finish a month after the last time it used AI.
+  const everUse = noUse();
   for (const r of records) {
+    seeUse(everUse, r, names.practised);
     if (r.at < q.from || r.at >= q.to) continue;
     seeUse(use, r, names.practised);
     if (q.billableOnly && !r.billable) continue;
@@ -198,8 +201,6 @@ export function workItemsCsv(
   }
   for (const t of countedTasks(use, q, tasks)) {
     const place = taskPlace(t);
-    // Also of a task that only finished in the period, which the figures leave out.
-    if (t.invoice) lineOf(place).texts.push(t.invoice);
     // A task that did nothing in the period is not on the line: not counted, and it makes no time known.
     if (!didWork(t) && !lines.get(keyOf(place))?.tasks.has(t.taskId)) continue;
     const l = lineOf(place);
@@ -216,6 +217,12 @@ export function workItemsCsv(
     const place = placeOf(r, names);
     const l = place ? lineOf(place) : notLinked;
     addRuns((l.runTime ??= noRuns()), runsOf(kind, w));
+  }
+  // Also of a task that only finished in the period, which the figures leave out. A line that is there stays as it is.
+  for (const t of countedTasks(everUse, q, tasks)) {
+    if (!t.invoice) continue;
+    const place = taskPlace(t);
+    (lines.get(keyOf(place)) ?? lineOf(place)).texts.push(t.invoice);
   }
   const rank = (item: Line['item']) =>
     typeof item === 'number' ? -1 : AFTER_ITEMS.indexOf(item);

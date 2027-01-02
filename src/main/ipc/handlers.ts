@@ -4058,14 +4058,17 @@ export function createHandlers(s: Services): Handlers {
     'invoice:type': (taskId, text) => invoice.type(taskId, text),
     'invoice:read': (taskId) => invoice.read(taskId),
     'invoice:none': (taskId) => invoice.none(taskId),
-    'invoice:unread': async (q) =>
-      unreadTexts(
+    'invoice:unread': async (q) => {
+      const repos = s.repos.list();
+      return unreadTexts(
         (await ledger()) ?? [],
         q,
         s.store.state.tasks,
-        (t) => taskConnectionId(t, s.repos.list()) !== null,
+        // As in the export: a project that is still connected.
+        (t) => s.connections.find(taskConnectionId(t, repos)) !== null,
         reportNames().practised,
-      ),
+      );
+    },
     'invoice:language': (taskId, language) =>
       invoice.language(taskId, language),
     'prDrafts:get': async (taskId) => prDrafts.get(taskId),

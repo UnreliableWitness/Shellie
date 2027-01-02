@@ -290,6 +290,7 @@ describe('Finish', () => {
     expect(await off.state()).toBe('empty');
     // Told apart from a task that was finished before there were such texts.
     expect(off.task.invoice).toBeDefined();
+    expect(off.views).toHaveLength(1);
     const none = setup({ connectionId: null });
     await none.texts.finished('t1', undefined);
     expect(none.task.invoice).toBeUndefined();

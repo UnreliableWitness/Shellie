@@ -21,15 +21,15 @@ export function unreadTexts(
   const open = tasks.filter(
     (t) =>
       t.invoice &&
-      !t.invoice.read &&
       !t.invoice.none &&
+      !(t.invoice.read && t.invoice.text !== '') &&
       finishedIn(t, from, to) &&
       isAsked(t),
   );
   if (open.length === 0) return [];
   const use = noUse();
-  for (const r of records)
-    if (r.at >= q.from && r.at < q.to) seeUse(use, r, practised);
+  // Of all time, as the export does for its texts.
+  for (const r of records) seeUse(use, r, practised);
   return countedTasks(
     use,
     q,
