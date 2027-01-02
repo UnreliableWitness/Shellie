@@ -1,6 +1,6 @@
 # Start anything: a task for work that is not planned yet
 
-Status: draft, waits for the owner's approval.
+Status: approved by the owner, 2027-01-02.
 
 ## Why
 
