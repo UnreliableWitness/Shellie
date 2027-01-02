@@ -208,6 +208,21 @@ const setup = () => {
 };
 
 describe('CostScreen', () => {
+  it('keeps the list of unread texts open when the report is grouped otherwise', async () => {
+    installFakeApi({
+      'cost:report': (q) => report(q),
+      'invoice:unread': () => [{ taskId: 't1', name: 'Search', hasText: true }],
+    });
+    render(<CostScreen />);
+    await userEvent.click(
+      await screen.findByRole('button', { name: 'Show them' }),
+    );
+    await userEvent.click(screen.getByRole('button', { name: 'Work item' }));
+    await screen.findByRole('table');
+    expect(screen.getByRole('button', { name: 'Hide them' })).toBeVisible();
+    expect(screen.getByRole('listitem', { name: 'Search' })).toBeVisible();
+  });
+
   describe('hours', () => {
     const time = (activeSeconds: number, claude: number, opencode: number) => ({
       activeSeconds,

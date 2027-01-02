@@ -551,6 +551,28 @@ describe('handlers: finish with a pull request', () => {
         });
       });
 
+      it('is on the list of what the export leaves out until a person read it', async () => {
+        const hx = await prHarness();
+        commitFile(hx.t.worktreePath, 'feature.txt', 'a\n', 'Add the feature');
+        hx.services.runAgent = async () => result('Visitors see the date.');
+        const q = {
+          from: new Date(Date.now() - 86_400_000).toISOString(),
+          to: new Date(Date.now() + 86_400_000).toISOString(),
+          groupBy: 'customer' as const,
+          billableOnly: true,
+        };
+        await hx.h['invoice:open'](hx.t.id);
+        expect(await hx.h['invoice:unread'](q)).toEqual([]);
+        await hx.h['tasks:finish'](hx.t.id, opts);
+        await vi.waitFor(async () =>
+          expect(await hx.h['invoice:unread'](q)).toEqual([
+            { taskId: hx.t.id, name: expect.any(String), hasText: true },
+          ]),
+        );
+        await hx.h['invoice:read'](hx.t.id);
+        expect(await hx.h['invoice:unread'](q)).toEqual([]);
+      });
+
       it('takes a language for the project', async () => {
         const hx = await prHarness(undefined, {}, { locale: () => 'nl-BE' });
         expect((await hx.h['invoice:get'](hx.t.id)).language).toBe('Dutch');

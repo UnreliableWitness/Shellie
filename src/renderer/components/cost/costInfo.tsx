@@ -158,5 +158,10 @@ export const EXPORTS_INFO = (
       Implementer that nobody used yet is different: its AI use is left out, but
       the hours of the person and of the agents in their tabs count.
     </p>
+    <p>
+      Its last column, <b>invoice text</b>, is what the customer reads: the
+      texts of the tasks that finished in the period, once a person has read
+      them.
+    </p>
   </>
 );

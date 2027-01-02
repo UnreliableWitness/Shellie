@@ -79,7 +79,7 @@ const q = {
 };
 const names = { tasks: { t1: 'Token refresh' }, brains: { b1: 'Shop brain' } };
 const HEAD =
-  'customer,project,work item,title,type,person hours,Claude Code hours,Copilot CLI hours,OpenCode est. hours,booked hours,estimate hours,estimate source,cost EUR people,cost EUR bots,cost EUR dreams,cost EUR brain,cost EUR other,cost EUR total,requests,bot runs,tasks,bot hours,dream hours,brain hours,unattended hours,Codex hours';
+  'customer,project,work item,title,type,person hours,Claude Code hours,Copilot CLI hours,OpenCode est. hours,booked hours,estimate hours,estimate source,cost EUR people,cost EUR bots,cost EUR dreams,cost EUR brain,cost EUR other,cost EUR total,requests,bot runs,tasks,bot hours,dream hours,brain hours,unattended hours,Codex hours,invoice text';
 const bot = (workItemId: number | null): Attribution => ({
   level: 'bot',
   organization: ACME,
@@ -117,17 +117,17 @@ describe('workItemsCsv', () => {
     expect(lines[0]).toBe(HEAD);
     // t2 is a task removed since: its cost counts, it has no time to add.
     expect(lines[1]).toBe(
-      'acme,Shop,412,Token refresh,Bug,1.50,0.50,0.00,0.25,2.00,8,baseline,15.00,3.00,0.00,0.00,0.00,18.00,4,1,2,,,,0.00,0.00',
+      'acme,Shop,412,Token refresh,Bug,1.50,0.50,0.00,0.25,2.00,8,baseline,15.00,3.00,0.00,0.00,0.00,18.00,4,1,2,,,,0.00,0.00,',
     );
     expect(lines.at(-1)).toBe(
-      'Total,,,,,1.50,0.50,0.00,0.25,2.00,,,15.00,3.00,0.00,0.00,0.00,18.00,4,1,2,,,,0.00,0.00',
+      'Total,,,,,1.50,0.50,0.00,0.25,2.00,,,15.00,3.00,0.00,0.00,0.00,18.00,4,1,2,,,,0.00,0.00,',
     );
   });
 
   it('a line with no task that still exists has empty time cells, not zeros', () => {
     const lines = workItemsCsv([r(task('gone', 9, 'Old'), 1)], q, names, []);
     expect(lines.split('\n')[1]).toBe(
-      'acme,Shop,9,Old,Bug,,,,,,,,1.00,0.00,0.00,0.00,0.00,1.00,1,0,1,,,,,',
+      'acme,Shop,9,Old,Bug,,,,,,,,1.00,0.00,0.00,0.00,0.00,1.00,1,0,1,,,,,,',
     );
   });
 
@@ -161,8 +161,8 @@ describe('workItemsCsv', () => {
       }),
     ]).split('\n');
     expect(lines.slice(1, -2)).toEqual([
-      'acme,Shop,77,Item 77,Bug,1.50,0.50,0.00,0.25,,,,0.00,0.00,0.00,0.00,0.00,0.00,0,0,1,,,,0.00,0.00',
-      'acme,Shop,79,Item 79,Bug,0.00,0.00,0.00,0.00,1.00,,,0.00,0.00,0.00,0.00,0.00,0.00,0,0,1,,,,0.00,0.00',
+      'acme,Shop,77,Item 77,Bug,1.50,0.50,0.00,0.25,,,,0.00,0.00,0.00,0.00,0.00,0.00,0,0,1,,,,0.00,0.00,',
+      'acme,Shop,79,Item 79,Bug,0.00,0.00,0.00,0.00,1.00,,,0.00,0.00,0.00,0.00,0.00,0.00,0,0,1,,,,0.00,0.00,',
     ]);
   });
 
@@ -258,9 +258,9 @@ describe('workItemsCsv', () => {
     ]).split('\n');
     // The removed task alone: one task, and no time is known for it.
     expect(lines[1]).toBe(
-      'acme,Shop,7,Seven,Bug,,,,,,,,1.00,0.00,0.00,0.00,0.00,1.00,1,0,1,,,,,',
+      'acme,Shop,7,Seven,Bug,,,,,,,,1.00,0.00,0.00,0.00,0.00,1.00,1,0,1,,,,,,',
     );
-    expect(lines.at(-1)!.endsWith(',1,0,1,,,,,')).toBe(true);
+    expect(lines.at(-1)!.endsWith(',1,0,1,,,,,,')).toBe(true);
   });
 
   it('rounds a half cent as the page does', () => {
@@ -268,5 +268,108 @@ describe('workItemsCsv', () => {
     const lines = workItemsCsv(records, q, names, []).split('\n');
     expect(costReport(records, q, names).totals.costEur).toBe(1.3);
     expect(lines.at(-1)!.split(',')[17]).toBe('1.30');
+  });
+
+  describe('the text for the invoice', () => {
+    const cells = (csv: string) =>
+      csv.split('\n').map((l) => l.split(',').slice(0, -1).join(','));
+    const textOf = (csv: string, start: string) =>
+      csv
+        .split('\n')
+        .find((l) => l.startsWith(start))!
+        .split(',')
+        .at(-1);
+    const done = (text: string, day: number) => ({
+      invoice: { text, finishedAt: `2026-11-${10 + day}T00:00:00.000Z` },
+    });
+    const idle = {
+      activeSeconds: 0,
+      agentSeconds: {
+        'claude-code': 0,
+        'copilot-cli': 0,
+        opencode: 0,
+        codex: 0,
+      },
+      aloneSeconds: 0,
+    };
+
+    it('is the last cell of the item, oldest first and once each, and moves nothing else', () => {
+      const records = [r(task('t1', 412, 'Token refresh'), 10)];
+      const plain = [time('t1', 412), time('t2', 412), time('t3', 412)];
+      const withText = [
+        { ...plain[0], ...done('Second.', 2) },
+        { ...plain[1], ...done('First.', 1) },
+        { ...plain[2], ...done('Second.', 3) },
+      ];
+      const csv = workItemsCsv(records, q, names, withText);
+      expect(textOf(csv, 'acme,Shop,412')).toBe('First. Second.');
+      expect(textOf(csv, 'Not linked')).toBe('');
+      expect(textOf(csv, 'Total')).toBe('');
+      expect(cells(csv)).toEqual(cells(workItemsCsv(records, q, names, plain)));
+    });
+
+    it('stands on the line of a task that only finished in the period, and counts no task', () => {
+      const csv = workItemsCsv([], q, names, [
+        time('t1', 412, { time: idle, ...done('Done.', 1) }),
+        time('t2', null, { time: idle, ...done('Loose.', 1) }),
+      ]);
+      expect(textOf(csv, 'acme,Shop,412')).toBe('Done.');
+      expect(textOf(csv, 'acme,Shop,,No work item')).toBe('Loose.');
+      expect(csv.split('\n')[1]).toMatch(/,0,0,0,,,,,,Done\.$/);
+    });
+
+    it('is left out with a task of own work under Billable only', () => {
+      const records = [
+        r(task('t1', 412, 'Token refresh'), 4, { billable: false }),
+        r(task('t2', 412, 'Token refresh'), 4),
+      ];
+      const tasks = [
+        time('t1', 412, done('Own.', 1)),
+        time('t2', 412, done('Paid.', 2)),
+      ];
+      expect(textOf(workItemsCsv(records, q, names, tasks), 'acme')).toBe(
+        'Paid.',
+      );
+      expect(
+        textOf(
+          workItemsCsv(records, { ...q, billableOnly: false }, names, tasks),
+          'acme',
+        ),
+      ).toBe('Own. Paid.');
+    });
+
+    it('goes by all the use a task ever had, also from before the period', () => {
+      const before = { at: '2026-10-20T00:00:00.000Z' };
+      const csv = workItemsCsv(
+        [
+          r(task('t1', 412), 4, { ...before, billable: false }),
+          r(task('t2', 413), 4, before),
+          r(task('t2', 413), 1, { billable: false }),
+        ],
+        q,
+        names,
+        [
+          time('t1', 412, { time: idle, ...done('Own.', 1) }),
+          time('t2', 413, { time: idle, ...done('Paid.', 1) }),
+        ],
+      );
+      expect(csv).not.toContain('Own.');
+      expect(textOf(csv, 'acme,Shop,413')).toBe('Paid.');
+    });
+
+    it('fills no older cell of a line that was there', () => {
+      const bare = r({ ...bot(412), workItemTitle: 'X' } as Attribution, 1);
+      const csv = workItemsCsv([bare], q, names, [
+        time('t1', 412, { time: idle, ...done('Done.', 1) }),
+      ]);
+      expect(cells(csv)).toEqual(cells(workItemsCsv([bare], q, names, [])));
+    });
+
+    it('cannot run as a formula', () => {
+      const csv = workItemsCsv([], q, names, [
+        time('t1', 412, done('=1+1', 1)),
+      ]);
+      expect(textOf(csv, 'acme')).toBe("'=1+1");
+    });
   });
 });

@@ -172,6 +172,7 @@ const defaults: FakeHandlers = {
   'reader:marks': (_brainId, marks) => marks,
   'reading:get': () => [],
   // A task of no project has no text for an invoice; tests that care give their own.
+  'invoice:unread': () => [],
   'invoice:get': () => NO_INVOICE,
   'invoice:open': () => NO_INVOICE,
   // Finish asks for a PR description when a PR is ticked; tests that care give their own.

@@ -33,6 +33,7 @@ import {
   TIME_INFO,
   TOTAL_INFO,
 } from './costInfo';
+import { UnreadTexts } from './UnreadTexts';
 import { HelpTip } from '../ui/HelpTip';
 import { Empty, Failed, Loading } from '../ui/LoadState';
 
@@ -352,6 +353,8 @@ export function CostReport() {
         </label>
       </div>
 
+      {/* Outside the report: it stays open while another grouping is read. */}
+      {query && <UnreadTexts query={query} />}
       {period === 'dates' && dates.from && dates.to && dates.to < dates.from ? (
         <p className="muted small">The last day comes before the first.</p>
       ) : !query ? (

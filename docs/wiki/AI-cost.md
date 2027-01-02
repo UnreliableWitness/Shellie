@@ -77,7 +77,11 @@ The three buttons save a CSV file for the period and filters on screen. Each fil
 | --- | --- | --- |
 | **Export summary** | Task, bot and dream | customer, project, work item, task, requests, cost EUR, not priced, kind, person hours, Claude Code hours, Copilot CLI hours, OpenCode est. hours, bot hours, dream hours, brain hours, unattended hours, Codex hours |
 | **Export every request** | Request | date, customer, project, work item, title, task, tool, model, input tokens, output tokens, cache read tokens, cache write tokens, rate, cost EUR, billable, kind, bot or dream, session, developer |
-| **Export work items** | Work item | customer, project, work item, title, type, person hours, Claude Code hours, Copilot CLI hours, OpenCode est. hours, booked hours, estimate hours, estimate source, cost EUR people, cost EUR bots, cost EUR dreams, cost EUR brain, cost EUR other, cost EUR total, requests, bot runs, tasks, bot hours, dream hours, brain hours, unattended hours, Codex hours |
+| **Export work items** | Work item | customer, project, work item, title, type, person hours, Claude Code hours, Copilot CLI hours, OpenCode est. hours, booked hours, estimate hours, estimate source, cost EUR people, cost EUR bots, cost EUR dreams, cost EUR brain, cost EUR other, cost EUR total, requests, bot runs, tasks, bot hours, dream hours, brain hours, unattended hours, Codex hours, invoice text |
+
+**invoice text** is [what the customer reads](Finish-and-pull-requests) about the work: the texts of the tasks that finished in the period, oldest first. A text that nobody has read is not in the file. Above the report Shellie says how many there are. Press **Show them** to read them there, and then **Looks right**, **Write it** or **No text**.
+
+Work of January that finished in February has its hours on January's file and its text on February's.
 
 The summary and the work items end with the lines "Not linked to a task" and "Total". Leave those out when you sum a column yourself.
 

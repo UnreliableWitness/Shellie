@@ -54,11 +54,11 @@ export const seeUse = (
  * `use` comes from the caller's own walk over the ledger (`seeUse` on every record of the period): the app hands
  * the ledger over as records that can be walked once, so nothing here walks it again.
  */
-export function countedTasks(
+export function countedTasks<T extends { taskId: string }>(
   use: TaskUse,
   q: CostReportQuery,
-  tasks: WorkItemTask[],
-): WorkItemTask[] {
+  tasks: T[],
+): T[] {
   return q.billableOnly
     ? tasks.filter((t) => !use.used.has(t.taskId) || use.billable.has(t.taskId))
     : tasks;

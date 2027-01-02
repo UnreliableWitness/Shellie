@@ -1056,9 +1056,10 @@ describe('the hours of runs', () => {
       const alone = 900 + bot + dream + brain - asked;
       for (const file of [summary, items]) {
         expect(file[0]).toMatch(
-          /,bot hours,dream hours,brain hours,unattended hours,Codex hours$/,
+          /,bot hours,dream hours,brain hours,unattended hours,Codex hours/,
         );
-        const cells = file.map((l) => l.split(',').slice(-5, -1));
+        const at = file[0].split(',').indexOf('bot hours');
+        const cells = file.map((l) => l.split(',').slice(at, at + 4));
         expect(cells.at(-1)).toEqual([bot, dream, brain, alone].map(hours));
         const sum = (i: number) =>
           cells.slice(1, -1).reduce((n, c) => n + Number(c[i]), 0);

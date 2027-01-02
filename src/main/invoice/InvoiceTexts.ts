@@ -283,7 +283,10 @@ export function createInvoiceTexts(d: Deps) {
       const text = clean(shown);
       const was = d.task(taskId).invoice;
       // Empty because there was no draft is not a person's choice: it can still be written.
-      if (text === '' && !was?.none && (was?.failed || !d.drafts())) return;
+      if (text === '' && !was?.none && (was?.failed || !d.drafts())) {
+        await told(taskId);
+        return;
+      }
       const isTyped = was?.typed === true || text !== (was?.text ?? '');
       await keep(taskId, () => ({
         text,
