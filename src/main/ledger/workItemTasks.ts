@@ -25,6 +25,12 @@ type Deps = {
   now: number;
 };
 
+/** Whether the task is finished, and was in the period. */
+export const finishedIn = (t: Task, fromMs: number, toMs: number): boolean => {
+  const at = Date.parse(t.finishedAt ?? '');
+  return t.status === 'done' && at >= fromMs && at < toMs;
+};
+
 /**
  * The tasks that still exist, as the Work items export needs them: where each belongs (as the ledger names it: the
  * organization's URL, the project, the work item's number), its time in the period, what it booked at Finish in
@@ -58,6 +64,11 @@ export function workItemTasks(tasks: Task[], d: Deps): WorkItemTask[] {
             ? t.time.bookedSeconds
             : null,
         estimateHours: key === null ? null : d.baseline(key),
+        ...(t.invoice?.read &&
+          t.invoice.text !== '' &&
+          finishedIn(t, d.fromMs, d.toMs) && {
+            invoice: { text: t.invoice.text, finishedAt: t.finishedAt! },
+          }),
       },
     ];
   });

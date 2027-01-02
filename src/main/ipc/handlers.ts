@@ -307,6 +307,7 @@ import { absPath } from '../brain/paths';
 import { PrDrafts } from '../prDraft/PrDrafts';
 import { createInvoiceLanguage } from '../invoice/language';
 import { createInvoiceTexts } from '../invoice/InvoiceTexts';
+import { unreadTexts } from '../invoice/unread';
 import type { TabActivity } from '../attention/TabActivity';
 import { addSource } from '../brain/sources';
 import {
@@ -4057,6 +4058,14 @@ export function createHandlers(s: Services): Handlers {
     'invoice:type': (taskId, text) => invoice.type(taskId, text),
     'invoice:read': (taskId) => invoice.read(taskId),
     'invoice:none': (taskId) => invoice.none(taskId),
+    'invoice:unread': async (q) =>
+      unreadTexts(
+        (await ledger()) ?? [],
+        q,
+        s.store.state.tasks,
+        (t) => taskConnectionId(t, s.repos.list()) !== null,
+        reportNames().practised,
+      ),
     'invoice:language': (taskId, language) =>
       invoice.language(taskId, language),
     'prDrafts:get': async (taskId) => prDrafts.get(taskId),

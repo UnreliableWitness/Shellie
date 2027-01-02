@@ -82,6 +82,7 @@ export function useInvoiceText(taskId: string, atFinish: boolean) {
       return ask(() => api().invoke('invoice:write', taskId, true));
     },
     read: () => ask(() => api().invoke('invoice:read', taskId)),
+    none: () => ask(() => api().invoke('invoice:none', taskId)),
     language: (name: string) =>
       ask(() => api().invoke('invoice:language', taskId, name)),
     /** What Finish takes as read; nothing while it is being written, which then goes on. */

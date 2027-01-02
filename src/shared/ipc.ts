@@ -209,7 +209,7 @@ import type { UnattendedView } from './unattended';
 import type { CostServerStatus } from './costServer';
 import type { ReaderMarkSet, ReaderStatus } from './reader';
 import type { ReadingBrain } from './reading';
-import type { InvoiceView } from './invoiceText';
+import type { InvoiceView, UnreadText } from './invoiceText';
 import type { PrDraft } from './prDraft';
 import type { HomePeriod, HomeSnapshot, HomeStats } from './home';
 import type { PulseSnapshot } from './pulse';
@@ -968,6 +968,8 @@ export type Channels = {
   'invoice:read': { args: [taskId: string]; result: InvoiceView };
   /** The task has no text, by choice. */
   'invoice:none': { args: [taskId: string]; result: InvoiceView };
+  /** The finished tasks of the report's period and filters whose text is not in the Work items export yet. */
+  'invoice:unread': { args: [query: CostReportQuery]; result: UnreadText[] };
   /** Sets the project's language for these texts. */
   'invoice:language': {
     args: [taskId: string, language: string];

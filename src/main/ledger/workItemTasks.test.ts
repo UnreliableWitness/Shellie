@@ -139,4 +139,38 @@ describe('workItemTasks', () => {
       ['https://github.com/acme', 'api'],
     ]);
   });
+
+  it('has the text for the invoice only when it was read and the task finished in the period', () => {
+    const invoice = {
+      text: 'Done.',
+      read: true,
+      typed: false,
+      basis: '',
+      language: 'English',
+    };
+    const of = (o: Partial<Task>) =>
+      workItemTasks(
+        [
+          task({
+            id: 't1',
+            status: 'done',
+            finishedAt: iso(at(5)),
+            invoice,
+            ...o,
+          }),
+        ],
+        deps,
+      )[0].invoice;
+    expect(of({})).toEqual({ text: 'Done.', finishedAt: iso(at(5)) });
+    expect(of({ finishedAt: iso(from) })).toBeDefined();
+    for (const o of [
+      { finishedAt: iso(to) },
+      { finishedAt: iso(from - 1) },
+      { status: 'ready' as const },
+      { invoice: { ...invoice, read: false } },
+      { invoice: { ...invoice, text: '', none: true as const } },
+      { invoice: undefined },
+    ])
+      expect(of(o)).toBeUndefined();
+  });
 });

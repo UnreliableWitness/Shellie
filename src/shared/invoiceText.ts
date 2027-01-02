@@ -51,3 +51,12 @@ export type InvoiceView = {
   /** The agents whose conversation in this task Shellie cannot read. */
   notRead: string[];
 };
+
+/** A finished task whose text is not in the Work items export yet. */
+export type UnreadText = {
+  taskId: string;
+  /** Its work item's title, else its own name. */
+  name: string;
+  /** False: it has none yet. */
+  hasText: boolean;
+};

@@ -46,6 +46,8 @@ export type WorkItemTask = {
   bookedSeconds: number | null;
   /** The work item's estimate as Shellie keeps it (the baseline), in hours; null without one. */
   estimateHours: number | null;
+  /** What the customer reads about it: only of a task that finished in the period, once a person read it. */
+  invoice?: { text: string; finishedAt: string };
 };
 
 const HEAD = [
@@ -68,13 +70,15 @@ const HEAD = [
   'bot runs',
   'tasks',
   ...END_COLUMNS,
+  'invoice text',
 ];
 
 /** A project's lines that are no work item, in the order they follow its work items. */
 const AFTER_ITEMS = ['none', 'overhead', 'dreams', 'brain'];
 
 /** A line of the file: a project's work item or one of its other lines. */
-type Line = Omit<Place, 'row'> & Figures;
+type Line = Omit<Place, 'row'> &
+  Figures & { texts: NonNullable<WorkItemTask['invoice']>[] };
 type Figures = {
   /** By kind; `other` is only ever on the "Not linked" line. The line's total is their sum. */
   cost: Record<CostKind, number>;
@@ -117,6 +121,16 @@ const figures = (l: Figures) => [
   ...endCells(l.time, l.runTime),
 ];
 
+/** The texts of a line's tasks, oldest first; the same one once. */
+const textOf = (l: Line): string =>
+  [
+    ...new Set(
+      l.texts
+        .toSorted((a, b) => a.finishedAt.localeCompare(b.finishedAt))
+        .map((t) => t.text),
+    ),
+  ].join(' ');
+
 /**
  * The Work items CSV: for the report's period and filters, a line per work item with the person's time, each
  * agent's time, what was booked, the estimate, and the AI cost by kind; then the project's lines that are no work
@@ -124,6 +138,8 @@ const figures = (l: Figures) => [
  * "Total", so the cost adds up to the page. Shellie calculates no invoice: this is what a business calculates from.
  *
  * The hours of the runs (`work`, see `runWork`) stand in columns of their own at the end.
+ *
+ * The last column is what the customer reads about the work, from the tasks that finished in the period.
  *
  * A task's time is only known while it still exists (`tasks`): a line without one has empty time cells. A work item
  * with time or a booking in the period and no AI request still gets a line. "Billable only" leaves out a task
@@ -144,7 +160,16 @@ export function workItemsCsv(
     let l = lines.get(key);
     if (!l) {
       const { organization, project, item, itemKey, title, type } = place;
-      l = { organization, project, item, itemKey, title, type, ...noFigures() };
+      l = {
+        organization,
+        project,
+        item,
+        itemKey,
+        title,
+        type,
+        ...noFigures(),
+        texts: [],
+      };
       lines.set(key, l);
     }
     // A title or type the first record lacked.
@@ -173,6 +198,8 @@ export function workItemsCsv(
   }
   for (const t of countedTasks(use, q, tasks)) {
     const place = taskPlace(t);
+    // Also of a task that only finished in the period, which the figures leave out.
+    if (t.invoice) lineOf(place).texts.push(t.invoice);
     // A task that did nothing in the period is not on the line: not counted, and it makes no time known.
     if (!didWork(t) && !lines.get(keyOf(place))?.tasks.has(t.taskId)) continue;
     const l = lineOf(place);
@@ -225,9 +252,10 @@ export function workItemsCsv(
         l.title,
         l.type,
         ...figures(l),
+        textOf(l),
       ]),
     ),
-    line(['Not linked to a task', '', '', '', '', ...figures(notLinked)]),
-    line(['Total', '', '', '', '', ...figures(total)]),
+    line(['Not linked to a task', '', '', '', '', ...figures(notLinked), '']),
+    line(['Total', '', '', '', '', ...figures(total), '']),
   ].join('\n');
 }

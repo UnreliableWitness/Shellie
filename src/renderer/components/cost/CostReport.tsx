@@ -33,6 +33,7 @@ import {
   TIME_INFO,
   TOTAL_INFO,
 } from './costInfo';
+import { UnreadTexts } from './UnreadTexts';
 import { HelpTip } from '../ui/HelpTip';
 import { Empty, Failed, Loading } from '../ui/LoadState';
 
@@ -364,6 +365,7 @@ export function CostReport() {
         )
       ) : (
         <>
+          <UnreadTexts query={query} />
           <div className="cost-totals">
             <div>
               <span className="cost-caps">
