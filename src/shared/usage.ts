@@ -125,6 +125,8 @@ export const AppSettingsSchema = z.object({
   notifyOnDone: z.boolean().default(true),
   /** The model of the headless Claude Code run that writes a PR description when the task's tab cannot be asked; Sonnet when unset. */
   prSummaryModel: z.enum(PR_SUMMARY_MODELS).optional(),
+  /** False: Finish does not draft by itself what a customer reads about the task on an invoice. */
+  invoiceDrafts: z.boolean().optional(),
   /**
    * Say what there is to read in a brain: Home's Reading band, the dot on a brain in the nav, "Before you start" on
    * a task and the notice when a build brings something. The reading list itself stays.

@@ -136,7 +136,12 @@ export async function harness(
   connDirs.push(usageDir);
   const settings = new SettingsStore(path.join(usageDir, 'settings.json'));
   await settings.load();
-  const usage = new UsageStore(usageDir, () => priceBook.rates());
+  const usage = new UsageStore(
+    usageDir,
+    () => priceBook.rates(),
+    (taskId) =>
+      store.state.tasks.find((t) => t.id === taskId)?.draftSessions ?? [],
+  );
   await usage.load();
   const time = new TimeStore(path.join(usageDir, 'time.json'));
   await time.load();

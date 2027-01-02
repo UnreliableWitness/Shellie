@@ -1361,7 +1361,12 @@ async function boot(): Promise<void> {
         return undefined;
       }
     };
-    const usage = new UsageStore(usageDir, () => priceBook.rates());
+    const usage = new UsageStore(
+      usageDir,
+      () => priceBook.rates(),
+      (taskId) =>
+        store.state.tasks.find((t) => t.id === taskId)?.draftSessions ?? [],
+    );
     const time = new TimeStore(path.join(usageDir, 'time.json'));
     // usageMs covers both stores and the folders and shims above, none of which needs another: loaded together.
     const [usageLoaded, timeLoaded] = await Promise.all([
@@ -2882,6 +2887,7 @@ async function boot(): Promise<void> {
       },
       builds: {
         whyNotFinish: (taskId) => bots?.lane?.whyNotFinish(taskId) ?? null,
+        reportOf: (taskId) => bots?.lane?.reportOf(taskId) ?? null,
         whyNotDisconnect: async (project) =>
           (await bots?.lane?.whyNotDisconnect(project)) ?? null,
         discarding: async (taskId) =>
@@ -3293,6 +3299,7 @@ async function boot(): Promise<void> {
       },
       openExternal: openLink,
       revealFile: (p) => shell.showItemInFolder(p),
+      locale: () => app.getPreferredSystemLanguages()[0] ?? app.getLocale(),
       openPath: (p) => shell.openPath(p),
       grantView: (f) => htmlViews.grant(f),
       docsWatcher,

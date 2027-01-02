@@ -1,3 +1,4 @@
+import { InvoiceTextSchema } from './invoiceText';
 import { CODEX_ACCESS, CODEX_RUNS } from './codexAccess';
 import {
   type AgentModels,
@@ -324,6 +325,13 @@ export const TaskSchema = z.object({
   /** Those of them that read the log of the running app: the brain never learns from what they saw. */
   lookSessions: z.array(z.string()).optional(),
   /**
+   * The runs without a tab in which Shellie drafted something for the task (a pull request's text, a work item, the text
+   * for the invoice): their use is the task's, wherever they ran, and never decides whether the task is own work.
+   */
+  draftSessions: z.array(z.string()).optional(),
+  /** What a customer reads about the task on an invoice; absent until there was one. */
+  invoice: InvoiceTextSchema.optional().catch(undefined),
+  /**
    * The ways of working written into `.shellie/task.md`, each with the number of steps it had then; absent when none
    * was, and on older tasks. `full`: its steps were written too, not only its `when` and page; a task from before that was
    * kept says it of none, so what it was given in full is not known. `moment`: it stands in that moment's file beside
@@ -547,6 +555,8 @@ export type CreateTaskInput = {
 export type WorkspaceAction = 'pr' | 'push' | 'keep' | 'drop';
 
 export type FinishOptions = {
+  /** What stood under For the invoice; absent while it was still being written, which goes on. */
+  invoiceText?: string;
   closeTerminals: boolean;
   removeWorktree: boolean;
   deleteBranch: boolean;
@@ -797,10 +807,14 @@ export const ConnectionSchema = z.object({
   defaultRepoId: z.string().min(1).optional(),
   /** Set for a GitHub connection: the owner and board. */
   github: GithubConnectionSchema.optional(),
+  /** As the project page's `invoiceLanguage`, for a project whose brain cannot hold it. */
+  invoiceLanguage: z.string().optional().catch(undefined),
 });
 export type Connection = z.infer<typeof ConnectionSchema>;
 /** The settings of a connection the user changes in Settings > Project, saved without its token. A null `defaultRepoId` clears it. */
-export type ConnectionPatch = Partial<Pick<Connection, 'workItemOnStart'>> & {
+export type ConnectionPatch = Partial<
+  Pick<Connection, 'workItemOnStart' | 'invoiceLanguage'>
+> & {
   defaultRepoId?: string | null;
 };
 

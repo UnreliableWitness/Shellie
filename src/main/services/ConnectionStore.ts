@@ -227,6 +227,9 @@ export class ConnectionStore {
       ),
       ...(existing?.defaultRepoId && { defaultRepoId: existing.defaultRepoId }),
       ...(github && { github }),
+      ...(existing?.invoiceLanguage && {
+        invoiceLanguage: existing.invoiceLanguage,
+      }),
       tokenCiphertext,
     };
     await this.update((f) => {
@@ -249,6 +252,8 @@ export class ConnectionStore {
       const c = f.connections.find((x) => x.id === id);
       if (!c) throw new Error(`Unknown connection ${id}`);
       if (workItemOnStart) c.workItemOnStart = workItemOnStart;
+      if (patch.invoiceLanguage !== undefined)
+        c.invoiceLanguage = patch.invoiceLanguage;
       if (patch.defaultRepoId === null) delete c.defaultRepoId;
       else if (patch.defaultRepoId !== undefined)
         c.defaultRepoId = patch.defaultRepoId;
@@ -360,5 +365,6 @@ function strip(c: Stored): Connection {
     workItemOnStart: c.workItemOnStart,
     ...(c.defaultRepoId && { defaultRepoId: c.defaultRepoId }),
     ...(c.github && { github: c.github }),
+    ...(c.invoiceLanguage && { invoiceLanguage: c.invoiceLanguage }),
   };
 }

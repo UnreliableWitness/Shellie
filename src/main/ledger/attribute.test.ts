@@ -101,6 +101,18 @@ describe('attribute', () => {
     expect(ctx.tasks[0].sessions).toEqual(['B1', 'B2']);
   });
 
+  it('attributes what Shellie drafted for a task to it, also a run of OpenCode in a folder of its own', () => {
+    const t = task({ id: 't1', draftSessions: ['D1'] });
+    const ctx = attributionContext([t], repos, connections);
+    for (const tool of ['opencode', 'claude-code'] as const)
+      expect(
+        attribute(rec({ tool, sessionId: 'D1', cwd: '/tmp/draft-x' }), ctx),
+      ).toMatchObject({ level: 'task', taskId: 't1', workItemId: 42 });
+    expect(ctx.key).not.toBe(
+      attributionContext([task({ id: 't1' })], repos, connections).key,
+    );
+  });
+
   it('attributes a Claude session of a task tab', () => {
     const t = task({
       id: 't1',

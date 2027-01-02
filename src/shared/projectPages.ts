@@ -5,6 +5,7 @@
  * own. Pure: no I/O.
  */
 
+import { languageName } from './invoiceText';
 import { Document, isMap, isScalar, parseDocument, type YAMLError } from 'yaml';
 import { z } from 'zod';
 import { BOT_ID } from './bots';
@@ -36,6 +37,8 @@ export type ProjectFacts = {
   signIns: string[];
   /** The ids of the brain's bots the project expects to run. */
   bots: string[];
+  /** What a customer reads about the work is written in it (`languageName`); absent until someone chose. */
+  invoiceLanguage?: string;
 };
 
 export type RepositoryRole = 'work' | 'reference' | 'sample';
@@ -515,9 +518,20 @@ export function readProjectPage(page: string): PageRead<ProjectFacts> {
   }
   if (!base.success || !tracker) return { ok: false, problems };
   const { name, signIns, bots } = base.data;
+  // Not worth a page that cannot be read: a name that does not fit is as none.
+  const invoiceLanguage =
+    typeof front.data.invoiceLanguage === 'string'
+      ? languageName(front.data.invoiceLanguage)
+      : null;
   return {
     ok: true,
-    facts: { name, tracker, signIns, bots },
+    facts: {
+      name,
+      tracker,
+      signIns,
+      bots,
+      ...(invoiceLanguage && { invoiceLanguage }),
+    },
     body: front.body,
   };
 }
@@ -593,6 +607,9 @@ function projectFields(f: ProjectFacts): [string, unknown][] {
     ['tracker', tracker],
     ['signIns', f.signIns],
     ['bots', f.bots],
+    ...(f.invoiceLanguage
+      ? [['invoiceLanguage', f.invoiceLanguage] as [string, unknown]]
+      : []),
   ];
 }
 

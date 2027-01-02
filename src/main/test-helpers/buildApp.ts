@@ -59,6 +59,7 @@ export async function buildApp(o: {
     whyNotDisconnect: async (project: string) =>
       (await bots?.lane?.whyNotDisconnect(project)) ?? null,
     whyNotFinish: (id: string) => bots?.lane?.whyNotFinish(id) ?? null,
+    reportOf: (id: string) => bots?.lane?.reportOf(id) ?? null,
     discarding: async (id: string) =>
       (await bots?.lane?.discarding(id)) ?? (() => undefined),
   };

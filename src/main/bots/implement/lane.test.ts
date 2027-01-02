@@ -487,6 +487,11 @@ describe.each(TRACKERS)('the lane, on %s', (name) => {
       ['review', 'ok'],
     ]);
     expect(JSON.stringify(s.events)).not.toMatch(/Item 7|shop-api|c1/);
+    const said = s.builds.get('b1')!.rounds.at(-1)!.report;
+    expect(s.lane.reportOf('t-b1')).toContain(
+      said?.result === 'done' ? said.summary : 'never',
+    );
+    expect(s.lane.reportOf('t-other')).toBeNull();
   });
 
   it('says to keep the task, not to take it over, while it is made', async () => {

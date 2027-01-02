@@ -491,6 +491,76 @@ describe('handlers: finish with a pull request', () => {
       },
     );
 
+    describe('the text for the invoice', () => {
+      const opts = {
+        closeTerminals: true,
+        removeWorktree: true,
+        deleteBranch: false,
+        confirmDiscardUnsaved: true,
+      };
+      const textOf = (hx: Awaited<ReturnType<typeof prHarness>>) =>
+        hx.store.state.tasks.find((t) => t.id === hx.t.id)?.invoice;
+
+      it('is drafted beside Finish, which does not wait for it, and lands on the finished task', async () => {
+        const hx = await prHarness();
+        commitFile(hx.t.worktreePath, 'feature.txt', 'a\n', 'Add the feature');
+        let answer!: (out: string) => void;
+        const runs: { cwd: string; input: string }[] = [];
+        hx.services.runAgent = (_cmd, o) => {
+          runs.push({ cwd: o.cwd, input: o.input });
+          return new Promise((r) => (answer = r));
+        };
+        expect(await hx.h['invoice:open'](hx.t.id)).toMatchObject({
+          asked: true,
+          state: 'writing',
+          language: 'English',
+        });
+        // At once: what it is written from is still being gathered in the folder that goes.
+        await hx.h['tasks:finish'](hx.t.id, opts);
+        expect(existsSync(hx.t.worktreePath)).toBe(false);
+        await vi.waitFor(() => expect(runs).toHaveLength(1));
+        expect(runs[0].input).toContain('Add the feature');
+        expect(runs[0].cwd).not.toContain(hx.t.worktreePath);
+        answer(result('Visitors see the date.'));
+        await vi.waitFor(() =>
+          expect(textOf(hx)).toMatchObject({
+            text: 'Visitors see the date.',
+            read: false,
+          }),
+        );
+        expect(await hx.h['invoice:read'](hx.t.id)).toMatchObject({
+          read: true,
+          state: 'drafted',
+        });
+      });
+
+      it('is what stood on the page, and read', async () => {
+        const hx = await prHarness();
+        commitFile(hx.t.worktreePath, 'feature.txt', 'a\n', 'Add the feature');
+        hx.services.runAgent = async () => result('Visitors see the date.');
+        await hx.h['invoice:open'](hx.t.id);
+        await vi.waitFor(() => expect(textOf(hx)?.text).toBeTruthy());
+        await hx.h['tasks:finish'](hx.t.id, {
+          ...opts,
+          invoiceText: 'Visitors see the day.',
+        });
+        expect(textOf(hx)).toMatchObject({
+          text: 'Visitors see the day.',
+          read: true,
+          typed: true,
+        });
+      });
+
+      it('takes a language for the project', async () => {
+        const hx = await prHarness(undefined, {}, { locale: () => 'nl-BE' });
+        expect((await hx.h['invoice:get'](hx.t.id)).language).toBe('Dutch');
+        expect(
+          (await hx.h['invoice:language'](hx.t.id, 'french')).language,
+        ).toBe('French');
+        expect(hx.connections.get(hx.c.id).invoiceLanguage).toBe('French');
+      });
+    });
+
     it('asks no agent for a work item when nothing was said or done', async () => {
       const hx = await prHarness();
       let asked = 0;

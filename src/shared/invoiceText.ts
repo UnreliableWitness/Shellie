@@ -35,3 +35,19 @@ export function languageName(raw: string): string | null {
   const name = raw.trim();
   return /^\p{L}[\p{L} -]{0,39}$/u.test(name) ? capital(name) : null;
 }
+
+/** The text of a task as the windows show it. */
+export type InvoiceView = {
+  /** False for a task of no project: it has no customer. */
+  asked: boolean;
+  text: string;
+  /** `failed` and `empty`: there is no text. While `writing` the earlier one may still be there. */
+  state: 'writing' | 'drafted' | 'typed' | 'none' | 'empty' | 'failed';
+  read: boolean;
+  /** Why the last draft failed; null when it did not. */
+  why: string | null;
+  /** The project's language for these texts. */
+  language: string;
+  /** The agents whose conversation in this task Shellie cannot read. */
+  notRead: string[];
+};

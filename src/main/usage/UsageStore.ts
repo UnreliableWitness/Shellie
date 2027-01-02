@@ -41,6 +41,8 @@ export class UsageStore extends EventEmitter<{ changed: [taskId: string] }> {
   constructor(
     private readonly dir: string,
     private readonly rates: () => Rate[],
+    /** The sessions in which Shellie drafted something for a task (`Task.draftSessions`). */
+    private readonly draftsOf: (taskId: string) => readonly string[] = () => [],
   ) {
     super();
     priceBook.onChange((c) => {
@@ -169,6 +171,9 @@ export class UsageStore extends EventEmitter<{ changed: [taskId: string] }> {
       const set = next.get(taskId) ?? new Set<string>();
       if (billable) set.delete(sessionId);
       else set.add(sessionId);
+      // A draft marked by hand stays as marked until the rest of the task changes.
+      if (!this.draftsOf(taskId).includes(sessionId))
+        this.withDrafts(taskId, set);
       next.set(taskId, set);
       await this.billable.update(() =>
         Object.fromEntries(
@@ -179,6 +184,35 @@ export class UsageStore extends EventEmitter<{ changed: [taskId: string] }> {
       this.billableChanges++;
       this.emit('changed', taskId);
     });
+  }
+
+  /**
+   * A draft is own work when all the rest of the task is, and billable otherwise, so that Shellie's own run never brings
+   * a task of own work into what a customer pays.
+   */
+  private withDrafts(taskId: string, set: Set<string>): void {
+    const drafts = this.draftsOf(taskId);
+    if (drafts.length === 0) return;
+    const rest = this.records(taskId)
+      .map((r) => r.sessionId)
+      .filter((id) => !drafts.includes(id));
+    const isOwn = rest.length > 0 && rest.every((id) => set.has(id));
+    for (const id of drafts)
+      if (isOwn) set.add(id);
+      else set.delete(id);
+  }
+
+  /** Marks the task's drafts as the rest of it is; called when one ran. */
+  async settleDrafts(taskId: string): Promise<void> {
+    const other = this.records(taskId).find(
+      (r) => !this.draftsOf(taskId).includes(r.sessionId),
+    );
+    if (other)
+      await this.setBillable(
+        taskId,
+        other.sessionId,
+        this.isBillable(taskId, other.sessionId),
+      );
   }
 
   summarize(taskId: string, now = Date.now()): TaskUsage {

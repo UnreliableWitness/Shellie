@@ -65,6 +65,7 @@ const ProjectFactsSchema = z.object({
   ]),
   signIns: list,
   bots: list,
+  invoiceLanguage: text.optional(),
 });
 /** The `.shellie.yml` settings as a repository page holds them (`PageSettings`), as a save sends them. */
 export const PageSettingsSchema = z.object({
@@ -150,6 +151,7 @@ const SCREEN_WORDS: Readonly<Record<string, string>> = {
   role: 'what we do with it',
   needs: 'what must be installed to run it',
   signIns: 'accounts you need',
+  invoiceLanguage: 'language for invoices',
 };
 const screenWords = (key: string): string =>
   SCREEN_WORDS[key] ?? fieldWords(key);

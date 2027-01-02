@@ -2296,3 +2296,28 @@
 .finish-item-hint {
   align-self: center;
 }
+
+/* What a customer reads about a task: at Finish and on the finished task. */
+.done-invoice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.invoice-head,
+.invoice-foot,
+.invoice-language,
+.invoice-sure {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.invoice-head {
+  justify-content: space-between;
+}
+.invoice-language .field {
+  width: auto;
+}
+.invoice-foot > [role='status'] {
+  flex: 1 1 240px;
+}

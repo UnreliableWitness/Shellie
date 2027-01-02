@@ -1,3 +1,4 @@
+import type { InvoiceView } from '../../shared/invoiceText';
 import { errorMessage, plainRemoteMessage } from '../../shared/errors';
 import { StartSettingsSchema } from '../../shared/types';
 import { defaultDreaming, defaultDreamingAll } from '../../shared/dreams';
@@ -68,6 +69,17 @@ const SETUP_REPORT: SetupReport = {
     { id: 'copilot', state: 'missing', detail: null, needed: false },
     { id: 'node', state: 'ok', detail: 'Node 22.0.0', needed: false },
   ],
+};
+
+/** The text for the invoice of a task that has no customer. */
+const NO_INVOICE: InvoiceView = {
+  asked: false,
+  text: '',
+  state: 'empty',
+  read: false,
+  why: null,
+  language: 'English',
+  notRead: [],
 };
 
 const defaults: FakeHandlers = {
@@ -159,6 +171,9 @@ const defaults: FakeHandlers = {
   }),
   'reader:marks': (_brainId, marks) => marks,
   'reading:get': () => [],
+  // A task of no project has no text for an invoice; tests that care give their own.
+  'invoice:get': () => NO_INVOICE,
+  'invoice:open': () => NO_INVOICE,
   // Finish asks for a PR description when a PR is ticked; tests that care give their own.
   'prDrafts:get': () => ({}),
   'prDrafts:write': () => ({

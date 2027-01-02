@@ -209,6 +209,7 @@ import type { UnattendedView } from './unattended';
 import type { CostServerStatus } from './costServer';
 import type { ReaderMarkSet, ReaderStatus } from './reader';
 import type { ReadingBrain } from './reading';
+import type { InvoiceView } from './invoiceText';
 import type { PrDraft } from './prDraft';
 import type { HomePeriod, HomeSnapshot, HomeStats } from './home';
 import type { PulseSnapshot } from './pulse';
@@ -949,6 +950,28 @@ export type Channels = {
   'prDrafts:edit': {
     args: [taskId: string, workspaceId: string, text: string];
     result: void;
+  };
+  /** What a customer reads about the task on an invoice. Each answer is the text as it is then; later changes are `invoice:changed`. */
+  'invoice:get': { args: [taskId: string]; result: InvoiceView };
+  /** The Finish page opened: drafts the text when there is none of this work and no person decided about it. */
+  'invoice:open': { args: [taskId: string]; result: InvoiceView };
+  /** Drafts it again. `replace`: also over what a person wrote, which is refused without it. */
+  'invoice:write': {
+    args: [taskId: string, replace: boolean];
+    result: InvoiceView;
+  };
+  'invoice:type': {
+    args: [taskId: string, text: string];
+    result: InvoiceView;
+  };
+  /** A person read it and it is right. */
+  'invoice:read': { args: [taskId: string]; result: InvoiceView };
+  /** The task has no text, by choice. */
+  'invoice:none': { args: [taskId: string]; result: InvoiceView };
+  /** Sets the project's language for these texts. */
+  'invoice:language': {
+    args: [taskId: string, language: string];
+    result: InvoiceView;
   };
   /** Each row's outcome of the last Finish with workspaces (null before one ran); read after a failed Finish. */
   'tasks:finishResults': {
@@ -2719,6 +2742,7 @@ export type Events = {
   'terminal:data': { id: string; data: string };
   /** A PR draft changed (status, text): the Finish page shows it. */
   'prDrafts:changed': { taskId: string; workspaceId: string; draft: PrDraft };
+  'invoice:changed': { taskId: string; view: InvoiceView };
   'terminal:exit': { id: string; exitCode: number; failure?: TerminalFailure };
   /** Main started the terminal again by itself (a Claude Code tab resumed in the new theme): clear and size it. */
   'terminal:reset': { id: string };

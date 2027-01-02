@@ -962,6 +962,23 @@ export function createLane(d: LaneDeps) {
         ? buildUnreadHere(false)
         : null;
     },
+    /** `TaskBuilds.reportOf`: of the newest round that has one. */
+    reportOf: (taskId: string): string | null => {
+      const id = d.tasks().find((t) => t.id === taskId)?.botBuild;
+      const of = d
+        .projects()
+        .flatMap((p) => builds.all(p))
+        .filter((b) => b.taskId === taskId || (id !== undefined && b.id === id))
+        .sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0];
+      const report = of?.rounds.findLast((r) => r.report)?.report;
+      if (!report) return null;
+      return report.result === 'done'
+        ? [
+            report.summary,
+            ...report.unchecked.map((u) => `Not checked: ${u}`),
+          ].join('\n')
+        : `It stopped and did not finish: ${report.reason}`;
+    },
     /**
      * Why the project's connection cannot be removed now: a build of it goes on, or the item still has the hold of one
      * that ended. What an end still had to do is done here, when the tracker answers; when it does not, there is
