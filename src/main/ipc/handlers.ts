@@ -335,6 +335,7 @@ import {
   prFailedProps,
 } from '../tasks/taskPulls';
 import { type TaskBuilds, type TaskServices } from '../tasks/taskServices';
+import { createTaskItem } from '../tasks/taskItem';
 import { createTaskSetup } from '../tasks/taskSetup';
 import { throttleByKey } from './throttleByKey';
 
@@ -610,6 +611,8 @@ export type Services = {
   agentRuns?: () => readonly AgentRun[];
   /** A dream (`dreamKey`: its repo's name and its id) → the name of the task made from it, for the cost report; a dream without one shows its id alone. */
   dreamNames?: () => Record<string, string>;
+  /** Runs a ledger pass that sees what was stored just now. */
+  ledgerPass?: () => Promise<void>;
   /** Resolves once the ledger has loaded its stored records (readers wait for it after a launch). */
   ledgerReady?: () => Promise<void>;
   /** Settings › Cost server: the saved connection and the background sender; absent in tests that don't care. */
@@ -2280,6 +2283,24 @@ export function createHandlers(s: Services): Handlers {
     endReopen,
   } = taskSetup;
 
+  const taskItem = createTaskItem({
+    ops,
+    store: s.store,
+    repos: s.repos,
+    connections: s.connections,
+    tracker: (id) => s.trackers.tracker(id),
+    startsItem: taskSetup.startsItem,
+    startWorkItem: taskSetup.startWorkItem,
+    recordBaseline,
+    records: ledger,
+    moveCost: () =>
+      void s
+        .ledgerPass?.()
+        .catch((e: unknown) => console.warn('[ledger] not moved yet', e)),
+    telemetry: tel,
+    now: () => Date.now(),
+  });
+
   /** The project's repositories for `shellie use` in `task`: its connection's folders and its brain's pages. */
   const useTargetsOf = async (task: Task): Promise<ProjectRepositories> => {
     const connectionId = taskConnectionId(task, s.repos.list());
@@ -3875,6 +3896,9 @@ export function createHandlers(s: Services): Handlers {
     },
 
     'tasks:proposeName': (repoId) => taskSetup.proposeName(repoId),
+    'tasks:setWorkItem': (taskId, item) => taskItem.setWorkItem(taskId, item),
+    'tasks:workItemFacts': (taskId, item) =>
+      taskItem.workItemFacts(taskId, item),
     'tasks:folderPreview': (repoId, connectionId, slug) =>
       taskSetup.folderPreview(repoId, connectionId, slug),
     'tasks:list': listTasks,

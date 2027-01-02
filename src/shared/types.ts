@@ -28,6 +28,16 @@ export const WorkItemRefSchema = z.object({
 });
 export type WorkItemRef = z.infer<typeof WorkItemRefSchema>;
 
+/** What the person reads before they give a task another item. */
+export type WorkItemFacts = {
+  /** Another open task on this computer that has the item. */
+  otherTask: string | null;
+  /** What the task cost in earlier calendar months (`YYYY-MM`), oldest first: an export of those will differ. */
+  earlier: { month: string; costEur: number }[];
+  /** The task has a pull request, which keeps its title and link. */
+  hasPullRequest: boolean;
+};
+
 /** Everything Azure DevOps knows about a work item, written into task.md at setup. */
 export type WorkItemDetails = {
   /** Every field by reference name, as the API returns it. */

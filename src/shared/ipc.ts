@@ -170,6 +170,8 @@ import type {
   Task,
   TaskView,
   TerminalDef,
+  WorkItemFacts,
+  WorkItemRef,
   WorkItemSearch,
   WorkItemSummary,
   WorkItemTypeMeta,
@@ -851,6 +853,19 @@ export type Channels = {
   'review:watch': {
     args: [target: string, on: boolean];
     result: { live: boolean };
+  };
+  /**
+   * Gives a task that is there this work item, or none; its earlier cost goes along. `note`: what of "Work items on
+   * start" failed, with the item given all the same.
+   */
+  'tasks:setWorkItem': {
+    args: [taskId: string, item: WorkItemRef | null];
+    result: { task: Task; note: string | null };
+  };
+  /** What a person should know before `tasks:setWorkItem`. */
+  'tasks:workItemFacts': {
+    args: [taskId: string, item: WorkItemRef | null];
+    result: WorkItemFacts;
   };
   'tasks:list': { args: []; result: TaskView[] };
   'tasks:create': { args: [input: CreateTaskInput]; result: Task };

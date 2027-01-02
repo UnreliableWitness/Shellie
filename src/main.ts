@@ -3086,6 +3086,7 @@ async function boot(): Promise<void> {
           broadcast('budget:changed', {});
         },
       },
+      ledgerPass: () => ledger.freshPass(),
       ledgerRecords: () => ledgerStore.values(),
       codexUncounted: () => ledger.codexUncounted(),
       ledgerReady: () => ledger.ready(),
