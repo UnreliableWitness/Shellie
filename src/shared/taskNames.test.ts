@@ -13,6 +13,10 @@ describe('TASK_NAMES', () => {
       expect(name.split('-').length, name).toBeLessThanOrEqual(3);
     }
   });
+  it('has nobody’s name and nothing rude', () => {
+    for (const name of ['schrodingers-test', 'turing-tarpit', 'byte-me'])
+      expect(TASK_NAMES).not.toContain(name);
+  });
   it('has the ones the owner was shown', () => {
     for (const name of ['rubber-duck', 'heisenbug', 'yak-shave', 'off-by-one'])
       expect(TASK_NAMES).toContain(name);

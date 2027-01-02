@@ -445,6 +445,14 @@ describe('startBlankTask', () => {
     expect(calls.some((c) => c.channel === 'tasks:create')).toBe(false);
   });
 
+  it('makes it at once in the only repository when there is no project', async () => {
+    const { calls } = given([{ ...repo('r1'), connectionId: null }], []);
+    await startBlankTask();
+    expect(
+      calls.find((c) => c.channel === 'tasks:create')?.args[0],
+    ).toMatchObject({ repoId: 'r1', name: 'heisenbug' });
+  });
+
   it('makes one task when it is asked twice', async () => {
     const { calls } = given([repo('r1')], [project()]);
     await Promise.all([startBlankTask(), startBlankTask()]);

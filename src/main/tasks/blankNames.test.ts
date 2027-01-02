@@ -126,6 +126,15 @@ describe('a blank task that Shellie named', () => {
     expect(a.branch).not.toBe(b.branch);
   });
 
+  it('never changes the fixed part of the branch', async () => {
+    const { hx, create, branches } = await setup();
+    await hx.h['repos:setOverride'](hx.added.id, 'branch', 'dark-mode/{slug}');
+    branches(['dark-mode/dark-mode']);
+    const t = await create('dark-mode', { branch: 'dark-mode/dark-mode' });
+    expect(t.name).not.toBe('dark-mode');
+    expect(t.branch).toBe(`dark-mode/${t.name}`);
+  });
+
   it('works without a repository', async () => {
     const { create } = await setup();
     const over = { repoId: null, connectionId: null, branch: '', baseRef: '' };
@@ -148,8 +157,11 @@ describe('a blank task that Shellie named', () => {
   });
 
   it('says that the branch exists when it does not follow the name', async () => {
-    const { create, branches } = await setup();
+    const { hx, create, branches } = await setup();
+    await hx.h['repos:setOverride'](hx.added.id, 'branch', 'work/{type}');
     branches(['work/feature']);
+    // Proposing one ends too.
+    expect(TASK_NAMES).toContain(await hx.h['tasks:proposeName'](hx.added.id));
     await expect(
       create('yak-shave', { branch: 'work/feature' }),
     ).rejects.toThrow(/already exists/);

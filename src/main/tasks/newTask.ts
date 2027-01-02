@@ -554,15 +554,16 @@ export function createNewTasks(
     }
   };
 
+  /** The repository's branch template; null when its settings cannot be read, which is said elsewhere. */
+  const templateOf = (repo: Repo): Promise<string | null> =>
+    commandsFor(repo, { lenient: true }).then(
+      ({ config }) => config.branch,
+      () => null,
+    );
+
   const proposeName = async (repoId: string | null): Promise<string> => {
     const repo = repoId ? repos.get(repoId) : null;
-    // Settings that cannot be read are said elsewhere on the page; the name is checked again when the task is made.
-    const template = repo
-      ? await commandsFor(repo, { lenient: true }).then(
-          ({ config }) => config.branch,
-          () => null,
-        )
-      : null;
+    const template = repo ? await templateOf(repo) : null;
     return freeName(repo, branchOfTemplate(template));
   };
 
@@ -580,11 +581,16 @@ export function createNewTasks(
     o: CreateOptions,
   ): Promise<Task> => {
     const asked = slugify(input.name);
-    const follows =
-      input.proposed?.branch === true && input.branch.includes(asked);
-    const branchOf = (name: string) =>
-      follows ? input.branch.replaceAll(asked, name) : null;
     const repo = input.repoId ? repos.get(input.repoId) : null;
+    const rendered =
+      repo && input.proposed?.branch === true
+        ? branchOfTemplate(await templateOf(repo))
+        : () => null;
+    // The branch as the person saw it for the name they saw; made again from the template for another.
+    const branchOf = (name: string) => {
+      const branch = rendered(name);
+      return branch !== null && name === asked ? input.branch : branch;
+    };
     const name = await freeName(repo, branchOf, {
       first: asked,
       take: (n) => creating.add(`${NAME_KEY}${n}`),

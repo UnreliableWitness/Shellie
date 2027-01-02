@@ -234,6 +234,16 @@ describe('NewTaskScreen', () => {
       expect(await sent()).toMatchObject({ repoId: 'r2', workItem: null });
     });
 
+    it('does not ask for a name while Shellie finds one', async () => {
+      const { create } = await open({
+        'tasks:proposeName': () => new Promise<string>(() => {}),
+      });
+      await waitFor(() =>
+        expect(create).toHaveAccessibleDescription('Finding a name'),
+      );
+      expect(create).toBeDisabled();
+    });
+
     it('needs a name when Shellie could not give one', async () => {
       const { name, create } = await open({
         'tasks:proposeName': () => Promise.reject(new Error('down')),

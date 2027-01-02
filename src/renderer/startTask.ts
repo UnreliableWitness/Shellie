@@ -144,7 +144,9 @@ export async function startBlankTask(): Promise<void> {
   if (startingBlank) return;
   const s = useStore.getState();
   const connection = activeConnection(s);
-  const linked = connection ? reposForConnection(s.repos, connection.id) : [];
+  const linked = connection
+    ? reposForConnection(s.repos, connection.id)
+    : s.repos.filter((r) => !r.discovered);
   const repo =
     linked.find((r) => r.id === connection?.defaultRepoId) ??
     (linked.length === 1 ? linked[0] : null);

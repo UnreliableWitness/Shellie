@@ -194,6 +194,7 @@ export function NewTaskScreen({
   const [name, setName] = useState(dream?.name ?? '');
   /** What Shellie calls a blank task left without a name; null until it is there, or when it could not be given. */
   const [proposed, setProposed] = useState<string | null>(null);
+  const [noName, setNoName] = useState(false);
   const [baseRef, setBaseRef] = useState('');
   // A hand-typed branch; null follows the repo's template.
   const [editedBranch, setEditedBranch] = useState<string | null>(null);
@@ -291,13 +292,16 @@ export function NewTaskScreen({
     if (!proposes) return;
     let live = true;
     setProposed(null);
+    setNoName(false);
     api()
       .invoke('tasks:proposeName', repoId || null)
       .then((n) => {
         if (live) setProposed(n);
       })
       // The field then asks for a name, as it did before Shellie gave any.
-      .catch(() => undefined);
+      .catch(() => {
+        if (live) setNoName(true);
+      });
     return () => {
       live = false;
     };
@@ -545,7 +549,9 @@ export function NewTaskScreen({
                 : 'Enter the id and the title'
           : blankName.trim()
             ? null
-            : 'Give the task a name';
+            : proposes && !noName
+              ? 'Finding a name'
+              : 'Give the task a name';
     if (noRepo) return missing;
     if (!repo) return 'Pick a repo';
     if (config && config.fileError !== null)

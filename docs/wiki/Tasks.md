@@ -46,7 +46,7 @@ If a step fails, the page says so at the top, with the error, and opens the log.
 
 ### The branch and the folder
 
-The branch is named `{type}/{id}-{slug}`, unless the repository's setup says otherwise. The type is `bugfix` for a bug and `feature` for the rest. The slug is the title, cut at 40 characters. Example: `bugfix/412-login-redirect`. A blank task has no number. A name that Shellie gives is never one of another task of yours, and no branch here or on the server has it.
+The branch is named `{type}/{id}-{slug}`, unless the repository's setup says otherwise. The type is `bugfix` for a bug and `feature` for the rest. The slug is the title, cut at 40 characters. Example: `bugfix/412-login-redirect`. A blank task has no number. A name that Shellie gives is never one of another task of yours, and no branch has it, here or on the server when Shellie last fetched.
 
 Shellie does not start on a branch that already exists. Choose another name then.
 
