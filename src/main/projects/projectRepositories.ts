@@ -1,10 +1,8 @@
 /** The repositories a project works on, as its brain says; without a brain, those linked to it on this computer. */
 import type { Brain } from '../../shared/brain';
-import {
-  readRepositoryPage,
-  type RepositoryRole,
-} from '../../shared/projectPages';
+import { readRepositoryPage } from '../../shared/projectPages';
 import { remoteIdentity } from '../../shared/remoteIdentity';
+import { repositoriesStarted } from '../../shared/repositoriesStarted';
 import type { Connection, Repo } from '../../shared/types';
 import {
   identityOfPageText,
@@ -19,13 +17,6 @@ export type ProjectRepositoriesDeps = {
   repos: () => Pick<Repo, 'path' | 'connectionId'>[];
   remoteUrl: RemoteUrl;
 };
-
-/** The repositories a GitHub project started with; none for one of an owner or a board. */
-export const repositoriesStarted = (
-  c: Pick<Connection, 'github'>,
-): { name: string; role: RepositoryRole }[] =>
-  c.github?.startsWith ??
-  (c.github?.repository ? [{ name: c.github.repository, role: 'work' }] : []);
 
 /** The repository pages by role: what is worked on, and every page that can be read. */
 export function rolesOf(pages: ReadonlyMap<string, string>): {

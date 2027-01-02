@@ -41,7 +41,8 @@ function open(
         : [],
     'addProject:repositories': () => answer([repository('kwito')]),
     'addProject:brains': () => ({ brains: [], unread: 0 }),
-    'addProject:state': () => ({ projectId: null, here: null }),
+    'addProject:states': (_o, names) =>
+      names.map(() => ({ projectId: null, here: null })),
     'addProject:add': () => ({
       connection: saved,
       repositories: [

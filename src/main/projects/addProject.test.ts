@@ -96,6 +96,8 @@ function setup(
   const order: string[] = [];
   let forgotten = 0;
   let queuedAtForget = 0;
+  let worksOn = 0;
+  let remotesRead = 0;
   const d: AddProjectDeps = {
     connections: { list: () => connections },
     probe: async (auth) => {
@@ -148,8 +150,18 @@ function setup(
       },
       remove: async (id) => void removed.push(id),
     },
-    remoteUrl: async (folder) => remotes[folder] ?? null,
-    listed: async (c) => o.listed?.[c.id] ?? [],
+    remoteUrl: async (folder) => {
+      remotesRead++;
+      return remotes[folder] ?? null;
+    },
+    worksOn: async () => {
+      worksOn++;
+      return new Map(
+        connections
+          .filter((c) => c.github)
+          .map((c) => [c.id, o.listed?.[c.id] ?? []]),
+      );
+    },
     folderExists: async () => true,
     brainOf: async () => o.brain ?? 'none',
     addPages: async (_c, repositories) => {
@@ -185,6 +197,8 @@ function setup(
     events,
     forgotten: () => forgotten,
     queuedAtForget: () => queuedAtForget,
+    worksOn: () => worksOn,
+    remotesRead: () => remotesRead,
   };
 }
 const pick = (
@@ -337,8 +351,8 @@ describe('addProject:brains', () => {
   });
 });
 
-describe('addProject:state', () => {
-  it('says which project and which folder a repository has here', async () => {
+describe('addProject:states', () => {
+  it('says which project and which folder each repository has here', async () => {
     const t = setup({
       connections: [
         connection({
@@ -354,14 +368,33 @@ describe('addProject:state', () => {
       repos: [repo({ connectionId: 'k' })],
       remotes: { '/code/kwito': 'git@github.com:acme/kwito.git' },
     });
-    expect(await t.h['addProject:state']('acme', 'kwito')).toEqual({
-      projectId: 'k',
-      here: { repoId: 'r1', folder: '/code/kwito' },
+    expect(await t.h['addProject:states']('acme', ['kwito', 'other'])).toEqual([
+      { projectId: 'k', here: { repoId: 'r1', folder: '/code/kwito' } },
+      { projectId: null, here: null },
+    ]);
+  });
+
+  it('reads the brains and the folders here once for all names', async () => {
+    const t = setup({
+      connections: [
+        connection({ id: 'a', project: 'A' }),
+        connection({ id: 'b', project: 'B' }),
+      ],
+      listed: { a: ['github.com/acme/web'], b: ['github.com/acme/docs'] },
+      repos: [repo({}), repo({ id: 'r2', path: '/code/web' })],
+      remotes: {
+        '/code/kwito': 'https://github.com/acme/kwito',
+        '/code/web': 'https://github.com/acme/web',
+      },
     });
-    expect(await t.h['addProject:state']('acme', 'other')).toEqual({
-      projectId: null,
-      here: null,
-    });
+    expect(
+      await t.h['addProject:states']('Acme', ['Kwito', 'WEB', 'docs']),
+    ).toEqual([
+      { projectId: null, here: { repoId: 'r1', folder: '/code/kwito' } },
+      { projectId: 'a', here: { repoId: 'r2', folder: '/code/web' } },
+      { projectId: 'b', here: null },
+    ]);
+    expect([t.worksOn(), t.remotesRead()]).toEqual([1, 2]);
   });
 });
 
@@ -381,9 +414,9 @@ describe('a repository only a brain names', () => {
 
   it('is of that project', async () => {
     const t = setup({ connections: [shop()], listed });
-    expect((await t.h['addProject:state']('Acme', 'Kwito')).projectId).toBe(
-      'shop',
-    );
+    expect(
+      (await t.h['addProject:states']('Acme', ['Kwito']))[0].projectId,
+    ).toBe('shop');
   });
 
   it('starts no other project', async () => {
@@ -561,6 +594,23 @@ describe('addProject:add with several repositories', () => {
       ['api', 'downloading'],
       ['docs', 'downloading'],
     ]);
+  });
+
+  it('reads the brains and the folders here once', async () => {
+    const t = setup({
+      ...SHOP,
+      connections: [
+        connection({ id: 'a', project: 'A' }),
+        connection({ id: 'b', project: 'B' }),
+      ],
+      repos: [repo({}), repo({ id: 'r2', path: '/code/web' })],
+      remotes: {
+        '/code/kwito': 'https://github.com/acme/kwito',
+        '/code/web': 'https://github.com/acme/web',
+      },
+    });
+    await t.add(three);
+    expect([t.worksOn(), t.remotesRead()]).toEqual([1, 2]);
   });
 
   it('begins with one that is worked on', async () => {
@@ -757,6 +807,21 @@ describe('addProject:into', () => {
     const r = await into(t, [pick('kwito')]);
     expect(r.repositories[0].state).toBe('here');
     expect(t.queued).toEqual([]);
+  });
+
+  it('takes one another brain works on too when this project’s brain does', async () => {
+    const t = setup({
+      ...SHOP,
+      brain: 'ready',
+      connections: [connection({ id: 'site', project: 'Site' }), shop],
+      listed: {
+        site: ['github.com/acme/web'],
+        shop: ['github.com/acme/kwito', 'github.com/acme/web'],
+      },
+    });
+    const r = await into(t, [pick('web'), pick('docs', 'reference')]);
+    expect(r.repositories.map((x) => x.name)).toEqual(['web', 'docs']);
+    expect(t.worksOn()).toBe(1);
   });
 
   it('refuses another owner’s, and one of another project by its name', async () => {

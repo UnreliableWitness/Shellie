@@ -10,7 +10,7 @@ import { BrainSchema, type Brain } from '../../../shared/brain';
 import type { Connection } from '../../../shared/types';
 import { GitClient } from '../../services/GitClient';
 import { scaffoldBrain } from '../scaffold';
-import { repositoriesStarted } from '../../projects/projectRepositories';
+import { repositoriesStarted } from '../../../shared/repositoriesStarted';
 import { addPages, createOwnPages } from './ownPages';
 import { readShelliePages } from './pages';
 

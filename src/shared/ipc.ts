@@ -544,13 +544,13 @@ export type Channels = {
     args: [connectionId: string];
     result: { name: string; email: string } | null;
   };
-  /** The project a repository has here already, and its folder on this computer. */
-  'addProject:state': {
-    args: [owner: string, name: string];
+  /** The project each repository has here already, and its folder on this computer; in the order of the names. */
+  'addProject:states': {
+    args: [owner: string, names: string[]];
     result: {
       projectId: string | null;
       here: { repoId: string; folder: string } | null;
-    };
+    }[];
   };
   /**
    * Makes a project of one or several repositories of one owner: saves it with the sign-in, then links the folders that

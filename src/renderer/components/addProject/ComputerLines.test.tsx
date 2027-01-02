@@ -103,7 +103,8 @@ function open(
     'setup:check': () => now ?? (first as () => SetupReport)(),
     'setup:fixes': () => fixes,
     'project:fetchStates': () => states,
-    'addProject:state': () => ({ projectId: 'new', here: null }),
+    'addProject:states': (_o, names) =>
+      names.map(() => ({ projectId: 'new', here: null })),
     'addProject:person': () => null,
     'brain:list': () => [],
     'settings:get': () => defaultSettings(),

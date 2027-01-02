@@ -43,7 +43,8 @@ function open(
   });
   const fake = installFakeApi({
     'project:fetchStates': () => states,
-    'addProject:state': () => ({ projectId: 'new', here: null }),
+    'addProject:states': (_o, names) =>
+      names.map(() => ({ projectId: 'new', here: null })),
     'brain:list': () => brains,
     'brain:create': () => brainView({ id: 'b1', connectionId: 'new' }),
     'project:commands': () => null,
@@ -216,16 +217,27 @@ it('one that is used where it is, is here without a download', async () => {
   open(
     { [APP]: half },
     {
-      'addProject:state': (_o, name) => ({
-        projectId: 'new',
-        here:
-          name === 'orders-api'
-            ? { repoId: 'orders-api', folder: '/code/orders-api' }
-            : null,
-      }),
+      'addProject:states': (_o, names) =>
+        names.map((name) => ({
+          projectId: 'new',
+          here:
+            name === 'orders-api'
+              ? { repoId: 'orders-api', folder: '/code/orders-api' }
+              : null,
+        })),
     },
   );
   expect(await screen.findByText('orders-api is here')).toBeVisible();
+});
+
+it('asks once where all the repositories it began with are', async () => {
+  const { sent } = open({ [API]: half, [APP]: half });
+  await screen.findByText('Project and brain made');
+  await waitFor(() =>
+    expect(sent('addProject:states')).toEqual([
+      ['acme', ['orders-api', 'orders-app']],
+    ]),
+  );
 });
 
 type Saved = { settingUp?: string; setUpLeft?: string[] };
