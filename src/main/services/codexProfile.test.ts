@@ -137,9 +137,9 @@ describe('CodexProfiles', () => {
     });
   });
 
-  it('only briefs when the person’s command sets the level itself', async () => {
+  it('only briefs when asked to, as its permissions would go over the person’s command', async () => {
     profiles().write(ID, task);
-    profiles().write(ID, { ...task, ownLevel: true });
+    profiles().write(ID, { ...task, briefOnly: true });
     const p = await read();
     expect(p.developer_instructions).toBe('The task');
     expect(p).not.toHaveProperty('default_permissions');

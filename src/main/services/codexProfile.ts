@@ -17,8 +17,8 @@ export type CodexTask = {
   read: string[];
   /** Files, folders as `dir/**`, and patterns. */
   deny: string[];
-  /** The person's start command says what Codex may do: only the briefing is written. */
-  ownLevel?: boolean;
+  /** No permissions are written: they would go over what the person's start command says. */
+  briefOnly?: boolean;
 };
 
 type Table = Record<string, unknown>;
@@ -139,7 +139,7 @@ export class CodexProfiles {
         ...(typeof mine === 'string' && mine.trim() ? [mine.trim()] : []),
         t.brief,
       ].join('\n\n'),
-      ...(t.ownLevel
+      ...(t.briefOnly
         ? {}
         : {
             default_permissions: name,
