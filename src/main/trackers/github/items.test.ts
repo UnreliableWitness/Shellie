@@ -77,6 +77,7 @@ function setup(
   opts: {
     board?: GithubBoard | null;
     kind?: 'organization' | 'user';
+    repos?: string[];
   } = {},
 ) {
   const board = opts.board === undefined ? BOARD : opts.board;
@@ -89,7 +90,7 @@ function setup(
     owner: 'Acme',
     ownerKind: opts.kind ?? 'organization',
     board,
-    repos: async () => ['app'],
+    repos: async () => opts.repos ?? ['app'],
   };
   const me = vi.fn().mockResolvedValue('Dries');
   return {
@@ -101,7 +102,7 @@ function setup(
 
 const search = (
   items: ReturnType<typeof setup>['items'],
-  scope: 'mine' | 'open' | 'sprint',
+  scope: 'mine' | 'open' | 'sprint' | 'all',
   text = '',
   iterationPath: string | null = null,
 ) => items.search({ place: '', scope, text, iterationPath });
@@ -298,6 +299,114 @@ describe('githubItems.search without a board', () => {
         assignedTo: 'dries',
         tags: ['bug'],
       }),
+    ]);
+  });
+});
+
+const restIssue = (number: number, extra: Record<string, unknown> = {}) => ({
+  number,
+  title: `Issue ${number}`,
+  html_url: `https://github.com/Acme/app/issues/${number}`,
+  state: 'open',
+  assignees: [],
+  labels: [],
+  updated_at: new Date(Date.UTC(2027, 0, 1, 0, number)).toISOString(),
+  ...extra,
+});
+
+describe('githubItems.search for everything open', () => {
+  it('finds issues that are not on the board; one that is keeps its status', async () => {
+    const { client, items } = setup();
+    client.graphql.mockResolvedValue(
+      boardPage([issueNode(1, {}, 'In Progress')]),
+    );
+    client.restAll.mockResolvedValue([
+      restIssue(1),
+      restIssue(2),
+      restIssue(3, { pull_request: {} }),
+    ]);
+    expect((await search(items, 'all')).map((i) => [i.id, i.state])).toEqual([
+      ['2', 'Open'],
+      ['1', 'In Progress'],
+    ]);
+  });
+
+  it('gives the 50 that changed last, and matches text before that cut', async () => {
+    const { client, items } = setup({ board: null });
+    client.restAll.mockResolvedValue(
+      Array.from({ length: 60 }, (_, i) => restIssue(i + 1)),
+    );
+    const found = await search(items, 'all');
+    expect(found).toHaveLength(50);
+    expect(found[0].id).toBe('60');
+    expect(found[49].id).toBe('11');
+    expect((await search(items, 'all', 'issue 3')).at(-1)?.id).toBe('3');
+  });
+
+  it.each([404, 410])(
+    'goes on without a repository that answers %s',
+    async (status) => {
+      const { client, items } = setup({ board: null, repos: ['off', 'app'] });
+      client.restAll.mockImplementation(async (url: string) => {
+        if (url.includes('/off/'))
+          throw new TrackerError(
+            status === 404 ? 'not-found' : 'http',
+            'no issues',
+            status,
+          );
+        return [restIssue(1)];
+      });
+      expect((await search(items, 'all')).map((i) => i.id)).toEqual(['1']);
+    },
+  );
+
+  it('fails when no repository can be seen: the token lost its access', async () => {
+    const { client, items } = setup({ board: null, repos: ['app', 'shop'] });
+    client.restAll.mockRejectedValue(
+      new TrackerError('not-found', 'Not found', 404),
+    );
+    await expect(search(items, 'all')).rejects.toThrow('Not found');
+  });
+
+  it('is empty when issues are switched off everywhere', async () => {
+    const { client, items } = setup({ board: null });
+    client.restAll.mockRejectedValue(new TrackerError('http', 'off', 410));
+    expect(await search(items, 'all')).toEqual([]);
+  });
+
+  it('asks for the last changed first: only the first 1,000 are read', async () => {
+    const { client, items } = setup({ board: null });
+    client.restAll.mockResolvedValue([]);
+    await search(items, 'all');
+    expect(client.restAll).toHaveBeenCalledWith(
+      '/repos/Acme/app/issues?state=open&sort=updated&direction=desc',
+    );
+  });
+
+  it('fails when a repository could not be read for another reason', async () => {
+    const { client, items } = setup({ board: null });
+    client.restAll.mockRejectedValue(new TrackerError('http', 'down', 500));
+    await expect(search(items, 'all')).rejects.toThrow('down');
+  });
+});
+
+describe('githubItems.byNumber', () => {
+  it('asks each repository and says which is closed', async () => {
+    const { client, items } = setup({
+      board: null,
+      repos: ['app', 'shop', 'off', 'gone'],
+    });
+    client.rest.mockImplementation(async (_method: string, url: string) => {
+      if (url.includes('/app/')) return restIssue(7, { state: 'closed' });
+      if (url.includes('/shop/')) return restIssue(7);
+      if (url.includes('/off/')) return restIssue(7, { pull_request: {} });
+      throw new TrackerError('http', 'deleted', 410);
+    });
+    expect(
+      (await items.byNumber('', 7)).map((i) => [i.project, i.closed]),
+    ).toEqual([
+      ['app', true],
+      ['shop', false],
     ]);
   });
 });

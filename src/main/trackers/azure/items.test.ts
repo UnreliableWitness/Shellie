@@ -13,6 +13,13 @@ function setup() {
     workItemEstimate: vi.fn().mockResolvedValue('estimate'),
     workItemComments: vi.fn().mockResolvedValue([]),
     searchWorkItems: vi.fn().mockResolvedValue([]),
+    workItemsByNumber: vi.fn().mockResolvedValue([]),
+    typeStates: vi.fn().mockResolvedValue([
+      { name: 'New', category: 'Proposed' },
+      { name: 'Resolved', category: 'Resolved' },
+      { name: 'Accepted', category: 'Completed' },
+      { name: 'Gone', category: 'Removed' },
+    ]),
   };
   return { client, items: azureItems(client as unknown as AdoClient, ORG) };
 }
@@ -60,6 +67,43 @@ describe('azureItems', () => {
       text: 'x',
       iterationPath: null,
     });
+  });
+
+  it('passes everything open on as it is', async () => {
+    const { client, items } = setup();
+    await items.search({
+      place: 'Shellie',
+      scope: 'all',
+      text: '',
+      iterationPath: null,
+    });
+    expect(client.searchWorkItems).toHaveBeenCalledWith(
+      expect.objectContaining({ scope: 'all' }),
+    );
+  });
+
+  it.each([
+    ['New', false],
+    ['Resolved', false],
+    ['Accepted', true],
+    ['Gone', true],
+    ['Unknown', false],
+  ])('finds an item by its number; %s is closed: %s', async (state, closed) => {
+    const { client, items } = setup();
+    client.workItemsByNumber.mockResolvedValue([
+      { id: '412', type: 'Bug', state },
+    ]);
+    expect(await items.byNumber('Shellie', 412)).toEqual([
+      { id: '412', type: 'Bug', state, closed },
+    ]);
+    expect(client.workItemsByNumber).toHaveBeenCalledWith('Shellie', 412);
+    expect(client.typeStates).toHaveBeenCalledWith('Shellie', 'Bug');
+  });
+
+  it('finds nothing for a number that is not there', async () => {
+    const { client, items } = setup();
+    expect(await items.byNumber('Shellie', 9)).toEqual([]);
+    expect(client.typeStates).not.toHaveBeenCalled();
   });
 
   it('gives details as text', async () => {

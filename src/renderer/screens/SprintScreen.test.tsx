@@ -381,6 +381,29 @@ describe('Sprint page', () => {
     expect(titles(await grid())).toEqual(['1', '2', '4']);
   });
 
+  it('offers to search everything open for a text the sprint does not have', async () => {
+    fake();
+    render(<Shell />);
+    await grid();
+    await userEvent.type(
+      screen.getByRole('searchbox', {
+        name: 'Filter work items by ID or text',
+      }),
+      ' login ',
+    );
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Search everything open' }),
+    );
+    expect(useStore.getState().screen).toMatchObject({
+      kind: 'new-task',
+      search: 'login',
+    });
+    expect(
+      await screen.findByRole('button', { name: 'Everything open' }),
+    ).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('Search work items')).toHaveValue('login');
+  });
+
   it('filters the sprint by state and assignee, and clears both when nothing matches', async () => {
     fake({
       'workItems:sprint': () => ({

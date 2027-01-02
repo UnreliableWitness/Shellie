@@ -624,6 +624,26 @@ function Backlog({
   filter: SprintFilter;
   onClear(): void;
 }) {
+  const go = useStore((s) => s.go);
+  const text = filter.query.trim();
+  const everything = text !== '' && (
+    <>
+      {' '}
+      <button
+        type="button"
+        className="link"
+        onClick={() =>
+          go({
+            kind: 'new-task',
+            connectionId: grid.connectionId,
+            search: text,
+          })
+        }
+      >
+        Search everything open
+      </button>
+    </>
+  );
   return grid.rows.length === 0 ? (
     <div className="empty">
       {filter.states.length || filter.assignees.length ? (
@@ -634,8 +654,9 @@ function Backlog({
           </button>
         </>
       ) : (
-        `No work items match "${filter.query.trim()}".`
+        `No work items match "${text}".`
       )}
+      {everything}
     </div>
   ) : (
     <SprintGrid {...grid} />

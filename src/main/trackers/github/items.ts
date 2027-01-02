@@ -108,6 +108,8 @@ export const REPOS_PER_SEARCH = 10;
 /** The most `recent` gives, as on Azure DevOps. */
 const RECENT_MAX = 200;
 const SEARCH_PAGE = 100;
+/** The most a search of everything open gives, as on Azure DevOps. */
+const ALL_MAX = 50;
 /** GitHub's search answers at most 1,000 results. */
 const SEARCH_PAGES = 10;
 
@@ -319,6 +321,41 @@ export function githubItems(
     return added.addProjectV2ItemById.item.id;
   };
 
+  /**
+   * The open issues of every repository of the project, read one by one: the search API's 30 a minute are shared with
+   * the bots. `everything`: the last changed first, as only the first 1,000 of a repository are read, and without the
+   * repositories that are gone or have their issues switched off. None that can be seen is an error: the token lost its access.
+   */
+  const openIssues = async (
+    everything = false,
+  ): Promise<{ repo: string; issue: RestIssue }[]> => {
+    const repos = await scope.repos();
+    const unseen: TrackerError[] = [];
+    const perRepo = await Promise.all(
+      repos.map(async (repo) => {
+        try {
+          const issues = await client.restAll<RestIssue>(
+            `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues?state=open${everything ? '&sort=updated&direction=desc' : ''}`,
+          );
+          return issues
+            .filter((i) => !i.pull_request)
+            .map((issue) => ({ repo, issue }));
+        } catch (e) {
+          if (everything && e instanceof TrackerError) {
+            if (e.status === 410) return [];
+            if (e.kind === 'not-found') {
+              unseen.push(e);
+              return [];
+            }
+          }
+          throw e;
+        }
+      }),
+    );
+    if (unseen.length > 0 && unseen.length === repos.length) throw unseen[0];
+    return perRepo.flat();
+  };
+
   const part: ItemsPart = {
     async list(place, ids) {
       const repo = (await scope.repos()).find((r) => sameName(r, place));
@@ -347,6 +384,24 @@ export function githubItems(
     },
 
     async search({ scope: which, text, iterationPath }) {
+      if (which === 'all') {
+        const q = text.trim().toLowerCase();
+        const found = await openIssues(true);
+        const hits = found
+          .filter(
+            ({ issue: i }) =>
+              i.title.toLowerCase().includes(q) || String(i.number).includes(q),
+          )
+          .sort((a, b) =>
+            (b.issue.updated_at ?? '').localeCompare(a.issue.updated_at ?? ''),
+          )
+          .slice(0, ALL_MAX);
+        return Promise.all(
+          hits.map(async ({ repo, issue }) =>
+            fromRest(repo, issue, await statusOf(repo, issue.number)),
+          ),
+        );
+      }
       // The open issues in the current sprint, whose path is its iteration id; none without a board or a sprint.
       const sprintId = which === 'sprint' ? iterationPath : null;
       if (which === 'sprint' && (!reader || !sprintId)) return [];
@@ -363,20 +418,10 @@ export function githubItems(
             assignees: b.assignees,
           }));
       } else {
-        const perRepo = await Promise.all(
-          (await scope.repos()).map(async (repo) => {
-            const issues = await client.restAll<RestIssue>(
-              `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues?state=open`,
-            );
-            return issues
-              .filter((i) => !i.pull_request)
-              .map((i) => ({
-                item: fromRest(repo, i, null),
-                assignees: (i.assignees ?? []).map((a) => a.login),
-              }));
-          }),
-        );
-        found = perRepo.flat();
+        found = (await openIssues()).map(({ repo, issue: i }) => ({
+          item: fromRest(repo, i, null),
+          assignees: (i.assignees ?? []).map((a) => a.login),
+        }));
       }
       if (which === 'mine') {
         const login = await me();
@@ -391,6 +436,30 @@ export function githubItems(
           (i) => i.title.toLowerCase().includes(q) || i.id.includes(q),
         );
       return items;
+    },
+
+    async byNumber(_place, n) {
+      const repos = await scope.repos();
+      const found = await Promise.all(
+        repos.map((repo) => readIssue(client, owner, repo, n)),
+      );
+      return Promise.all(
+        found.flatMap((f) =>
+          // An issue that moved out of the project answers from its new place.
+          f && repos.some((r) => sameName(r, f.repo))
+            ? [
+                (async () => {
+                  const { repo, issue } = f;
+                  const closed = issue.state === 'closed';
+                  const status = closed
+                    ? null
+                    : await statusOf(repo, issue.number);
+                  return { ...fromRest(repo, issue, status), closed };
+                })(),
+              ]
+            : [],
+        ),
+      );
     },
 
     async types() {

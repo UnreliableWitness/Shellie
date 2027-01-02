@@ -140,6 +140,7 @@ import type { ConfigSource, OverrideKey, PageCommands } from './repoConfig';
 import type { PageSettings } from './projectPages';
 import type { GitAuthHint } from './gitAuth';
 import type {
+  NumberedItem,
   AgentCommands,
   Connection,
   ConnectionInput,
@@ -688,6 +689,11 @@ export type Channels = {
   'workItems:search': {
     args: [connectionId: string, search: WorkItemSearch];
     result: WorkItemSummary[];
+  };
+  /** The items with this number, closed ones too: at most one, or on GitHub one per repository of the project. */
+  'workItems:byNumber': {
+    args: [connectionId: string, n: number];
+    result: NumberedItem[];
   };
   /**
    * A sprint in backlog order: the chosen iteration of `team` (a name; the default team without one), else the

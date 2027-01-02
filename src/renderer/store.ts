@@ -238,6 +238,8 @@ export type Screen =
       workItem?: WorkItemRef;
       repoId?: string;
       connectionId?: string;
+      /** Looks for this in everything open. */
+      search?: string;
       /** Opened as a task from a dream of `repoId`. */
       dream?: NewTaskDream;
     }

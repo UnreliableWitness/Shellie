@@ -145,7 +145,7 @@ function Page({ pages, failed }: { pages: Pages | null; failed: boolean }) {
     case 'new-task':
       return (
         <pages.NewTaskScreen
-          key={`${screen.connectionId ?? ''}:${screen.repoId ?? ''}:${screen.workItem?.id ?? ''}:${screen.dream?.id ?? ''}`}
+          key={`${screen.connectionId ?? ''}:${screen.repoId ?? ''}:${screen.workItem?.id ?? ''}:${screen.dream?.id ?? ''}:${screen.search ?? ''}`}
           initial={screen}
         />
       );

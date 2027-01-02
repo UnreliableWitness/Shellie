@@ -2,21 +2,35 @@ import { BOT_TAGS, KEEPER_TAGS, type KindTags } from '../../../shared/botTags';
 
 /** The queries Shellie asks Azure DevOps in WIQL. */
 
-const EXCLUDED_STATES = ['Closed', 'Removed', 'Done', 'Resolved'];
+const CLOSED_STATES = ['Closed', 'Removed', 'Done'];
+const EXCLUDED_STATES = [...CLOSED_STATES, 'Resolved'];
 
 export const wiqlString = (s: string) => `'${s.replaceAll("'", "''")}'`;
 
 export function buildWiql(opts: {
-  scope: 'sprint' | 'mine';
+  scope: 'sprint' | 'mine' | 'all';
   text: string;
   iterationPath: string | null;
+  /** For `all`: what each work item type of the project calls finished, beside the usual names. */
+  closedStates?: Record<string, string[]>;
 }): string {
+  // Everything open has the resolved ones too: they wait for somebody.
+  const states = opts.scope === 'all' ? CLOSED_STATES : EXCLUDED_STATES;
   const where = [
     '[System.TeamProject] = @project',
-    `[System.State] NOT IN (${EXCLUDED_STATES.map(wiqlString).join(', ')})`,
+    `[System.State] NOT IN (${states.map(wiqlString).join(', ')})`,
   ];
+  // Per type: a name can be finished for one type and open for another.
+  if (opts.scope === 'all')
+    for (const [type, names] of Object.entries(opts.closedStates ?? {})) {
+      const own = names.filter((n) => !CLOSED_STATES.includes(n));
+      if (own.length > 0)
+        where.push(
+          `NOT ([System.WorkItemType] = ${wiqlString(type)} AND [System.State] IN (${own.map(wiqlString).join(', ')}))`,
+        );
+    }
   if (opts.scope === 'mine') where.push('[System.AssignedTo] = @Me');
-  else if (opts.iterationPath)
+  else if (opts.scope === 'sprint' && opts.iterationPath)
     where.push(`[System.IterationPath] = ${wiqlString(opts.iterationPath)}`);
   const text = opts.text.trim();
   if (text.length > 0) {
@@ -29,6 +43,10 @@ export function buildWiql(opts: {
   }
   return `SELECT [System.Id] FROM WorkItems WHERE ${where.join(' AND ')} ORDER BY [System.ChangedDate] DESC`;
 }
+
+/** One item of the project by its number, whatever its state. */
+export const buildNumberWiql = (n: number): string =>
+  `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.Id] = ${n}`;
 
 const NOT_CLOSED = `[System.State] NOT IN (${EXCLUDED_STATES.map(wiqlString).join(', ')})`;
 

@@ -20,10 +20,12 @@ import type {
   StateCategory,
 } from '../../shared/tracker';
 import type {
+  NumberedItem,
   PullRequestRef,
   Sprint,
   SprintItem,
   SprintIteration,
+  WorkItemSearch,
   WorkItemSummary,
   WorkItemTypeMeta,
 } from '../../shared/types';
@@ -33,10 +35,12 @@ export interface ItemsPart {
   list(place: string, ids: number[]): Promise<SprintItem[]>;
   search(opts: {
     place: string;
-    scope: 'sprint' | 'mine' | 'open';
+    scope: WorkItemSearch['scope'];
     text: string;
     iterationPath: string | null;
   }): Promise<WorkItemSummary[]>;
+  /** The items of the project with this number, closed ones too: on GitHub one per repository. */
+  byNumber(place: string, n: number): Promise<NumberedItem[]>;
   types(
     place: string,
   ): Promise<(Omit<WorkItemTypeMeta, 'icon'> & { iconUrl: string | null })[]>;

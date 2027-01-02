@@ -17,6 +17,19 @@ export function azureItems(
         scope: scope === 'open' ? 'mine' : scope,
         ...rest,
       }),
+    byNumber: async (place, n) =>
+      Promise.all(
+        (await client.workItemsByNumber(place, n)).map(async (item) => {
+          const states = await client.typeStates(place, item.type);
+          const category = toCategory(
+            states.find((s) => s.name === item.state)?.category,
+          );
+          return {
+            ...item,
+            closed: category === 'done' || category === 'removed',
+          };
+        }),
+      ),
     types: async (place) =>
       (await client.workItemTypes(place)).map((t) => ({
         ...t,

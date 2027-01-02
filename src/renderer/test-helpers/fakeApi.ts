@@ -490,6 +490,7 @@ const defaults: FakeHandlers = {
     proposal: 'base: main\n',
   }),
   'workItems:types': () => [],
+  'workItems:byNumber': () => [],
   'workItems:iterations': () => [],
   'token:check': () => ({ user: null, lines: [], problem: null, ok: true }),
   'connections:list': () => [],

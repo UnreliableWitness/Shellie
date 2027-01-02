@@ -823,8 +823,15 @@ export type WorkItemSummary = {
   tags: string[];
 };
 
+/** An item found by its number, whatever its state. */
+export type NumberedItem = WorkItemSummary & {
+  /** Done or removed; an item that waits to be accepted is not. */
+  closed: boolean;
+};
+
 export type WorkItemSearch = {
-  scope: 'sprint' | 'mine' | 'open';
+  /** `open`: the open issues of a GitHub project's page (its board's, with one); `all`: everything open, the 50 that changed last. */
+  scope: 'sprint' | 'mine' | 'open' | 'all';
   text: string;
   /** Where the search was made, for telemetry: the work item picker, the Sprint page or a GitHub project's Issues page. */
   screen: 'picker' | 'sprint' | 'issues';

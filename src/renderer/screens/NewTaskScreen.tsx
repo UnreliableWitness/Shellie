@@ -109,6 +109,7 @@ export function NewTaskScreen({
     workItem?: WorkItemRef;
     repoId?: string;
     connectionId?: string;
+    search?: string;
     dream?: NewTaskDream;
   };
 }) {
@@ -139,7 +140,8 @@ export function NewTaskScreen({
       (projectId
         ? startRepoFor(repos, connections, projectId, tasks)?.id
         : null) ??
-      candidates[0]?.id ??
+      // Sent to look for an item of the project: not on a repository linked to none, which cannot.
+      (initial.search !== undefined ? '' : candidates[0]?.id) ??
       '',
   );
   const noRepo = repoId === '';
@@ -154,9 +156,13 @@ export function NewTaskScreen({
       : connectionOf(rid);
   // A dream's task needs no work item: it starts as Blank, with its name (one can still be picked).
   const [rawMode, setMode] = useState<Mode>(() =>
-    dream ? 'blank' : connectionOf(repoId) ? 'pick' : 'typed',
+    dream
+      ? 'blank'
+      : connectionOf(repoId) || initial.search !== undefined
+        ? 'pick'
+        : 'typed',
   );
-  const modeChosen = useRef(dream !== null);
+  const modeChosen = useRef(dream !== null || initial.search !== undefined);
   // The person chose the repository in the select: a picked item no longer moves it.
   const repoChosen = useRef(false);
   const lastRepo = useRef(repoId);
@@ -655,6 +661,7 @@ export function NewTaskScreen({
               connectionId={connection.id}
               selectedId={picked?.id ?? null}
               selectedProject={picked?.project ?? null}
+              initialSearch={initial.search}
               onPick={(item, issueRepo, now) => {
                 setPicked(item);
                 setPickedNow(now ?? null);

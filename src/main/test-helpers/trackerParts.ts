@@ -30,6 +30,7 @@ export const TRACKER_PARTS: Record<string, string[]> = {
   items: [
     'list',
     'search',
+    'byNumber',
     'types',
     'icon',
     'typeStates',

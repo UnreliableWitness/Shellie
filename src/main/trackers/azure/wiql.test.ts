@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildWiql } from './wiql';
+import { buildNumberWiql, buildWiql } from './wiql';
 
 describe('buildWiql', () => {
   it('scopes to the sprint and excludes closed states', () => {
@@ -42,5 +42,43 @@ describe('buildWiql id guard', () => {
     });
     expect(q).toContain("[System.Title] CONTAINS '123456789012345678901'");
     expect(q).not.toContain('[System.Id] =');
+  });
+});
+
+describe('buildWiql for everything open', () => {
+  it('asks for no sprint or person, and counts Resolved as open', () => {
+    const q = buildWiql({ scope: 'all', text: 'login', iterationPath: null });
+    expect(q).not.toContain('AssignedTo');
+    expect(q).not.toContain('IterationPath');
+    expect(q).toContain("[System.State] NOT IN ('Closed', 'Removed', 'Done')");
+    expect(q).toContain("[System.Title] CONTAINS 'login'");
+    expect(q).toContain('ORDER BY [System.ChangedDate] DESC');
+  });
+});
+
+describe('buildNumberWiql', () => {
+  it('asks for the one item of the project, whatever its state', () => {
+    expect(buildNumberWiql(412)).toBe(
+      'SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.Id] = 412',
+    );
+  });
+});
+
+describe('buildWiql with the finished states of each type', () => {
+  it('leaves them out for that type only, and quotes them', () => {
+    const q = buildWiql({
+      scope: 'all',
+      text: '',
+      iterationPath: null,
+      closedStates: {
+        Bug: ['Closed', "Won't fix", 'Accepted'],
+        Task: ['Done'],
+      },
+    });
+    expect(q).toContain(
+      "NOT ([System.WorkItemType] = 'Bug' AND [System.State] IN ('Won''t fix', 'Accepted'))",
+    );
+    // Its only finished state is one that no type is asked for.
+    expect(q).not.toContain("= 'Task'");
   });
 });

@@ -550,6 +550,14 @@ export function createConnectionHandlers(d: ConnectionDeps) {
         });
       });
     },
+    'workItems:byNumber': async (connectionId, n) => {
+      const c = connections.get(connectionId);
+      // Azure DevOps refuses a query with a larger number.
+      if (!Number.isInteger(n) || n < 1 || n > 2147483647) return [];
+      return withConnection(connectionId, () =>
+        d.trackers().tracker(connectionId).items.byNumber(c.project, n),
+      );
+    },
     'workItems:sprint': async (connectionId, iterationId, team) => {
       const c = connections.get(connectionId);
       return withConnection(connectionId, async () => {

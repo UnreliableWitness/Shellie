@@ -1,7 +1,11 @@
 import { addRepositoryScreen } from '../addRepository';
 import { Failed, Loading } from './ui/LoadState';
 import { useEffect, useRef, useState } from 'react';
-import type { WorkItemRef, WorkItemSummary } from '../../shared/types';
+import type {
+  NumberedItem,
+  WorkItemRef,
+  WorkItemSummary,
+} from '../../shared/types';
 import { api } from '../api';
 import { repoOfIssue, useGithubRepos } from '../hooks/useGithubRepos';
 import { hasSprints } from '../../shared/trackers';
@@ -9,17 +13,28 @@ import { useStore } from '../store';
 import { StateDot, WorkItemTypeIcon } from './ui';
 
 const DEBOUNCE_MS = 300;
+/** The most a search gives. */
+const MOST = 50;
+
+type Scope = 'sprint' | 'mine' | 'all';
+
+/** The number typed, with or without #; null for any other text. */
+const numberIn = (text: string): number | null =>
+  /^#?\d+$/.test(text) ? Number(text.replace('#', '')) : null;
 
 export function WorkItemPicker({
   connectionId,
   selectedId,
   selectedProject = null,
+  initialSearch,
   onPick,
 }: {
   connectionId: string;
   selectedId: string | null;
   /** A GitHub issue's number is per repository: the picked one's repository. */
   selectedProject?: string | null;
+  /** Opens on everything open, with this text. */
+  initialSearch?: string;
   /** For a GitHub issue, also its repository's id in Shellie. */
   onPick: (
     item: WorkItemRef,
@@ -41,19 +56,26 @@ export function WorkItemPicker({
   const [sprint, setSprint] = useState<string | null | undefined>(
     noSprints ? null : undefined,
   );
-  const [scope, setScope] = useState<'sprint' | 'mine' | 'open'>(
-    noSprints ? 'open' : 'sprint',
+  const [scope, setScope] = useState<Scope>(
+    noSprints || initialSearch !== undefined ? 'all' : 'sprint',
   );
-  const [text, setText] = useState('');
-  const [query, setQuery] = useState('');
+  const [text, setText] = useState(initialSearch ?? '');
+  const [query, setQuery] = useState(text.trim());
+  /** The items with the number in `query`, closed ones too; of an earlier query until its own answer is there. */
+  const [numbered, setNumbered] = useState<{
+    query: string;
+    items: NumberedItem[];
+    failed?: true;
+  } | null>(null);
+  const [numberTry, setNumberTry] = useState(0);
   const [items, setItems] = useState<WorkItemSummary[]>([]);
   const [failed, setFailed] = useState(false);
   const [loading, setLoading] = useState(false);
   const [noSprintHint, setNoSprintHint] = useState(false);
   const seq = useRef(0);
   /** The person picked a scope: the provider no longer sets it. */
-  const scopeChosen = useRef(false);
-  const choose = (next: 'sprint' | 'mine' | 'open') => {
+  const scopeChosen = useRef(initialSearch !== undefined);
+  const choose = (next: Scope) => {
     scopeChosen.current = true;
     setScope(next);
   };
@@ -63,10 +85,10 @@ export function WorkItemPicker({
     if (noSprints) {
       setSprint(null);
       setNoSprintHint(false);
-      if (!scopeChosen.current) setScope('open');
+      if (!scopeChosen.current) setScope('all');
       return;
     }
-    if (!scopeChosen.current) setScope((s) => (s === 'open' ? 'sprint' : s));
+    if (!scopeChosen.current) setScope((s) => (s === 'all' ? 'sprint' : s));
     let live = true;
     setSprint(undefined);
     setNoSprintHint(false);
@@ -76,7 +98,7 @@ export function WorkItemPicker({
         if (!live) return;
         setSprint(it ? it.name : null);
         if (!it) {
-          setScope('mine');
+          setScope((s) => (s === 'sprint' ? 'mine' : s));
           setNoSprintHint(true);
         }
       })
@@ -85,7 +107,7 @@ export function WorkItemPicker({
         // Said in the list with the search's failure (Try again reads both), not as a notice.
         setReason(e.message);
         setSprint(null);
-        setScope('mine');
+        setScope((s) => (s === 'sprint' ? 'mine' : s));
         setNoSprintHint(false);
       });
     return () => {
@@ -125,6 +147,47 @@ export function WorkItemPicker({
       });
   }, [connectionId, scope, query, sprint, searchTry]);
 
+  // A number finds its item whichever scope is on, and says so when it is closed.
+  useEffect(() => {
+    const n = numberIn(query);
+    if (n === null) return;
+    let live = true;
+    api()
+      .invoke('workItems:byNumber', connectionId, n)
+      .then((found) => {
+        if (live) setNumbered({ query, items: found });
+      })
+      .catch(() => {
+        if (live) setNumbered({ query, items: [], failed: true });
+      });
+    return () => {
+      live = false;
+    };
+  }, [connectionId, query, numberTry]);
+
+  const everything = (
+    <button
+      type="button"
+      className="pivot"
+      aria-pressed={scope === 'all'}
+      onClick={() => choose('all')}
+    >
+      {github ? 'Open issues' : 'Everything open'}
+    </button>
+  );
+
+  const answered = numbered?.query === query ? numbered : null;
+  const lookingUp = numberIn(query) !== null && !answered;
+  const byNumber = answered?.items ?? [];
+  const closed = byNumber.filter((w) => w.closed);
+  const first = byNumber.filter((w) => !w.closed);
+  const same = (a: WorkItemSummary, b: WorkItemSummary) =>
+    a.id === b.id && (!github || a.project === b.project);
+  const rows: WorkItemSummary[] = [
+    ...first,
+    ...items.filter((w) => !byNumber.some((n) => same(n, w))),
+  ];
+
   return (
     <div className="picker">
       <div className="picker-bar">
@@ -147,16 +210,7 @@ export function WorkItemPicker({
               Current sprint
             </button>
           )}
-          {github && (
-            <button
-              type="button"
-              className="pivot"
-              aria-pressed={scope === 'open'}
-              onClick={() => choose('open')}
-            >
-              Open issues
-            </button>
-          )}
+          {github && everything}
           <button
             type="button"
             className="pivot"
@@ -165,12 +219,13 @@ export function WorkItemPicker({
           >
             Assigned to me
           </button>
+          {!github && everything}
         </div>
         {sprint && scope === 'sprint' && (
           <span className="small muted">{sprint}</span>
         )}
       </div>
-      {noSprintHint && (
+      {noSprintHint && scope === 'mine' && (
         <div className="small muted">
           No current sprint in this project; showing work assigned to you.
         </div>
@@ -201,10 +256,42 @@ export function WorkItemPicker({
           {sprint !== undefined &&
             !failed &&
             !loading &&
-            items.length === 0 && (
-              <div className="empty">No open work items match.</div>
+            rows.length === 0 &&
+            answered?.failed && (
+              <Failed
+                what={`#${numberIn(query)} could not be looked up.`}
+                onRetry={() => {
+                  setNumbered(null);
+                  setNumberTry((n) => n + 1);
+                }}
+              />
             )}
-          {items.map((w) => {
+          {sprint !== undefined &&
+            !failed &&
+            !loading &&
+            !lookingUp &&
+            !answered?.failed &&
+            rows.length === 0 &&
+            (closed.length === 0 || scope !== 'all') && (
+              <div className="empty">
+                No open {github ? 'issues' : 'work items'} match.{' '}
+                {scope !== 'all' && (
+                  <button
+                    type="button"
+                    className="link"
+                    onClick={() => choose('all')}
+                  >
+                    Search everything open
+                  </button>
+                )}
+              </div>
+            )}
+          {closed.map((w) => (
+            <div key={`closed ${w.project}#${w.id}`} className="empty">
+              {github ? w.project : ''}#{w.id} is closed.
+            </div>
+          ))}
+          {rows.map((w) => {
             const repoId = github ? repoOfIssue(githubRepos, w.project) : null;
             // Known not to be added (the list has loaded): Add repo in place of a pick.
             const notAdded = github && githubRepos !== null && !repoId;
@@ -285,6 +372,11 @@ export function WorkItemPicker({
               </button>
             );
           })}
+          {scope === 'all' && items.length >= MOST && (
+            <div className="empty">
+              These are the 50 that changed last. Type to find others.
+            </div>
+          )}
         </div>
       </div>
     </div>
