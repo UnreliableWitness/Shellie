@@ -1,6 +1,6 @@
 # What was done, in words a customer can read
 
-Status: draft, waits for the owner.
+Status: approved by the owner, 2027-01-02.
 
 ## Why
 
