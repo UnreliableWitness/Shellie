@@ -18,7 +18,8 @@ Some things people look for here are on another page: budgets, limits, prices an
 | --- | --- | --- |
 | Agents on this computer | Found by Shellie | Which agents a task opens, their order and model |
 | **A shell in each new task** | On | Opens a plain terminal too |
-| **PR description model** | Sonnet | The model that drafts a pull request description when the task's own agent cannot be asked. Haiku is cheaper |
+| **PR description model** | Sonnet | The model that drafts a pull request description when the task's own agent cannot be asked, and the text for the invoice. Haiku is cheaper |
+| **Text for the invoice** | On | Finish drafts what the customer reads about the task. When off, you write it or ask for a draft |
 | **When Shellie quits with terminals running** | Ask | Ask, keep them running, or stop them |
 
 ### This computer

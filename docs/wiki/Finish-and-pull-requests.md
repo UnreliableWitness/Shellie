@@ -6,8 +6,9 @@
 2. Read **Safety checks**. Press **Commit…** or **Push** for what is not safe yet.
 3. Look at **AI usage** and set **Time to book**.
 4. If the task has no work item, choose one under **Work item**, or **No work item**. See below.
-5. Under **Clean up**, tick **Create a draft pull request into …** if you want one, and check its description.
-6. Press **Finish and clean up**.
+5. Read the text under **For the invoice**.
+6. Under **Clean up**, tick **Create a draft pull request into …** if you want one, and check its description.
+7. Press **Finish and clean up**.
 
 The pull request opens in your browser. The task moves to **Done**.
 
@@ -38,6 +39,17 @@ Finish asks once what the work was for, because the hours and cost of a task wit
 The item comes first, so the pull request has its title and link. If the tracker refuses, Finish stops before anything is removed. You can then choose **No work item** and go on. See [Tasks](Tasks) for doing this at another moment.
 
 Finish does not ask for a task that belongs to no project, that came from a dream, or that the Implementer works in.
+
+## For the invoice
+
+Each task of a project has one or two sentences that tell the customer what was done, without technical words. Shellie drafts them when Finish opens, from the work item, what you and the agents said, and the changes. It says what was done, not what was only asked for.
+
+- Change the text as you like, or press **Write again** for a new draft. Shellie asks before it replaces your words.
+- Finish does not wait for a draft. When you are faster, the text lands on the finished task, which then says that nobody has read it. Open the task and press **Looks right**, or change it.
+- Empty the field when this task needs no text. Shellie then does not write one by itself.
+- **Language** is for the whole project. It is kept in the project's brain, so colleagues who share the brain have it too. Until someone chooses, it is your computer's language.
+
+The draft's cost counts for the task. To write the texts yourself, turn off **Text for the invoice** in **Settings**, **Coding agents**. Shellie cannot read conversations in Codex and Copilot, so a draft leaves out what was only said there.
 
 ## The pull request
 

@@ -68,6 +68,11 @@ export const SETTINGS_PLACES: Place[] = [
     words: ['pull request'],
   },
   {
+    section: 'user-terminals-invoice',
+    title: 'Text for the invoice',
+    words: ['customer', 'summary', 'Finish'],
+  },
+  {
     section: 'user-terminals-on-quit',
     title: 'When Shellie quits with terminals running',
     words: ['close', 'exit'],

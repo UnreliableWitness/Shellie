@@ -125,7 +125,7 @@ export function InvoiceText({
       </div>
       <div className="muted">What the customer reads about this work.</div>
       <textarea
-        className="field"
+        className="field invoice-text"
         aria-label="Text for the invoice"
         rows={3}
         maxLength={INVOICE_TEXT_MAX}
