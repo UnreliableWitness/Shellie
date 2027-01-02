@@ -303,10 +303,18 @@ import { useTokens } from '../../shared/brainUse';
 import { pickSendTab } from '../prDraft/pickTab';
 import { createTaskWriter } from '../prDraft/taskWriter';
 import { sendAnswer } from '../brain/sendAnswer';
+import { absPath } from '../brain/paths';
 import { PrDrafts } from '../prDraft/PrDrafts';
+import { createInvoiceLanguage } from '../invoice/language';
+import { createInvoiceTexts } from '../invoice/InvoiceTexts';
 import type { TabActivity } from '../attention/TabActivity';
 import { addSource } from '../brain/sources';
-import { type Brain, type BrainJobKind, waysReady } from '../../shared/brain';
+import {
+  type Brain,
+  type BrainJobKind,
+  projectReady,
+  waysReady,
+} from '../../shared/brain';
 import { serialByKey, withTimeout } from '../async';
 import { noDreams, type DreamApi } from '../dreams/dreamHandlers';
 import { createDreamPullHandlers } from '../dreams/sendDream';
@@ -346,6 +354,8 @@ export type Services = {
   onTaskServices?: (services: TaskServices) => void;
   /** The tasks a bot builds in (main); absent: none. */
   builds?: TaskBuilds;
+  /** The computer's language as a tag, such as `nl-BE`; absent: English. */
+  locale?: () => string;
   /** The repositories of a GitHub project with their names on GitHub; main shares its one reader (absent in tests). */
   githubReposOf?: (
     connectionId: string,
@@ -2802,6 +2812,13 @@ export function createHandlers(s: Services): Handlers {
     paused: (id) => leakWatch.isPaused(id),
     worktreeDenyTargets: (p) => launch.worktreeDenyTargets(p),
     sessionFile,
+    buildReport: (taskId) => s.builds?.reportOf(taskId) ?? null,
+    ran: async (taskId, _tool, sessionId) => {
+      await mutateTask(taskId, (t) => {
+        t.draftSessions = [...new Set([...(t.draftSessions ?? []), sessionId])];
+      });
+      await s.usage.settleDrafts(taskId);
+    },
   });
 
   /** Hands a brain's answer to the task's agent tab (sendAnswer): only a tab that waits at an empty prompt is typed into. */
@@ -2833,6 +2850,43 @@ export function createHandlers(s: Services): Handlers {
       question,
       answer,
     );
+
+  const invoiceLanguage = createInvoiceLanguage({
+    brainOf: (task) => {
+      const b = taskBrain(task);
+      return b && projectReady(b) ? b : null;
+    },
+    page: async (brainId, rel) => {
+      const b = brain.store.get(brainId);
+      return b
+        ? fs.readFile(absPath(b.path, rel), 'utf8').catch(() => null)
+        : null;
+    },
+    savePages: (brainId, save) =>
+      brainHandlers['brain:project:save'](brainId, save),
+    connectionOf: (task) =>
+      s.connections.find(taskConnectionId(task, s.repos.list())) ?? null,
+    patchConnection: (id, patch) => s.connections.patch(id, patch),
+    locale: () => s.locale?.() ?? 'en',
+  });
+  /** What a customer reads about each task on an invoice. */
+  const invoice = createInvoiceTexts({
+    task: taskById,
+    save: mutateTask,
+    isAsked: (task) => taskConnectionId(task, s.repos.list()) !== null,
+    material: taskWriter.invoiceMaterial,
+    write: taskWriter.writeInvoice,
+    languageOf: invoiceLanguage.of,
+    setLanguage: invoiceLanguage.set,
+    drafts: () => s.settings.get().invoiceDrafts !== false,
+    notRead: (task) =>
+      (['codex', 'copilot'] as const)
+        .filter((kind) => hasTab(task, kind))
+        .map((kind) => (kind === 'codex' ? 'Codex' : 'Copilot')),
+    changed: (taskId, view) => s.broadcast('invoice:changed', { taskId, view }),
+    event: (name, props, measures) => tel.event(name, props, measures),
+    now: Date.now,
+  });
 
   const prDrafts = new PrDrafts({
     pick: taskWriter.pick,
@@ -3322,6 +3376,10 @@ export function createHandlers(s: Services): Handlers {
     finishResults.delete(task.id);
     reportFinished(task, options, counts);
     await afterFinish(task.id, options);
+    // The task is done whatever comes of its text.
+    await invoice
+      .finished(task.id, options.invoiceText)
+      .catch((e: unknown) => console.warn('[invoice] not kept', e));
   };
 
   /**
@@ -3733,6 +3791,7 @@ export function createHandlers(s: Services): Handlers {
         taskSetup.forget(taskId);
         finishResults.delete(taskId);
         prDrafts.forget(taskId);
+        invoice.forget(taskId);
         // The AI usage stays: it was spent. The review notes have nothing left to point at.
         await reviewStore.remove(taskId).catch(() => undefined);
         await tasksChanged();
@@ -3992,6 +4051,14 @@ export function createHandlers(s: Services): Handlers {
     },
     'brain:sendAnswer': async (taskId, question, answer) =>
       sendBrainAnswer(taskId, question, answer),
+    'invoice:get': (taskId) => invoice.get(taskId),
+    'invoice:open': (taskId) => invoice.open(taskId),
+    'invoice:write': (taskId, replace) => invoice.write(taskId, replace),
+    'invoice:type': (taskId, text) => invoice.type(taskId, text),
+    'invoice:read': (taskId) => invoice.read(taskId),
+    'invoice:none': (taskId) => invoice.none(taskId),
+    'invoice:language': (taskId, language) =>
+      invoice.language(taskId, language),
     'prDrafts:get': async (taskId) => prDrafts.get(taskId),
     'prDrafts:write': (taskId, workspaceId) =>
       prDrafts.write(taskId, workspaceId),
@@ -4128,6 +4195,7 @@ export function createHandlers(s: Services): Handlers {
       if (bot !== null) throw new Error(bot);
       // Its agent stands in the folder that Finish removes.
       await taskItem.stopDraft(taskId);
+      await invoice.gathered(taskId);
       if (options.workspaces)
         return finishWorkspaces(taskId, options, options.workspaces);
       return withClaim(taskId, ['ready'], 'finish', async () => {

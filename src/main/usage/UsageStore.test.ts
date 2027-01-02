@@ -310,6 +310,62 @@ describe('UsageStore', () => {
   });
 });
 
+describe('what Shellie drafted for a task', () => {
+  const store = async () => {
+    const s = new UsageStore(
+      dir(),
+      () => priceBook.rates(),
+      (taskId) => (taskId === 't1' ? ['d1', 'd2'] : []),
+    );
+    await s.load();
+    return s;
+  };
+
+  it('is own work when all the rest of the task is, and follows when that changes', async () => {
+    const s = await store();
+    await s.addMany([
+      ev({ id: 'a', sessionId: 's1' }),
+      ev({ id: 'b', sessionId: 's2' }),
+      ev({ id: 'c', sessionId: 'd1' }),
+    ]);
+    await s.setBillable('t1', 's1', false);
+    expect(s.isBillable('t1', 'd1')).toBe(true);
+    await s.setBillable('t1', 's2', false);
+    expect(s.isBillable('t1', 'd1')).toBe(false);
+    expect(s.isBillable('t1', 'd2')).toBe(false);
+    await s.setBillable('t1', 's2', true);
+    expect(s.isBillable('t1', 'd1')).toBe(true);
+  });
+
+  it('is asked again when a draft ran after the marks were made', async () => {
+    const s = await store();
+    await s.addMany([ev({ id: 'a', sessionId: 's1', taskId: 't2' })]);
+    await s.addMany([ev({ id: 'b', sessionId: 's1' })]);
+    await s.setBillable('t1', 's1', false);
+    await s.setBillable('t1', 'd1', true);
+    expect(s.isBillable('t1', 'd1')).toBe(true);
+    await s.settleDrafts('t1');
+    expect(s.isBillable('t1', 'd1')).toBe(false);
+  });
+
+  it('is own work beside marked work that this store does not hold (OpenCode)', async () => {
+    const s = await store();
+    await s.setBillable('t1', 'opencode-1', false);
+    await s.addMany([ev({ id: 'c', sessionId: 'd1' })]);
+    await s.settleDrafts('t1');
+    expect(s.isBillable('t1', 'd1')).toBe(false);
+    await s.setBillable('t1', 'opencode-1', true);
+    expect(s.isBillable('t1', 'd1')).toBe(true);
+  });
+
+  it('is billable in a task without other use', async () => {
+    const s = await store();
+    await s.addMany([ev({ id: 'c', sessionId: 'd1' })]);
+    await s.settleDrafts('t1');
+    expect(s.isBillable('t1', 'd1')).toBe(true);
+  });
+});
+
 describe('summarize views', () => {
   it('reports lastAt per session and recent billable priced points in the last 6 hours', async () => {
     const s = new UsageStore(dir(), () => OFFICIAL_RATES);

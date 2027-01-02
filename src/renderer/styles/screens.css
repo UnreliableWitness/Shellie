@@ -2296,3 +2296,41 @@
 .finish-item-hint {
   align-self: center;
 }
+
+/* What a customer reads about a task: at Finish and on the finished task. */
+.done-invoice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 32px 0;
+}
+.done-invoice h2 {
+  font-size: 16px;
+  font-weight: 600;
+}
+textarea.field.invoice-text {
+  height: auto;
+  min-height: 72px;
+  padding: 8px 12px;
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+}
+.invoice-head,
+.invoice-foot,
+.invoice-language,
+.invoice-sure {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.invoice-head {
+  justify-content: space-between;
+}
+.invoice-language .field {
+  width: auto;
+}
+.invoice-foot > [role='status'] {
+  flex: 1 1 240px;
+}

@@ -1,14 +1,22 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { errorMessage } from '../../shared/errors';
 import type { Task } from '../../shared/types';
-import { HOME_ID, workspaceById } from '../../shared/workspaces';
+import {
+  activeWorkspaces,
+  HOME_ID,
+  workspaceById,
+} from '../../shared/workspaces';
 import { claudeResult, programMissing } from '../agents/run';
 import type { AttentionHub } from '../attention/AttentionHub';
 import type { TabActivity } from '../attention/TabActivity';
-import { opencodeResultWithSession } from '../brain/opencodeResult';
+import {
+  opencodeResultWithSession,
+  opencodeSession,
+} from '../brain/opencodeResult';
 import type { OpenCodeAsk } from '../budget/openCodeRemote';
 import { folderPaths } from '../paths';
 import type { Command, Platform } from '../platform/Platform';
@@ -38,6 +46,11 @@ import { telemetryEnv } from '../usage/telemetryEnv';
 import { denyRulesIn } from '../agents/claudeUnattended';
 import { withSettingsFile } from '../brain/jobs';
 import { askTab } from './askTab';
+import {
+  invoicePrompt,
+  readInvoiceText,
+  type InvoiceMaterial,
+} from '../invoice/prompt';
 import { itemPrompt, readItemDraft } from './itemDraft';
 import { pickTab, tabVerdict, type TabCandidate } from './pickTab';
 import type { HeadlessResult, PickResult } from './PrDrafts';
@@ -78,6 +91,14 @@ type TaskWriterDeps = {
   worktreeDenyTargets: (worktreePath: string) => Promise<string[]>;
   /** Where Claude Code saved a session's transcript. */
   sessionFile: (sessionId: string) => string | null;
+  /** What the Implementer last said it did in the task; null where it did not work. */
+  buildReport: (taskId: string) => string | null;
+  /** A run without a tab used AI for the task in this session. */
+  ran: (
+    taskId: string,
+    tool: 'claude-code' | 'opencode',
+    sessionId: string,
+  ) => Promise<void>;
 };
 
 type AgentTab = TabCandidate & {
@@ -88,6 +109,20 @@ type AgentTab = TabCandidate & {
 
 /** Who writes a task's pull request text: its own agent tab when one can be asked (`pick`), else a run without one (`headless`). */
 export function createTaskWriter(d: TaskWriterDeps) {
+  /** Notes whose the run was. A note that cannot be kept takes no text away. */
+  const noted = async (
+    taskId: string,
+    tool: 'claude-code' | 'opencode',
+    sessionId: string | null,
+  ) => {
+    if (!sessionId) return;
+    try {
+      await d.ran(taskId, tool, sessionId);
+    } catch (e) {
+      console.warn('[draft] run not noted', e);
+    }
+  };
+
   /**
    * One run without a tab that reads and answers, whose cost is the task's: Claude Code in print mode, else OpenCode
    * when Claude Code is not there. `deny`: the files in `cwd` it may not read.
@@ -97,12 +132,15 @@ export function createTaskWriter(d: TaskWriterDeps) {
     cwd,
     prompt,
     deny,
+    reads = true,
     signal,
   }: {
     taskId: string;
     cwd: string;
     prompt: string;
     deny: string[];
+    /** False: it gets no tools, as all it needs is in `prompt`. */
+    reads?: boolean;
     signal: AbortSignal;
   }): Promise<HeadlessResult> => {
     const reasonOf = (error: string) =>
@@ -111,17 +149,27 @@ export function createTaskWriter(d: TaskWriterDeps) {
       return { error: 'Skipped', reason: 'skipped', agent: null };
     // Claude Code unless detection already said it is missing; a run that finds no claude goes on to OpenCode.
     if (d.claudeFound() !== false) {
+      // Noted before it starts: what a run that fails or is stopped used is the task's too.
+      const sessionId = randomUUID();
+      await noted(taskId, 'claude-code', sessionId);
       try {
         const out = await withSettingsFile(
           {
             permissions: {
-              deny: [...denyRulesFor(deny), ...(await denyRulesIn(cwd))],
+              // A rule and not an empty `--tools`, which a Windows shell may drop.
+              deny: [
+                ...(reads ? [] : ['Read', 'Grep', 'Glob']),
+                ...denyRulesFor(deny),
+                ...(await denyRulesIn(cwd)),
+              ],
             },
           },
           (settings) =>
             d.runAgent(
               d.platform.claudeCommand(null, [
                 ...prSummaryFlags(d.settings.get().prSummaryModel ?? 'sonnet'),
+                '--session-id',
+                sessionId,
                 '--settings',
                 settings,
               ]),
@@ -173,10 +221,12 @@ export function createTaskWriter(d: TaskWriterDeps) {
           input: prompt,
           timeoutMs: PR_SUMMARY_TIMEOUT_MS,
           signal,
-          env: prOpencodeEnv(cwd, {}, deny, person),
+          env: prOpencodeEnv(cwd, {}, deny, person, reads),
           ownGroup: true,
         },
       );
+      // First: a run that stopped with an error used tokens too.
+      await noted(taskId, 'opencode', opencodeSession(out));
       return { text: opencodeResultWithSession(out).result, agent: 'opencode' };
     } catch (e) {
       if (programMissing(e))
@@ -292,6 +342,87 @@ export function createTaskWriter(d: TaskWriterDeps) {
       );
     } finally {
       if (empty) await fs.rm(empty, { recursive: true, force: true });
+    }
+  };
+
+  /**
+   * What the text for the task's invoice is written from, and `basis`, which changes when more was said or done. Null
+   * when nothing was. Gathered before the run, so the run needs no folder of the task.
+   */
+  const invoiceMaterial = async (
+    taskId: string,
+  ): Promise<{ material: InvoiceMaterial; basis: string } | null> => {
+    const task = d.taskById(taskId);
+    const isBuild = task.botBuild !== undefined;
+    const [changes, brief, turns] = await Promise.all([
+      Promise.all(
+        activeWorkspaces(task).map(async (w) => {
+          const now = existsSync(w.worktreePath)
+            ? await d.git.branchChanges(w.worktreePath, w).catch(() => null)
+            : null;
+          const kept = w.summary?.commits.map((c) => c.subject).join('\n');
+          return {
+            repo: d.repos.repoName(w.repoId),
+            ...(now ?? { log: kept ?? '', stat: '', diff: '' }),
+          };
+        }),
+      ),
+      fs.readFile(d.taskFile(task), 'utf8').catch(() => null),
+      // Some of a build's sessions read the log of a live app, which must not reach a customer.
+      isBuild ? [] : d.taskTurns(task),
+    ]);
+    const done = changes.filter((c) => c.log.trim() || c.diff.trim());
+    const report = isBuild ? d.buildReport(taskId) : null;
+    if (!turns.length && !done.length && !report) return null;
+    return {
+      material: {
+        heading: prHeading(task),
+        brief,
+        turns,
+        changes: done,
+        report,
+      },
+      basis: createHash('sha256')
+        .update(
+          JSON.stringify([
+            done.map((c) => [c.repo, c.log]),
+            turns.map((t) => t.text),
+            report,
+          ]),
+        )
+        .digest('hex')
+        .slice(0, 16),
+    };
+  };
+
+  /** The text for the invoice, by a run in an empty folder: Finish may remove the task's own meanwhile. */
+  const writeInvoice = async (
+    taskId: string,
+    material: InvoiceMaterial,
+    language: string,
+    signal: AbortSignal,
+  ): Promise<
+    { text: string; agent: 'claude' | 'opencode' } | { error: string }
+  > => {
+    const matcher = d.diffMatcher(d.taskById(taskId));
+    const masked = (text: string) => matcher.mask(text, '', true).text;
+    const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'shellie-draft-'));
+    try {
+      const out = await unattended({
+        taskId,
+        cwd,
+        prompt: masked(invoicePrompt(material, language)),
+        deny: [],
+        reads: false,
+        signal,
+      });
+      if ('error' in out) return { error: out.error };
+      const text = readInvoiceText(masked(out.text));
+      return text === null
+        ? { error: 'The agent gave no text' }
+        : { text, agent: out.agent };
+    } finally {
+      await fs.rm(cwd, { recursive: true, force: true });
     }
   };
 
@@ -451,5 +582,12 @@ export function createTaskWriter(d: TaskWriterDeps) {
     };
   };
 
-  return { headless, draftItem, agentTabs, pick };
+  return {
+    headless,
+    draftItem,
+    invoiceMaterial,
+    writeInvoice,
+    agentTabs,
+    pick,
+  };
 }

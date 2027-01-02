@@ -23,7 +23,7 @@ export function TaskScreen() {
         </div>
       </div>
     );
-  if (task.status === 'done') return <DoneTaskPage task={task} />;
+  if (task.status === 'done') return <DoneTaskPage key={task.id} task={task} />;
   if (task.status === 'setting-up' || task.status === 'setup-failed')
     return (
       <div className="page">

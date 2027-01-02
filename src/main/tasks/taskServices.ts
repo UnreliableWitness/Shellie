@@ -74,6 +74,8 @@ export type TaskServices = {
 export type TaskBuilds = {
   /** Why a person cannot finish the task now, as the bot works on it or may do so; null when they can. */
   whyNotFinish: (taskId: string) => string | null;
+  /** What the bot last said it did in the task, or why it stopped; null when it did not work there. */
+  reportOf: (taskId: string) => string | null;
   /** Why the project's connection cannot be removed now, as a build needs it; null when it can. */
   whyNotDisconnect: (project: string) => Promise<string | null>;
   /**

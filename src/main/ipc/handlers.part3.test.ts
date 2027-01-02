@@ -358,6 +358,7 @@ describe('handlers: a connection a build needs', () => {
     const { h, server, added } = await harness(undefined, {
       builds: {
         whyNotFinish: () => null,
+        reportOf: () => null,
         whyNotDisconnect: async () => why,
         discarding: async () => () => undefined,
       },

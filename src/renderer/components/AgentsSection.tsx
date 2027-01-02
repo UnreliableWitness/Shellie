@@ -12,6 +12,7 @@ export function AgentsSection() {
   const [prModel, setPrModel] = useState<PrSummaryModel | null>(null);
   const [onQuit, setOnQuit] = useState<TerminalsOnQuit | null>(null);
   const [shell, setShell] = useState<boolean | null>(null);
+  const [invoice, setInvoice] = useState<boolean | null>(null);
 
   useEffect(() => {
     void tryInvoke(() => api().invoke('settings:get'), notify).then((s) => {
@@ -19,6 +20,7 @@ export function AgentsSection() {
       setPrModel(s.prSummaryModel ?? 'sonnet');
       setOnQuit(s.terminalsOnQuit);
       setShell(s.defaultTerminals.shell);
+      setInvoice(s.invoiceDrafts !== false);
     });
   }, [notify]);
 
@@ -33,6 +35,10 @@ export function AgentsSection() {
   const chooseOnQuit = (choice: TerminalsOnQuit) => {
     setOnQuit(choice);
     void save({ terminalsOnQuit: choice });
+  };
+  const chooseInvoice = (on: boolean) => {
+    setInvoice(on);
+    void save({ invoiceDrafts: on });
   };
   const chooseShell = (on: boolean) => {
     setShell(on);
@@ -85,7 +91,7 @@ export function AgentsSection() {
         id="user-terminals-pr-model"
         category="Coding agents"
         title="PR description model"
-        description="When Finish cannot ask the task's own agent tab for the pull request description, Claude Code writes it in the background with this model. Haiku costs about a third of Sonnet. OpenCode uses its own default model."
+        description="When Finish cannot ask the task's own agent tab for the pull request description, Claude Code writes it in the background with this model. It also writes the text for the invoice. Haiku costs about a third of Sonnet. OpenCode uses its own default model."
         keywords={['pull request', 'description', 'Sonnet', 'Haiku', 'Finish']}
         modified={prModel !== null && prModel !== 'sonnet'}
         onReset={() => choosePrModel('sonnet')}
@@ -100,6 +106,25 @@ export function AgentsSection() {
           <option value="sonnet">Sonnet</option>
           <option value="haiku">Haiku (cheaper)</option>
         </select>
+      </SettingRow>
+      <SettingRow
+        id="user-terminals-invoice"
+        category="Coding agents"
+        title="Text for the invoice"
+        description="Finish drafts one or two sentences that tell the customer what was done. It is one short run per task, and its cost counts for the task. When this is off, you write the text yourself or ask for a draft."
+        keywords={['invoice', 'customer', 'summary', 'Finish', 'draft']}
+        modified={invoice === false}
+        onReset={() => chooseInvoice(true)}
+      >
+        <label className="checkbox">
+          <input
+            type="checkbox"
+            checked={invoice ?? true}
+            disabled={invoice === null}
+            onChange={(e) => chooseInvoice(e.target.checked)}
+          />
+          Draft it when Finish opens
+        </label>
       </SettingRow>
       <SettingRow
         id="user-terminals-on-quit"

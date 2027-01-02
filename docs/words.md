@@ -36,6 +36,7 @@ The story these words serve is at the top of `CLAUDE.md`.
 | person hours | A person's own time on a task. | active time (on new screens) |
 | agent hours | The time agents worked on a task; each agent's own hours added together. | agent time (on new screens) |
 | billable | Counts for the customer. | invoiced |
+| text for the invoice | What the customer reads about a task. | invoice line, customer summary |
 
 ## Rules
 

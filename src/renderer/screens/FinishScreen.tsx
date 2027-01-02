@@ -38,6 +38,8 @@ import {
   FinishItemHint,
   useFinishItem,
 } from '../components/FinishItem';
+import { InvoiceText } from '../components/InvoiceText';
+import { useInvoiceText } from '../hooks/useInvoiceText';
 import { PageHeader } from '../components/ui';
 import { finishWaitsWords } from '../components/bots/buildWords';
 import { openBotView, useTaskBuild } from '../components/bots/useBuild';
@@ -294,6 +296,7 @@ function NoRepoFinishScreen({ taskId }: { taskId: string }) {
   const [captureTaskMd, setCaptureTaskMd] = useState(false);
   const ways = useLearnWays(brain);
   const item = useFinishItem(task);
+  const invoice = useInvoiceText(taskId, true);
   const [busy, setBusy] = useState(false);
   useEscape(back);
   if (!task) return null;
@@ -311,6 +314,7 @@ function NoRepoFinishScreen({ taskId }: { taskId: string }) {
         deleteBranch: false,
         ...(brain && captureTaskMd ? { captureTaskMd: true } : {}),
         ...ways.answer,
+        ...invoice.forFinish(),
       });
       return true;
     }, notify);
@@ -326,6 +330,7 @@ function NoRepoFinishScreen({ taskId }: { taskId: string }) {
           <span className="small">No repo</span>
         </TaskHeading>
         <FinishItem item={item} busy={busy} />
+        <InvoiceText invoice={invoice} busy={busy} />
         <div className="finish-section">
           <h2>Clean up</h2>
           <CloseTerminalsOption
@@ -389,6 +394,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
   const [captureTaskMd, setCaptureTaskMd] = useState(false);
   const ways = useLearnWays(brain);
   const item = useFinishItem(task);
+  const invoice = useInvoiceText(taskId, true);
   const [busy, setBusy] = useState(false);
   const [checksFailed, setChecksFailed] = useState<string | null>(null);
   const [pr, setPr] = useState<{
@@ -718,6 +724,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
           ...options,
           ...(brain && captureTaskMd ? { captureTaskMd: true } : {}),
           ...ways.answer,
+          ...invoice.forFinish(),
           ...(Object.keys(prSummaries).length > 0 ? { prSummaries } : {}),
           ...(!withoutTime && time && bookValue !== null
             ? { bookedSeconds: bookValue }
@@ -1160,6 +1167,7 @@ function RepoFinishScreen({ taskId }: { taskId: string }) {
         )}
 
         <FinishItem item={item} busy={busy} />
+        <InvoiceText invoice={invoice} busy={busy} />
 
         <div className="finish-section">
           <h2>Clean up</h2>

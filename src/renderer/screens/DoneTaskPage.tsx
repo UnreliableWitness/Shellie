@@ -11,6 +11,8 @@ import {
 } from '../../shared/workspaces';
 import { onTracker } from '../../shared/trackers';
 import { api, tryInvoke } from '../api';
+import { InvoiceText } from '../components/InvoiceText';
+import { useInvoiceText } from '../hooks/useInvoiceText';
 import { StartAgentMenu } from '../components/StartAgentMenu';
 import { TaughtLine } from '../components/TaughtLine';
 import { TaskTypeIcon } from '../components/TaskTypeIcon';
@@ -291,6 +293,7 @@ export function DoneTaskPage({ task }: { task: TaskView }) {
   const { time } = useTaskTime(task.id);
   const booking = time?.booking ?? null;
   const itemAction = useItemAction(task);
+  const invoice = useInvoiceText(task.id, false);
   const wi = task.workItem;
   const live = useLiveWorkItem(
     connectionId,
@@ -426,6 +429,7 @@ export function DoneTaskPage({ task }: { task: TaskView }) {
               : 'Not booked'}
           </Fact>
         </dl>
+        <InvoiceText invoice={invoice} finished />
         <TaughtLine taskId={task.id} />
         <PendingCleanupStatus task={task} />
         {multi ? (

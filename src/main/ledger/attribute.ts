@@ -27,6 +27,8 @@ type TaskCtx = {
   sessions: string[];
   /** Those a bot worked in: they count for the task wherever their agent stood. */
   botSessions: string[];
+  /** Those in which Shellie drafted something for it, often in a folder of their own. */
+  draftSessions: string[];
   worktrees: { path: string; repo: string }[];
   /** Open periods as epoch ms; an open end is Infinity. */
   periods: [number, number][];
@@ -195,10 +197,12 @@ export function attributionContext(
         ...new Set([
           ...tabSessionIds(t),
           ...(t.botSessions ?? []),
+          ...(t.draftSessions ?? []),
           ...usageSessions(t.id),
         ]),
       ],
       botSessions: t.botSessions ?? [],
+      draftSessions: t.draftSessions ?? [],
       worktrees: taskWorkspaces(t).map((w) => ({
         path: w.worktreePath,
         repo: repoById.get(w.repoId)?.name ?? '',
@@ -225,7 +229,9 @@ export function attributionContext(
   const bySession = new Map<string, TaskCtx>();
   for (const t of taskCtx) for (const s of t.sessions) bySession.set(s, t);
   const byBotSession = new Map(
-    taskCtx.flatMap((t) => t.botSessions.map((s) => [s, t] as const)),
+    taskCtx.flatMap((t) =>
+      [...t.botSessions, ...t.draftSessions].map((s) => [s, t] as const),
+    ),
   );
   const dreamsDirs = dreamsDir === '' ? [] : bothPaths(dreamsDir);
   const botsDirs = bots ? bothPaths(bots.dir) : [];
@@ -337,7 +343,7 @@ function forTask(
 
 /**
  * The task a record belongs to, and the repo it names: by task id, a Claude session of its tabs or usage, an OpenCode
- * session of a bot (a helper's by the session that started it), or the folder OpenCode or Codex ran in within an open
+ * session of a bot or of a draft (a helper's by the session that started it), or the folder OpenCode or Codex ran in within an open
  * period.
  */
 export function taskOf(

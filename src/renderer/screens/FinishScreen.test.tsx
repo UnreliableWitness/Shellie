@@ -2541,6 +2541,38 @@ describe('the work item of a task without one', () => {
     expect(screen.getByText('Fill in the work item first.')).toBeVisible();
   });
 
+  it.each([{}, { repoId: null, branch: '', baseRef: '' }])(
+    'gives Finish the text for the invoice, and does not wait for a draft (%j)',
+    async (over) => {
+      const { calls } = open({
+        task: over,
+        api: {
+          'invoice:open': () => ({
+            asked: true,
+            text: 'It works.',
+            state: 'drafted',
+            read: false,
+            why: null,
+            language: 'English',
+            notRead: [],
+          }),
+        },
+      });
+      expect(
+        await screen.findByRole('textbox', { name: 'Text for the invoice' }),
+      ).toHaveValue('It works.');
+      await choose('No work item');
+      const button = await foot();
+      await waitFor(() => expect(button).toBeEnabled());
+      await userEvent.click(button);
+      await waitFor(() =>
+        expect(
+          calls.find((c) => c.channel === 'tasks:finish')?.args[1],
+        ).toMatchObject({ invoiceText: 'It works.' }),
+      );
+    },
+  );
+
   it('asks a task without a repository too', async () => {
     const { order } = open({ task: { repoId: null } });
     const button = await foot();

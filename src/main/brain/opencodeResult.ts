@@ -44,3 +44,16 @@ export function opencodeResultWithSession(stdout: string): {
   if (!texts.length) throw new Error('OpenCode gave no result');
   return { result: texts.join('\n'), sessionId };
 }
+
+/** The session of a run from what it printed, also when it stopped with an error; null when it says none. */
+export function opencodeSession(stdout: string): string | null {
+  for (const raw of stdout.split('\n')) {
+    try {
+      const id = (JSON.parse(raw) as { sessionID?: unknown } | null)?.sessionID;
+      if (typeof id === 'string') return id;
+    } catch {
+      // Not an event.
+    }
+  }
+  return null;
+}

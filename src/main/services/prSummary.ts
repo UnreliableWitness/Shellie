@@ -131,6 +131,8 @@ export function prOpencodeEnv(
   base: Record<string, string> = {},
   denyRead: readonly string[] = [],
   person?: PersonRules,
+  /** False: it gets no tools at all. */
+  reads = true,
 ): Record<string, string> {
   return {
     ...unattendedEnv(folder, base),
@@ -151,6 +153,13 @@ export function prOpencodeEnv(
                 },
               }
             : {}),
+          ...(!reads && {
+            read: 'deny',
+            glob: 'deny',
+            grep: 'deny',
+            list: 'deny',
+            skill: 'deny',
+          }),
         },
         person,
       ),
