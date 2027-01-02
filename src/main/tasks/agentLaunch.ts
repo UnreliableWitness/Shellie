@@ -37,6 +37,7 @@ import type { discoverSecrets } from '../secrets/discover';
 import type { RunHub } from '../secrets/RunHub';
 import { colorFgBg } from '../services/claudeTheme';
 import { packageRules } from '../services/packageFiles';
+import { codexCommandSays } from '../../shared/codexAccess';
 import type { CodexTask } from '../services/codexProfile';
 import type { GitClient } from '../services/GitClient';
 import type { RepoRegistry } from '../services/RepoRegistry';
@@ -172,12 +173,6 @@ function requireRules(
       `${agent} was not started: a repository joined the task just now`,
     );
 }
-
-/** Codex options that name what it may do. They go over the permissions in the task's file. */
-const NAMES_LEVEL =
-  /(^|\s)(-s|--sandbox|--yolo|--full-auto|--dangerously-bypass-approvals-and-sandbox)([\s=]|$)|sandbox_mode|default_permissions/;
-/** One that changes the normal level without naming it. The permissions in the file would go over this one. */
-const CHANGES_LEVEL = /sandbox_workspace_write/;
 
 export type AgentLaunchDeps = {
   platform: Pick<
@@ -570,29 +565,29 @@ export function createAgentLaunch(deps: AgentLaunchDeps) {
           : prepared.codexSession
             ? ['resume', prepared.codexSession]
             : [];
-      // A level on the command line goes over a file. Codex would keep that one, or be given more than was chosen.
-      const namesLevel = NAMES_LEVEL.test(own ?? '');
-      const briefOnly = !namesLevel && CHANGES_LEVEL.test(own ?? '');
-      const ownLevel = namesLevel || briefOnly;
+      const says = codexCommandSays(own);
       // One profile at a time: a person who names their own keeps it, and gets no briefing.
-      const name = /(^|\s)(-p|--profile)([\s=]|$)/.test(own ?? '')
+      const name =
+        says === 'profile'
+          ? null
+          : (deps.codexProfile?.(task.id, {
+              ...codexTask(task, prepared),
+              // Otherwise the permissions stay in the file, also when another level is chosen: Codex keeps their name
+              // with each conversation, and /resume fails on one whose permissions are gone.
+              ...(says === 'change' ? { briefOnly: true } : {}),
+              ...(task.codexAccess === 'network' ? { network: true } : {}),
+            }) ?? null);
+      // The person's own command goes first: Codex would keep that level, or be given more than was chosen.
+      const level = says
         ? null
-        : (deps.codexProfile?.(task.id, {
-            ...codexTask(task, prepared),
-            // Otherwise the permissions stay in the file, also when the command names a level: Codex keeps their
-            // name with each conversation, and /resume fails on one whose permissions are gone.
-            ...(briefOnly ? { briefOnly } : {}),
-          }) ?? null);
+        : task.codexAccess === 'full'
+          ? ':danger-full-access'
+          : name;
       return platform.codexCommand(own, [
         ...session,
         ...(session.length > 0 ? [] : modelFlag('-m', def, own)),
-        ...(name
-          ? [
-              '--profile',
-              name,
-              ...(ownLevel ? [] : ['-c', `default_permissions=${name}`]),
-            ]
-          : []),
+        ...(name ? ['--profile', name] : []),
+        ...(level ? ['-c', `default_permissions=${level}`] : []),
       ]);
     },
   };

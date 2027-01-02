@@ -1,3 +1,4 @@
+import { CODEX_ACCESS } from './codexAccess';
 import {
   type AgentModels,
   AgentModelsSchema,
@@ -272,6 +273,8 @@ export const TaskSchema = z.object({
   environmentUntil: z.string().nullable().default(null),
   /** The environment the task was on when it finished (Finish then puts it back on Development); absent before. */
   finishedEnvironment: EnvironmentSchema.optional(),
+  /** What Codex may do in this task; absent is normal. Finish puts it back. */
+  codexAccess: z.enum(CODEX_ACCESS).optional().catch(undefined),
   /** Worktrees a finished task still has to remove; retried in the background (#115). */
   pendingCleanup: z.array(PendingCleanupSchema).default([]),
   /**
