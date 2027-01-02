@@ -1,13 +1,13 @@
-import { create } from 'zustand';
-import type { BotWork } from '../shared/buildView';
-import type { BotOnItem } from '../shared/botStart';
-import type { LineStage } from '../shared/line';
-import type { AttentionSnapshot } from '../shared/attention';
-import type { SourceType } from '../shared/brain';
-import type { NewReviewComment, ReviewScope } from '../shared/review';
-import type { ReadingBrain } from '../shared/reading';
-import { GIT_MISSING_START } from '../shared/setup';
-import type { AppSettings } from '../shared/usage';
+import { create } from "zustand";
+import type { BotWork } from "../shared/buildView";
+import type { BotOnItem } from "../shared/botStart";
+import type { LineStage } from "../shared/line";
+import type { AttentionSnapshot } from "../shared/attention";
+import type { SourceType } from "../shared/brain";
+import type { NewReviewComment, ReviewScope } from "../shared/review";
+import type { ReadingBrain } from "../shared/reading";
+import { GIT_MISSING_START } from "../shared/setup";
+import type { AppSettings } from "../shared/usage";
 import type {
   Connection,
   Notice,
@@ -15,43 +15,43 @@ import type {
   Sprint,
   TaskView,
   WorkItemRef,
-} from '../shared/types';
-import type { TrackerProvider } from '../shared/trackers';
-import { TEXT_MAX } from '../shared/telemetry';
-import { taskConnectionId } from '../shared/workspaces';
-import { api, onSettingsSaved } from './api';
-import { firstScreen, unfinishedSetUp } from './onboardingState';
-import type { ReadingNudge } from './readingFeed';
+} from "../shared/types";
+import type { TrackerProvider } from "../shared/trackers";
+import { TEXT_MAX } from "../shared/telemetry";
+import { taskConnectionId } from "../shared/workspaces";
+import { api, onSettingsSaved } from "./api";
+import { firstScreen, unfinishedSetUp } from "./onboardingState";
+import type { ReadingNudge } from "./readingFeed";
 import {
   restoreDraft,
   saveDraft,
   type ComposerDraft,
-} from './components/brain/composer/draftStorage';
-import type { RepoFold } from './review/repoGroups';
-import type { SourceId } from './components/brain/sources/sourcesModel';
+} from "./components/brain/composer/draftStorage";
+import type { RepoFold } from "./review/repoGroups";
+import type { SourceId } from "./components/brain/sources/sourcesModel";
 import {
   askSlice,
   askThreadsToSave,
   ownerTask,
   type AskSlice,
-} from './store/askSlice';
-import { track, trackScreen } from './telemetry';
+} from "./store/askSlice";
+import { track, trackScreen } from "./telemetry";
 import {
   clampNavWidth,
   readNavWidth,
   readPrefs,
   writeNavWidth,
   writePref,
-} from './uiPrefs';
+} from "./uiPrefs";
 
-export const USAGE_TAB = 'usage';
-export const DOCS_TAB = 'docs';
-export const CHANGES_TAB = 'changes';
-export const BRAIN_TAB = 'brain';
+export const USAGE_TAB = "usage";
+export const DOCS_TAB = "docs";
+export const CHANGES_TAB = "changes";
+export const BRAIN_TAB = "brain";
 /** What the Implementer does in the task: only in the row of a task a bot works in. */
-export const BOT_TAB = 'bot';
+export const BOT_TAB = "bot";
 /** Tab ids of HTML files opened in a tab start with this. */
-const VIEW_PREFIX = 'view:';
+const VIEW_PREFIX = "view:";
 /** Tabs that are not a terminal: always valid. */
 const FIXED_TABS = new Set([
   USAGE_TAB,
@@ -101,7 +101,7 @@ export type ReviewView = {
   repoFolds: Record<string, RepoFold>;
 };
 export const DEFAULT_REVIEW_VIEW: ReviewView = {
-  scope: { kind: 'all' },
+  scope: { kind: "all" },
   selected: null,
   draft: null,
   collapsed: [],
@@ -110,58 +110,58 @@ export const DEFAULT_REVIEW_VIEW: ReviewView = {
 };
 
 /** A question of the bot form that Change on the cockpit opens it on. */
-export type BotQuestion = 'starts' | 'reads' | 'writes';
+export type BotQuestion = "starts" | "reads" | "writes";
 
 /** Every screen is a full page next to the nav; `task` shows the selected task. */
 export type Screen =
   /** My work: what needs the person and their tasks, across every project. The code calls it Home, its name until 2026-12-29. */
-  | { kind: 'home' }
+  | { kind: "home" }
   /** First run: the setup steps. */
-  | { kind: 'get-started' }
+  | { kind: "get-started" }
   /** The Agents step of Get started as a page; Settings has the same list. */
-  | { kind: 'agents' }
+  | { kind: "agents" }
   /**
    * The first step as a page: what this computer has and is missing (from Get started or Home's setup line).
    * `job`: from a failed brain job's fix, or the line before a job; Continue goes back there, as Back does.
    */
-  | { kind: 'computer'; from: 'get-started' | 'home' | 'job' }
+  | { kind: "computer"; from: "get-started" | "home" | "job" }
   /**
    * Making a brain: the first start's step, or on its own (`from: 'settings'`). `way: 'join'` opens it on joining,
    * `connectionId` on that project.
    */
   | {
-      kind: 'brain-new';
-      from: 'get-started' | 'settings';
-      way?: 'join';
+      kind: "brain-new";
+      from: "get-started" | "settings";
+      way?: "join";
       connectionId?: string;
     }
   /** The last setup step: a small work item to start with. */
-  | { kind: 'first-task'; connectionId?: string }
+  | { kind: "first-task"; connectionId?: string }
   /** Dreams: what dreaming did and what it waits for. */
-  | { kind: 'dreams' }
+  | { kind: "dreams" }
   /** "Let Shellie dream": setting up and switching on. */
-  | { kind: 'dream-setup' }
+  | { kind: "dream-setup" }
   /** One repo's dream result, for review. */
   | {
-      kind: 'dream';
+      kind: "dream";
       repoId: string;
       /** The proposal to open on (a sign that its ask ended leads here). */
       proposalId?: string;
     }
   /** The active project's bots. `panel`: opens how bots run on this computer, at that setting. */
-  | { kind: 'bots'; panel?: 'when' }
+  | { kind: "bots"; panel?: "when" }
   /** One bot's page. `tab`: the part of its page shown first, the overview when left out. */
-  | { kind: 'bot'; botId: string; tab?: 'job' | 'may' }
+  | { kind: "bot"; botId: string; tab?: "job" | "may" }
   /**
    * New bot (`NEW_BOT`), or the same form to change a bot made of blocks. `at`: the question to open on, for Change
    * on one of the cockpit's steps.
    */
-  | { kind: 'bot-edit'; botId: string; at?: BotQuestion }
+  | { kind: "bot-edit"; botId: string; at?: BotQuestion }
   /** One triage: a run of this computer (`runId`) or what Azure DevOps has of any computer's (`itemId`). */
-  | { kind: 'bot-run'; runId?: string; itemId?: number; repo?: string }
+  | { kind: "bot-run"; runId?: string; itemId?: number; repo?: string }
   /** Trying a bot on an item without posting. */
   | {
-      kind: 'bot-try';
+      kind: "bot-try";
       botId: string;
       itemId?: number;
       /** The repository the item's number counts in (GitHub). */
@@ -169,28 +169,28 @@ export type Screen =
       draft?: boolean;
     }
   /** What the bots did on every computer this week, from Azure DevOps. */
-  | { kind: 'bot-team' }
-  | { kind: 'sprint' }
+  | { kind: "bot-team" }
+  | { kind: "sprint" }
   /** The active project's live view, opened by its whole name only while it is tried (2026-12-29). */
-  | { kind: 'live' }
+  | { kind: "live" }
   /** Every task's time in one week, across projects (for timesheets). */
-  | { kind: 'week' }
+  | { kind: "week" }
   /** What AI cost, and with `limits` what may be spent without a person (out of Home since 2026-11-29). */
   | {
-      kind: 'cost';
-      tab?: 'budgets' | 'order' | 'limits' | 'prices';
+      kind: "cost";
+      tab?: "budgets" | "order" | "limits" | "prices";
       /** The id of a field or band on that tab to bring in view. */
       at?: string;
     }
   /** The active project's Home (the Overview until 2026-12-29): what goes on in it. What the project is stands in its brain. */
   | {
-      kind: 'project';
+      kind: "project";
       /** The stage of its line that is chosen when it opens. */
       stage?: LineStage;
     }
   /** A brain: the local knowledge folder of one Azure DevOps project. */
   | {
-      kind: 'brain';
+      kind: "brain";
       brainId: string;
       /**
        * Where the page opens: `ask` Home's answers with the cursor in their box, `wiki` Read, `drop` Add, `explore`
@@ -198,16 +198,16 @@ export type Screen =
        * `dreams` its Dreams (what waits for a look), `ways` its Ways of working.
        */
       focus?:
-        | 'ask'
-        | 'wiki'
-        | 'drop'
-        | 'explore'
-        | 'sources'
-        | 'ontology'
-        | 'project'
-        | 'dreams'
-        | 'ways'
-        | 'home';
+        | "ask"
+        | "wiki"
+        | "drop"
+        | "explore"
+        | "sources"
+        | "ontology"
+        | "project"
+        | "dreams"
+        | "ways"
+        | "home";
       /** With `focus: 'sources'`: the source selected on open. */
       source?: SourceId;
       /** With `focus: 'project'`: the repository whose card is brought into view. */
@@ -223,30 +223,32 @@ export type Screen =
    * `from: 'get-started'`: opened inside first-run setup, which the screen then keeps going (Back, the next step).
    */
   | {
-      kind: 'brain-join';
+      kind: "brain-join";
       link?: string;
       folder?: string;
-      way?: 'teams' | 'git';
-      via?: 'card';
-      from?: 'get-started';
+      way?: "teams" | "git";
+      via?: "card";
+      from?: "get-started";
       /** The list the person chose it from, where Back leads. */
       back?: Screen;
     }
-  | { kind: 'task' }
+  | { kind: "task" }
   | {
-      kind: 'new-task';
+      kind: "new-task";
       workItem?: WorkItemRef;
       repoId?: string;
       connectionId?: string;
+      /** Looks for this in everything open. */
+      search?: string;
       /** Opened as a task from a dream of `repoId`. */
       dream?: NewTaskDream;
     }
-  | { kind: 'setup'; taskId: string }
-  | { kind: 'finish'; taskId: string }
+  | { kind: "setup"; taskId: string }
+  | { kind: "finish"; taskId: string }
   /** `folder` is a folder already picked, inspected when the page opens. */
   | {
-      kind: 'add-repo';
-      from: 'settings' | 'get-started';
+      kind: "add-repo";
+      from: "settings" | "get-started";
       folder?: string;
       connectionId?: string;
       /** The screen Add repo was opened from; add and cancel go back to it. */
@@ -257,10 +259,10 @@ export type Screen =
    * tracker chosen before the page opened (Settings' picker); Azure DevOps without it.
    */
   | {
-      kind: 'connect';
-      from: 'settings' | 'get-started';
+      kind: "connect";
+      from: "settings" | "get-started";
       connectionId?: string;
-      provider?: 'azure-devops' | 'github';
+      provider?: "azure-devops" | "github";
       /** An Azure DevOps organization to start with (a pasted link named it). */
       organizationUrl?: string;
       /** The guide that asked for a project: adding one and Back go to it. */
@@ -271,13 +273,13 @@ export type Screen =
    * that is there) or `find` the team's project. Cancel goes to `returnTo`.
    */
   | {
-      kind: 'add-project';
-      step?: 'tour' | 'choose' | 'find' | 'join' | 'set-up' | 'ready';
+      kind: "add-project";
+      step?: "tour" | "choose" | "find" | "join" | "set-up" | "ready";
       /** The project (its connection's id) that `set-up` and `ready` are about. */
       project?: string;
       link?: string;
       into?: string;
-      from?: 'get-started';
+      from?: "get-started";
       returnTo?: Screen;
     }
   /**
@@ -285,14 +287,14 @@ export type Screen =
    * Repository scope on that repo; `scope` picks the tab when neither decides it.
    */
   | {
-      kind: 'settings';
+      kind: "settings";
       section?: string;
       repoId?: string;
       connectionId?: string;
-      scope?: 'user' | 'project' | 'repo';
+      scope?: "user" | "project" | "repo";
     }
-  | { kind: 'secrets'; repoId?: string }
-  | { kind: 'secrets-import'; repoId: string };
+  | { kind: "secrets"; repoId?: string }
+  | { kind: "secrets-import"; repoId: string };
 
 /** A dream's branch to make a task on (`dream:openAsTask`), the dream's id for `fromDream`, and the task's name. */
 export type NewTaskDream = { id: string; branch: string; name: string };
@@ -401,9 +403,9 @@ export type Store = AskSlice & {
   /** The screen last seen in each project, for the way back to it; until Shellie closes. */
   lastScreens: Record<string, LastScreen>;
   notify(
-    level: Notice['level'],
+    level: Notice["level"],
     message: string,
-    action?: Notice['action'],
+    action?: Notice["action"],
     details?: string,
   ): void;
   dismiss(id: string): void;
@@ -455,12 +457,12 @@ function showTab(
     ...also,
   });
   get().select(taskId);
-  get().go({ kind: 'task' });
+  get().go({ kind: "task" });
 }
 
 /** The store patch that puts a view tab in the task's tab row; nothing for a terminal or a tab already there. */
 function shownWith(
-  s: Pick<Store, 'shownTabsByTask'>,
+  s: Pick<Store, "shownTabsByTask">,
   taskId: string,
   tab: string,
 ): Partial<Store> {
@@ -472,23 +474,23 @@ function shownWith(
 }
 
 /** Pages that are a step, not a place: Back never returns to them. */
-const TRANSIENT = new Set<Screen['kind']>([
+const TRANSIENT = new Set<Screen["kind"]>([
   // It leads on to the brain's Dreams tab: Back must not come here again.
-  'dreams',
-  'new-task',
-  'finish',
-  'add-repo',
-  'connect',
-  'add-project',
-  'agents',
-  'computer',
-  'brain-new',
-  'first-task',
-  'dream-setup',
+  "dreams",
+  "new-task",
+  "finish",
+  "add-repo",
+  "connect",
+  "add-project",
+  "agents",
+  "computer",
+  "brain-new",
+  "first-task",
+  "dream-setup",
 ]);
 
 export const useStore = create<Store>((set, get) => ({
-  screen: { kind: 'home' },
+  screen: { kind: "home" },
   previous: null,
   repos: [],
   tasks: [],
@@ -521,7 +523,7 @@ export const useStore = create<Store>((set, get) => ({
   readingNudge: null,
   setReadingNudge: (readingNudge) => set({ readingNudge }),
   openInBrain: (brainId, path) =>
-    get().go({ kind: 'brain', brainId, open: { path, n: ++openSeq } }),
+    get().go({ kind: "brain", brainId, open: { path, n: ++openSeq } }),
   tabByTask: {},
   shownTabsByTask: {},
   docTarget: {},
@@ -545,7 +547,7 @@ export const useStore = create<Store>((set, get) => ({
   discardTaskId: null,
   askDiscard: (taskId) => {
     get().select(taskId);
-    get().go({ kind: 'task' });
+    get().go({ kind: "task" });
     set({ discardTaskId: taskId });
   },
   cancelDiscard: () => set({ discardTaskId: null }),
@@ -562,16 +564,16 @@ export const useStore = create<Store>((set, get) => ({
           ? get().previous
           : current,
       // Discard asks on the task's page only: leaving it drops the question.
-      ...(screen.kind === 'task' ? {} : { discardTaskId: null }),
+      ...(screen.kind === "task" ? {} : { discardTaskId: null }),
     });
   },
   back: () => {
     const { previous, tasks, selectedTaskId } = get();
     const gone =
-      previous?.kind === 'task' && !tasks.some((t) => t.id === selectedTaskId);
+      previous?.kind === "task" && !tasks.some((t) => t.id === selectedTaskId);
     set({
       ...leaving(get()),
-      screen: previous && !gone ? previous : { kind: 'home' },
+      screen: previous && !gone ? previous : { kind: "home" },
       previous: null,
     });
   },
@@ -587,9 +589,9 @@ export const useStore = create<Store>((set, get) => ({
   openTask: (taskId) => {
     const task = get().tasks.find((t) => t.id === taskId);
     get().select(taskId);
-    if (task?.status === 'setting-up' || task?.status === 'setup-failed')
-      get().go({ kind: 'setup', taskId });
-    else get().go({ kind: 'task' });
+    if (task?.status === "setting-up" || task?.status === "setup-failed")
+      get().go({ kind: "setup", taskId });
+    else get().go({ kind: "task" });
   },
   setRepos: (repos) => set({ repos }),
   setConnections: (connections) => set({ connections }),
@@ -599,14 +601,14 @@ export const useStore = create<Store>((set, get) => ({
     const { screen } = get();
     const same = activeConnection(get())?.id === connectionId;
     set({ ...leaving(get()), connectionId });
-    if (same && screen.kind !== 'home') return;
+    if (same && screen.kind !== "home") return;
     const last = get().lastScreens[connectionId];
-    if (last?.screen.kind === 'task') {
+    if (last?.screen.kind === "task") {
       if (get().tasks.some((t) => t.id === last.taskId))
         return get().openTask(last.taskId!);
     } else if (last) return get().go(last.screen);
     if (last || !FOLLOWS_PROJECT.has(screen.kind))
-      get().go({ kind: 'project' });
+      get().go({ kind: "project" });
   },
   setSprint: (connectionId, sprint) =>
     set((s) => ({
@@ -651,13 +653,13 @@ export const useStore = create<Store>((set, get) => ({
     // Git missing, wherever it came from: offer the setup list.
     const action =
       rawAction ??
-      (`${message} ${details ?? ''}`.includes(GIT_MISSING_START)
+      (`${message} ${details ?? ""}`.includes(GIT_MISSING_START)
         ? {
-            label: 'Open setup',
-            key: 'setup',
+            label: "Open setup",
+            key: "setup",
             // Home's setup line says it for as long as it is true.
             fades: true,
-            run: () => get().go({ kind: 'settings', section: 'user-computer' }),
+            run: () => get().go({ kind: "settings", section: "user-computer" }),
           }
         : undefined);
     // The same notice while it is up counts instead of stacking (Home's poll offline came every 5 minutes).
@@ -685,8 +687,8 @@ export const useStore = create<Store>((set, get) => ({
       return;
     }
     // Main scrubs the message (paths, repo and work item names) before it is sent.
-    if (level !== 'info')
-      track('notice', { level, message: message.slice(0, TEXT_MAX) });
+    if (level !== "info")
+      track("notice", { level, message: message.slice(0, TEXT_MAX) });
     const id = `n${++noticeSeq}`;
     set({
       notices: [
@@ -706,7 +708,7 @@ export const useStore = create<Store>((set, get) => ({
   dismiss: (id) => set({ notices: get().notices.filter((n) => n.id !== id) }),
   setTab: (taskId, tab) => {
     if (tab === USAGE_TAB && get().activeTab(taskId) !== USAGE_TAB)
-      track('usage.opened', { via: 'tab' });
+      track("usage.opened", { via: "tab" });
     set({
       tabByTask: { ...get().tabByTask, [taskId]: tab },
       ...shownWith(get(), taskId, tab),
@@ -749,7 +751,7 @@ export const useStore = create<Store>((set, get) => ({
     return task?.terminals[0]?.id ?? USAGE_TAB;
   },
   openUsage: (taskId) => {
-    track('usage.opened', { via: 'strip' });
+    track("usage.opened", { via: "strip" });
     showTab(get, set, taskId, USAGE_TAB);
   },
   openChanges: (taskId) => showTab(get, set, taskId, CHANGES_TAB),
@@ -798,7 +800,7 @@ export const useStore = create<Store>((set, get) => ({
     const cur = get().reviewByTask[taskId] ?? DEFAULT_REVIEW_VIEW;
     const next = {
       ...cur,
-      ...(typeof patch === 'function' ? patch(cur) : patch),
+      ...(typeof patch === "function" ? patch(cur) : patch),
     };
     set({ reviewByTask: { ...get().reviewByTask, [taskId]: next } });
   },
@@ -806,13 +808,13 @@ export const useStore = create<Store>((set, get) => ({
   setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
   toggleFocus: () => {
     const focus = !get().focus;
-    track('focus.toggled', { on: focus });
-    writePref('focus', focus);
+    track("focus.toggled", { on: focus });
+    writePref("focus", focus);
     set({ focus });
   },
   setNavCollapsed: (navCollapsed) => {
-    track('nav.toggled', { collapsed: navCollapsed });
-    writePref('navCollapsed', navCollapsed);
+    track("nav.toggled", { collapsed: navCollapsed });
+    writePref("navCollapsed", navCollapsed);
     set({ navCollapsed });
   },
   setNavWidth: (px) => {
@@ -822,16 +824,16 @@ export const useStore = create<Store>((set, get) => ({
   },
   load: async () => {
     const [repos, tasks, connections, settings] = await Promise.all([
-      api().invoke('repos:list'),
-      api().invoke('tasks:list'),
-      api().invoke('connections:list'),
-      api().invoke('settings:get'),
+      api().invoke("repos:list"),
+      api().invoke("tasks:list"),
+      api().invoke("connections:list"),
+      api().invoke("settings:get"),
       // Kept as it arrives, so no later `bot:work` event is undone; never why the app does not load.
       api()
-        .invoke('bot:work')
+        .invoke("bot:work")
         .then(get().setBotWork, () => undefined),
       api()
-        .invoke('bot:onItems')
+        .invoke("bot:onItems")
         .then(get().setOnItems, () => undefined),
     ]);
     get().setRepos(repos);
@@ -840,16 +842,16 @@ export const useStore = create<Store>((set, get) => ({
     set({ settings });
     // The first page is decided once, here; a page opened meanwhile stays.
     const first = firstScreen({ settings, repos, connections });
-    if (get().screen.kind === 'home' && first !== 'home')
+    if (get().screen.kind === "home" && first !== "home")
       set({
         screen:
-          first === 'set-up'
+          first === "set-up"
             ? {
-                kind: 'add-project',
-                step: 'set-up',
+                kind: "add-project",
+                step: "set-up",
                 project: unfinishedSetUp(settings, connections) ?? undefined,
               }
-            : { kind: 'get-started' },
+            : { kind: "get-started" },
       });
     trackScreen(get().screen.kind);
   },
@@ -882,7 +884,7 @@ export const useTaskProvider = (
 
 type ConnectionState = Pick<
   Store,
-  'connections' | 'connectionId' | 'repos' | 'tasks' | 'selectedTaskId'
+  "connections" | "connectionId" | "repos" | "tasks" | "selectedTaskId"
 > & { screen?: Screen };
 
 /** A project's screen to come back to; `taskId`: the task, for the task page. */
@@ -895,26 +897,26 @@ type LastScreen = { screen: Screen; taskId?: string };
 function lastOf(s: Store): LastScreen | null {
   const { screen } = s;
   const taskId = taskOnScreen(s);
-  if (taskId) return { screen: { kind: 'task' }, taskId };
+  if (taskId) return { screen: { kind: "task" }, taskId };
   switch (screen.kind) {
-    case 'brain':
-      return { screen: { kind: 'brain', brainId: screen.brainId } };
-    case 'cost':
+    case "brain":
+      return { screen: { kind: "brain", brainId: screen.brainId } };
+    case "cost":
       return {
-        screen: { kind: 'cost', ...(screen.tab ? { tab: screen.tab } : {}) },
+        screen: { kind: "cost", ...(screen.tab ? { tab: screen.tab } : {}) },
       };
-    case 'bots':
-    case 'project':
+    case "bots":
+    case "project":
       return { screen: { kind: screen.kind } };
-    case 'sprint':
-    case 'week':
-    case 'dreams':
-    case 'dream':
-    case 'bot':
-    case 'bot-run':
-    case 'bot-team':
-    case 'settings':
-    case 'secrets':
+    case "sprint":
+    case "week":
+    case "dreams":
+    case "dream":
+    case "bot":
+    case "bot-run":
+    case "bot-team":
+    case "settings":
+    case "secrets":
       return { screen };
     default:
       return null;
@@ -922,7 +924,7 @@ function lastOf(s: Store): LastScreen | null {
 }
 
 /** The page on screen, written down as the last one of its project: part of every step away from it. */
-function leaving(s: Store): Pick<Store, 'lastScreens'> | null {
+function leaving(s: Store): Pick<Store, "lastScreens"> | null {
   const last = lastOf(s);
   const project = last && activeConnection(s)?.id;
   return project
@@ -934,16 +936,16 @@ function leaving(s: Store): Pick<Store, 'lastScreens'> | null {
  * The pages every project has: the first switch to a project leaves them on screen, as there is no last screen to go to
  * yet. From any other page (My work, a task, a brain, a form) it goes to the project's Home.
  */
-const FOLLOWS_PROJECT: ReadonlySet<Screen['kind']> = new Set([
-  'sprint',
-  'live',
-  'week',
-  'cost',
-  'dreams',
-  'bots',
-  'project',
-  'settings',
-  'secrets',
+const FOLLOWS_PROJECT: ReadonlySet<Screen["kind"]> = new Set([
+  "sprint",
+  "live",
+  "week",
+  "cost",
+  "dreams",
+  "bots",
+  "project",
+  "settings",
+  "secrets",
 ]);
 
 /** The task whose page is on screen: the task page, or its setup or finish page; null elsewhere. */
@@ -952,10 +954,10 @@ export function taskOnScreen(s: {
   selectedTaskId: string | null;
 }): string | null {
   switch (s.screen?.kind) {
-    case 'task':
+    case "task":
       return s.selectedTaskId;
-    case 'setup':
-    case 'finish':
+    case "setup":
+    case "finish":
       return s.screen.taskId;
     default:
       return null;
