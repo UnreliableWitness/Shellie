@@ -1,3 +1,4 @@
+import { CODEX_ACCESS, codexCommandSays } from '../../shared/codexAccess';
 import { codexModels } from '../services/codexModels';
 import { captureOffText, USAGE_PORT_SECTION } from '../../shared/usage';
 import { codexHome } from '../budget/codexSessions';
@@ -1790,6 +1791,25 @@ export function createHandlers(s: Services): Handlers {
     finishedEnvironment: task.environment,
   });
 
+  /** Starts the task's running Codex tabs again on their conversation, with the access the task has now. */
+  const respawnCodexTabs = async (task: Task) => {
+    for (const def of task.terminals) {
+      if (def.kind !== 'codex' || !s.terminals.isRunning(def.id)) continue;
+      const repo = s.repos.find(terminalWorkspace(task, def).repoId);
+      if (codexCommandSays(repo?.agentCommands?.codex)) continue;
+      s.runs?.tabGone(def.id);
+      await s.terminals.kill(def.id);
+      try {
+        await spawnTerminal(task, def, true);
+        s.broadcast('terminal:reset', { id: def.id });
+      } catch (e) {
+        // The old process is gone either way; the tab shows why it did not start and offers Restart.
+        console.error('[codex] could not restart a tab', e);
+        s.broadcast('terminal:exit', { id: def.id, exitCode: -1 });
+      }
+    }
+  };
+
   const titleOf = (t: Task) =>
     t.workItem ? `${t.workItem.id} ${t.workItem.title}` : t.name;
   /** The ledger's records once it has loaded its stored ones; null where main has no ledger (tests). */
@@ -3194,6 +3214,7 @@ export function createHandlers(s: Services): Handlers {
       finishedAt,
       openPeriods: withPeriodClosed(taskById(task.id), finishedAt),
       ...endEnvironment(task),
+      codexAccess: undefined,
       ...extra,
     });
     s.stopRuns?.(task.id, 'The task was finished in Shellie');
@@ -4115,6 +4136,25 @@ export function createHandlers(s: Services): Handlers {
             if (isGuarded(left))
               s.stopRuns?.(taskId, `${ENVIRONMENT_LABEL[left]} ended`);
           }
+          return taskById(taskId);
+        },
+      );
+    },
+    'tasks:setCodexAccess': async (taskId, access) => {
+      if (!CODEX_ACCESS.includes(access))
+        throw new Error(`Unknown access "${String(access)}"`);
+      return withClaim(
+        taskId,
+        ['ready'],
+        'change what Codex may do in',
+        async () => {
+          const from = taskById(taskId).codexAccess ?? 'normal';
+          if (from === access) return taskById(taskId);
+          await patchTask(taskId, {
+            codexAccess: access === 'normal' ? undefined : access,
+          });
+          tel.event('codex.accessChanged', { from, to: access });
+          await respawnCodexTabs(taskById(taskId));
           return taskById(taskId);
         },
       );

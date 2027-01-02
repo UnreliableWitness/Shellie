@@ -85,11 +85,25 @@ Under **Change** you can pick a **Model** for Claude Code, OpenCode and Codex. S
 
 A bot has its own model, on the bot's page. The brain has its own too.
 
+## What Codex may do
+
+In a task, Codex works in the task's folders and has no network. Sometimes that is too little, for example to download a package. With a Codex tab in front, press **Codex: Normal** in the bar above it and choose:
+
+| Choice | What Codex may do |
+| --- | --- |
+| **Normal** | Work in the task's folders. No network. |
+| **+ Network** | Downloads and local servers too. Secret files stay closed. |
+| **Full access** | Everything you can do on your computer, such as starting Chromium. **Codex can read secret files.** |
+
+Codex restarts and goes on with the same conversation. When it is busy, Shellie asks first. The choice is for this task only and ends when you finish it. The button is amber while Codex has full access.
+
+Use this to change the access of a conversation. `/resume` in Codex itself brings back the access that conversation had before, whatever the button says.
+
 ## Your own start command
 
 By default Shellie starts an agent with its normal command. You can give your own for Claude Code, OpenCode and Codex, for example to add an option. Open the settings of the repository and go to **Agents**, then **Agent commands**. Enter the command with only your own options, for example `claude --permission-mode acceptEdits`. Shellie adds what it needs.
 
-Be careful with Codex. An option that says what Codex may do (`--sandbox` or `--profile`) wins from Shellie's. **Codex can then read secret files.** With `--profile` it also starts without the work item and the brain.
+Be careful with Codex. An option that says what Codex may do (`--sandbox` or `--profile`) wins from Shellie's. **Codex can then read secret files.** With `--profile` it also starts without the work item and the brain. Such an option is for every task in that repository, and the button above the tab then only shows it. For one task, use [What Codex may do](#what-codex-may-do) instead.
 
 ## Limits
 

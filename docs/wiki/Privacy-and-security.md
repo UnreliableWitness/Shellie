@@ -50,7 +50,7 @@ Anyone who can use your account on this computer can read the plain files, and c
 
 ### Agents and secrets
 
-Agents start without your stored secrets. Claude Code, OpenCode and Codex are told not to open untracked files that hold them. Shellie hides stored values in agents' output, and does not push a branch that has one in it. See [Secrets](Secrets).
+Agents start without your stored secrets. Claude Code, OpenCode and Codex are told not to open untracked files that hold them. Codex can open them in a task where you gave it [full access](Coding-agents#what-codex-may-do). Shellie hides stored values in agents' output, and does not push a branch that has one in it. See [Secrets](Secrets).
 
 ### Work without a person
 

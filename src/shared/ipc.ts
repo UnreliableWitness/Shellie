@@ -1,3 +1,4 @@
+import type { CodexAccess } from './codexAccess';
 import type { ServicesView } from './running';
 import type { RoomToday } from './roomToday';
 import type { LineView } from './line';
@@ -853,6 +854,14 @@ export type Channels = {
    */
   'tasks:setEnvironment': {
     args: [taskId: string, env: Environment, confirmed?: boolean];
+    result: Task;
+  };
+  /**
+   * Sets what Codex may do in the task, and restarts its running Codex tabs on their conversation. A tab whose
+   * repository has a Codex command that says it itself is left alone.
+   */
+  'tasks:setCodexAccess': {
+    args: [taskId: string, access: CodexAccess];
     result: Task;
   };
   /** What the environment chip and its confirm show: value counts, the tabs a switch restarts, key names. */
