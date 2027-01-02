@@ -2297,6 +2297,9 @@ export function createHandlers(s: Services): Handlers {
       void s
         .ledgerPass?.()
         .catch((e: unknown) => console.warn('[ledger] not moved yet', e)),
+    me: async (conn) =>
+      conn.userUniqueName ?? (await verifyConnection(conn.id)).userUniqueName,
+    draft: (taskId, signal) => taskWriter.draftItem(taskId, signal),
     telemetry: tel,
     now: () => Date.now(),
   });
@@ -3897,6 +3900,12 @@ export function createHandlers(s: Services): Handlers {
 
     'tasks:proposeName': (repoId) => taskSetup.proposeName(repoId),
     'tasks:setWorkItem': (taskId, item) => taskItem.setWorkItem(taskId, item),
+    'tasks:itemForm': (taskId) => taskItem.itemForm(taskId),
+    'tasks:itemFields': (taskId, type) => taskItem.itemFields(taskId, type),
+    'tasks:makeWorkItem': (taskId, asked) =>
+      taskItem.makeWorkItem(taskId, asked),
+    'tasks:draftItem': (taskId) => taskItem.draftItem(taskId),
+    'tasks:stopItemDraft': async (taskId) => taskItem.stopDraft(taskId),
     'tasks:workItemFacts': (taskId, item) =>
       taskItem.workItemFacts(taskId, item),
     'tasks:folderPreview': (repoId, connectionId, slug) =>

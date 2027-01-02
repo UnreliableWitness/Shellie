@@ -1,3 +1,4 @@
+import type { ItemPlaces } from './workItemForm';
 import type { Instead } from './secondModel';
 import type { LookEnvironment } from './botLook';
 import type { KindRecord } from './botRecord';
@@ -352,12 +353,7 @@ export type AuditView =
       findings: FindingView[];
     };
 /** What a person chooses from when they make a work item of a finding (`bot:auditItemForm`). */
-export type AuditItemForm = {
-  types: string[];
-  type: string;
-  /** Where it can be: GitHub's repositories, or one without a name. `isPublic`: null when the tracker does not say. */
-  places: { repo: string | null; isPublic: boolean | null }[];
-  repo: string | null;
+export type AuditItemForm = ItemPlaces & {
   /** The bot that can build it; null when the project has none. */
   implementer: Pick<StartableBot, 'botId' | 'name' | 'practising'> | null;
 };

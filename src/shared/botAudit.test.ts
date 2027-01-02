@@ -4,7 +4,6 @@ import {
   DECISION_TITLE_MAX,
   decisionDraft,
   dueAt,
-  fixTypes,
   itemDraft,
   emptyAudit,
   isAuditKey,
@@ -19,6 +18,7 @@ import {
   type Finding,
   type FreshPart,
 } from './botAudit';
+import { fixTypes } from './workItemForm';
 import { isBuildKey } from './botFix';
 import { isPrKey } from './botPr';
 

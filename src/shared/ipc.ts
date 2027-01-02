@@ -90,7 +90,8 @@ import type {
   DreamWait,
 } from './dreams';
 import type { BotText } from './botAsk';
-import type { Every, ItemField, Weight } from './botAudit';
+import type { Every, Weight } from './botAudit';
+import type { ItemAsked, ItemField, ItemPlaces } from './workItemForm';
 import type { BotsSettings } from './bots';
 import type { BuildLive, BuildLiveChange } from './buildLive';
 import type {
@@ -862,6 +863,24 @@ export type Channels = {
     args: [taskId: string, item: WorkItemRef | null];
     result: { task: Task; note: string | null };
   };
+  /** What a new work item of the task can be, and who can read it there. Asks the tracker. */
+  'tasks:itemForm': { args: [taskId: string]; result: ItemPlaces };
+  /** What the project asks of a new item of this type, beside its title and text. Asks the tracker. */
+  'tasks:itemFields': {
+    args: [taskId: string, type: string];
+    result: ItemField[];
+  };
+  /** Makes a work item, given to this person, and gives it to the task as `tasks:setWorkItem` does. */
+  'tasks:makeWorkItem': {
+    args: [taskId: string, o: ItemAsked];
+    result: { task: Task; note: string | null };
+  };
+  /** An agent drafts a new item from what was done in the task; its cost is the task's. Null when it was stopped. */
+  'tasks:draftItem': {
+    args: [taskId: string];
+    result: { title: string; text: string } | { error: string } | null;
+  };
+  'tasks:stopItemDraft': { args: [taskId: string]; result: void };
   /** What a person should know before `tasks:setWorkItem`. */
   'tasks:workItemFacts': {
     args: [taskId: string, item: WorkItemRef | null];
@@ -2300,16 +2319,7 @@ export type Channels = {
       connectionId: string,
       botId: string,
       findingId: string,
-      o: {
-        title: string;
-        text: string;
-        type: string;
-        repo: string | null;
-        publicOk: boolean;
-        instead?: number;
-        /** By `ItemField.id`. */
-        fields?: Record<string, string>;
-      },
+      o: ItemAsked & { instead?: number },
     ];
     result: BotTarget & { title: string };
   };

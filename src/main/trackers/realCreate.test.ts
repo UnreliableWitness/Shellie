@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { expect, it } from 'vitest';
-import { fixTypes } from '../../shared/botAudit';
+import { fixTypes } from '../../shared/workItemForm';
 import { realSide, ON_GITHUB } from '../test-helpers/realSide';
 
 /**

@@ -1,13 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import { type Finding, itemDraft } from '../../../../shared/botAudit';
 import {
-  type Finding,
   ITEM_FIELD_MAX,
   ITEM_TEXT_MAX,
   ITEM_TITLE_MAX,
   type ItemField,
-  itemDraft,
   refusedFields,
-} from '../../../../shared/botAudit';
+} from '../../../../shared/workItemForm';
 import { startName } from '../../../../shared/botStart';
 import type { AuditItemForm } from '../../../../shared/botView';
 import { api } from '../../../api';

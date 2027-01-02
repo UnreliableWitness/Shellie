@@ -34,7 +34,15 @@ const BRIEF = [
 
 async function setup(
   over: Partial<Task> = {},
-  o: { state?: string; provider?: 'github'; records?: CostRecord[] } = {},
+  o: {
+    state?: string;
+    provider?: 'github';
+    records?: CostRecord[];
+    repos?: string[];
+    isPublic?: boolean;
+    /** Whose the connection's sign-in is. */
+    me?: string | null;
+  } = {},
 ) {
   const store = new TaskStore(path.join(dir, 'state.json'));
   await store.load();
@@ -94,6 +102,18 @@ async function setup(
       { name: 'Doing', category: 'doing' },
       { name: 'Done', category: 'done' },
     ]),
+    types: vi.fn(async () => [
+      { name: 'Epic' },
+      { name: 'Issue' },
+      { name: 'Bug' },
+    ]),
+    newIn: vi.fn(async () => o.repos ?? null),
+    fields: vi.fn(async () => []),
+    create: vi.fn(async (place: string, a: { repo: string | null }) => ({
+      id: 42,
+      place: a.repo ?? place,
+    })),
+    link: (k: { id: number }) => `https://t/${k.id}`,
     details: vi.fn(async (k: { id: number }) => ({
       url: null,
       headline: [
@@ -113,6 +133,12 @@ async function setup(
   }));
   const recordBaseline = vi.fn(async () => {});
   const event = vi.fn();
+  const draft = vi.fn(
+    async (_id: string, _signal: AbortSignal) =>
+      ({ title: 'T', text: 'X' }) as
+        | { title: string; text: string }
+        | { error: string },
+  );
   const moved = vi.fn();
   const api = createTaskItem({
     ops,
@@ -122,7 +148,13 @@ async function setup(
       find: (id: string) => (id === 'r1' ? repo : undefined),
     },
     connections: { find: (id: string) => (id === 'c1' ? conn : undefined) },
-    tracker: () => ({ items }) as never,
+    tracker: () =>
+      ({
+        items,
+        repos: { isPublic: async () => o.isPublic ?? false },
+      }) as never,
+    me: async () => (o.me === undefined ? 'a@b.c' : o.me),
+    draft,
     startsItem: () => true,
     startWorkItem,
     recordBaseline,
@@ -141,6 +173,7 @@ async function setup(
     recordBaseline,
     event,
     moved,
+    draft,
     t,
     text,
     brief,
@@ -319,5 +352,116 @@ describe('workItemFacts', () => {
       ];
     });
     expect((await s.api.workItemFacts('t1', null)).hasPullRequest).toBe(true);
+  });
+});
+
+describe('making an item', () => {
+  const asked = {
+    title: 'Fix it',
+    text: 'What was done',
+    type: 'Issue',
+    repo: null,
+    publicOk: false,
+  };
+
+  it('offers the types, work first, and where it goes', async () => {
+    const s = await setup();
+    expect(await s.api.itemForm('t1')).toEqual({
+      types: ['Issue', 'Bug'],
+      type: 'Issue',
+      places: [{ repo: null, isPublic: false }],
+      repo: null,
+    });
+  });
+
+  it('makes it for the person and gives it to the task', async () => {
+    const s = await setup();
+    const r = await s.api.makeWorkItem('t1', asked);
+    expect(s.items.create).toHaveBeenCalledWith('Shop', {
+      title: 'Fix it',
+      text: 'What was done',
+      type: 'Issue',
+      repo: null,
+      assignTo: 'a@b.c',
+    });
+    expect(r.task.workItem).toEqual({
+      id: '42',
+      type: 'Issue',
+      title: 'Fix it',
+      url: 'https://t/42',
+      project: 'Shop',
+    });
+    expect(s.t().itemPlace?.workItemId).toBe(42);
+    expect(s.event).toHaveBeenCalledWith('task.itemMade', {});
+  });
+
+  it('never makes a second one when giving it failed', async () => {
+    const s = await setup();
+    s.items.forStart.mockRejectedValueOnce(new Error('Timed out'));
+    await expect(s.api.makeWorkItem('t1', asked)).rejects.toThrow(
+      /42.*was made.*Timed out.*not make it again/s,
+    );
+    expect(s.t().workItem).toBeNull();
+    await s.api.makeWorkItem('t1', asked);
+    expect(s.t().workItem?.id).toBe('42');
+    expect(s.items.create).toHaveBeenCalledTimes(1);
+    // Done: the next one is a new one.
+    await s.api.makeWorkItem('t1', { ...asked, title: 'Other' });
+    expect(s.items.create).toHaveBeenCalledTimes(2);
+  });
+
+  it('makes one when it is pressed twice', async () => {
+    const s = await setup();
+    const r = await Promise.allSettled([
+      s.api.makeWorkItem('t1', asked),
+      s.api.makeWorkItem('t1', asked),
+    ]);
+    expect(r.map((x) => x.status)).toEqual(['fulfilled', 'rejected']);
+    expect(s.items.create).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a secret', { text: `key ghp_${'a1B2c3D4e5F6'.repeat(3)}` }, {}, /secret/],
+    ['a type that is not there', { type: 'Nope' }, {}, /no such type/],
+    ['a place everyone reads', {}, { isPublic: true }, /internet/],
+    ['no repository', {}, { repos: ['app'] }, /repository/],
+    ['nobody to give it to', {}, { me: null }, /who you are/],
+  ])('refuses %s, and makes nothing', async (_w, more, o, message) => {
+    const s = await setup({}, o);
+    await expect(
+      s.api.makeWorkItem('t1', { ...asked, ...more }),
+    ).rejects.toThrow(message);
+    expect(s.items.create).not.toHaveBeenCalled();
+    expect(s.t().workItem).toBeNull();
+  });
+
+  it('makes nothing for a task of the Implementer', async () => {
+    const s = await setup({ botBuild: 'b1' });
+    await expect(s.api.makeWorkItem('t1', asked)).rejects.toThrow(
+      /Implementer/,
+    );
+    expect(s.items.create).not.toHaveBeenCalled();
+  });
+
+  it('drafts one at a time, and stops when it is not wanted any more', async () => {
+    const s = await setup();
+    const signals: AbortSignal[] = [];
+    const ends: (() => void)[] = [];
+    s.draft.mockImplementation(async (_id, signal) => {
+      signals.push(signal);
+      await new Promise<void>((done) => ends.push(done));
+      return { title: 'T', text: 'X' };
+    });
+    const first = s.api.draftItem('t1');
+    const second = s.api.draftItem('t1');
+    expect(signals.map((x) => x.aborted)).toEqual([true, false]);
+    for (const end of ends) end();
+    expect(await first).toBeNull();
+    expect(await second).toEqual({ title: 'T', text: 'X' });
+    const third = s.api.draftItem('t1');
+    s.api.stopDraft('t1');
+    expect(signals[2].aborted).toBe(true);
+    ends[2]();
+    expect(await third).toBeNull();
   });
 });

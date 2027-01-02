@@ -1,5 +1,5 @@
 import type { AdoWiki, AdoWikiPage } from '../../shared/brain';
-import type { ItemField } from '../../shared/botAudit';
+import type { ItemField } from '../../shared/workItemForm';
 import type {
   BotBuild,
   BotBuildStep,

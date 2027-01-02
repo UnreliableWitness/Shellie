@@ -13,6 +13,11 @@ import {
   type WorkItemFacts,
   type WorkItemRef,
 } from '../../shared/types';
+import {
+  type ItemAsked,
+  type ItemPlaces,
+  workTypes,
+} from '../../shared/workItemForm';
 import { taskConnectionId, taskWorkspaces } from '../../shared/workspaces';
 import { stateCategoryOf } from '../../shared/workItemStart';
 import { taskFileOf } from '../docs/worktreeFiles';
@@ -21,6 +26,12 @@ import type { ConnectionStore } from '../services/ConnectionStore';
 import type { RepoRegistry } from '../services/RepoRegistry';
 import type { TaskStore } from '../services/TaskStore';
 import type { Telemetry } from '../telemetry/AppInsightsClient';
+import {
+  checkItem,
+  type ItemMaker,
+  itemPlaces,
+  makeChecked,
+} from '../trackers/makeItem';
 import type { TrackerRegistry } from '../trackers/TrackerRegistry';
 import { itemKeyOf } from './itemKeyOf';
 import type { TaskOps } from './taskOps';
@@ -41,9 +52,17 @@ type Deps = {
   records: () => Promise<Iterable<CostRecord> | null>;
   /** Asks for a ledger pass now, so that the cost does not stand on the old item until the next one. */
   moveCost: () => void;
+  /** The sign-in's name as the tracker assigns by; null when it does not say. */
+  me: (conn: Connection) => Promise<string | null>;
+  draft: (
+    taskId: string,
+    signal: AbortSignal,
+  ) => Promise<ItemDraft | { error: string }>;
   telemetry: Pick<Telemetry, 'event'>;
   now: () => number;
 };
+
+type ItemDraft = { title: string; text: string };
 
 const monthOf = (at: string | number): string => {
   const d = new Date(at);
@@ -196,5 +215,101 @@ export function createTaskItem(d: Deps) {
     };
   };
 
-  return { setWorkItem, setClaimed, workItemFacts };
+  const makerOf = (conn: Connection): ItemMaker => ({
+    ...d.tracker(conn.id),
+    place: conn.project,
+  });
+
+  /** What a new item of the task can be, and who can read it there. Asks the tracker. */
+  const itemForm = async (taskId: string): Promise<ItemPlaces> => {
+    const task = taskById(taskId);
+    const t = makerOf(connectionOf(task));
+    return {
+      ...(await itemPlaces(t, homeRepoName(task, d.repos.list()))),
+      ...workTypes((await t.items.types(t.place)).map((x) => x.name)),
+    };
+  };
+
+  const itemFields = (taskId: string, type: string) => {
+    const t = makerOf(connectionOf(taskById(taskId)));
+    return t.items.fields(t.place, type);
+  };
+
+  /** Items that were made for a task that did not get them: trying again gives that one. Until Shellie stops. */
+  const made = new Map<string, WorkItemRef>();
+
+  /** `makeWorkItem` for a caller that holds the task's claim. */
+  const makeClaimed = async (taskId: string, given: ItemAsked) => {
+    const asked = checkItem(given);
+    const task = taskById(taskId);
+    assertChangeable(task);
+    const conn = connectionOf(task);
+    let ref = made.get(taskId);
+    if (!ref) {
+      const assignTo = await d.me(conn);
+      if (!assignTo)
+        throw new Error(
+          'Shellie could not tell who you are there, so nobody would have it. Check the connection in Settings.',
+        );
+      const item = await makeChecked(makerOf(conn), asked, { assignTo });
+      ref = {
+        id: String(item.id),
+        type: asked.type,
+        title: asked.title,
+        url: item.url,
+        project: item.place,
+      };
+      made.set(taskId, ref);
+      d.telemetry.event('task.itemMade', {});
+    }
+    try {
+      const r = await setClaimed(taskId, ref);
+      made.delete(taskId);
+      return r;
+    } catch (e) {
+      throw new Error(
+        `${ref.id} was made, but the task did not get it: ${errorMessage(e)} Try again: Shellie will not make it again.`,
+      );
+    }
+  };
+
+  /** Makes an item, given to the person from the start so that no bot takes it, and gives it to the task. */
+  const makeWorkItem = (taskId: string, asked: ItemAsked) =>
+    withClaim(taskId, CHANGEABLE, 'change the work item of', () =>
+      makeClaimed(taskId, asked),
+    );
+
+  const drafts = new Map<string, AbortController>();
+  const stopDraft = (taskId: string) => {
+    drafts.get(taskId)?.abort();
+    drafts.delete(taskId);
+  };
+  /** A title and a text for a new item, by an agent; null when it was stopped, by `stopDraft` or a newer one. */
+  const draftItem = async (
+    taskId: string,
+  ): Promise<ItemDraft | { error: string } | null> => {
+    stopDraft(taskId);
+    const run = new AbortController();
+    drafts.set(taskId, run);
+    try {
+      const r = await d.draft(taskId, run.signal);
+      return run.signal.aborted ? null : r;
+    } catch (e) {
+      return run.signal.aborted ? null : { error: errorMessage(e) };
+    } finally {
+      if (drafts.get(taskId) === run) drafts.delete(taskId);
+    }
+  };
+
+  return {
+    setWorkItem,
+    setClaimed,
+    workItemFacts,
+    itemForm,
+    itemFields,
+    makeWorkItem,
+    makeClaimed,
+    draftItem,
+    stopDraft,
+  };
 }

@@ -1,16 +1,17 @@
+import {
+  checkItem,
+  itemPlaces,
+  makeChecked,
+  type ItemMaker,
+} from '../../trackers/makeItem';
 import path from 'node:path';
-import { sameName } from '../../../shared/text';
 import { z } from 'zod';
 import {
   DECISION_TEXT_MAX,
   DECISION_TITLE_MAX,
   dueAt,
   FINE_REASON_MAX,
-  fixTypes,
   isUndecided,
-  ITEM_FIELD_MAX,
-  ITEM_TEXT_MAX,
-  ITEM_TITLE_MAX,
   lookedAt,
   partOf,
   type Audit,
@@ -26,8 +27,6 @@ import {
 import type { BotTarget } from '../../../shared/botTracker';
 import type { Handlers } from '../../../shared/ipc';
 import { dayKey } from '../../../shared/time';
-import { refuseSecret } from '../../brain/lessons/lessonPages';
-import type { ItemsPart, ReposPart } from '../../trackers/Tracker';
 import type { BrainWriter } from '../pages';
 import type { Bots } from '../startBots';
 import { AuditUnreadable } from './AuditStore';
@@ -73,11 +72,7 @@ type Deps = {
   /** Throws until the bots have started: the one store of the audits is theirs. */
   bots: () => Pick<Bots, 'audits' | 'auditNow' | 'startable'>;
   /** The project's tracker with the place its items are in; throws when it has none. */
-  tracker: (project: string) => {
-    place: string;
-    items: Pick<ItemsPart, 'types' | 'newIn' | 'create' | 'link' | 'fields'>;
-    repos: Pick<ReposPart, 'isPublic'>;
-  };
+  tracker: (project: string) => ItemMaker;
   /** What the tracker calls a repository that findings know by its name here. */
   trackerRepo: (project: string, repo: string) => string;
   installId: string;
@@ -185,36 +180,10 @@ function checkFine(o: unknown): {
 const NOT_OPEN = 'This finding is not open any more.';
 
 type ItemAsked = Parameters<Handlers['bot:auditItem']>[3];
-/** A work item as a person wrote it, as it may be made; throws why it may not. */
-function checkItem(o: Partial<Record<keyof ItemAsked, unknown>>): ItemAsked {
-  const words = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
-  const [title, text] = [words(o?.title), words(o?.text)];
-  if (title === '' || text === '')
-    throw new Error('The work item needs a title and a text.');
-  if (title.length > ITEM_TITLE_MAX || /[\r\n]/.test(title))
-    throw new Error(
-      `The title must be one line of at most ${ITEM_TITLE_MAX} characters.`,
-    );
-  if (text.length > ITEM_TEXT_MAX)
-    throw new Error(
-      `The text is too long: ${ITEM_TEXT_MAX} characters at most.`,
-    );
-  const fields = Object.entries(o.fields ?? {})
-    .map(([id, v]) => [id, words(v)] as const)
-    .filter(([, v]) => v !== '');
-  if (fields.some(([, v]) => v.length > ITEM_FIELD_MAX))
-    throw new Error(`A field can hold ${ITEM_FIELD_MAX} characters at most.`);
-  refuseSecret([title, text, ...fields.map(([, v]) => v)].join('\n'));
-  return {
-    title,
-    text,
-    ...(fields.length ? { fields: Object.fromEntries(fields) } : {}),
-    type: words(o.type),
-    repo: words(o.repo) || null,
-    publicOk: o.publicOk === true,
-    ...(typeof o.instead === 'number' ? { instead: o.instead } : {}),
-  };
-}
+const askedOf = (o: ItemAsked): ItemAsked => ({
+  ...checkItem(o),
+  ...(typeof o?.instead === 'number' ? { instead: o.instead } : {}),
+});
 
 export function createAuditHandlers(d: Deps): AuditHandlers {
   const auditorOf = async (
@@ -332,38 +301,17 @@ export function createAuditHandlers(d: Deps): AuditHandlers {
     return found;
   };
 
-  type Of = ReturnType<Deps['tracker']>;
-  const typesOf = async (t: Of) =>
-    fixTypes((await t.items.types(t.place)).map((x) => x.name));
-  /** Null when the tracker does not say, or does not answer. */
-  const isPublic = (t: Of, repo: string | null) =>
-    t.repos.isPublic(t.place, repo ?? '').catch(() => null);
-
   const makeItem = async (
     project: string,
     audits: Bots['audits'],
     id: string,
-    { publicOk, instead, ...o }: ItemAsked,
+    { instead, ...o }: ItemAsked,
   ): Promise<BotTarget & { title: string }> => {
     const was = (await openFinding(audits, project, id)).item;
     if (was && was.id !== instead)
       throw new Error('This finding has a work item already.');
-    const t = d.tracker(project);
-    const repos = await t.items.newIn();
-    const repo = repos?.find((r) => sameName(r, o.repo ?? '')) ?? null;
-    if (repos && repo === null) throw new Error('Choose a repository for it.');
-    const [{ types }, seenByAll] = await Promise.all([
-      typesOf(t),
-      publicOk ? null : isPublic(t, repo),
-    ]);
-    if (!types.includes(o.type))
-      throw new Error('The project has no such type of work item.');
-    if (seenByAll === true)
-      throw new Error(
-        'Everyone on the internet can read it there. Say that this is all right first.',
-      );
-    const made = await t.items.create(t.place, { ...o, repo });
-    const url = t.items.link(made);
+    const made = await makeChecked(d.tracker(project), o);
+    const { repo, url } = made;
     const item = {
       id: made.id,
       repo,
@@ -441,27 +389,18 @@ export function createAuditHandlers(d: Deps): AuditHandlers {
     'bot:auditItemForm': async (project, botId, findingId) => {
       const audits = await auditsHere(project, botId);
       const finding = await openFinding(audits, project, findingId);
-      const t = d.tracker(project);
-      const [types, repos, bots] = await Promise.all([
-        typesOf(t),
-        t.items.newIn(),
+      const name = d.trackerRepo(project, finding.repo);
+      const [form, bots] = await Promise.all([
+        itemPlaces(d.tracker(project), name),
         // Without an answer an item can still be made.
         d
           .bots()
           .startable(project)
           .catch(() => []),
       ]);
-      const name = d.trackerRepo(project, finding.repo);
       const bot = bots.find((b) => b.kind === 'implementer');
       return {
-        ...types,
-        places: await Promise.all(
-          (repos ?? [null]).map(async (repo) => ({
-            repo,
-            isPublic: await isPublic(t, repo),
-          })),
-        ),
-        repo: repos?.find((r) => sameName(r, name)) ?? null,
+        ...form,
         implementer: bot
           ? { botId: bot.botId, name: bot.name, practising: bot.practising }
           : null,
@@ -476,7 +415,7 @@ export function createAuditHandlers(d: Deps): AuditHandlers {
 
     'bot:auditItem': async (project, botId, findingId, o) => {
       const audits = await auditsHere(project, botId);
-      const asked = checkItem(o);
+      const asked = askedOf(o);
       return answer(project, findingId, () =>
         makeItem(project, audits, findingId, asked),
       );
