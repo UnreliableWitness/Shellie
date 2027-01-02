@@ -355,39 +355,232 @@
 
 /* Setup */
 .setup {
-  flex: 1;
   display: flex;
-  min-height: 0;
-  border-top: 1px solid var(--line);
+  flex-direction: column;
+  gap: 20px;
 }
-.setup-left {
-  flex: 1 1 380px;
-  max-width: 520px;
-  padding: 16px 32px;
+.setup-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px 24px;
+}
+.setup-now {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.setup-now p {
+  margin: 0;
+}
+.setup-now .setup-now-text {
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+}
+.setup-now[data-failed] .setup-now-text {
+  color: var(--red);
+}
+/* A step's error can be many lines: here its start, all of it is in the log. */
+.setup-now .setup-now-reason {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  margin: 2px 0 4px;
+}
+.setup-actions {
+  margin: 0;
+  flex-wrap: wrap;
+}
+.setup-cards {
+  container-type: inline-size;
+  flex: none;
+}
+.setup-bar {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 16px;
+}
+.setup-bar > span {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  transition: background 0.2s;
+}
+.setup-bar > [data-state='ready'] {
+  background: var(--green);
+}
+.setup-bar > [data-state='busy'] {
+  background: var(--accent);
+}
+.setup-bar > [data-state='look'] {
+  background: var(--warn);
+}
+.setup-bar > [data-state='failed'] {
+  background: var(--red);
+}
+.setup-cards-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+@container (max-width: 860px) {
+  .setup-cards[data-count='4'] > .setup-cards-grid {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.setup-card {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  border-right: 1px solid var(--line);
-  overflow: auto;
-}
-.setup-log {
-  flex: 999 1 520px;
   min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--bg-card);
+}
+/* A second line inside the border, so a card does not grow when its turn comes. */
+.setup-card[data-state='busy'] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.setup-card[data-state='failed'] {
+  border-color: var(--red);
+  box-shadow: inset 0 0 0 1px var(--red);
+}
+.setup-card-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.setup-card-head > svg {
+  flex: none;
+}
+.setup-card-name {
+  flex: 1;
+  min-width: 0;
+}
+.setup-card-name h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+}
+.setup-card-state {
+  color: var(--muted);
+}
+.setup-card-mark {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  border: 1px solid var(--line-strong);
+}
+.setup-card[data-state='ready'] .setup-card-state,
+.setup-card[data-state='ready'] .setup-card-mark {
+  color: var(--green);
+}
+.setup-card[data-state='busy'] .setup-card-state,
+.setup-card[data-state='busy'] .setup-card-mark {
+  color: var(--link);
+}
+.setup-card[data-state='look'] .setup-card-state,
+.setup-card[data-state='look'] .setup-card-mark {
+  color: var(--warn);
+}
+.setup-card[data-state='failed'] .setup-card-state,
+.setup-card[data-state='failed'] .setup-card-mark {
+  color: var(--red);
+}
+.setup-card[data-state='ready'] .setup-card-mark {
+  background: var(--green-bg);
+  border-color: transparent;
+}
+.setup-card[data-state='busy'] .setup-card-mark {
+  background: var(--accent-bg);
+  border-color: var(--accent);
+}
+.setup-card[data-state='look'] .setup-card-mark {
+  background: var(--warn-bg);
+  border-color: transparent;
+}
+.setup-card[data-state='failed'] .setup-card-mark {
+  background: var(--red-bg);
+  border-color: transparent;
+}
+.setup-card-facts {
   display: flex;
   flex-direction: column;
+  gap: 10px;
+  margin: 0;
+}
+.setup-card-facts dt {
+  font-size: 12px;
+  line-height: 16px;
+}
+.setup-card-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.setup-card-warning {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.setup-output-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.setup-output-toggle:hover {
+  color: var(--text);
+}
+.setup-output-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 16px 24px;
+  margin-top: 4px;
+}
+.setup-output-body > .steps {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.setup-log {
+  flex: 2 1 420px;
+  min-width: 0;
 }
 .setup-log-head {
   display: flex;
   align-items: center;
-  gap: 10px;
-  height: 40px;
-  padding: 0 20px;
-  border-bottom: 1px solid var(--line);
+  justify-content: space-between;
+  height: 36px;
+  font-weight: 600;
+}
+.setup-log-head .checkbox {
+  font-weight: 400;
 }
 .setup-log-body {
-  flex: 1;
+  min-height: 96px;
+  max-height: 420px;
+  border-radius: var(--radius);
   background: var(--bg-chrome);
-  padding: 12px 20px;
+  padding: 12px 16px;
   font: 13px/1.6 var(--font-code);
   color: var(--text);
   overflow: auto;
@@ -1881,7 +2074,7 @@
   border-radius: 2px;
 }
 
-/* "This task will…" (New task and the setup page) */
+/* "This task will…" (New task) */
 .task-summary {
   display: flex;
   flex-direction: column;
@@ -1893,17 +2086,6 @@
 }
 .task-summary-head {
   font-weight: 600;
-}
-.task-summary-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: none;
-  border: 0;
-  padding: 0;
-  color: var(--text);
-  cursor: pointer;
-  text-align: left;
 }
 .task-summary-list {
   list-style: none;

@@ -1,6 +1,6 @@
 # The task setup page as four cards
 
-Waiting for the owner's approval. Drawings: https://claude.ai/artifact/63HfgAiwG64ur6oHRA5UNB (version B; private).
+Approved by the owner on 2027-01-02. Drawings: https://claude.ai/artifact/63HfgAiwG64ur6oHRA5UNB (version B; private).
 
 ## Why
 
@@ -72,7 +72,7 @@ Failed, by step: "The latest code could not be fetched", "The branch and its fol
 ## How it is built
 
 - `src/renderer/setupCards.ts`: a pure function from steps, summary and task to cards, states and the top line. Tested by itself, with every step kind, so a new kind without a card does not compile.
-- `src/renderer/components/setup/SetupCards.tsx`: draws them, with `ThingTile`. It gets a 40 px size for the tile.
+- `src/renderer/components/setup/SetupCards.tsx` draws them, with `ThingTile`; `SetupOutput.tsx` is the fold. It gets a 40 px size for the tile.
 - `SetupScreen.tsx` keeps its events, retry and cancel, and loses its two columns. Styles go in `screens.css`, from tokens only.
 - Nothing in the main process changes.
 

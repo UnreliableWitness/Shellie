@@ -115,6 +115,13 @@ beforeEach(() =>
   }),
 );
 
+/** Opens the fold with the steps and the log. */
+const showOutput = async () =>
+  userEvent.click(
+    await screen.findByRole('button', { name: 'Show what happens' }),
+  );
+const card = (name: string) => screen.getByRole('listitem', { name });
+
 describe('SetupScreen', () => {
   it('a task that is gone says so on a page, with the way Home', async () => {
     installFakeApi({ 'tasks:setupState': () => state });
@@ -183,6 +190,7 @@ describe('SetupScreen', () => {
   it('shows the steps and log from the current state, then applies live events', async () => {
     const { emit } = installFakeApi({ 'tasks:setupState': () => state });
     render(<SetupScreen taskId="t1" />);
+    await showOutput();
     expect(
       await screen.findByRole('listitem', {
         name: 'Create branch and worktree',
@@ -217,6 +225,7 @@ describe('SetupScreen', () => {
   it('ignores events for other tasks', async () => {
     const { emit } = installFakeApi({ 'tasks:setupState': () => state });
     render(<SetupScreen taskId="t1" />);
+    await showOutput();
     await screen.findByText('Fetch base');
     act(() =>
       emit('setup', { taskId: 'other', type: 'log', line: 'not mine' }),
@@ -243,9 +252,9 @@ describe('SetupScreen', () => {
       'tasks:cancelSetup': () => undefined,
     });
     render(<SetupScreen taskId="t1" />);
-    expect(
-      await screen.findByText('npm ci exited with code 1'),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'npm ci failednpm ci exited with code 1',
+    );
     await userEvent.click(
       screen.getByRole('button', { name: 'Retry from npm ci' }),
     );
@@ -364,9 +373,9 @@ describe('SetupScreen', () => {
       'tasks:cancelSetup': () => undefined,
     });
     render(<SetupScreen taskId="t1" />);
-    expect(
-      await screen.findByText(/Reopening failed\..*goes back to Done/),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /Reopening failed.*goes back to Done/,
+    );
     await userEvent.click(
       screen.getByRole('button', { name: 'Cancel reopen' }),
     );
@@ -380,7 +389,7 @@ describe('SetupScreen', () => {
   it('jumps to the task page when setup finishes successfully', async () => {
     const { emit } = installFakeApi({ 'tasks:setupState': () => state });
     render(<SetupScreen taskId="t1" />);
-    await screen.findByText('Fetch base');
+    await screen.findByText('Getting the code');
     act(() => emit('setup', { taskId: 't1', type: 'finished', ok: true }));
     await waitFor(() =>
       expect(useStore.getState().screen).toEqual({ kind: 'task' }),
@@ -405,6 +414,7 @@ describe('SetupScreen', () => {
     await act(async () =>
       resolve({ ...state, log: [...state.log, 'early line'] }),
     );
+    await showOutput();
     expect(screen.getAllByText('early line')).toHaveLength(1);
     expect(screen.getByRole('listitem', { name: /npm ci/ })).toHaveAttribute(
       'data-status',
@@ -482,91 +492,82 @@ describe('SetupScreen', () => {
     );
   });
 
-  describe('This task will…', () => {
-    const recorded = {
-      branch: 'feature/48231-show',
-      base: 'origin/main',
-      copy: ['.env'],
-      commands: ['npm ci'],
-      apm: null,
-      tabs: ['Claude Code', 'zsh'],
-      run: [],
-      workItem: { move: 'Active', assign: true },
-      editor: null,
-      brain: null,
-    };
-    const withSummary = (over: Partial<TaskView> = {}): TaskView => ({
-      ...task,
-      setup: { ...task.setup, summary: recorded },
-      ...over,
-    });
+  const recorded = {
+    branch: 'feature/48231-show',
+    base: 'origin/main',
+    copy: ['.env'],
+    commands: ['npm ci'],
+    apm: null,
+    tabs: ['Claude Code', 'zsh'],
+    run: [],
+    workItem: { move: 'Active', assign: true },
+    editor: null,
+    brain: null,
+  };
 
-    it('setup page shows the recorded summary, not the current config', async () => {
-      useStore.setState({ tasks: [withSummary()] });
-      // The repo's setup changed after the task was created.
-      installFakeApi({
-        'tasks:setupState': () => state,
-        'repos:config': () => ({
-          config: {
-            base: 'main',
-            branch: '{type}/{id}-{slug}',
-            copy: ['.env.local'],
-            setup: ['pnpm install'],
-            run: {},
-            found: true,
-          },
-          ...noOverrides,
-        }),
-      });
-      render(<SetupScreen taskId="t1" />);
-      const card = await screen.findByRole('region', {
-        name: 'This task will…',
-      });
-      expect(
-        within(card)
-          .getByText('Setup', { selector: '.task-summary-label' })
-          .closest('li'),
-      ).toHaveTextContent('npm ci');
-      expect(card).not.toHaveTextContent('pnpm install');
-      expect(
-        within(card)
-          .getByText('Env', { selector: '.task-summary-label' })
-          .closest('li'),
-      ).toHaveTextContent('.env');
-      expect(card).not.toHaveTextContent('.env.local');
-      expect(
-        within(card)
-          .getByText('Work item', { selector: '.task-summary-label' })
-          .closest('li'),
-      ).toHaveTextContent('Move to Active, assign to me');
+  it('shows what the task gets from its own record, not the current settings', async () => {
+    useStore.setState({
+      tasks: [{ ...task, setup: { ...task.setup, summary: recorded } }],
     });
+    installFakeApi({
+      'tasks:setupState': () => state,
+      'repos:config': () => ({
+        config: {
+          base: 'main',
+          branch: '{type}/{id}-{slug}',
+          copy: ['.env.local'],
+          setup: ['pnpm install'],
+          run: {},
+          found: true,
+        },
+        ...noOverrides,
+      }),
+    });
+    render(<SetupScreen taskId="t1" />);
+    expect(await screen.findByText('Getting the code')).toBeInTheDocument();
+    expect(card('Code')).toHaveTextContent('Busy');
+    expect(card('Code')).toHaveTextContent('.env');
+    expect(card('Code')).not.toHaveTextContent('.env.local');
+    expect(card('Work item')).toHaveTextContent('Moves to Active');
+    expect(card('Brain')).toHaveTextContent('None for this project');
+    expect(card('Agents')).toHaveTextContent('npm ci');
+    expect(screen.queryByText('pnpm install')).not.toBeInTheDocument();
+  });
 
-    it('older task without summary shows no card', async () => {
-      installFakeApi({ 'tasks:setupState': () => state });
-      render(<SetupScreen taskId="t1" />);
-      await screen.findByRole('listitem', {
-        name: 'Create branch and worktree',
-      });
-      expect(
-        screen.queryByRole('region', { name: 'This task will…' }),
-      ).not.toBeInTheDocument();
-    });
+  it('keeps the steps and the log behind a fold, and nothing to cancel, while it is busy', async () => {
+    installFakeApi({ 'tasks:setupState': () => state });
+    render(<SetupScreen taskId="t1" />);
+    await screen.findByText('Getting the code');
+    expect(screen.queryByText('$ git fetch origin/main')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Cancel|Retry/ })).toBeNull();
+    await showOutput();
+    expect(screen.getByText('$ git fetch origin/main')).toBeInTheDocument();
+  });
 
-    it('collapses the card once setup is done', async () => {
-      useStore.setState({ tasks: [withSummary({ status: 'ready' })] });
-      installFakeApi({ 'tasks:setupState': () => state });
-      render(<SetupScreen taskId="t1" />);
-      const toggle = await screen.findByRole('button', {
-        name: /This task will…/,
+  it('opens the fold on a failure, also when the person closed it before', async () => {
+    const { emit } = installFakeApi({ 'tasks:setupState': () => state });
+    render(<SetupScreen taskId="t1" />);
+    await showOutput();
+    await userEvent.click(
+      screen.getByRole('button', { name: 'Show what happens' }),
+    );
+    expect(screen.queryByText('$ git fetch origin/main')).toBeNull();
+    act(() => {
+      emit('setup', {
+        taskId: 't1',
+        type: 'step',
+        index: 1,
+        status: 'failed',
+        detail: 'the folder is there already',
       });
-      expect(toggle).toHaveAttribute('aria-expanded', 'false');
-      expect(
-        screen.queryByText('Branch', { selector: '.task-summary-label' }),
-      ).not.toBeInTheDocument();
-      await userEvent.click(toggle);
-      expect(
-        screen.getByText('Branch', { selector: '.task-summary-label' }),
-      ).toBeInTheDocument();
+      useStore.setState({ tasks: [{ ...task, status: 'setup-failed' }] });
     });
+    expect(screen.getByText('$ git fetch origin/main')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The branch and its folder could not be made' +
+        'the folder is there already',
+    );
+    expect(card('Code')).toHaveTextContent('Failed');
   });
 });
