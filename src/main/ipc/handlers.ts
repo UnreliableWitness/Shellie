@@ -3874,6 +3874,7 @@ export function createHandlers(s: Services): Handlers {
       return failure ? { ok: false, message: failure.message } : { ok: true };
     },
 
+    'tasks:proposeName': (repoId) => taskSetup.proposeName(repoId),
     'tasks:folderPreview': (repoId, connectionId, slug) =>
       taskSetup.folderPreview(repoId, connectionId, slug),
     'tasks:list': listTasks,

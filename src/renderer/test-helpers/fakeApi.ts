@@ -212,6 +212,7 @@ const defaults: FakeHandlers = {
   'project:repositories': () => [],
   'tasks:projectRepositories': () => [],
   'tasks:folderPreview': () => '',
+  'tasks:proposeName': () => 'heisenbug',
   'brain:pickFolder': () => null,
   'brain:wikis': () => [],
   'brain:wikiPages': () => [],

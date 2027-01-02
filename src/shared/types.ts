@@ -486,6 +486,11 @@ export type CreateTaskInput = {
   connectionId?: string | null;
   baseRef: string;
   name: string;
+  /**
+   * The name is Shellie's (`tasks:proposeName`): when it is taken by now, main gives another. `branch`: the branch
+   * follows the name; false for one the person typed.
+   */
+  proposed?: { branch: boolean };
   workItem: WorkItemRef | null;
   /** The picked item's state and assignee when it was listed, for the summary of what Start will change. */
   workItemNow?: { state: string; assignedTo: string | null } | null;

@@ -7,7 +7,12 @@ import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultSettings } from '../shared/usage';
 import type { Repo } from '../shared/types';
-import { startRepoFor, startTaskFor, useStartTask } from './startTask';
+import {
+  startBlankTask,
+  startRepoFor,
+  startTaskFor,
+  useStartTask,
+} from './startTask';
 import { useStore } from './store';
 import { installFakeApi, noOverrides } from './test-helpers/fakeApi';
 
@@ -386,5 +391,73 @@ describe('which agent a task starts on', () => {
       },
     );
     expect(notify.mock.calls.map((c) => c[0])).toEqual(['error']);
+  });
+});
+
+describe('startBlankTask', () => {
+  const repo = (id: string) => ({ id, name: id, connectionId: 'c1' }) as Repo;
+  const project = (defaultRepoId?: string) =>
+    ({ id: 'c1', name: 'uw', project: 'Shellie', defaultRepoId }) as never;
+  const given = (repos: Repo[], connections: never[]) => {
+    useStore.setState({
+      // The tests above put stand-ins for its actions in the store.
+      ...useStore.getInitialState(),
+      repos,
+      connections,
+      connectionId: 'c1',
+      tasks: [],
+      screen: { kind: 'home' },
+    });
+    return installFakeApi({
+      'repos:config': () => config,
+      'tasks:create': () => ({ id: 't1' }) as never,
+    });
+  };
+
+  it.each([
+    ['one repository', [repo('r1')], [project()], 'r1'],
+    ['a default one', [repo('r1'), repo('r2')], [project('r2')], 'r2'],
+  ])('makes the task at once with %s', async (_w, repos, connections, id) => {
+    const { calls } = given(repos, connections);
+    await startBlankTask();
+    expect(
+      calls.find((c) => c.channel === 'tasks:create')?.args[0],
+    ).toMatchObject({
+      repoId: id,
+      name: 'heisenbug',
+      branch: 'feature/heisenbug',
+      workItem: null,
+      proposed: { branch: true },
+    });
+    expect(useStore.getState().screen).toEqual({ kind: 'setup', taskId: 't1' });
+  });
+
+  it.each([
+    ['several and no default', [repo('r1'), repo('r2')]],
+    ['none', []],
+  ])('opens New task on Blank with %s', async (_w, repos) => {
+    const { calls } = given(repos, [project()]);
+    await startBlankTask();
+    expect(useStore.getState().screen).toMatchObject({
+      kind: 'new-task',
+      blank: true,
+    });
+    expect(calls.some((c) => c.channel === 'tasks:create')).toBe(false);
+  });
+
+  it('makes it at once in the only repository when there is no project', async () => {
+    const { calls } = given([{ ...repo('r1'), connectionId: null }], []);
+    await startBlankTask();
+    expect(
+      calls.find((c) => c.channel === 'tasks:create')?.args[0],
+    ).toMatchObject({ repoId: 'r1', name: 'heisenbug' });
+  });
+
+  it('makes one task when it is asked twice', async () => {
+    const { calls } = given([repo('r1')], [project()]);
+    await Promise.all([startBlankTask(), startBlankTask()]);
+    expect(calls.filter((c) => c.channel === 'tasks:create')).toHaveLength(1);
+    await startBlankTask();
+    expect(calls.filter((c) => c.channel === 'tasks:create')).toHaveLength(2);
   });
 });

@@ -12,9 +12,11 @@ Press **Start** on a work item on [Sprint](Sprint), on **My work** or on the pro
 2. Choose what to start from:
    - **Work item**: search by title or paste a number. The list starts with the current sprint. **Everything open** also finds what is on no sprint and what nobody has, the 50 that changed last first. A number finds its item wherever it is. On GitHub the list is **Open issues**, with or without a place on the board.
    - **Enter by hand**: type the id, type and title. Not for GitHub projects.
-   - **Blank**: a task with a name and no work item.
+   - **Blank**: a task without a work item. Leave the name empty and Shellie gives one, such as `rubber-duck` or `heisenbug`.
 3. Check the details on the right.
 4. Press **Create task**. When it is off, the reason stands beside it.
+
+To start with nothing at all, choose **Start a blank task** in **Go to or run**. The task is made at once with your defaults. When your project has several repositories and no default one, New task opens so that you can choose.
 
 | Field | What it is |
 | --- | --- |
@@ -44,7 +46,7 @@ If a step fails, the page says so at the top, with the error, and opens the log.
 
 ### The branch and the folder
 
-The branch is named `{type}/{id}-{slug}`, unless the repository's setup says otherwise. The type is `bugfix` for a bug and `feature` for the rest. The slug is the title, cut at 40 characters. Example: `bugfix/412-login-redirect`. A blank task has no number.
+The branch is named `{type}/{id}-{slug}`, unless the repository's setup says otherwise. The type is `bugfix` for a bug and `feature` for the rest. The slug is the title, cut at 40 characters. Example: `bugfix/412-login-redirect`. A blank task has no number. A name that Shellie gives is never one of another task of yours, and no branch has it, here or on the server when Shellie last fetched.
 
 Shellie does not start on a branch that already exists. Choose another name then.
 

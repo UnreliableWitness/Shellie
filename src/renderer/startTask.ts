@@ -15,7 +15,7 @@ import { openModels } from '../shared/agentRoles';
 import { onlyAgent, setupTabsFrom } from '../shared/terminals';
 import type { Connection, Repo, Task, WorkItemRef } from '../shared/types';
 import { api, tryInvoke } from './api';
-import { useStore } from './store';
+import { activeConnection, useStore } from './store';
 
 /** The repos a Start for this connection can go to: linked ones, never discovered ones. */
 export function reposForConnection(
@@ -74,11 +74,11 @@ export function tellStart(
  * Creates a task for a work item with the repo's .shellie.yml defaults, the tabs chosen in Settings and the repo's
  * default environment, the same as New task with nothing changed. An `agent` opens that agent instead of the ones
  * ticked in Settings (the shell stays as Settings has it), so apm installs for it too (#313). `what` is a work item, or
- * the name of a task of the person's own.
+ * the name of a task of the person's own (`proposed`: one Shellie gave).
  */
 export async function startTaskFor(
   repoId: string,
-  what: WorkItemRef | { name: string },
+  what: WorkItemRef | { name: string; proposed?: true },
   notify: (level: 'error' | 'info' | 'warn', message: string) => void,
   agent?: AgentId,
 ): Promise<Task | undefined> {
@@ -120,7 +120,7 @@ export async function startTaskFor(
           config,
           ...('id' in what
             ? { workItem: what }
-            : { workItem: null, name: what.name }),
+            : { workItem: null, name: what.name, proposed: what.proposed }),
           tabs: setupTabsFrom(tabs),
           moved,
           models: agent ? models : openModels(models, taskOrder, agentModels),
@@ -132,6 +132,50 @@ export async function startTaskFor(
   );
   if (task) tellStart({ moved, noRoom }, notify);
   return task;
+}
+
+let startingBlank = false;
+
+/**
+ * A blank task of the active project at once, with a name of Shellie's and the defaults of Start. New task opens on
+ * Blank instead when it is not clear which repository it is for.
+ */
+export async function startBlankTask(): Promise<void> {
+  if (startingBlank) return;
+  const s = useStore.getState();
+  const connection = activeConnection(s);
+  const linked = connection
+    ? reposForConnection(s.repos, connection.id)
+    : s.repos.filter((r) => !r.discovered);
+  const repo =
+    linked.find((r) => r.id === connection?.defaultRepoId) ??
+    (linked.length === 1 ? linked[0] : null);
+  if (!repo) {
+    s.go({
+      kind: 'new-task',
+      blank: true,
+      ...(connection ? { connectionId: connection.id } : {}),
+    });
+    return;
+  }
+  startingBlank = true;
+  try {
+    const name = await tryInvoke(
+      () => api().invoke('tasks:proposeName', repo.id),
+      s.notify,
+    );
+    if (!name) return;
+    const made = await startTaskFor(
+      repo.id,
+      { name, proposed: true },
+      s.notify,
+    );
+    if (!made) return;
+    s.select(made.id);
+    s.go({ kind: 'setup', taskId: made.id });
+  } finally {
+    startingBlank = false;
+  }
 }
 
 /**

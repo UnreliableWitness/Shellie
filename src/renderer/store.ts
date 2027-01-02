@@ -240,6 +240,8 @@ export type Screen =
       connectionId?: string;
       /** Looks for this in everything open. */
       search?: string;
+      /** Opens on Blank. */
+      blank?: true;
       /** Opened as a task from a dream of `repoId`. */
       dream?: NewTaskDream;
     }
