@@ -63,7 +63,7 @@ export interface ItemsPart {
     closed?: true;
   }>;
   details(key: ItemKey): Promise<ItemDetails>;
-  /** Makes an item, on no sprint and given to nobody. `repo`: where a GitHub issue goes, one of `newIn`. */
+  /** Makes an item, on no sprint and given to nobody but `assignTo`. `repo`: where a GitHub issue goes, one of `newIn`. */
   create(
     place: string,
     o: {
@@ -73,6 +73,8 @@ export interface ItemsPart {
       repo: string | null;
       /** What was filled in of `fields`, by its id. */
       fields?: Record<string, string>;
+      /** Who has it from the start, as `update` takes it. */
+      assignTo?: string;
     },
   ): Promise<{ id: number; place: string }>;
   /** The fields `create` can fill in for this type beside the title and the text; none on GitHub. */

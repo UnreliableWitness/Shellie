@@ -440,6 +440,19 @@ describe('githubItems.create', () => {
     );
   });
 
+  it('gives it to a person in the call that makes it', async () => {
+    const { client, items } = setup({ board: null });
+    client.rest.mockImplementation(made);
+    await items.create('', { ...o, type: 'Issue', assignTo: 'octo' });
+    expect(client.rest.mock.calls).toEqual([
+      [
+        'POST',
+        '/repos/Acme/app/issues',
+        { title: 'T', body: 'Body', assignees: ['octo'] },
+      ],
+    ]);
+  });
+
   it('gives a type of the organization as one, and a plain issue nothing', async () => {
     const { client, items } = setup({ board: null });
     client.rest.mockImplementation(made);
