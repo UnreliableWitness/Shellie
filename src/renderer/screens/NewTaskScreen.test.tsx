@@ -119,6 +119,133 @@ describe('NewTaskScreen', () => {
     );
   });
 
+  describe('a blank task without a name', () => {
+    const open = async (answers: Parameters<typeof installFakeApi>[0] = {}) => {
+      const a = installFakeApi({
+        'repos:config': () => config,
+        'tasks:create': () => ({ id: 't1' }) as never,
+        ...answers,
+      });
+      render(<NewTaskScreen initial={{ blank: true }} />);
+      const name = await screen.findByLabelText('Task name');
+      const create = screen.getByRole('button', { name: 'Create task' });
+      const sent = async () => {
+        await waitFor(() => expect(create).toBeEnabled());
+        await userEvent.click(create);
+        await waitFor(() =>
+          expect(a.calls.some((c) => c.channel === 'tasks:create')).toBe(true),
+        );
+        return a.calls.find((c) => c.channel === 'tasks:create')!.args[0];
+      };
+      return { ...a, name, create, sent };
+    };
+
+    it('shows the name Shellie gives, and is made with it', async () => {
+      const { name, sent } = await open();
+      await waitFor(() =>
+        expect(name).toHaveAttribute('placeholder', 'heisenbug'),
+      );
+      expect(name).toHaveValue('');
+      expect(
+        screen.getByText('Leave it empty, or type your own.'),
+      ).toBeInTheDocument();
+      await waitFor(() =>
+        expect(screen.getByLabelText('Branch')).toHaveValue(
+          'feature/heisenbug',
+        ),
+      );
+      expect(await sent()).toMatchObject({
+        name: 'heisenbug',
+        branch: 'feature/heisenbug',
+        proposed: { branch: true },
+        workItem: null,
+      });
+    });
+
+    it('keeps a branch typed by hand', async () => {
+      const { sent } = await open();
+      const branch = screen.getByLabelText('Branch');
+      await waitFor(() => expect(branch).toHaveValue('feature/heisenbug'));
+      await userEvent.clear(branch);
+      await userEvent.type(branch, 'spike/mine');
+      expect(await sent()).toMatchObject({
+        name: 'heisenbug',
+        branch: 'spike/mine',
+        proposed: { branch: false },
+      });
+    });
+
+    it('takes a typed name, and its own again when that is emptied', async () => {
+      const { name, sent } = await open();
+      await userEvent.type(name, 'Spike');
+      await waitFor(() =>
+        expect(screen.getByLabelText('Branch')).toHaveValue('feature/spike'),
+      );
+      await userEvent.clear(name);
+      await waitFor(() =>
+        expect(screen.getByLabelText('Branch')).toHaveValue(
+          'feature/heisenbug',
+        ),
+      );
+      await userEvent.type(name, 'Spike');
+      expect(await sent()).not.toHaveProperty('proposed');
+    });
+
+    it('asks again for another repository, and works without one', async () => {
+      const { name, sent } = await open({
+        'tasks:proposeName': (repoId) => (repoId ? 'heisenbug' : 'yak-shave'),
+      });
+      await waitFor(() =>
+        expect(name).toHaveAttribute('placeholder', 'heisenbug'),
+      );
+      await userEvent.selectOptions(screen.getByLabelText('Repo'), '');
+      await waitFor(() =>
+        expect(screen.getByLabelText('Task name')).toHaveAttribute(
+          'placeholder',
+          'yak-shave',
+        ),
+      );
+      expect(await sent()).toMatchObject({
+        repoId: null,
+        name: 'yak-shave',
+        proposed: { branch: true },
+      });
+    });
+
+    it('stays on Blank when another repository of the project is chosen', async () => {
+      useStore.setState({
+        connections: [
+          {
+            id: 'c1',
+            name: 'uw',
+            project: 'Shellie',
+            provider: 'azure-devops',
+          },
+        ] as never,
+        connectionId: 'c1',
+        repos: [
+          { ...webshop, connectionId: 'c1' },
+          { ...webshop, id: 'r2', name: 'api', connectionId: 'c1' },
+        ],
+      });
+      const { sent } = await open();
+      await userEvent.selectOptions(screen.getByLabelText('Repo'), 'r2');
+      expect(screen.getByLabelText('Task name')).toBeInTheDocument();
+      expect(await sent()).toMatchObject({ repoId: 'r2', workItem: null });
+    });
+
+    it('needs a name when Shellie could not give one', async () => {
+      const { name, create } = await open({
+        'tasks:proposeName': () => Promise.reject(new Error('down')),
+      });
+      await waitFor(() =>
+        expect(create).toHaveAccessibleDescription('Give the task a name'),
+      );
+      await userEvent.type(name, 'Spike');
+      await waitFor(() => expect(create).toBeEnabled());
+    });
+  });
+
   it('creates the task with the chosen options and opens the setup screen', async () => {
     const { calls } = installFakeApi({
       'repos:config': () => config,
@@ -398,7 +525,8 @@ describe('NewTaskScreen', () => {
     expect(create).toBeDisabled();
     expect(create).toHaveAccessibleDescription('Give the branch a name');
     await userEvent.click(screen.getByRole('tab', { name: 'Blank' }));
-    expect(create).toHaveAccessibleDescription('Give the task a name');
+    // Shellie has a name for it.
+    expect(create).toHaveAccessibleDescription('');
   });
 
   it('names the tab in the panel heading until there is a work item', async () => {
@@ -413,7 +541,7 @@ describe('NewTaskScreen', () => {
     expect(within(panel).getByText('User Story 48231')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('tab', { name: 'Blank' }));
     expect(within(panel).getByText('Blank task')).toBeInTheDocument();
-    expect(within(panel).getByText('New task')).toBeInTheDocument();
+    expect(within(panel).getByText('heisenbug')).toBeInTheDocument();
   });
 
   it("shows the folder main says the task will be made in: the task folder's home for a project", async () => {

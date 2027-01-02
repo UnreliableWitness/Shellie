@@ -103,6 +103,17 @@ describe('globalCommands', () => {
     }
   });
 
+  it('starts a blank task', () => {
+    const command = commands().find((c) => c.id === 'tasks.blank')!;
+    expect(command.title).toBe('Start a blank task');
+    // No repository: New task opens on Blank.
+    void command.run();
+    expect(useStore.getState().screen).toMatchObject({
+      kind: 'new-task',
+      blank: true,
+    });
+  });
+
   it('goes where a place command says', () => {
     commands()
       .find((c) => c.id === 'goto.sprint')

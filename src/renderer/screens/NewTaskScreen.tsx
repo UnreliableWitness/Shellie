@@ -110,6 +110,7 @@ export function NewTaskScreen({
     repoId?: string;
     connectionId?: string;
     search?: string;
+    blank?: true;
     dream?: NewTaskDream;
   };
 }) {
@@ -156,19 +157,23 @@ export function NewTaskScreen({
       : connectionOf(rid);
   // A dream's task needs no work item: it starts as Blank, with its name (one can still be picked).
   const [rawMode, setMode] = useState<Mode>(() =>
-    dream
+    dream || initial.blank
       ? 'blank'
       : connectionOf(repoId) || initial.search !== undefined
         ? 'pick'
         : 'typed',
   );
-  const modeChosen = useRef(dream !== null || initial.search !== undefined);
+  const modeChosen = useRef(
+    dream !== null || initial.blank === true || initial.search !== undefined,
+  );
   // The person chose the repository in the select: a picked item no longer moves it.
   const repoChosen = useRef(false);
   const lastRepo = useRef(repoId);
   const lastConnection = useRef<string | null>(
     connectionFor(repoId)?.id ?? null,
   );
+  const blank = useRef(false);
+  blank.current = rawMode === 'blank';
   const [picked, setPicked] = useState<WorkItemRef | null>(
     initial.workItem ?? null,
   );
@@ -187,6 +192,8 @@ export function NewTaskScreen({
   const [type, setType] = useState<WorkItemType>('User Story');
   const [title, setTitle] = useState('');
   const [name, setName] = useState(dream?.name ?? '');
+  /** What Shellie calls a blank task left without a name; null until it is there, or when it could not be given. */
+  const [proposed, setProposed] = useState<string | null>(null);
   const [baseRef, setBaseRef] = useState('');
   // A hand-typed branch; null follows the repo's template.
   const [editedBranch, setEditedBranch] = useState<string | null>(null);
@@ -278,6 +285,26 @@ export function NewTaskScreen({
         ? 'pick'
         : rawMode;
 
+  // A dream's task has a name of its own.
+  const proposes = mode === 'blank' && !dream;
+  useEffect(() => {
+    if (!proposes) return;
+    let live = true;
+    setProposed(null);
+    api()
+      .invoke('tasks:proposeName', repoId || null)
+      .then((n) => {
+        if (live) setProposed(n);
+      })
+      // The field then asks for a name, as it did before Shellie gave any.
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [repoId, proposes]);
+  const byShellie = proposes && name.trim() === '' && proposed !== null;
+  const blankName = byShellie ? proposed : name;
+
   // The roles of the connection's repositories (the brain's pages), for the repository a picked item proposes.
   const [roles, setRoles] = useState<Map<string, string | null>>(
     () => new Map(),
@@ -303,7 +330,9 @@ export function NewTaskScreen({
     lastRepo.current = repoId;
     const connectionChanged = lastConnection.current !== connectionId;
     lastConnection.current = connectionId;
-    if (repoChanged) modeChosen.current = false;
+    // Blank stays Blank for another repository: the person chose to start without a work item.
+    if (repoChanged && !(modeChosen.current && blank.current))
+      modeChosen.current = false;
     // A pick belongs to one connection; drop it when that changes, keep it for another repo on the same one.
     if (connectionChanged) setPicked(null);
     // No repository yet keeps a picked item; without one it starts as Blank.
@@ -313,7 +342,7 @@ export function NewTaskScreen({
         : 'pick';
     setMode((m) =>
       connectionId
-        ? repoChanged || !modeChosen.current
+        ? !modeChosen.current
           ? pick
           : m
         : m === 'pick'
@@ -414,7 +443,7 @@ export function NewTaskScreen({
   );
   const label =
     mode === 'blank'
-      ? name
+      ? blankName
       : (workItem?.title ?? (mode === 'typed' ? title : ''));
   const template = config?.config.branch ?? '{type}/{id}-{slug}';
 
@@ -422,7 +451,7 @@ export function NewTaskScreen({
     dream?.branch ??
     editedBranch ??
     (label.trim() || workItem?.id
-      ? renderBranch(template, { workItem, name })
+      ? renderBranch(template, { workItem, name: blankName })
       : '');
 
   const slug =
@@ -514,7 +543,7 @@ export function NewTaskScreen({
               : title.trim()
                 ? 'Enter the work item id'
                 : 'Enter the id and the title'
-          : name.trim()
+          : blankName.trim()
             ? null
             : 'Give the task a name';
     if (noRepo) return missing;
@@ -574,7 +603,8 @@ export function NewTaskScreen({
         repoId: null,
         connectionId: connection?.id ?? active?.id ?? null,
         baseRef: '',
-        name: mode === 'blank' ? name : '',
+        name: mode === 'blank' ? blankName : '',
+        ...(byShellie ? { proposed: { branch: true } } : {}),
         workItem: mode === 'pick' && picked ? picked : null,
         branch: '',
         copy: false,
@@ -614,7 +644,8 @@ export function NewTaskScreen({
     return submit({
       repoId: repo.id,
       baseRef,
-      name: mode === 'blank' ? name : '',
+      name: mode === 'blank' ? blankName : '',
+      ...(byShellie ? { proposed: { branch: editedBranch === null } } : {}),
       workItem:
         mode === 'blank' ? null : workItem && workItem.id ? workItem : null,
       ...(mode === 'pick' && pickedNow ? { workItemNow: pickedNow } : {}),
@@ -716,9 +747,15 @@ export function NewTaskScreen({
                 <input
                   className="field"
                   value={name}
+                  placeholder={proposed ?? undefined}
                   onChange={(e) => setName(e.target.value)}
                 />
               </label>
+              {proposes && proposed !== null && (
+                <div className="small muted">
+                  Leave it empty, or type your own.
+                </div>
+              )}
             </div>
           )}
         </section>

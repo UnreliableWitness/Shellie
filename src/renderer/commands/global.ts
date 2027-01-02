@@ -1,6 +1,7 @@
 import { openAddProject } from '../openAddProject';
 import { hasSprints } from '../../shared/trackers';
 import { activeConnection, type Store, useStore } from '../store';
+import { startBlankTask } from '../startTask';
 import { listTasks } from '../taskList';
 import { track } from '../telemetry';
 import { settingsCommands } from './settings';
@@ -216,6 +217,13 @@ export function globalCommands(s: Store): Command[] {
         ]
       : []),
     place('goto.newTask'),
+    {
+      id: 'tasks.blank',
+      title: 'Start a blank task',
+      group: 'goto',
+      keywords: ['quick', 'without a work item', 'no name'],
+      run: () => void startBlankTask(),
+    },
     place('goto.settings'),
     place('goto.secrets'),
     ...(s.connections.length > 1
